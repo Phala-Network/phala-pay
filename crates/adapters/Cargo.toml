@@ -42,7 +42,7 @@ url.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
-anyhow = "=1.0.104"
+anyhow = "=1.0.105"
 axum.workspace = true
 
 [lints]
