@@ -14,6 +14,11 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
 
 ## [Unreleased]
 
+### Security
+
+- Update cross-spawn, minimatch, DOMPurify and ws for security fixes in the web app, JS SDK
+  tooling and deployment CLI dependencies.
+
 ## [0.13.15] - 2026-11-24
 
 ### Breaking (operators)
