@@ -17,7 +17,8 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
 ### Security
 
 - Patch glibc, zstd and OpenSSL in the runtime images and rebuild Smokescreen, gosu
-  and WAL-G with Go 1.27.5. Update golang.org/x/net to 0.64.0.
+  and WAL-G with Go 1.27.5. Update golang.org/x/net to 0.64.0 and WAL-G's
+  klauspost/compress to 1.20.2 for CVE-2026-116591.
 - Update cross-spawn, minimatch, DOMPurify and ws for security fixes in the web app, JS SDK
   tooling and deployment CLI dependencies.
 - Upgrade age to 0.13.0 and curve25519-dalek to 5.1.0 for RUSTSEC-2026-0620, and
