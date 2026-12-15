@@ -16,6 +16,8 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
 
 ### Security
 
+- Update cross-spawn, minimatch, DOMPurify and ws for security fixes in the web app, JS SDK
+  tooling and deployment CLI dependencies.
 - Upgrade age to 0.13.0 and curve25519-dalek to 5.1.0 for RUSTSEC-2026-0620, and
   serde_json to 1.0.157 for RUSTSEC-2026-0649, RUSTSEC-2026-0650 and RUSTSEC-2026-0659.
 - Remove the humantime and pin-utils exceptions. Renew the crypto-bigint, chrono and
