@@ -33,26 +33,23 @@ those pins. No private signing key belongs in GitHub or these files.
 
 ### Base KmsAuth implementation evidence
 
-On November 19, 2026 at 8:31 a.m. PST, Base block 59,577,696 recorded an
-`Upgraded(address)` event at the KmsAuth proxy for implementation
-`0x9dfe8c7e60196f03d08d9f18704f744f1477b80a`. The EIP-1967 slot reads that address at the
-upgrade block. [Upgrade receipt](https://basescan.org/tx/0xf52c220f1233221a31f480a8cd44aaeb1dfaadaa1d80a0003515dc58b98cd1b0#eventlog)
+Base block 66,062,742 recorded `Upgraded(address)` on the KmsAuth proxy. The EIP-1967
+slot at that block and the latest read both identify `0x109bece37a2da8b3c71be6b8feca6c1db5328c5e`.
+Its runtime Keccak-256 is `0x54549c9455effe990b3748de0bc86b0881bc988512c042037db2c36c006e1134`.
+Sourcify matches creation and runtime bytecode exactly. All seven dstack sources match
+`mkosi-os-v0.6.7` byte for byte. [Upgrade receipt](https://basescan.org/tx/0xb3f9d65ea4ca6a9be40322110001e483014d19a1bc09549ea898ce093f45d3a1#eventlog),
+[verified implementation](https://sourcify.dev/server/v2/contract/8453/0x109bece37a2da8b3c71be6b8feca6c1db5328c5e),
+[contract sources](https://github.com/Dstack-TEE/dstack/tree/cff41d01d247e0815e1bb81d591cd942e1150d78/dstack/kms/auth-eth/contracts)
 
-The implementation's Base runtime bytecode Keccak-256 is
-`0x82f3ad007295b0e42e73a42ef5273224c05f61ddda07f1033e2898e5eaa9dd52`.
-Sourcify matches creation and runtime bytecode exactly. Its five dstack contract sources
-match the `mkosi-os-v0.6.5` source commit
-`350a0a73ffdb6041bda69118f13d81591870b565` byte for byte.
-[Verified implementation](https://sourcify.dev/server/v2/contract/8453/0x9dfe8c7e60196f03d08d9f18704f744f1477b80a),
-[dstack contract sources](https://github.com/Dstack-TEE/dstack/tree/350a0a73ffdb6041bda69118f13d81591870b565/dstack/kms/auth-eth/contracts)
-
-The 0.6.5 kit passed `identity` and `approval` checks on Base for the staging CVM. They verify the
-KMS CA identity from `kmsInfo()`, both proxy implementation slots, the DstackApp Safe owner,
-and the running compose hash and device approvals. The existing factory function and receipt
-event also match the verified ABI. The daily monitor watches its existing governance topics.
-Epoch and launch-ticket governance events introduced by the new implementation are outside that list.
+Existing staging and production apps use the reviewed DstackApp implementation
+`0x257fF5b049c27Cf99037217927daF7BB0802b0D9`. The daily monitor covers the governance topics
+listed in [onchain-kms.mjs](../tools/onchain-kms.mjs). Epoch and launch-ticket events are outside that list.
 
 ## Initial provisioning
+
+The factory now deploys DstackApp `0x17158f43e1dfa411ff52111eb629d2c00730d394`
+([Sourcify exact match](https://sourcify.dev/server/v2/contract/8453/0x17158f43e1dfa411ff52111eb629d2c00730d394), 0.6.7 source).
+`provision-prepare` stops before contacting Cloud. New apps require a separate reviewed pin change.
 
 Commit a complete `provision.json` request in the new environment directory. It holds the full
 initial `compose_file` (including explicit backend defaults, allowed env **names**, KMS provider

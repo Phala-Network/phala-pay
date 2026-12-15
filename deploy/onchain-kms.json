@@ -1,6 +1,6 @@
 {
   "chain_id": 8453,
   "kms_auth": "0x2f83172A49584C017F2B256F0FB2Dca14126Ba9C",
-  "kms_implementation": "0x9dfe8c7e60196f03d08d9f18704f744f1477b80a",
+  "kms_implementation": "0x109bece37a2da8b3c71be6b8feca6c1db5328c5e",
   "app_implementation": "0x257fF5b049c27Cf99037217927daF7BB0802b0D9"
 }
