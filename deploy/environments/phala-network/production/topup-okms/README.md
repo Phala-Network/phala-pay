@@ -28,7 +28,7 @@ repository's production `TOPUP_CVM_ID` Environment variable. The live metadata w
 | Instance/resources | `tdx.medium`, 2 vCPU, 4 GiB RAM, 20 GiB disk | Live CVM `resource`; request pins instance type and disk size |
 | Source OS at migration | `dstack-0.6.1`, non-dev | Source CVM `os`, verified at the time |
 | Source OS measurement at migration | `ec43cb8c5e04b6bb6c53b33b16076a01d83d01f7f4b703f2f78a0d947d6247e6` | Source quote and guest Info |
-| Approved OS | `dstack-0.6.5`, non-dev | `provision.json` pins `image` and `prefer_dev: false`; `os-image-hash` pins the measurement |
+| Approved OS | `dstack-0.6.7`, non-dev | `provision.json` pins `image` and `prefer_dev: false`; `os-image-hash` pins the measurement |
 | Source Phala gateway | `gateway.dstack-pha-prod5.phala.network` | Live CVM `gateway.cname` |
 | New Base gateway | `gateway.dstack-base-prod5.phala.network` | The successful staging Base rehearsal on prod5 |
 | New request name | `phala-pay-production-okms1` | This migration's reserved production attempt name |
