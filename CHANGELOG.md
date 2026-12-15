@@ -14,6 +14,11 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
 
 ## [Unreleased]
 
+### Security
+
+- Renew the crypto-bigint timing advisory exception through December 29, 2026, at 4 p.m. PST.
+  Alloy and dstack-sdk still require k256 0.13 ([#536](https://github.com/Phala-Network/phala-pay/issues/536)).
+
 ## [0.13.15] - 2026-11-24
 
 ### Breaking (operators)

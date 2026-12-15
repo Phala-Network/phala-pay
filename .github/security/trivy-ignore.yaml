@@ -3,8 +3,8 @@
     {
       "id": "RUSTSEC-2026-0387",
       "purls": ["pkg:cargo/crypto-bigint@0.5.5"],
-      "statement": "Re-reviewed 2026-11-24. The locked native topup graph still requires crypto-bigint 0.5.5 via elliptic-curve 0.13.8. The latest Alloy signer (2.6.1), Alloy primitives (1.7.3) and dstack-sdk (0.6.0) still require k256 ^0.13, which excludes k256 0.14.0. The crypto-bigint 0.5.x series ends at 0.5.5. Secret-scalar validation constructs a secp256k1 public key inside the TEE for backup and database key provisioning, client-secret initialization at startup, and initialization of the operator-run migration import job. These paths have no request-triggered or remotely repeatable call site in topup. Runtime webhook signing uses Ed25519, and secp256k1 signature recovery/verification uses public inputs. Remove when Alloy/k256 and the dstack SDK resolve crypto-bigint >=0.7.6. Reassess if secret secp256k1 operations become request-triggered or startup control or deployment isolation changes. Tracking and required re-review: https://github.com/Phala-Network/phala-pay/issues/536.",
-      "expired_at": "2026-12-09T00:00:00Z"
+      "statement": "Re-reviewed 2026-12-15. Alloy signer-local 2.8.0 and primitives 1.8.1 require k256 ^0.13, and dstack-sdk 0.6.0 requires ^0.13.4. Locked k256 0.13.4 requires elliptic-curve ^0.13.8, which requires crypto-bigint ^0.5 (latest 0.5.5). Secret-dependent timing remains possible when DstackSigner validates a scalar via PrivateKeySigner::from_slice inside the TEE. Callers provision backup and database keys, initialize client secrets at startup, or initialize operator-run migration import (including verification). No request handler invokes this validation. Webhooks use Ed25519 and treasury proof recovery uses public inputs. Reassess if requests can trigger secret operations or startup, or if TEE isolation changes. Remove when the graph resolves crypto-bigint >=0.7.6 (RustSec recommends >=0.7.9 after yanks). Tracking and required re-review: https://github.com/Phala-Network/phala-pay/issues/536.",
+      "expired_at": "2026-12-30T00:00:00Z"
     },
     {
       "id": "RUSTSEC-2026-0543",

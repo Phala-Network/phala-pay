@@ -41,6 +41,6 @@ TWAP and an explicitly opted-in PermissionRequired Kraken check; deployment and 
 remain pending.
 
 The crypto-bigint security exception in [Trivy](../.github/security/trivy-ignore.yaml)
-and [cargo-deny](../deny.toml) expires December 8, 2026 at 4 p.m. PST (`2026-12-09T00:00Z`).
+and [cargo-deny](../deny.toml) expires December 29, 2026 at 4 p.m. PST (`2026-12-30T00:00Z`).
 Resolve or re-review it before expiry. Account closure (design PR 13) and the Phala Cloud
 self-hosting template remain follow-ups, rather than prerequisites for the existing RedPill pilot.
