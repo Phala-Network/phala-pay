@@ -74,14 +74,7 @@ impl Config {
             .context("invalid migration configuration")?;
         match (&config.migration_export, &config.migration_import) {
             (Some(export), None) => {
-                let recipient: age::x25519::Recipient = export
-                    .recipient
-                    .parse()
-                    .map_err(|_| anyhow::anyhow!("invalid X25519 recipient"))?;
-                ensure!(
-                    recipient.to_string() == export.recipient,
-                    "recipient must be canonical"
-                );
+                parse_recipient(&export.recipient)?;
                 parse_object(&export.object)?;
             }
             (None, Some(import)) => {
@@ -498,12 +491,29 @@ fn copy_plaintext(reader: &mut impl Read, writer: &mut impl Write) -> anyhow::Re
     }
 }
 
+fn parse_recipient(recipient: &str) -> anyhow::Result<Box<dyn age::Recipient + Send>> {
+    // The migration protocol pins a canonical X25519 key. age also accepts other
+    // recipient types, selected by the Bech32 prefix before the last separator.
+    ensure!(
+        matches!(recipient.rsplit_once('1'), Some(("age", _))),
+        "invalid X25519 recipient"
+    );
+    let mut recipients = age::cli_common::read_recipients(
+        vec![recipient.to_owned()],
+        Vec::new(),
+        Vec::new(),
+        None,
+        &mut age::cli_common::StdinGuard::new(true),
+    )
+    .map_err(|_| anyhow::anyhow!("invalid X25519 recipient"))?;
+    recipients.pop().context("missing X25519 recipient")
+}
+
 fn encrypt(input: &Path, output: &Path, recipient: &str) -> anyhow::Result<()> {
-    let recipient: age::x25519::Recipient = recipient
-        .parse()
-        .map_err(|_| anyhow::anyhow!("invalid pinned recipient"))?;
-    let encryptor =
-        age::Encryptor::with_recipients(std::iter::once(&recipient as &dyn age::Recipient))?;
+    let recipient = parse_recipient(recipient)?;
+    let encryptor = age::Encryptor::with_recipients(std::iter::once(
+        recipient.as_ref() as &dyn age::Recipient
+    ))?;
     let mut encrypted = encryptor.wrap_output(private_file(output)?)?;
     copy_plaintext(&mut File::open(input)?, &mut encrypted)?;
     encrypted.finish()?.sync_all()?;
@@ -904,6 +914,12 @@ mod tests {
         config.export_public_key =
             hex::encode(SigningKey::from_bytes(&[44; 32]).verifying_key().as_bytes());
         assert!(verify_manifest(&signed, &config, &recipient, &signed.manifest.nonce).is_err());
+    }
+
+    #[test]
+    fn migration_rejects_other_age_recipient_types() {
+        let recipient = age::pq::Identity::generate().to_public().to_string();
+        assert!(parse_recipient(&recipient).is_err());
     }
 
     #[test]

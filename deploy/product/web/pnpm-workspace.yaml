@@ -17,6 +17,8 @@ minimumReleaseAgeExclude:
   - miniflare@5.20261023.0-beta
 
 overrides:
+  # GHSA-37g9-w4hg-h9qr. Remove when upstream drops the exact ws 8.21.0 pin.
+  'ws@8.21.0': 8.23.2
   # CVE-2026-118764 has no fixed 10.x release. Remove when parents require >=11.0.1.
   'minimatch@^10.0.0': ^11.0.1
   # React's exact npm dependency must use the same local core as the demo's direct dependency.

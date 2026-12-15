@@ -40,7 +40,7 @@ settings, pinned webhook keys, and live acceptance. The committed production PHA
 TWAP and an explicitly opted-in PermissionRequired Kraken check; deployment and live acceptance
 remain pending.
 
-The crypto-bigint security exception in [Trivy](../.github/security/trivy-ignore.yaml)
-and [cargo-deny](../deny.toml) expires December 8, 2026 at 4 p.m. PST (`2026-12-09T00:00Z`).
-Resolve or re-review it before expiry. Account closure (design PR 13) and the Phala Cloud
+The crypto-bigint, chrono and basic-toml exceptions in [Trivy](../.github/security/trivy-ignore.yaml)
+and [cargo-deny](../deny.toml) expire December 29, 2026 at 4 p.m. PST (`2026-12-30T00:00Z`).
+Resolve or re-review them before expiry. Account closure (design PR 13) and the Phala Cloud
 self-hosting template remain follow-ups, rather than prerequisites for the existing RedPill pilot.
