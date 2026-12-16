@@ -86,9 +86,9 @@ Only the opt-in v1 `GetKey` derives different keys for the same name; adopting i
 key migration. On TDX, instance identity also stays the same.
 
 Take and verify a fresh backup before the image upgrade. Retain the previous kit and deployment
-record. Plan recovery on 0.6.7 with the verified backup
-and a compatible compose under the [rollback compatibility policy](#rollback-compatibility).
-An older kit pinned to 0.6.5 will fail the OS checks on 0.6.7.
+record. Use the verified backup and a compatible compose for [recovery](#rollback-compatibility).
+For Phala KMS, an older kit's Deploy upgrade workflow PATCHes the CVM back to its pinned
+image if Cloud offers it. For Base KMS, follow the [OS return procedure](runbooks/onchain-kms-upgrade.md#return-to-065-on-an-existing-base-app).
 
 #### Approval evidence for dstack-0.6.7
 
@@ -99,6 +99,9 @@ OS evidence collected on 2026-12-15 PST against the official
   `is_dev: false`, `requires_gpu: false`, and
   `os_image_hash: e6cd2f2dad00b90830f6e4b647d98056e580590adbf70b3449830c6e69de7ca5`.
   The Base KmsAuth `allowedOsImages(bytes32)` read returns `true` for that hash.
+- On 2026-12-16, the production CVM's `GET /cvms/<id>/available-os-images` listed only
+  production images. It enabled `dstack-0.6.7` (`e6cd2f2d…`) and the current `dstack-0.6.5`
+  (`4771a29e…`), and also listed 0.6.6 and 0.6.4. Base KmsAuth still allowed the 0.6.5 hash.
 - The release's
   [dstack-0.6.7.tar.gz](https://github.com/Dstack-TEE/dstack/releases/download/mkosi-os-v0.6.7/dstack-0.6.7.tar.gz)
   has SHA-256 `f76487a9fada25d72c79fdc038001fb17a2e514eda8b14db14bf43938eeb7a65`,

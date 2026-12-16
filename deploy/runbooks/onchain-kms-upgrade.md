@@ -147,6 +147,24 @@ render and approved OS hash. Confirm startup cleared the pause and WAL archiving
 before opening the compose deployment window. If PATCH fails or times out, read back the
 CVM and maintenance state before retrying or releasing the pause.
 
+### Return to 0.6.5 on an existing Base app
+
+If 0.6.7 fails to boot or misbehaves, recheck Cloud availability and Base approval for
+`dstack-0.6.5` (`4771a29e…`). Keep compose deployments idle. Retain the mutation pause or
+reacquire it if the service restarted. Treat the PATCH as a live reboot even with
+`X-Prepare-Only: true` and stop on HTTP 465 as above.
+
+```sh
+deploy/phala api "/cvms/$CVM_ID" -X PATCH -H 'X-Prepare-Only:true' -F image=dstack-0.6.5
+```
+
+Wait for 0.6.5 to settle and repeat the identity, compose, health and WAL checks above.
+No current kit can verify this Base app on 0.6.5. The v0.13.15 kit pins the previous
+KmsAuth implementation (`0x9dfe8c7e…`), and this kit rejects 0.6.5. Before resuming compose
+deployments, land a reviewed PR pinning 0.6.5 with the current KmsAuth implementation and
+use that kit to verify a fresh Cloud quote and guest Info. For data recovery, use the
+verified backup under the [rollback compatibility policy](../README.md#rollback-compatibility).
+
 ### Staging rehearsal on November 24, 2026 PST (0.6.1 → 0.6.5)
 
 On staging, the pause started at 12:45:31 a.m. PST, the CVM reached running at 12:47:05 a.m.
