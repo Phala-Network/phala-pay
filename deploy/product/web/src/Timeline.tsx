@@ -302,7 +302,7 @@ function StepDetails({ id, step, sent, token }: { id: string; step: Step; sent: 
   return (
     <section id={id} aria-label={`${copy.title}: details`} data-step-details={step.key}
       className="flex flex-col gap-2 border-l-2 py-1 pl-3 text-sm">
-      <h5 className="font-medium">{copy.title}</h5>
+      <h4 className="font-medium">{copy.title}</h4>
       <p className="text-pretty text-muted-foreground">{unbroken(copy.hint)}</p>
       {step.at !== null && (
         <p className="tabular-nums" data-testid="step-time">

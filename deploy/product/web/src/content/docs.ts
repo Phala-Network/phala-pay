@@ -13,7 +13,7 @@ export const DOC_SECTIONS: DocSection[] = [
       { slug: "", file: "docs/README.md", label: "Documentation",
         description: "Phala Pay's documentation for merchants who integrate and operators who self-host: guides, SDKs, configuration, and the API reference." },
       { slug: "overview", file: "docs/overview.md", label: "How Phala Pay works",
-        description: "Phala Pay's model: per-payment deposit addresses that pay only your treasury, the payment lifecycle, and who owns what." },
+        description: "Phala Pay's model: reusable customer deposit addresses that pay only your treasury, the payment lifecycle, and who owns what." },
     ],
   },
   {

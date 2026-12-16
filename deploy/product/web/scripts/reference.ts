@@ -24,6 +24,7 @@ interface Schema {
 interface Parameter { name: string; in: string; required?: boolean; description?: string; schema?: Schema }
 interface Response { description: string; content?: Record<string, { schema?: Schema }> }
 interface Operation {
+  security?: Record<string, string[]>[];
   operationId: string; summary?: string; description?: string; tags?: string[]; parameters?: Parameter[];
   requestBody?: { required?: boolean; content?: Record<string, { schema?: Schema }> }; responses: Record<string, Response>;
 }
@@ -105,10 +106,22 @@ function jsonOf(schema: Schema | undefined, schemas: Record<string, Schema>): Js
 }
 
 /** The request as curl: the command, then the URL on a line of its own, then each option. */
-function curl(method: string, url: string, body: Json | undefined): string {
-  const lines = [method === "get" ? "curl" : `curl -X ${method.toUpperCase()}`, `  ${url}`, `  -H "Authorization: Bearer $PHALA_PAY_API_KEY"`];
+function curl(method: string, url: string, operation: Operation, body: Json | undefined): string {
+  const query: string[] = [];
+  for (const parameter of operation.parameters ?? []) {
+    if (!parameter.required) continue;
+    const name = parameter.name;
+    const variable = "$" + name.toUpperCase();
+    if (parameter.in === "path") url = url.replace(`{${name}}`, variable);
+    if (parameter.in === "query") query.push(`${name}=${variable}`);
+  }
+  if (query.length > 0) url += `?${query.join("&")}`;
+  const lines = [method === "get" ? "curl" : `curl -X ${method.toUpperCase()}`, `  "${url}"`];
+  if (operation.security?.some((scheme) => "api_key" in scheme)) {
+    lines.push(`  -H "Authorization: Bearer $PHALA_PAY_API_KEY"`);
+  }
   if (body !== undefined) {
-    lines.push(`  -H "Content-Type: application/json"`, `  -d '${JSON.stringify(body, null, 2).replaceAll("\n", "\n  ")}'`);
+    lines.push(`  -H "Content-Type: application/json"`, `  -d '${JSON.stringify(body, null, 2).replaceAll("'", "'\\''").replaceAll("\n", "\n  ")}'`);
   }
   return lines.join(" \\\n");
 }
@@ -171,7 +184,7 @@ export async function buildReference(): Promise<ReferenceModel> {
           const type = response.content?.["application/json"]?.schema;
           return { status, html: await renderFragment(response.description), ...(type === undefined ? {} : { type: typeOf(type) }) };
         })),
-        request: await tokenize(curl(method, `${server}${path}`, jsonOf(json, schemas)), "sh"),
+        request: await tokenize(curl(method, `${server}${path}`, operation, jsonOf(json, schemas)), "sh"),
       };
       if (json !== undefined) model.body = { type: typeOf(json), fields: await fieldsOf(json.$ref === undefined ? json : schemas[refName(json.$ref)]) };
       return model;

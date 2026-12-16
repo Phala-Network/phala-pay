@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parse, type DefaultTreeAdapterMap } from "parse5";
@@ -36,6 +36,18 @@ function checkStyleAttributes(file: string, html: string, stylePolicy: string[])
 }
 
 async function prerender() {
+  // Mermaid embeds every Geist subset. For ASCII diagrams keep just the Latin
+  // face in the published copy. Preserve all subsets for international labels.
+  const diagrams = resolve(assets, "diagrams");
+  for (const name of await readdir(diagrams)) {
+    if (!name.endsWith(".svg")) continue;
+    const path = resolve(diagrams, name);
+    const svg = await readFile(path, "utf8");
+    if (/\P{ASCII}|&#/u.test(svg)) continue;
+    const latin = "unicode-range: U+0-FF,";
+    if (!svg.includes(latin)) continue;
+    await writeFile(path, svg.replace(/@font-face\s*\{[^}]+\}/g, (face) => face.includes(latin) ? face : ""));
+  }
   const headers = await readFile(resolve(assets, "_headers"), "utf8");
   const themeHash = createHash("sha256").update(THEME_SCRIPT).digest("base64");
   // The policy's directives, from its header line (the file's comments may name them too).

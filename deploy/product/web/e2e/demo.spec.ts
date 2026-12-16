@@ -3020,6 +3020,12 @@ test("the docs and the API reference are rendered from the repository, linked wi
   await page.goto(new URL("reference#section/Errors/deposit_not_final", env("SITE_URL")).href);
   await expect(page.locator('[id="section/Errors/deposit_not_final"]')).toBeInViewport();
   await expect(page.locator('[id="tag/quotes/operation/create_quote"]')).toContainText("POST");
+  const example = (operation: string) => page.locator(`section[id$="/operation/${operation}"] pre`);
+  await expect(example("get_attestation")).toContainText("?nonce=$NONCE");
+  await expect(example("get_guest_info")).toContainText("/v1/attestation/info");
+  await expect(example("get_guest_info")).not.toContainText("Authorization");
+  await expect(example("get_quote")).toContainText("/v1/quotes/$ID");
+  await expect(example("get_quote")).toContainText("Authorization");
   await expect(page.locator('[id="schema/Quote"]')).toContainText("client_secret");
   expect(problems).toEqual([]);
   // A Mermaid diagram is its committed SVG for the page's theme (`npm run diagrams`), described by
@@ -3030,7 +3036,13 @@ test("the docs and the API reference are rendered from the repository, linked wi
   await expect(diagram).toHaveAttribute("src", /^\/diagrams\/docs-overview-1-(light|dark)\.svg$/);
   await expect(diagram).toHaveAttribute("alt", /^Flowchart\. .*Payer to Deposit address: pays/);
   expect(await diagram.evaluate((image: HTMLImageElement) => image.decode().then(() => image.naturalWidth))).toBeGreaterThan(0);
-  await expect(page.locator(".docs-prose figure.diagram figcaption a:visible")).toHaveText("Open the diagram full size");
+  await page.getByRole("button", { name: "Open the diagram full size" }).click();
+  const viewer = page.locator(".diagram-viewer");
+  await expect(viewer).toBeVisible();
+  await expect(viewer.locator("img:visible")).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await expect(viewer).toBeHidden();
+  expect(problems).toEqual([]);
   // The header marks the part of the site a page is in.
   for (const [path, current] of [["docs/overview", "Docs"], ["reference", "API reference"], ["compare", "Compare"], ["", null]] as const) {
     await page.goto(new URL(path, env("SITE_URL")).href);
