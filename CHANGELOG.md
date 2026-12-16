@@ -19,6 +19,11 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
 - Update Debian’s `login.defs` and `passwd` packages in the PostgreSQL/WAL-G and reference-product
   images to fix CVE-2026-150246.
 
+### Fixed
+
+- Correct the [Base OS upgrade and rollback commands](deploy/runbooks/onchain-kms-upgrade.md#base-os-image-upgrade)
+  to use the dedicated OS image endpoint. A prepare-only request skips the reboot.
+
 ## [0.13.16] - 2026-12-16
 
 ### Breaking (operators)
