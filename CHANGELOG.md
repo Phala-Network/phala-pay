@@ -16,6 +16,8 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
 
 ### Security
 
+- Update semver to 6.3.2 and 7.8.6 in the web app, JS SDK tooling and deployment CLI
+  dependencies to fix CVE-2026-137201.
 - Patch glibc, zstd and OpenSSL in the runtime images and rebuild Smokescreen, gosu
   and WAL-G with Go 1.27.5. Update golang.org/x/net to 0.64.0 and WAL-G's
   klauspost/compress to 1.20.2 for CVE-2026-116591.
