@@ -3,8 +3,7 @@ import reactHooks from "eslint-plugin-react-hooks";
 import tseslint from "typescript-eslint";
 
 export default tseslint.config(
-  // src/components/ui is shadcn/ui's generated code, kept as its CLI writes it (still type-checked).
-  { ignores: [".cloudflare", ".prerender", "node_modules", "test-results", "playwright-report", "src/components/ui"] },
+  { ignores: [".cloudflare", ".prerender", "node_modules", "test-results", "playwright-report"] },
   js.configs.recommended,
   ...tseslint.configs.strictTypeChecked,
   reactHooks.configs.flat.recommended,

@@ -1,3 +1,2 @@
-// The SDK's payment components, which ./common's `loadSdk` loads when a payment starts: they carry
-// the chain and wallet libraries. The page's other SDK imports (icons, the options) stay small.
+// The demo loads the SDK and its wallet dependencies when the payment form mounts.
 export { DepositAddress, PaymentElement } from "@phala/pay-react";
