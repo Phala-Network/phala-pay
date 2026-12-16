@@ -14,6 +14,18 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
 
 ## [Unreleased]
 
+## [0.13.17] - 2026-12-16
+
+### Breaking (operators)
+
+- Before deploying v0.13.17, complete the [OS-only reboot to dstack 0.6.7](deploy/runbooks/onchain-kms-upgrade.md#base-os-image-upgrade).
+  The v0.13.15 kit pins the previous Base KmsAuth implementation.
+  [Returning to 0.6.5](deploy/runbooks/onchain-kms-upgrade.md#return-to-065-on-an-existing-base-app)
+  requires a reviewed PR pinning 0.6.5 with the current KmsAuth implementation before
+  compose deployments resume.
+- The 1/1 code-approval Safe owns both Base DstackApps (staging and production).
+  Use it to sign compose and device approvals. Moving funds requires 2-of-3 treasury signatures.
+
 ### Security
 
 - Update Debian’s `login.defs` and `passwd` packages in the PostgreSQL/WAL-G and reference-product
@@ -25,6 +37,8 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
   to use the dedicated OS image endpoint. A prepare-only request skips the reboot.
 
 ## [0.13.16] - 2026-12-16
+
+**Release failed.** Skip v0.13.16 and use v0.13.17, which includes the changes below.
 
 ### Breaking (operators)
 
@@ -2864,7 +2878,8 @@ happens only from two-provider finalized data.
   events were held for up to an hour at a time. A notice's outcome now neither cools nor clears
   the endpoint.
 
-[unreleased]: https://github.com/Phala-Network/phala-pay/compare/v0.13.16...HEAD
+[unreleased]: https://github.com/Phala-Network/phala-pay/compare/v0.13.17...HEAD
+[0.13.17]: https://github.com/Phala-Network/phala-pay/releases/tag/v0.13.17
 [0.13.16]: https://github.com/Phala-Network/phala-pay/releases/tag/v0.13.16
 [0.13.15]: https://github.com/Phala-Network/phala-pay/releases/tag/v0.13.15
 [0.13.14]: https://github.com/Phala-Network/phala-pay/releases/tag/v0.13.14
