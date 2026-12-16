@@ -58,9 +58,9 @@ permissions:
 
 jobs:
   deploy:
-    uses: Phala-Network/phala-pay/.github/workflows/deploy.yml@20f77b04d1d8cd00f3ea1215423d8e5aa376f9bc # v0.13.15
+    uses: Phala-Network/phala-pay/.github/workflows/deploy.yml@9291fb90f0fdcea15732a16a187220d10e9034b9 # v0.13.17
     with:
-      version: v0.13.15
+      version: v0.13.17
       environment: ${{ inputs.environment }}
       target: ${{ inputs.target }}
       mode: ${{ inputs.mode }}
