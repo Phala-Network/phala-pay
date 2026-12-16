@@ -19,43 +19,26 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
 ### Breaking (operators)
 
 - Before deploying v0.13.17, complete the [OS-only reboot to dstack 0.6.7](deploy/runbooks/onchain-kms-upgrade.md#base-os-image-upgrade).
-  The v0.13.15 kit pins the previous Base KmsAuth implementation.
+  The v0.13.17 kit pins the new Base KmsAuth implementation. The v0.13.15 kit pins the
+  previous implementation and cannot verify Base apps.
   [Returning to 0.6.5](deploy/runbooks/onchain-kms-upgrade.md#return-to-065-on-an-existing-base-app)
   requires a reviewed PR pinning 0.6.5 with the current KmsAuth implementation before
   compose deployments resume.
-- The 1/1 code-approval Safe owns both Base DstackApps (staging and production).
-  Use it to sign compose and device approvals. Moving funds requires 2-of-3 treasury signatures.
-
-### Security
-
-- Update Debian’s `login.defs` and `passwd` packages in the PostgreSQL/WAL-G and reference-product
-  images to fix CVE-2026-150246.
-
-### Fixed
-
-- Correct the [Base OS upgrade and rollback commands](deploy/runbooks/onchain-kms-upgrade.md#base-os-image-upgrade)
-  to use the dedicated OS image endpoint. A prepare-only request skips the reboot.
-
-## [0.13.16] - 2026-12-16
-
-**Release failed.** Skip v0.13.16 and use v0.13.17, which includes the changes below.
-
-### Breaking (operators)
-
-- **Breaking**: The v0.13.16 kit pins dstack 0.6.7 and the new Base KmsAuth implementation.
-  Before deploying, complete the [OS-only reboot to 0.6.7](deploy/runbooks/onchain-kms-upgrade.md#base-os-image-upgrade).
-  The v0.13.15 kit pins the previous KmsAuth implementation and cannot verify Base apps.
-  [Returning to 0.6.5](deploy/runbooks/onchain-kms-upgrade.md#return-to-065-on-an-existing-base-app)
-  requires a reviewed PR pinning 0.6.5 with the current KmsAuth implementation before resuming
-  compose deployments.
 
 ### Changed
 
 - Pin the 1/1 code-approval Safe as the Base DstackApp owner for staging and production.
   It signs compose and device approvals. Moving funds requires 2-of-3 treasury signatures.
 
+### Fixed
+
+- Correct the [Base OS upgrade and rollback commands](deploy/runbooks/onchain-kms-upgrade.md#base-os-image-upgrade)
+  to use the dedicated OS image endpoint. A prepare-only request skips the reboot.
+
 ### Security
 
+- Update Debian’s `login.defs` and `passwd` packages in the PostgreSQL/WAL-G and reference-product
+  images to fix CVE-2026-150246.
 - Update semver to 6.3.2 and 7.8.6 in the web app, JS SDK tooling and deployment CLI
   dependencies to fix CVE-2026-137201.
 - Patch glibc, zstd and OpenSSL in the runtime images and rebuild Smokescreen, gosu
@@ -75,6 +58,10 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
   Gateway operators must upgrade separately for [SNI length checks](https://github.com/Dstack-TEE/dstack/pull/1602),
   [empty label rejection](https://github.com/Dstack-TEE/dstack/pull/1603) and
   [WireGuard gateway key rejection](https://github.com/Dstack-TEE/dstack/pull/1604).
+
+## [0.13.16] - 2026-12-16
+
+The v0.13.16 release failed and was never published. Its changes ship in v0.13.17.
 
 ## [0.13.15] - 2026-11-24
 
