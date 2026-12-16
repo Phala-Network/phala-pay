@@ -14,6 +14,17 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
 
 ## [Unreleased]
 
+## [0.13.16] - 2026-12-16
+
+### Breaking (operators)
+
+- **Breaking**: The v0.13.16 kit pins dstack 0.6.7 and the new Base KmsAuth implementation.
+  Before deploying, complete the [OS-only reboot to 0.6.7](deploy/runbooks/onchain-kms-upgrade.md#base-os-image-upgrade).
+  The v0.13.15 kit pins the previous KmsAuth implementation and cannot verify Base apps.
+  [Returning to 0.6.5](deploy/runbooks/onchain-kms-upgrade.md#return-to-065-on-an-existing-base-app)
+  requires a reviewed PR pinning 0.6.5 with the current KmsAuth implementation before resuming
+  compose deployments.
+
 ### Changed
 
 - Pin the 1/1 code-approval Safe as the Base DstackApp owner for staging and production.
@@ -2843,7 +2854,8 @@ happens only from two-provider finalized data.
   events were held for up to an hour at a time. A notice's outcome now neither cools nor clears
   the endpoint.
 
-[unreleased]: https://github.com/Phala-Network/phala-pay/compare/v0.13.15...HEAD
+[unreleased]: https://github.com/Phala-Network/phala-pay/compare/v0.13.16...HEAD
+[0.13.16]: https://github.com/Phala-Network/phala-pay/releases/tag/v0.13.16
 [0.13.15]: https://github.com/Phala-Network/phala-pay/releases/tag/v0.13.15
 [0.13.14]: https://github.com/Phala-Network/phala-pay/releases/tag/v0.13.14
 [0.13.13]: https://github.com/Phala-Network/phala-pay/releases/tag/v0.13.13
