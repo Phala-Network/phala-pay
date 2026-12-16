@@ -25,9 +25,14 @@ must be absent or `[]`; no root init commands are accepted. Allowed env names, f
 manifest, features, storage, provider and any other fields are pinned. Only docker-compose and
 pre-launch bytes are replaced by the reviewed render and kit script. A change to another field
 requires a reviewed baseline change and explicit operation; never copy unreviewed Cloud fields
-into a baseline to make a check pass. Staging and production use treasury Safe
-`0x8AB55148944F837040bbB887f8A5005f70FF7700` as DstackApp owner, with a separate app per
-environment. The reference product and template stay on Phala KMS. The Base KmsAuth address and
+into a baseline to make a check pass. Staging and production use the 1/1 code-approval Safe
+`0x604384C9053437ebcf8A74EAD80774D5c6653097` as DstackApp owner, with a separate app per
+environment. Sign compose and device approvals with this Safe. The payment treasury Safe
+`0x8AB55148944F837040bbB887f8A5005f70FF7700` requires 2-of-3 signatures for funds and remains
+the merchant treasury and forwarder destination. It transferred both apps to the code-approval
+Safe at nonce 12. [Base transfer receipt](https://basescan.org/tx/0x470d48010f4cd3594f912cd6aec1e8a49025e25e23439a2a3f2619f4d411183f#eventlog)
+
+The reference product and template stay on Phala KMS. The Base KmsAuth address and
 both implementation pins are in `deploy/onchain-kms.json`. Review upstream source and chain evidence before changing
 those pins. No private signing key belongs in GitHub or these files.
 

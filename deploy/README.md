@@ -46,10 +46,12 @@ keys only for compose hashes and hardware devices allowed by a Safe-owned Dstack
 (8453). Commit its address in `dstack-app`, its expected owner in `dstack-owner`, and a full reviewed
 `app-compose.json` baseline (or `provision.json`'s `compose_file`). Every non-render field and exact
 key set must match that baseline before approval and in attestation; `init_script` must be absent
-or `[]`. Staging and production use treasury Safe
-`0x8AB55148944F837040bbB887f8A5005f70FF7700` as owner, with a separate DstackApp per
-environment. Product and template keep Phala KMS. Both modes still require attestation
-verification.
+or `[]`. Staging and production use the 1/1 code-approval Safe
+`0x604384C9053437ebcf8A74EAD80774D5c6653097` as owner, with a separate DstackApp per
+environment. Sign compose approvals with this Safe. The separate payment treasury requires
+2-of-3 signatures for funds. [Ownership transfer](runbooks/onchain-kms-upgrade.md)
+
+Product and template keep Phala KMS. Both modes still require attestation verification.
 
 The reviewed KmsAuth and both implementation pins live in `onchain-kms.json`. Key release also
 trusts Phala's KmsAuth governance (OS images, KMS builds and upgrades). The daily Verify contracts

@@ -10,7 +10,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 APP = '0x' + '11' * 20
-SAFE = '0x8AB55148944F837040bbB887f8A5005f70FF7700'
+SAFE = '0x604384C9053437ebcf8A74EAD80774D5c6653097'
 BASELINE = {
     'docker_compose_file': 'services: {}\n', 'pre_launch_script': 'true\n',
     'allowed_envs': ['AWS_ACCESS_KEY_ID'], 'kms_enabled': True, 'key_provider': 'kms',

@@ -5,7 +5,7 @@ explicitly with Deploy's `environment_dir`. The original
 [`../topup`](../topup/compose.yaml) directory retains the production Phala KMS configuration
 for the source service and rollback. Follow the [migration runbook](../../../../runbooks/onchain-kms-migration.md)
 for live steps and approval gates. Production and staging use separate DstackApps owned by
-treasury Safe `0x8AB55148944F837040bbB887f8A5005f70FF7700` on Base (8453).
+the 1/1 code-approval Safe `0x604384C9053437ebcf8A74EAD80774D5c6653097` on Base (8453).
 
 ## Reviewed values and sources
 
@@ -33,7 +33,7 @@ repository's production `TOPUP_CVM_ID` Environment variable. The live metadata w
 | New Base gateway | `gateway.dstack-base-prod5.phala.network` | The successful staging Base rehearsal on prod5 |
 | New request name | `phala-pay-production-okms1` | This migration's reserved production attempt name |
 | KMS / listing | `BASE`, `listed: false` | Explicit Base migration selection; listing matches production |
-| Owner | `0x8AB55148944F837040bbB887f8A5005f70FF7700` | Treasury Safe in the approved migration plan |
+| Owner | `0x604384C9053437ebcf8A74EAD80774D5c6653097` | Current code-approval Safe (1/1) |
 | Base KmsAuth | `0x2f83172A49584C017F2B256F0FB2Dca14126Ba9C` | `deploy/onchain-kms.json`, checked against the live Base KMS catalog |
 
 The source quote and public `https://pay-api.phala.com/v1/attestation/info` were checked with

@@ -5,8 +5,8 @@ selected explicitly with Deploy's `environment_dir`. The original
 [`../topup`](../topup/compose.yaml) directory retains the old Phala KMS configuration for rollback.
 Follow the [migration runbook](../../../../runbooks/onchain-kms-migration.md) for all live steps;
 these records do not authorize another deployment. The staging reference product keeps Phala KMS.
-Staging and production have separate DstackApps owned by treasury Safe
-`0x8AB55148944F837040bbB887f8A5005f70FF7700` on Base (8453).
+Staging and production have separate DstackApps owned by the 1/1 code-approval Safe
+`0x604384C9053437ebcf8A74EAD80774D5c6653097` on Base (8453).
 
 ## Reviewed baseline
 

@@ -39,8 +39,8 @@ and [restore procedure](../RESTORE.md) first.
   Finish any webhook key roll first. Preserve old pins, DNS, CVM id, app id and environment commit.
   Book the signer for preparation and incident response ([response target](onchain-kms-upgrade.md#upgrades-and-rollback)).
 
-All three batches are on **Base (8453)**. Staging and production use treasury Safe
-`0x8AB55148944F837040bbB887f8A5005f70FF7700` as DstackApp owner, with a separate app per
+All three batches are on **Base (8453)**. Staging and production use the 1/1 code-approval Safe
+`0x604384C9053437ebcf8A74EAD80774D5c6653097` as DstackApp owner, with a separate app per
 environment.
 Verify each target app, device, hash and Safe nonce before signing.
 
@@ -364,7 +364,7 @@ interval includes both the gateway outage and that delay; do not count it as mig
   delete a marker or re-restore a running destination.
 - **Before any write resume:** execute batch #3 if still pending, verify import-hash revocation
   as below, then stop the new CVM and use the rollback procedure. Executing #3 also consumes its
-  reserved Safe nonce and unblocks the treasury Safe queue. Stopping a CVM alone does not close
+  reserved Safe nonce and unblocks the code-approval Safe queue. Stopping a CVM alone does not close
   its import key-release path. The export only read its data; keep the new CVM stopped.
 - **After write resume:** do not switch DNS back to the stale database. Fence the current writer;
   plan a reverse logical migration (new → old, reviewed import/export configs and approvals) or
