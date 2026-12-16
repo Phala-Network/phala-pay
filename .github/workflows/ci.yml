@@ -144,7 +144,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.12.18"
       - name: Install the locked SDK environment
@@ -253,7 +253,7 @@ jobs:
       - name: Fetch the contracts' OpenZeppelin dependency
         run: git submodule update --init --depth 1 contracts/lib/openzeppelin-contracts
       - uses: ./.github/actions/sdk-js
-      - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.12.18"
       - name: Install the locked Python environment
@@ -322,7 +322,7 @@ jobs:
       - uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1.9.2
         with:
           version: v1.8.3
-      - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.12.18"
       - name: Analyze production contracts
@@ -541,7 +541,7 @@ jobs:
           mapfile -t scripts < <(git grep -lz '^#!.*sh$' -- ':!deploy/phala-cloud-pre-launch.sh' | xargs -0 awk 'FNR == 1 { if (/^#!.*sh$/) print FILENAME; nextfile }')
           tar -cf - .shellcheckrc "${scripts[@]}" |
             docker run --rm -i "$SHELLCHECK_IMAGE" sh -c 'mkdir /src && cd /src && tar -x && shellcheck "$@"' sh "${scripts[@]}"
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
       - name: Test Base KMS deployment support
@@ -576,7 +576,7 @@ jobs:
           deploy/tests/verification-diagnostics.sh
           deploy/tests/product-preflight.sh
           PYTHONDONTWRITEBYTECODE=1 python3 -m py_compile deploy/local/mock-product.py
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
       # The env file convention against the locked Phala Cloud CLI's own parser.
