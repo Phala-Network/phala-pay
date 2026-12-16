@@ -541,6 +541,29 @@ async function declareRefund(scenes: Locator, amount: string, open = true): Prom
   return refund;
 }
 
+test("CSP permits the versioned Cloudflare beacon and same-origin reporting", async ({ page }) => {
+  const problems = await watchConsole(page);
+  const beacon = "https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092";
+  await page.route(beacon, (route) => route.fulfill({
+    contentType: "application/javascript",
+    body: 'navigator.sendBeacon("/cdn-cgi/rum", "test")',
+  }));
+  await page.route("**/cdn-cgi/rum", (route) => route.fulfill({ status: 204 }));
+  await page.goto(env("SITE_URL"));
+  const report = page.waitForRequest(new URL("/cdn-cgi/rum", env("SITE_URL")).href);
+  await page.addScriptTag({ url: beacon });
+  expect((await report).method()).toBe("POST");
+  expect(problems).toEqual([]);
+
+  // A zone-wide inline tag has no matching hash.
+  await page.evaluate(() => {
+    const script = document.createElement("script");
+    script.textContent = "document.title = 'inline tag ran'";
+    document.head.append(script);
+  });
+  await expect.poll(() => problems.some((message) => message.includes("CSP violation: script-src-elem inline"))).toBe(true);
+});
+
 test("a cold phone visit defers the demo until navigation and trust until its tab", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   const requests: string[] = [];
