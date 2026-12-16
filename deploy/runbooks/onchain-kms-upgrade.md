@@ -33,26 +33,23 @@ those pins. No private signing key belongs in GitHub or these files.
 
 ### Base KmsAuth implementation evidence
 
-On November 19, 2026 at 8:31 a.m. PST, Base block 59,577,696 recorded an
-`Upgraded(address)` event at the KmsAuth proxy for implementation
-`0x9dfe8c7e60196f03d08d9f18704f744f1477b80a`. The EIP-1967 slot reads that address at the
-upgrade block and on current reads. [Upgrade receipt](https://basescan.org/tx/0xf52c220f1233221a31f480a8cd44aaeb1dfaadaa1d80a0003515dc58b98cd1b0#eventlog)
+Base block 66,062,742 recorded `Upgraded(address)` on the KmsAuth proxy. The EIP-1967
+slot at that block and the latest read both identify `0x109bece37a2da8b3c71be6b8feca6c1db5328c5e`.
+Its runtime Keccak-256 is `0x54549c9455effe990b3748de0bc86b0881bc988512c042037db2c36c006e1134`.
+Sourcify matches creation and runtime bytecode exactly. All seven dstack sources match
+`mkosi-os-v0.6.7` byte for byte. [Upgrade receipt](https://basescan.org/tx/0xb3f9d65ea4ca6a9be40322110001e483014d19a1bc09549ea898ce093f45d3a1#eventlog),
+[verified implementation](https://sourcify.dev/server/v2/contract/8453/0x109bece37a2da8b3c71be6b8feca6c1db5328c5e),
+[contract sources](https://github.com/Dstack-TEE/dstack/tree/cff41d01d247e0815e1bb81d591cd942e1150d78/dstack/kms/auth-eth/contracts)
 
-The implementation's Base runtime bytecode Keccak-256 is
-`0x82f3ad007295b0e42e73a42ef5273224c05f61ddda07f1033e2898e5eaa9dd52`.
-Sourcify matches creation and runtime bytecode exactly. Its five dstack contract sources
-match the `mkosi-os-v0.6.5` source commit
-`350a0a73ffdb6041bda69118f13d81591870b565` byte for byte.
-[Verified implementation](https://sourcify.dev/server/v2/contract/8453/0x9dfe8c7e60196f03d08d9f18704f744f1477b80a),
-[dstack contract sources](https://github.com/Dstack-TEE/dstack/tree/350a0a73ffdb6041bda69118f13d81591870b565/dstack/kms/auth-eth/contracts)
-
-The kit's `identity` and `approval` checks pass on Base for the staging CVM. They verify the
-KMS CA identity from `kmsInfo()`, both proxy implementation slots, the DstackApp Safe owner,
-and the running compose hash and device approvals. The existing factory function and receipt
-event also match the verified ABI. The daily monitor watches its existing governance topics.
-Epoch and launch-ticket governance events introduced by the new implementation are outside that list.
+Existing staging and production apps use the reviewed DstackApp implementation
+`0x257fF5b049c27Cf99037217927daF7BB0802b0D9`. The daily monitor covers the governance topics
+listed in [onchain-kms.mjs](../tools/onchain-kms.mjs). Epoch and launch-ticket events are outside that list.
 
 ## Initial provisioning
+
+The factory now deploys DstackApp `0x17158f43e1dfa411ff52111eb629d2c00730d394`
+([Sourcify exact match](https://sourcify.dev/server/v2/contract/8453/0x17158f43e1dfa411ff52111eb629d2c00730d394), 0.6.7 source).
+`provision-prepare` stops before contacting Cloud. New apps require a separate reviewed pin change.
 
 Commit a complete `provision.json` request in the new environment directory. It holds the full
 initial `compose_file` (including explicit backend defaults, allowed env **names**, KMS provider
@@ -122,7 +119,8 @@ deploy/phala-cvm.sh provision-commit "$TRANSACTION_HASH" prepare.json "$ENVIRONM
 
 ## Base OS image upgrade
 
-**HUMAN-ONLY.** Complete the OS reboot before preparing or committing a compose release. Use the
+**HUMAN-ONLY.** For 0.6.5 → 0.6.7, rehearse on staging before production. Require both Base
+implementation slots to match the reviewed kit pins. Complete the OS reboot before preparing or committing a compose release. Use the
 same CVM, app, node, and sealed environment. Verify a fresh base backup and WAL archive, then
 capture the running CVM's OS, compose hash, app and instance IDs, and device.
 Check that `GET /cvms/<id>/available-os-images` enables the target production image and that
@@ -133,27 +131,47 @@ service's maintenance key. Acquire a mutation pause before the OS request.
 
 ```sh
 deploy/instance-pause.sh pause "$PUBLIC_URL" "$PAUSE_OWNER"
-deploy/phala api "/cvms/$CVM_ID" -X PATCH -H 'X-Prepare-Only:true' -F image=dstack-0.6.5
+deploy/phala api "/cvms/$CVM_ID" -X PATCH -H 'X-Prepare-Only:true' -F image=dstack-0.6.7
 ```
 
-The field flag sends `{"image":"dstack-0.6.5"}`. Treat this PATCH as a live reboot even with
+The field flag sends `{"image":"dstack-0.6.7"}`. Treat this PATCH as a live reboot even with
 `X-Prepare-Only: true`. In the staging rehearsal on November 24, 2026 PST, it returned HTTP
 202 and started the reboot immediately. Staging needed no commit token or Safe transaction.
 An HTTP 465 response means Cloud requires on-chain registration. Stop and review the returned
 requirements before any further write.
 
-Wait for the CVM to settle on `dstack-0.6.5` with `in_progress: false`, compare the compose hash,
+Wait for the CVM to settle on `dstack-0.6.7` with `in_progress: false`, compare the compose hash,
 app and instance IDs, and device to the pre-upgrade record, then require `/healthz` HTTP 200.
-Use the 0.6.5 kit to verify a fresh Cloud quote and public guest Info against the existing
+Use the target kit to verify a fresh Cloud quote and public guest Info against the existing
 render and approved OS hash. Confirm startup cleared the pause and WAL archiving resumed
 before opening the compose deployment window. If PATCH fails or times out, read back the
 CVM and maintenance state before retrying or releasing the pause.
+
+### Return to 0.6.5 on an existing Base app
+
+If 0.6.7 fails to boot or misbehaves, recheck Cloud availability and Base approval for
+`dstack-0.6.5` (`4771a29e…`). Keep compose deployments idle. Retain the mutation pause or
+reacquire it if the service restarted. Treat the PATCH as a live reboot even with
+`X-Prepare-Only: true` and stop on HTTP 465 as above.
+
+```sh
+deploy/phala api "/cvms/$CVM_ID" -X PATCH -H 'X-Prepare-Only:true' -F image=dstack-0.6.5
+```
+
+Wait for 0.6.5 to settle and repeat the identity, compose, health and WAL checks above.
+No current kit can verify this Base app on 0.6.5. The v0.13.15 kit pins the previous
+KmsAuth implementation (`0x9dfe8c7e…`), and this kit rejects 0.6.5. Before resuming compose
+deployments, land a reviewed PR pinning 0.6.5 with the current KmsAuth implementation and
+use that kit to verify a fresh Cloud quote and guest Info. For data recovery, use the
+verified backup under the [rollback compatibility policy](../README.md#rollback-compatibility).
+
+### Staging rehearsal on November 24, 2026 PST (0.6.1 → 0.6.5)
 
 On staging, the pause started at 12:45:31 a.m. PST, the CVM reached running at 12:47:05 a.m.
 PST, and health recovered at 12:48:04 a.m. PST. The pause-to-health interval was about
 2.5 minutes. The compose hash (`b3ef3745…`) and instance ID (`7bac9c32…`) stayed the same.
 Startup cleared the pause, and WAL archiving resumed at 12:48:55 a.m. PST.
-Phala Cloud has delisted 0.6.1. Keep the backup and plan recovery on 0.6.5.
+Phala Cloud had delisted 0.6.1, so the recovery plan used the backup on 0.6.5.
 
 ## Upgrades and rollback
 

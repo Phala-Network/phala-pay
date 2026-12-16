@@ -47,7 +47,7 @@ case "$command" in
         load_app_compose_baseline "$env_dir" "$output.baseline.json"
         jq '.compose_file' "$request" >"$output.request.json"
         check_baseline "$output.request.json" "$output.baseline.json"
-        identity=$(kms identity)
+        identity=$(kms identity --provision)
         violations=$(jq -r -L "$root" --arg identity "$identity" 'include "compose-policy";
             kms_violations("base"; .; $identity)[]' "$output.request.json")
         [[ -z "$violations" ]] || fail "$violations"

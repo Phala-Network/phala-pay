@@ -67,7 +67,7 @@ function stub(overrides = {}) {
     },
     async readContract({functionName}) {
       return ({owner: safe, allowedComposeHashes: true, allowedDeviceIds: true, allowAnyDevice: false,
-        kmsInfo: ['0x01', '0x3059', '0x', '0x']})[functionName];
+        appImplementation: config.app_implementation, kmsInfo: ['0x01', '0x3059', '0x', '0x']})[functionName];
     }, ...overrides,
   };
 }
@@ -82,6 +82,13 @@ test('verification rejects incorrect owner, hash/device policy and either proxy 
     await assert.rejects(verify(stub({getStorageAt: args => args.address === target ? '0x' + '0'.repeat(64) : base.getStorageAt(args)}), app, safe, hash, device), /unreviewed/);
   }
   assert.equal(await identity(stub()), '3059');
+});
+test('factory drift blocks provisioning while existing apps can still verify KMS identity', async () => {
+  const base = stub();
+  const changed = stub({readContract: args => args.functionName === 'appImplementation' ? app : base.readContract(args)});
+  assert.equal(await identity(base, {provision: true}), '3059');
+  await assert.rejects(identity(changed, {provision: true}), /factory appImplementation/);
+  assert.equal(await identity(changed), '3059');
 });
 test('deployment requires success, exact KmsAuth emitter and exactly one matching Safe event', async () => {
   const topics = encodeEventTopics({abi: [{type: 'event', name: 'AppDeployedViaFactory', inputs: [

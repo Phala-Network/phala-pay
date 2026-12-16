@@ -10,6 +10,7 @@ import { createPublicClient, http, parseAbi, encodeFunctionData, decodeEventLog,
 export const config = JSON.parse(readFileSync(new URL('../onchain-kms.json', import.meta.url)));
 export const slot = '0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc';
 export const abi = parseAbi([
+  'function appImplementation() view returns (address)',
   'function deployAndRegisterApp(address initialOwner,bool disableUpgrades,bool allowAnyDevice,bytes32 deviceId,bytes32 composeHash) returns (address)',
   'function addComposeHash(bytes32 composeHash)', 'function removeComposeHash(bytes32 composeHash)',
   'function addDevice(bytes32 deviceId)', 'function owner() view returns (address)',
@@ -76,8 +77,13 @@ async function implementation(c, target, expected) {
   const value = await c.getStorageAt({address: target, slot});
   requireThat(value?.toLowerCase() === `0x${'0'.repeat(24)}${address(expected).slice(2).toLowerCase()}`, `unreviewed implementation at ${target}`);
 }
-export async function identity(c) {
+export async function identity(c, {provision = false} = {}) {
   await implementation(c, config.kms_auth, config.kms_implementation);
+  if (provision) {
+    const target = await c.readContract({address: config.kms_auth, abi, functionName: 'appImplementation'});
+    requireThat(address(target) === address(config.app_implementation),
+      `Base provisioning blocked: factory appImplementation ${target} differs from reviewed DstackApp pin ${config.app_implementation}`);
+  }
   const info = await c.readContract({address: config.kms_auth, abi, functionName: 'kmsInfo'});
   requireThat(info[1] && info[1] !== '0x', 'Base KMS has no CA identity');
   return info[1].slice(2).toLowerCase();
@@ -177,7 +183,7 @@ async function main([command, ...args]) {
       break;
     }
     case 'verify-provider-event': verifyProviderEvent(json(args[0]), args[1]); break;
-    case 'identity': console.log(await identity(await client())); break;
+    case 'identity': console.log(await identity(await client(), {provision: args[0] === '--provision'})); break;
     case 'approval': console.log(JSON.stringify(await approval(await client(), ...args))); break;
     case 'verify': console.log(JSON.stringify(await verify(await client(), ...args))); break;
     case 'receipt': {

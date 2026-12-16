@@ -69,16 +69,16 @@ commit. KmsAuth must allow the OS image. Review the committed `os-image-hash` an
 measurements alongside any new compose hash. Deploy requires the CVM to already run the pinned
 image. See the [Base OS upgrade procedure](runbooks/onchain-kms-upgrade.md#base-os-image-upgrade).
 
-The approved OS image is `dstack-0.6.5`, non-dev, with verified image hash
-`4771a29e03e93f0e2d5e37174cd8bb1112942c9689deb36b16c5df9e183d8623`.
+The approved OS image is `dstack-0.6.7`, non-dev, with verified image hash
+`e6cd2f2dad00b90830f6e4b647d98056e580590adbf70b3449830c6e69de7ca5`.
 The reviewed `os-image-hash` file in each environment directory pins this hash, including both
 Phala staging and production topup configurations. Staging must run this production image before
 acceptance; a dev image fails verification. Changing the approved pin requires a reviewed PR.
 Both provision and upgrade pass the pin to [verify-attestation.sh](verify-attestation.sh), which
 fails if the official verifier's attested OS hash differs or is missing. [preflight.sh](preflight.sh) accepts only that name and, online, requires a node of the
 workspace to offer it. The service keeps the dstack v0 guest API (`dstack-sdk = "=0.1.3"`); the
-local simulator is built from the 0.6.5 guest release. As documented in the upstream
-[0.6 upgrade guide](https://github.com/Dstack-TEE/dstack/blob/350a0a73ffdb6041bda69118f13d81591870b565/docs/upgrading-to-0.6.md#what-stays-the-same),
+local simulator is built from the 0.6.7 guest release. As documented in the upstream
+[0.6 upgrade guide](https://github.com/Dstack-TEE/dstack/blob/cff41d01d247e0815e1bb81d591cd942e1150d78/docs/upgrading-to-0.6.md#what-stays-the-same),
 v0 `GetKey`, the app ID, socket paths, disk key and disk format carry over. An in-place upgrade
 keeping the same CVM/app/KMS identity retains webhook keys, backup encryption keys and database
 passwords; merchants do not need to re-pin keys or re-onboard, and backup prefixes stay the same.
@@ -86,30 +86,32 @@ Only the opt-in v1 `GetKey` derives different keys for the same name; adopting i
 key migration. On TDX, instance identity also stays the same.
 
 Take and verify a fresh backup before the image upgrade. Retain the previous kit and deployment
-record. Phala Cloud has delisted `dstack-0.6.1`. Plan recovery on 0.6.5 with the verified backup
-and a compatible compose under the [rollback compatibility policy](#rollback-compatibility).
-An older kit pinned to 0.6.1 will fail the OS checks on 0.6.5.
+record. Use the verified backup and a compatible compose for [recovery](#rollback-compatibility).
+For Phala KMS, an older kit's Deploy upgrade workflow PATCHes the CVM back to its pinned
+image if Cloud offers it. For Base KMS, follow the [OS return procedure](runbooks/onchain-kms-upgrade.md#return-to-065-on-an-existing-base-app).
 
-#### Approval evidence for dstack-0.6.5
+#### Approval evidence for dstack-0.6.7
 
-OS evidence collected on 2026-11-24 UTC against the official
-[mkosi-os-v0.6.5 release](https://github.com/Dstack-TEE/dstack/releases/tag/mkosi-os-v0.6.5).
+OS evidence collected on 2026-12-15 PST against the official
+[mkosi-os-v0.6.7 release](https://github.com/Dstack-TEE/dstack/releases/tag/mkosi-os-v0.6.7).
 
-- `phala os-images --prod --all --json` lists `name: dstack-0.6.5`, `version: 0.6.5`,
+- `phala os-images --prod --all --json` lists `name: dstack-0.6.7`, `version: 0.6.7`,
   `is_dev: false`, `requires_gpu: false`, and
-  `os_image_hash: 4771a29e03e93f0e2d5e37174cd8bb1112942c9689deb36b16c5df9e183d8623`.
-  `phala api /teepods/available` shows prod5 offering the same non-dev hash.
+  `os_image_hash: e6cd2f2dad00b90830f6e4b647d98056e580590adbf70b3449830c6e69de7ca5`.
   The Base KmsAuth `allowedOsImages(bytes32)` read returns `true` for that hash.
+- On 2026-12-16, the production CVM's `GET /cvms/<id>/available-os-images` listed only
+  production images. It enabled `dstack-0.6.7` (`e6cd2f2d…`) and the current `dstack-0.6.5`
+  (`4771a29e…`), and also listed 0.6.6 and 0.6.4. Base KmsAuth still allowed the 0.6.5 hash.
 - The release's
-  [dstack-0.6.5.tar.gz](https://github.com/Dstack-TEE/dstack/releases/download/mkosi-os-v0.6.5/dstack-0.6.5.tar.gz)
-  has SHA-256 `f33965e051234044b1805845b3318a92c87477b728882665cd8488d1a0d66016`,
+  [dstack-0.6.7.tar.gz](https://github.com/Dstack-TEE/dstack/releases/download/mkosi-os-v0.6.7/dstack-0.6.7.tar.gz)
+  has SHA-256 `f76487a9fada25d72c79fdc038001fb17a2e514eda8b14db14bf43938eeb7a65`,
   matching the release asset metadata.
-- The [measurement archive](https://download.dstack.org/os-images/mr_4771a29e03e93f0e2d5e37174cd8bb1112942c9689deb36b16c5df9e183d8623.tar.gz)
+- The [measurement archive](https://download.dstack.org/os-images/mr_e6cd2f2dad00b90830f6e4b647d98056e580590adbf70b3449830c6e69de7ca5.tar.gz)
   is about 21 MiB. After extraction, `sha256sum sha256sum.txt` equals the approved image hash,
   and `sha256sum -c sha256sum.txt` passes for all nine listed files: `ovmf.fd`,
   `bzImage`, `initramfs.cpio.gz`, `metadata.json`, `measurement.tdx.cbor`, `measurement.snp.cbor`,
   `measurement.gcp.cbor`, `measurement.aws.cbor`, and `measurement.aws.replay.json`.
-  The verified metadata says `version: 0.6.5`, `is_dev: false`, `ovmf_variant: pre202505`, and
+  The verified metadata says `version: 0.6.7`, `is_dev: false`, `ovmf_variant: pre202505`, and
   `kernel_header_normalized: true`.
 
 [dstack-verifier.sh](dstack-verifier.sh) first fetches the measurement archive from
@@ -121,19 +123,19 @@ manifest and all nine verified files enter a fresh tmpfs mounted at
 including `digest.txt` and `ovmf-sev.fd`. This works with remote Docker daemons because the
 request and files are streamed through stdin.
 
-The fallback downloads the full OS archive (~602 MiB) on each invocation while the measurement
+The fallback downloads the full OS archive (~638 MiB) on each invocation while the measurement
 archive is unavailable. Budget temporary storage and network time; for manual checks, set
 `TMPDIR="$XDG_RUNTIME_DIR"` to use runtime storage and remove it on exit.
 
-GHCR resolves verifier image `ghcr.io/dstack-tee/dstack-verifier:0.6.5` to digest
-`sha256:a8f4d606ec53bbbf05bb128d618de1de8fbe2f0b8679d326b34710260a290ca4`.
-That verifier accepts the [recorded staging Base quote and Info](tests/fixtures/guest-info/)
-with TCB `UpToDate` and the approved OS measurement.
+GHCR resolves verifier image `ghcr.io/dstack-tee/dstack-verifier:0.6.7` to digest
+`sha256:958fcc04e96d6f0325b53a03a3e7177df5d38c6cf13882b2c7ee60ac64d4d78e`.
+The [staging quote and Info](tests/fixtures/guest-info/) cover 0.6.5. Refresh them after
+full attestation on staging with 0.6.7.
 
 The release tag and simulator point to [guest commit
-`350a0a73ffdb6041bda69118f13d81591870b565`](https://github.com/Dstack-TEE/dstack/tree/350a0a73ffdb6041bda69118f13d81591870b565).
+`cff41d01d247e0815e1bb81d591cd942e1150d78`](https://github.com/Dstack-TEE/dstack/tree/cff41d01d247e0815e1bb81d591cd942e1150d78).
 The simulator source archive has SHA-256
-`665f30a1e03f5aa9ab43b58d2e83e3528ebf584a3d98bba2d3b54b0cc01c06c3`.
+`583e2601df4b5f007c3be59d2a9d2d0f4db43c873ac4537e219a168ec52e0a2d`.
 
 ## One-time setup (HUMAN-ONLY, repository owner)
 
@@ -308,10 +310,10 @@ each attempt is signed fresh, delays are at least 1 second, and the operation is
 
 For Phala KMS upgrades, preflight also reads `GET /cvms/<id>/available-os-images`, which filters for the existing
 CVM's node, KMS allowlist and production/GPU rules. It requires an enabled production
-`dstack-0.6.5` entry before any pause or upgrade call. If `cvm-before.json` already reports that
+`dstack-0.6.7` entry before any pause or upgrade call. If `cvm-before.json` already reports that
 image, Deploy skips the OS-image operation; new CVMs provision directly on it.
 Otherwise, after the initial pause, the locked CLI's raw API sends
-`PATCH /cvms/<id>/os-image` with `{"os_image_name":"dstack-0.6.5"}` and waits for the image
+`PATCH /cvms/<id>/os-image` with `{"os_image_name":"dstack-0.6.7"}` and waits for the image
 name, running status and no operation in progress. This reboots the same CVM without changing
 compose, app id, instance id, node or sealed env.
 The poll must first observe a busy or non-running state: a new image name on an immediately
@@ -509,7 +511,7 @@ are four kinds of input, each with one home ([design](../docs/design/deploy-conf
 | Secrets | the CVM's sealed env ([Sealing the secrets](#sealing-the-secrets)) |
 
 [render.sh](render.sh) renders them with Docker Compose v2.26.0 for stable attested bytes
-(the 0.6.5 CVM runs v2.26.1), pinned by sha256 ([pinned-compose.sh](pinned-compose.sh)):
+(the 0.6.7 CVM runs v2.26.1), pinned by sha256 ([pinned-compose.sh](pinned-compose.sh)):
 
 ```sh
 kit/deploy/render.sh --images images.json --gateway-domain gateway.dstack-pha-prod5.phala.network \
@@ -747,7 +749,7 @@ it withdraws the previous evidence (`/evidences` returns HTTP 404) and retries w
 HAProxy. The verifier treats 404 as not available yet and retries each file up to three times,
 with the existing 30-second request limit; Deploy retries the whole check within its existing
 ten-minute deadline. Ingress also publishes `attestation.json` through `/v1/Attest` on the pinned
-dstack 0.6.5. Older guests fall back
+dstack 0.6.7. Older guests fall back
 to `quote.json`, which the verifier above continues to check. The quote's compose hash records
 the app-compose at publication time.
 
@@ -956,7 +958,7 @@ kit/deploy/verify-ingress-evidence.sh "$DOMAIN" "$APP_ID"
 ```
 
 [verify-attestation.sh](verify-attestation.sh) runs the official dstack verifier
-([dstack-verifier.sh](dstack-verifier.sh), `ghcr.io/dstack-tee/dstack-verifier:0.6.5` pinned by digest:
+([dstack-verifier.sh](dstack-verifier.sh), `ghcr.io/dstack-tee/dstack-verifier:0.6.7` pinned by digest:
 TDX quote and TCB, RTMR3 event-log replay, OS image measurements). It requires the approved OS image hash, TCB `UpToDate`, the
 app id, and a compose hash whose app-compose holds exactly the rendered compose. The compose hash
 is the hash of the full app-compose JSON the Phala CLI builds (with `allowed_envs` and the CVM

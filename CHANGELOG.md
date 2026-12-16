@@ -27,6 +27,14 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
   serde_json to 1.0.157 for RUSTSEC-2026-0649, RUSTSEC-2026-0650 and RUSTSEC-2026-0659.
 - Remove the humantime and pin-utils exceptions. Renew the crypto-bigint, chrono and
   basic-toml exceptions through December 29, 2026, at 4 p.m. PST.
+- Pin deployment, attestation and the simulator to production dstack 0.6.7. The guest
+  [authenticates KMS before sending launch tickets](https://github.com/Dstack-TEE/dstack/pull/1656)
+  and updates [CNI plugins, stargz and Sysbox gRPC](https://github.com/Dstack-TEE/dstack/issues/1634)
+  to address Go vulnerabilities including CVE-2025-68121 and CVE-2026-33186.
+  Upstream 0.6.6 also [rejects ambiguous event names](https://github.com/Dstack-TEE/dstack/pull/1596).
+  Gateway operators must upgrade separately for [SNI length checks](https://github.com/Dstack-TEE/dstack/pull/1602),
+  [empty label rejection](https://github.com/Dstack-TEE/dstack/pull/1603) and
+  [WireGuard gateway key rejection](https://github.com/Dstack-TEE/dstack/pull/1604).
 
 ## [0.13.15] - 2026-11-24
 
