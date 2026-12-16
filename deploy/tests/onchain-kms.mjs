@@ -7,7 +7,7 @@ import { getComposeHash as getRawComposeHash } from '../tools/node_modules/@phal
 import { canonical, composeHash, compareHash, batch, prepare, verify, deployment, identity, verifyProviderEvent, config, slot, appEvents, kmsEvents } from '../tools/onchain-kms.mjs';
 import { encodeEventTopics, toEventSelector, toFunctionSelector } from '../tools/node_modules/viem/_esm/index.js';
 
-const safe = '0x8AB55148944F837040bbB887f8A5005f70FF7700';
+const safe = '0x604384C9053437ebcf8A74EAD80774D5c6653097';
 const app = '0x1111111111111111111111111111111111111111';
 const hash = 'ab'.repeat(32), device = 'cd'.repeat(32);
 test('production v0.13.6 app-compose reproduces the attested raw bytes and SHA-256', () => {

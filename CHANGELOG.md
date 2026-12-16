@@ -14,6 +14,11 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
 
 ## [Unreleased]
 
+### Changed
+
+- Pin the 1/1 code-approval Safe as the Base DstackApp owner for staging and production.
+  It signs compose and device approvals. Moving funds requires 2-of-3 treasury signatures.
+
 ### Security
 
 - Update semver to 6.3.2 and 7.8.6 in the web app, JS SDK tooling and deployment CLI

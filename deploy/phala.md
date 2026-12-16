@@ -43,8 +43,8 @@ The active production and staging directories remain on Phala Cloud KMS (`kms` f
 `phala`). The staging reference product stays on Phala KMS after service cutover. The prepared
 [staging cutover directory](environments/phala-network/staging/topup-okms/README.md) selects Base,
 records `dstack-owner`, pins the node and uses a new backup prefix; `dstack-app` is recorded
-after the factory transaction. Staging and production use treasury Safe
-`0x8AB55148944F837040bbB887f8A5005f70FF7700` as DstackApp owner, with a separate app per
+after the factory transaction. Staging and production use the 1/1 code-approval Safe
+`0x604384C9053437ebcf8A74EAD80774D5c6653097` as DstackApp owner, with a separate app per
 environment. Do not change the existing CVM's KMS in place. Follow the
 [upgrade runbook](runbooks/onchain-kms-upgrade.md) for prepare/sign/commit, and the
 [migration preparation and cutover runbook](runbooks/onchain-kms-migration.md).
