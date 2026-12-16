@@ -9,13 +9,14 @@ import { StatusBadge } from "@/components/ui/status-badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
-import type { Account, DepositAddressResponse, Network, PaymentRow, Selection, Timeline, Trust } from "./api.js";
+import type { Account, DepositAddressResponse, Network, PaymentRow, Selection, Timeline } from "./api.js";
 import { DataItem, DataList, Empty, EmptyState, ExplorerLink, LINK, LearnMore, Subsection, TABLE, TOUCH, statusTone, useMediaQuery, useShowAll } from "./common.js";
 import { Refunds } from "./Refunds.js";
 import { assetOf, networkOf } from "./chains.js";
 import { day, dollars, price, signedDollars, statusLabel, time, tokenName, tokens } from "./format.js";
 import { Sweeps } from "./Sweeps.js";
-import { QueryState, type QueryView } from "./queryView.js";
+import { useTrust } from "./queries.js";
+import { QueryState, queryView, type QueryView } from "./queryView.js";
 import { EventStream, EventsLog, LedgerPanel, Requests } from "./Timeline.js";
 import { unbroken } from "./text.js";
 
@@ -31,7 +32,6 @@ export function Backend({
   account: accountView,
   selected,
   timeline: timelineView,
-  trust: trustView,
   address: addressView,
   networks: networksView,
   onSelect,
@@ -39,7 +39,6 @@ export function Backend({
   account: QueryView<Account>;
   selected: Selection | null;
   timeline: QueryView<Timeline>;
-  trust: QueryView<Trust>;
   address: QueryView<DepositAddressResponse>;
   networks: QueryView<Network[]>;
   onSelect: (selection: Selection) => void;
@@ -153,7 +152,7 @@ export function Backend({
           )}
         </TabsContent>
         <TabsContent value="trust" className={cn("py-8", CARD_INSET)}>
-          <TrustDetails trust={trustView} networks={networksView} />
+          <TrustDetails networks={networksView} />
         </TabsContent>
       </Tabs>
     </Card>
@@ -541,10 +540,10 @@ function AddressView({
  * Why the merchant can trust the service, a row each: its attestation, the application's identity
  * (from the TLS certificate's evidence quote), and its custody; then where to verify it.
  */
-function TrustDetails({ trust: trustView, networks: networksView }: {
-  trust: QueryView<Trust>;
+function TrustDetails({ networks: networksView }: {
   networks: QueryView<Network[]>;
 }) {
+  const trustView = queryView(useTrust(), "Trust information is");
   const trust = trustView.data;
   const networks = networksView.data;
   const attestation = trust?.attestation;

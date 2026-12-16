@@ -13,7 +13,27 @@ const heroCode = document.getElementById("hero-code");
 if (heroCode !== null) hydrateRoot(heroCode, <StrictMode><HeroCode /></StrictMode>, { identifierPrefix: ISLAND_PREFIXES.heroCode });
 const deployCommand = document.getElementById("deploy-command");
 if (deployCommand !== null) hydrateRoot(deployCommand, <StrictMode><DeployCommand /></StrictMode>, { identifierPrefix: ISLAND_PREFIXES.deployCommand });
-// The demo's code (its wallet and chain libraries) loads on its own, after the page's.
-const Demo = lazy(() => import("./Demo.js"));
+// Keep the server-rendered panels until a visitor approaches them. After activation
+// the checkout stays mounted even if the visitor scrolls away during settlement.
 const demo = document.getElementById("demo-root");
-if (demo !== null) hydrateRoot(demo, <StrictMode><DemoIsland demo={Demo} /></StrictMode>, { identifierPrefix: ISLAND_PREFIXES.demo });
+if (demo !== null) {
+  const observer = new IntersectionObserver((entries) => {
+    if (entries.some((entry) => entry.isIntersecting)) activate();
+  }, { rootMargin: "300px" });
+  const intent = new AbortController();
+  const activate = () => {
+    if (intent.signal.aborted) return;
+    intent.abort();
+    observer.disconnect();
+    const Demo = lazy(() => import("./Demo.js"));
+    hydrateRoot(demo, <StrictMode><DemoIsland demo={Demo} /></StrictMode>, { identifierPrefix: ISLAND_PREFIXES.demo });
+  };
+  const onHash = () => {
+    if (location.hash === "#demo") activate();
+  };
+  observer.observe(demo);
+  demo.addEventListener("focusin", activate, { signal: intent.signal });
+  demo.addEventListener("pointerdown", activate, { signal: intent.signal });
+  window.addEventListener("hashchange", onHash, { signal: intent.signal });
+  onHash();
+}

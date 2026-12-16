@@ -134,7 +134,9 @@ export function SiteHeader({ theme, onThemeChange, current }: { theme: Theme; on
 
   return (
     // The site's links beside the mark, the utilities and the one action at the other end.
-    <header ref={header} className="sticky top-0 z-50 border-b bg-background/85 backdrop-blur-md">
+    <header ref={header} onBlur={(event) => {
+      if (!event.currentTarget.contains(event.relatedTarget)) setMenuOpen(false);
+    }} className="sticky top-0 z-50 border-b bg-background/85 backdrop-blur-md">
       <div className={`${CONTAINER} flex h-16 items-center`}>
         <a href="/" className="flex rounded-md" aria-label="Phala Pay home">
           <Lockup />

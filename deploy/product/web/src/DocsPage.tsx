@@ -115,7 +115,7 @@ function Outline({ toc }: { toc: TocEntry[] }) {
   const sections = toc.filter(({ depth }) => depth === 2);
   if (sections.length === 0) return null;
   return (
-    <aside className="hidden xl:col-start-2 xl:row-start-1 xl:block">
+    <aside aria-label="Page outline" className="hidden xl:col-start-2 xl:row-start-1 xl:block">
       <div className="sticky top-16 max-h-[calc(100svh-4rem)] overflow-y-auto pb-10">
         <nav aria-label="On this page" className="text-sm">
           <p className={cn(LABEL, "pb-2")}>On this page</p>
@@ -140,7 +140,7 @@ export function DocsPage({ doc }: { doc: DocContent }) {
   return (
     <div data-layout="sidebar" className={SIDEBAR_LAYOUT}>
       {/* The one part of the site that scrolls on its own: the docs' navigation, beside the page. */}
-      <aside data-column="left" className={NAV_COLUMN}>
+      <aside aria-label="Documentation sidebar" data-column="left" className={NAV_COLUMN}>
         <div className={NAV_SCROLL}>
           <DocsNav current={doc.slug} toc={doc.toc} />
         </div>

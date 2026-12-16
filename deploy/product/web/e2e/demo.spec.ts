@@ -37,6 +37,11 @@ declare global {
   }
 }
 
+async function activateDemo(page: Page) {
+  await page.locator("#demo").scrollIntoViewIfNeeded();
+  await expect(page.getByTestId("balance")).toHaveText("$0.00");
+}
+
 // The demo's submit: "Pay $20.00 in USDC".
 const PAY = /^Pay \$[\d,]+\.\d\d in [A-Z]+$/;
 
@@ -413,7 +418,7 @@ async function expectTouchLayout(page: Page, state: string): Promise<void> {
 
 /**
  * Checks the page with axe at its width and at a phone's (390px), each in the theme it is in, then
- * in the other (switched with the header's toggle, and back): no serious or critical violation. At
+ * in the other (switched with the header's toggle, and back): no violation. At
  * 390px, the demo's targets and cards too.
  */
 async function expectAccessible(page: Page, state: string): Promise<void> {
@@ -426,10 +431,8 @@ async function expectAccessible(page: Page, state: string): Promise<void> {
       await page.waitForFunction(() => !document.getAnimations().some((animation) => animation instanceof CSSTransition), undefined, { polling: 100 });
       const theme = (await page.locator("html").getAttribute("class"))?.includes("dark") ? "dark" : "light";
       const { violations } = await new AxeBuilder({ page }).analyze();
-      const serious = violations
-        .filter((violation) => violation.impact === "serious" || violation.impact === "critical")
-        .map((violation) => `${violation.id}: ${violation.nodes.map((node) => node.target.join(" ")).join(", ")}`);
-      expect(serious, `${state}, ${width}px, ${theme} theme`).toEqual([]);
+      const issues = violations.map((violation) => `${violation.id}: ${violation.nodes.map((node) => node.target.join(" ")).join(", ")}`);
+      expect(issues, `${state}, ${width}px, ${theme} theme`).toEqual([]);
       if (width === 390 && pass === 0) {
         await expectTouchLayout(page, state);
       }
@@ -538,13 +541,33 @@ async function declareRefund(scenes: Locator, amount: string, open = true): Prom
   return refund;
 }
 
+test("a cold phone visit defers the demo until navigation and trust until its tab", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  const requests: string[] = [];
+  page.on("request", (request) => requests.push(new URL(request.url()).pathname));
+  const home = await page.goto(env("SITE_URL"));
+  expect(home?.headers()["permissions-policy"]).toBe("camera=(), microphone=(), geolocation=()");
+  expect(home?.headers()["strict-transport-security"]).toContain("max-age=31536000");
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("link", { name: "Skip to main content" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/#top$/);
+  await page.getByRole("button", { name: "Menu", exact: true }).click();
+  expect(requests.filter((path) => /^\/(api\/|assets\/(Demo|sdk|wallet)-)/.test(path))).toEqual([]);
+  await page.getByRole("navigation", { name: "Menu" }).getByText("Demo").click();
+  await expect(page.getByTestId("balance")).toHaveText("$0.00");
+  expect(requests).not.toContain("/api/trust");
+  await page.getByRole("tab", { name: "Trust" }).click();
+  await expect(page.getByRole("tabpanel", { name: "Trust" })).toContainText("Attestation verified");
+});
+
 test("custom USD rejects invalid input and retries a lost quote response", async ({ page }) => {
   const attempts: { amount: number; idempotency_key: string }[] = [];
   const quotes: CreatedQuote[] = [];
   await page.route("**/api/quotes", async (route) => {
-    attempts.push(route.request().postDataJSON());
+    attempts.push(route.request().postDataJSON() as (typeof attempts)[number]);
     const response = await route.fetch();
-    quotes.push(await response.json());
+    quotes.push(await response.json() as CreatedQuote);
     if (attempts.length < 3) return route.abort();
     await route.fulfill({ response });
   });
@@ -588,7 +611,7 @@ test("query outages show retrying states, recover, and preserve the last account
       });
     }
   });
-  await page.goto(env("SITE_URL"));
+  await page.goto(new URL("#demo", env("SITE_URL")).href);
   const product = page.getByRole("region", { name: "Customer view" });
   await expect(product).toContainText("Account is unavailable right now; retrying…", { timeout: 15_000 });
   const scenes = page.getByRole("complementary", { name: "Your backend" });
@@ -630,7 +653,7 @@ test("a missing timeline shows a terminal message and stops polling", async ({ p
       headers: { "access-control-allow-origin": new URL(env("SITE_URL")).origin, "access-control-allow-credentials": "true" },
     });
   });
-  await page.goto(env("SITE_URL"));
+  await page.goto(new URL("#demo", env("SITE_URL")).href);
   const product = page.getByRole("region", { name: "Customer view" });
   await product.getByRole("button", { name: PAY }).click();
   const scenes = page.getByRole("complementary", { name: "Your backend" });
@@ -656,7 +679,7 @@ test("a refused timeline keeps its cached data and shows paused updates", async 
       headers: { "access-control-allow-origin": new URL(env("SITE_URL")).origin, "access-control-allow-credentials": "true" },
     });
   });
-  await page.goto(env("SITE_URL"));
+  await page.goto(new URL("#demo", env("SITE_URL")).href);
   const product = page.getByRole("region", { name: "Customer view" });
   await product.getByRole("button", { name: PAY }).click();
   const scenes = page.getByRole("complementary", { name: "Your backend" });
@@ -701,7 +724,7 @@ for (const sent of [false, true]) {
         headers: { "access-control-allow-origin": new URL(env("SITE_URL")).origin, "access-control-allow-credentials": "true" },
       });
     });
-    await page.goto(env("SITE_URL"));
+    await page.goto(new URL("#demo", env("SITE_URL")).href);
     const product = page.getByRole("region", { name: "Customer view" });
     await product.getByRole("button", { name: PAY }).click();
     await expect(page.getByRole("list", { name: "Payment timeline" })).toBeVisible();
@@ -740,7 +763,7 @@ test("a swept payment keeps polling until its webhook arrives", async ({ page })
       headers: { "access-control-allow-origin": new URL(env("SITE_URL")).origin, "access-control-allow-credentials": "true" },
     });
   });
-  await page.goto(env("SITE_URL"));
+  await page.goto(new URL("#demo", env("SITE_URL")).href);
   const product = page.getByRole("region", { name: "Customer view" });
   await product.getByRole("button", { name: PAY }).click();
   const scenes = page.getByRole("complementary", { name: "Your backend" });
@@ -789,7 +812,7 @@ for (const status of ["reversed", "rejected"] as const) {
         headers: { "access-control-allow-origin": new URL(env("SITE_URL")).origin, "access-control-allow-credentials": "true" },
       });
     });
-    await page.goto(env("SITE_URL"));
+    await page.goto(new URL("#demo", env("SITE_URL")).href);
     const product = page.getByRole("region", { name: "Customer view" });
     await product.getByRole("button", { name: PAY }).click();
     await expect(page.getByRole("list", { name: "Payment timeline" })).toBeVisible();
@@ -814,7 +837,7 @@ test("a reversed deposit keeps polling while the reversal's webhook has not arri
       headers: { "access-control-allow-origin": new URL(env("SITE_URL")).origin, "access-control-allow-credentials": "true" },
     });
   });
-  await page.goto(env("SITE_URL"));
+  await page.goto(new URL("#demo", env("SITE_URL")).href);
   const product = page.getByRole("region", { name: "Customer view" });
   await product.getByRole("button", { name: PAY }).click();
   await expect(page.getByRole("list", { name: "Payment timeline" })).toBeVisible();
@@ -842,7 +865,7 @@ test("a quote: locked price, metadata, the merchant's sweep, and refunds that su
   test.setTimeout(300_000);
   const problems = await watchConsole(page);
   await installWallet(page);
-  const response = await page.goto(env("SITE_URL"));
+  const response = await page.goto(new URL("#demo", env("SITE_URL")).href);
   expect(response?.headers()["content-security-policy"]).toContain("default-src 'none'");
   expect(response?.headers()["content-security-policy"]).not.toContain("'unsafe-inline'");
 
@@ -1079,7 +1102,7 @@ async function advanceQuoteWindow(page: Page, quote: CreatedQuote): Promise<void
 
 test("fixed-address quotes credit once at lock, then spot, and a new quote closes the old window", async ({ page }) => {
   await installWallet(page);
-  await page.goto(env("SITE_URL"));
+  await page.goto(new URL("#demo", env("SITE_URL")).href);
   const product = page.getByRole("region", { name: "Customer view" });
   await product.getByText("$20", { exact: true }).click();
   const created = page.waitForResponse((r) => r.request().method() === "POST" && r.url() === `${env("API_URL")}/api/quotes`);
@@ -1131,7 +1154,7 @@ test("a deposit address: one verified address, any amount credited at spot, then
   test.setTimeout(180_000);
   const problems = await watchConsole(page);
   await installWallet(page);
-  await page.goto(env("SITE_URL"));
+  await page.goto(new URL("#demo", env("SITE_URL")).href);
   const product = page.getByRole("region", { name: "Customer view" });
   const scenes = page.getByRole("complementary", { name: "Your backend" });
   await expect(product.getByTestId("balance")).toHaveText("$0.00");
@@ -1241,7 +1264,7 @@ test("networks and tokens: Base Sepolia offers only USDC, Sepolia keeps PHA and 
   test.setTimeout(180_000);
   const problems = await watchConsole(page);
   await installWallet(page);
-  await page.goto(env("SITE_URL"));
+  await page.goto(new URL("#demo", env("SITE_URL")).href);
   const product = page.getByRole("region", { name: "Customer view" });
   const scenes = page.getByRole("complementary", { name: "Your backend" });
   const helper = page.getByRole("note", { name: "Test tokens" });
@@ -1354,7 +1377,7 @@ test("a quote a wallet cannot cover sends nothing; the mint beside it funds that
     { name: "Test Wallet", account: env("PAYER_ADDRESS") },
     { name: "Empty Wallet", account: empty },
   ]);
-  await page.goto(env("SITE_URL"));
+  await page.goto(new URL("#demo", env("SITE_URL")).href);
   const product = page.getByRole("region", { name: "Customer view" });
   const helper = page.getByRole("note", { name: "Test tokens" });
   const pay = product.getByRole("button", { name: "Pay with Empty Wallet" });
@@ -1410,7 +1433,7 @@ test("the deposit address: a canceled mint mints nothing; the amount typed sizes
   const problems = await watchConsole(page);
   const account = await emptyAccount(2);
   const { forwarded, holdSends } = await installWallet(page, [{ name: "Test Wallet", account }]);
-  await page.goto(env("SITE_URL"));
+  await page.goto(new URL("#demo", env("SITE_URL")).href);
   const product = page.getByRole("region", { name: "Customer view" });
   const helper = page.getByRole("note", { name: "Test tokens" });
   await expect(product.getByTestId("balance")).toHaveText("$0.00");
@@ -1490,7 +1513,7 @@ test("the deposit address: a canceled mint mints nothing; the amount typed sizes
 test("refuses another browser's payments and refunds, and rate-limits quote creation", async ({ browser }) => {
   const first = await browser.newContext();
   const page = await first.newPage();
-  await page.goto(env("SITE_URL"));
+  await page.goto(new URL("#demo", env("SITE_URL")).href);
   await expect(page.getByTestId("balance")).toHaveText("$0.00");
   const created = await page.evaluate(async (api) => {
     const statuses: number[] = [];
@@ -1528,7 +1551,7 @@ test("refuses another browser's payments and refunds, and rate-limits quote crea
 
   const second = await browser.newContext();
   const other = await second.newPage();
-  await other.goto(env("SITE_URL"));
+  await other.goto(new URL("#demo", env("SITE_URL")).href);
   await expect(other.getByTestId("balance")).toHaveText("$0.00");
   const statuses = await other.evaluate(
     async ({ api, quote }) => {
@@ -1660,6 +1683,7 @@ test("loading home islands preserves the original prerendered hero and demo", as
     const originalProduct = await product.elementHandle();
     const originalBackend = await page.getByRole("complementary", { name: "Your backend" }).elementHandle();
     releaseEntry?.();
+    await product.scrollIntoViewIfNeeded();
     await expect(product.getByTestId("balance")).toHaveText("$0.00");
     expect(await original.evaluate((node) => node.isConnected)).toBe(true);
     expect(await originalHeader.evaluate((node) => node.isConnected)).toBe(true);
@@ -1677,7 +1701,7 @@ test("loading home islands preserves the original prerendered hero and demo", as
 
 test("forced colors keep the chosen amount, the active tab, and keyboard focus visible", async ({ page }) => {
   await page.emulateMedia({ forcedColors: "active" });
-  await page.goto(env("SITE_URL"));
+  await page.goto(new URL("#demo", env("SITE_URL")).href);
   const product = page.getByRole("region", { name: "Customer view" });
   await expect(product.getByTestId("balance")).toHaveText("$0.00");
   const style = (locator: Locator, property: "backgroundColor" | "outlineStyle") =>
@@ -1740,6 +1764,9 @@ test("home and comparison hydrate in either theme without CSP violations or Reac
         await expect(menu).toBeHidden();
         await expect(toggle).toHaveAttribute("aria-expanded", "false");
         await expect(toggle).toBeFocused();
+        await toggle.press("Enter");
+        await menu.getByRole("link", { name: "Self-host" }).press("Tab");
+        await expect(menu).toBeHidden();
         // A press outside the header closes it too.
         await toggle.click();
         await page.getByRole("heading", { level: 2 }).first().click();
@@ -1764,7 +1791,7 @@ test("the checkout takes the site's theme in either theme, over the SDK's defaul
     const context = await browser.newContext({ colorScheme });
     try {
       const page = await context.newPage();
-      await page.goto(env("SITE_URL"));
+      await page.goto(new URL("#demo", env("SITE_URL")).href);
       const product = page.getByRole("region", { name: "Customer view" });
       await expect(product.getByTestId("balance")).toHaveText("$0.00");
       await product.getByRole("button", { name: PAY }).click();
@@ -1807,7 +1834,7 @@ test("sweeps from the last good data show their balances and age, without sweep 
     ];
     await route.fulfill({ response, json: { ...body, groups } });
   });
-  await page.goto(env("SITE_URL"));
+  await page.goto(new URL("#demo", env("SITE_URL")).href);
   const scenes = page.getByRole("complementary", { name: "Your backend" });
   const panel = await openTab(scenes, "Sweeps");
   const [stale, unavailable] = [panel.getByTestId("sweep-group").nth(0), panel.getByTestId("sweep-group").nth(1)];
@@ -1827,16 +1854,15 @@ test("sweeps from the last good data show their balances and age, without sweep 
   expect(problems).toEqual([]);
 });
 
-test("every page fits every width in either theme, with no serious accessibility violation", async ({ browser }) => {
+test("every page fits every width in either theme, with no accessibility violations", async ({ browser }) => {
   // Each page is checked for sideways scrolling at every width, and with axe at the widths its
   // layout changes the content: every width for the marketing pages, a desktop and a phone for the
-  // long docs, and the desktop for the API reference, whose markup is the same at every width (axe
-  // takes most of a minute over its 15,000 elements).
+  // long docs, and phone, tablet and desktop layouts for the API reference.
   test.setTimeout(900_000);
-  const all = [2560, 1920, 1440, 1280, 1024, 768, 390];
+  const all = [2560, 1920, 1440, 1280, 1024, 768, 390, 375];
   const pages: [string, number[]][] = [
     ["", all], ["compare", all], ["no-such-page/deeper", all], ["docs", all], ["docs/sdk/react", all],
-    ["docs/integration", [1920, 1440, 390]], ["reference", [1440]],
+    ["docs/overview", [375, 768, 1280]], ["docs/integration", [1920, 1440, 1280, 768, 390, 375]], ["reference", [1440, 1280, 768, 375]],
   ];
   for (const colorScheme of ["light", "dark"] as const) {
     const context = await browser.newContext({ colorScheme });
@@ -1846,17 +1872,15 @@ test("every page fits every width in either theme, with no serious accessibility
         const response = await page.goto(new URL(path, env("SITE_URL")).href);
         expect(response?.status(), path).toBe(path.startsWith("no-such-page") ? 404 : 200);
         await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
-        if (path === "") await expect(page.getByRole("region", { name: "Customer view" }).getByTestId("balance")).toHaveText("$0.00");
+        if (path === "") await activateDemo(page);
         for (const width of all) {
           await page.setViewportSize({ width, height: 900 });
           const [scrollWidth, clientWidth] = await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]);
           expect(scrollWidth, `/${path} at ${width}px, ${colorScheme}`).toBe(clientWidth);
           if (!axeWidths.includes(width)) continue;
           const { violations } = await new AxeBuilder({ page }).analyze();
-          const serious = violations
-            .filter((violation) => violation.impact === "serious" || violation.impact === "critical")
-            .map((violation) => `${violation.id}: ${violation.nodes.map((node) => node.target.join(" ")).join(", ")}`);
-          expect(serious, `/${path} at ${width}px, ${colorScheme}`).toEqual([]);
+          const issues = violations.map((violation) => `${violation.id}: ${violation.nodes.map((node) => node.target.join(" ")).join(", ")}`);
+          expect(issues, `/${path} at ${width}px, ${colorScheme}`).toEqual([]);
         }
       }
     } finally {
@@ -1954,7 +1978,7 @@ test("a credit whose bonus the ledger has not applied yet shows the bonus pendin
     await route.fulfill({ response, json: body });
   });
   const product = page.getByRole("region", { name: "Customer view" });
-  await page.goto(env("SITE_URL"));
+  await page.goto(new URL("#demo", env("SITE_URL")).href);
   await expect(product.getByTestId("balance")).toHaveText("$0.00");
   const testTokens = page.getByRole("note", { name: "Test tokens" });
   await testTokens.getByRole("button", { name: "Mint 1,000 test PHA" }).click();
@@ -2056,7 +2080,7 @@ test("the demo's states move nothing on the page: one height in each state and o
     await page.evaluate(() => Object.assign(window, { shifted: [] }));
   };
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto(env("SITE_URL"));
+  await page.goto(new URL("#demo", env("SITE_URL")).href);
   await expect(product.getByTestId("balance")).toHaveText("$0.00");
   // From here on, with the panels in view: the page's arrival is the next test's.
   await page.locator("#demo-root").evaluate((root) => root.scrollIntoView({ block: "start" }));
@@ -2128,7 +2152,7 @@ test("the demo arrives without shifting what is in view, from the top and at /#d
         }).observe({ type: "layout-shift", buffered: true });
       });
       await page.goto(new URL(path, env("SITE_URL")).href);
-      await expect(page.getByRole("region", { name: "Customer view" }).getByTestId("balance")).toHaveText("$0.00");
+      if (path === "#demo") await expect(page.getByTestId("balance")).toHaveText("$0.00");
       await page.waitForTimeout(500);
       const shift = await page.evaluate(() => window.layoutShifts.reduce((sum, value) => sum + value, 0));
       expect(shift, `/${path} at ${width}px`).toBeLessThan(0.05);
@@ -2210,7 +2234,7 @@ test("one layout grid: every right column starts on one line, and each part's co
     for (const [path, expected] of pages) {
       await page.setViewportSize({ width, height });
       await page.goto(new URL(path, env("SITE_URL")).href);
-      if (path === "") await expect(page.getByRole("region", { name: "Customer view" }).getByTestId("balance")).toHaveText("$0.00");
+      if (path === "") await activateDemo(page);
       const parts = await columnLayout(page);
       const where = `/${path} at ${width}px`;
       if (typeof expected === "number") expect(parts.length, `${where}: two-column parts`).toBeGreaterThanOrEqual(expected);
@@ -2258,7 +2282,7 @@ test("the page's content is the viewport less its gutters, up to 1600px and cent
     for (const [path, { rightmost: content, containers, bleeds }] of Object.entries(pages)) {
       await page.setViewportSize({ width, height: 1000 });
       await page.goto(new URL(path, env("SITE_URL")).href);
-      if (path === "") await expect(page.getByRole("region", { name: "Customer view" }).getByTestId("balance")).toHaveText("$0.00");
+      if (path === "") await activateDemo(page);
       const where = `/${path} at ${width}px`;
       const measured = await page.evaluate(({ content, containers, bleeds }) => {
         const viewport = document.documentElement.clientWidth;
@@ -2380,7 +2404,7 @@ test("moving between pages keeps their server HTML: no hydration error, and noth
         const problems = await watchConsole(page);
         const hydrated = async (path: string) => {
           await expect(page.getByRole("button", { name: "Dark theme" })).toHaveAttribute("aria-pressed", String(colorScheme === "dark"));
-          if (path.startsWith("/#") || path === "/") await expect(page.getByRole("region", { name: "Customer view" }).getByTestId("balance")).toHaveText("$0.00");
+          if (path === "/#demo") await expect(page.getByRole("region", { name: "Customer view" }).getByTestId("balance")).toHaveText("$0.00");
           await page.evaluate(() => document.fonts.ready);
           const { shifts, replaced } = await page.evaluate(() => ({
             shifts: window.layoutShifts,
@@ -2692,7 +2716,7 @@ test("type sets well: units and labels on one line, no word split, no heading en
   for (const path of ["", "compare", "no-such-page/deeper", "docs/integration", "docs/sdk/server", "reference"]) {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(new URL(path, env("SITE_URL")).href);
-    if (path === "") await expect(page.getByRole("region", { name: "Customer view" }).getByTestId("balance")).toHaveText("$0.00");
+    if (path === "") await activateDemo(page);
     for (const width of TYPE_WIDTHS) {
       await page.setViewportSize({ width, height: 900 });
       const where = `/${path} at ${width}px`;
@@ -2708,7 +2732,7 @@ test("the demo sets its text well while it loads, while paying, once credited, a
   const loading = await browser.newPage();
   try {
     await loading.route(`${env("API_URL")}/**`, () => undefined);
-    await loading.goto(env("SITE_URL"));
+    await loading.goto(new URL("#demo", env("SITE_URL")).href);
     for (const width of TYPE_WIDTHS) {
       await loading.setViewportSize({ width, height: 900 });
       expect(await loading.evaluate(() => document.documentElement.scrollWidth), `loading at ${width}px: scrolls sideways`).toBe(width);
@@ -2720,7 +2744,7 @@ test("the demo sets its text well while it loads, while paying, once credited, a
   // Credited: the receipt, the timeline, the payment's row and its API requests, on their tabs.
   await installWallet(page);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto(env("SITE_URL"));
+  await page.goto(new URL("#demo", env("SITE_URL")).href);
   const product = page.getByRole("region", { name: "Customer view" });
   const scenes = page.getByRole("complementary", { name: "Your backend" });
   await expect(product.getByTestId("balance")).toHaveText(/^\$/);
@@ -2823,7 +2847,7 @@ test("body text is at least 14px; only uppercase, tracked labels are smaller", a
     for (const width of [1440, 390]) {
       await page.setViewportSize({ width, height: 900 });
       await page.goto(new URL(path, env("SITE_URL")).href);
-      if (path === "") await expect(page.getByRole("region", { name: "Customer view" }).getByTestId("balance")).toHaveText("$0.00");
+      if (path === "") await activateDemo(page);
       expect(await smallText(page), `/${path} at ${width}px`).toEqual([]);
     }
   }
