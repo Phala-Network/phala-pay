@@ -136,19 +136,18 @@ service's maintenance key. Acquire a mutation pause before the OS request.
 
 ```sh
 deploy/instance-pause.sh pause "$PUBLIC_URL" "$PAUSE_OWNER"
-deploy/phala api "/cvms/$CVM_ID" -X PATCH -H 'X-Prepare-Only:true' -F image=dstack-0.6.7
+deploy/phala api "/cvms/$CVM_ID/os-image" -X PATCH -F os_image_name=dstack-0.6.7
 ```
 
-The field flag sends `{"image":"dstack-0.6.7"}`. Treat this PATCH as a live reboot even with
-`X-Prepare-Only: true`. In the staging rehearsal on November 24, 2026 PST, it returned HTTP
-202 and started the reboot immediately. Staging needed no commit token or Safe transaction.
-An HTTP 465 response means Cloud requires on-chain registration. Stop and review the returned
-requirements before any further write.
+Cloud validates the image against `available-os-images`, then shuts down the CVM, updates
+the image and restarts it. Expect HTTP 202 with `status: in_progress`. The generic
+`PATCH /cvms/<id>` with `X-Prepare-Only: true` returns HTTP 202 with `status: prepared`
+and `compose_hash_changed: false` for an unchanged compose hash. It skips the reboot.
 
 Wait for the CVM to settle on `dstack-0.6.7` with `in_progress: false`, compare the compose hash,
 app and instance IDs, and device to the pre-upgrade record, then require `/healthz` HTTP 200.
 Use the target kit to verify a fresh Cloud quote and public guest Info against the existing
-render and approved OS hash. Confirm startup cleared the pause and WAL archiving resumed
+render and approved OS hash. Confirm the pause cleared and WAL archiving resumed
 before opening the compose deployment window. If PATCH fails or times out, read back the
 CVM and maintenance state before retrying or releasing the pause.
 
@@ -156,11 +155,10 @@ CVM and maintenance state before retrying or releasing the pause.
 
 If 0.6.7 fails to boot or misbehaves, recheck Cloud availability and Base approval for
 `dstack-0.6.5` (`4771a29e…`). Keep compose deployments idle. Retain the mutation pause or
-reacquire it if the service restarted. Treat the PATCH as a live reboot even with
-`X-Prepare-Only: true` and stop on HTTP 465 as above.
+reacquire it if the service restarted. Use the same OS image endpoint to reboot.
 
 ```sh
-deploy/phala api "/cvms/$CVM_ID" -X PATCH -H 'X-Prepare-Only:true' -F image=dstack-0.6.5
+deploy/phala api "/cvms/$CVM_ID/os-image" -X PATCH -F os_image_name=dstack-0.6.5
 ```
 
 Wait for 0.6.5 to settle and repeat the identity, compose, health and WAL checks above.
@@ -169,6 +167,17 @@ KmsAuth implementation (`0x9dfe8c7e…`), and this kit rejects 0.6.5. Before res
 deployments, land a reviewed PR pinning 0.6.5 with the current KmsAuth implementation and
 use that kit to verify a fresh Cloud quote and guest Info. For data recovery, use the
 verified backup under the [rollback compatibility policy](../README.md#rollback-compatibility).
+
+### Staging and production on December 16, 2026 PST (0.6.5 → 0.6.7)
+
+| Environment | Pause | PATCH `/os-image` | Running | `/healthz` HTTP 200 |
+| --- | --- | --- | --- | --- |
+| Staging | 00:36:50 | 00:36:50 | 00:38:17 | 00:39:15 |
+| Production | 00:40:11 | 00:40:13 | 00:41:55 | 00:42:08 |
+
+Both CVMs attested to OS hash `e6cd2f2d…` and retained their app and instance IDs, compose
+hash and device. Startup or an explicit resume cleared each pause. WAL and backup monitors
+resumed within a minute.
 
 ### Staging rehearsal on November 24, 2026 PST (0.6.1 → 0.6.5)
 
