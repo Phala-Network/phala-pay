@@ -538,6 +538,43 @@ async function declareRefund(scenes: Locator, amount: string, open = true): Prom
   return refund;
 }
 
+test("custom USD rejects invalid input and retries a lost quote response", async ({ page }) => {
+  const attempts: { amount: number; idempotency_key: string }[] = [];
+  const quotes: CreatedQuote[] = [];
+  await page.route("**/api/quotes", async (route) => {
+    attempts.push(route.request().postDataJSON());
+    const response = await route.fetch();
+    quotes.push(await response.json());
+    if (attempts.length < 3) return route.abort();
+    await route.fulfill({ response });
+  });
+  await page.goto(new URL("#demo", env("SITE_URL")).href);
+  const product = page.getByRole("region", { name: "Customer view" });
+  await expect(product.getByTestId("balance")).toHaveText("$0.00");
+  await product.getByRole("radio", { name: "Custom" }).click();
+  const amount = product.getByLabel("Custom amount (USD)");
+  const submit = product.locator("button[type=submit]");
+  for (const invalid of ["0x20", "1e2", "-20", "20.009"]) {
+    await amount.fill(invalid);
+    await submit.click();
+    await expect(amount).toHaveAccessibleDescription(/two decimal places/);
+  }
+  expect(attempts).toHaveLength(0);
+  for (const value of ["20", "20.01"]) {
+    await amount.fill(value);
+    await submit.click();
+    await expect(product).toContainText("Could not start the payment");
+  }
+  await submit.click();
+  await expect.poll(() => quotes.length).toBe(3);
+  expect(attempts.map(({ amount }) => amount)).toEqual([2000, 2001, 2001]);
+  expect(attempts[1]?.idempotency_key).toBeTruthy();
+  expect(attempts[0]?.idempotency_key).not.toBe(attempts[1]?.idempotency_key);
+  expect(attempts[2]).toEqual(attempts[1]);
+  expect(quotes[2]?.quote).toBe(quotes[1]?.quote);
+  expect(quotes[2]?.order_id).toBe(quotes[1]?.order_id);
+});
+
 test("query outages show retrying states, recover, and preserve the last account data", async ({ page }) => {
   let available = false;
   await page.route("**/api/{account,assets,trust}", async (route) => {
@@ -869,7 +906,7 @@ test("a quote: locked price, metadata, the merchant's sweep, and refunds that su
   // The submit names the amount and the token, as the payment element's own would.
   await expect(product.getByRole("button", { name: PAY })).toHaveText("Pay $20.00 in PHA");
   await product.getByRole("button", { name: PAY }).click();
-  expect((await quoteRequest).postDataJSON()).toEqual({ amount: 2000, chain_id: sepolia.id, asset: "pha" });
+  expect((await quoteRequest).postDataJSON()).toMatchObject({ amount: 2000, chain_id: sepolia.id, asset: "pha" });
   // The checkout's summary states the quote: 80 PHA for $20.00 (its rate is in the backend's
   // timeline); the SDK's status line holds the one countdown.
   const summary = product.locator(".pp-summary");
@@ -1231,7 +1268,7 @@ test("networks and tokens: Base Sepolia offers only USDC, Sepolia keeps PHA and 
   const usdcCreated = page.waitForResponse((r) => r.request().method() === "POST" && r.url() === `${env("API_URL")}/api/quotes`);
   const usdcRequest = page.waitForRequest((r) => r.method() === "POST" && r.url() === `${env("API_URL")}/api/quotes`);
   await product.getByRole("button", { name: PAY }).click();
-  expect((await usdcRequest).postDataJSON()).toEqual({ amount: 500, chain_id: sepolia.id, asset: "usdc" });
+  expect((await usdcRequest).postDataJSON()).toMatchObject({ amount: 500, chain_id: sepolia.id, asset: "usdc" });
   await expect(product.locator(".pp-summary")).toContainText("5 USDC");
   await expect(await openStep(scenes.getByRole("list", { name: "Payment timeline" }), "quote_created")).toContainText(
     "1 USDC = $1.00",
@@ -1263,7 +1300,7 @@ test("networks and tokens: Base Sepolia offers only USDC, Sepolia keeps PHA and 
   const baseCreated = page.waitForResponse((r) => r.request().method() === "POST" && r.url() === `${env("API_URL")}/api/quotes`);
   const baseRequest = page.waitForRequest((r) => r.method() === "POST" && r.url() === `${env("API_URL")}/api/quotes`);
   await product.getByRole("button", { name: PAY }).click();
-  expect((await baseRequest).postDataJSON()).toEqual({ amount: 2000, chain_id: baseSepolia.id, asset: "usdc" });
+  expect((await baseRequest).postDataJSON()).toMatchObject({ amount: 2000, chain_id: baseSepolia.id, asset: "usdc" });
   await expect(product.locator(".pp-summary")).toContainText("20 USDC");
   await expect(await openStep(scenes.getByRole("list", { name: "Payment timeline" }), "quote_created")).toContainText(
     "1 USDC = $1.00",
@@ -1292,7 +1329,7 @@ test("networks and tokens: Base Sepolia offers only USDC, Sepolia keeps PHA and 
   const usdtCreated = page.waitForResponse((r) => r.request().method() === "POST" && r.url() === `${env("API_URL")}/api/quotes`);
   const usdtRequest = page.waitForRequest((r) => r.method() === "POST" && r.url() === `${env("API_URL")}/api/quotes`);
   await product.getByRole("button", { name: PAY }).click();
-  expect((await usdtRequest).postDataJSON()).toEqual({ amount: 500, chain_id: sepolia.id, asset: "usdt" });
+  expect((await usdtRequest).postDataJSON()).toMatchObject({ amount: 500, chain_id: sepolia.id, asset: "usdt" });
   await expect(product.locator(".pp-summary")).toContainText("5 USDT");
   await expect(await openStep(scenes.getByRole("list", { name: "Payment timeline" }), "quote_created")).toContainText(
     "1 USDT = $1.00",

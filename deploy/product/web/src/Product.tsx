@@ -362,14 +362,16 @@ function QuotePayment({
   const asset = option?.token;
   const min = Math.max(account?.min_amount ?? 100, asset?.min_amount ?? 0);
   const max = account?.max_amount ?? 100_000;
-  const cents = preset === "custom" ? Math.round(Number(custom) * 100) : preset;
+  const decimal = /^(\d+)(?:\.(\d{1,2}))?$/.exec(custom.trim());
+  const customCents = decimal === null ? NaN : Number(decimal[1]) * 100 + Number((decimal[2] ?? "").padEnd(2, "0"));
+  const cents = preset === "custom" ? customCents : preset;
   const valid = Number.isSafeInteger(cents) && cents >= min && cents <= max;
   const ready = account !== null && networks.data !== undefined;
   const choosing = step === null || step === "options" || step === "creating";
 
-  // The demo's API creates each quote with an idempotency key of its own: one per request.
-  const createQuote = async (chosen: PaymentOption) => {
-    const created = await quote.mutateAsync({ amount: cents, chainId: chosen.chain_id, asset: chosen.asset });
+  const createQuote = async (chosen: PaymentOption, { idempotencyKey }: { idempotencyKey: string }) => {
+    if (!valid) throw new Error("Invalid payment amount");
+    const created = await quote.mutateAsync({ idempotencyKey, amount: cents, chainId: chosen.chain_id, asset: chosen.asset });
     onQuote(created);
     return { clientSecret: created.client_secret, expectedAddress: created.expected_address, apiBase: account?.api_base ?? "" };
   };
@@ -395,7 +397,10 @@ function QuotePayment({
             </FieldLabel>
             <SegmentedControl
               value={String(preset)}
-              onValueChange={(value) => setPreset(value === "custom" ? "custom" : Number(value))}
+              onValueChange={(value) => {
+                setInvalid(null);
+                setPreset(value === "custom" ? "custom" : Number(value));
+              }}
               aria-labelledby={`${id}-amount-label`}
               disabled={!ready || step === "creating"}
             >
@@ -421,8 +426,12 @@ function QuotePayment({
                   placeholder="25.00"
                   className="h-full tabular-nums"
                   aria-invalid={invalid !== null}
+                  aria-describedby={invalid === null ? undefined : `${id}-error`}
                   value={custom}
-                  onChange={(event) => setCustom(event.target.value)}
+                  onChange={(event) => {
+                    setInvalid(null);
+                    setCustom(event.target.value);
+                  }}
                 />
               </InputGroup>
             </Field>
@@ -487,7 +496,7 @@ function QuotePayment({
             disabled={step === null || step === "creating" || !ready || option === undefined}
             onClick={(event) => {
               // An amount out of range stops the submit here, before a quote is asked for.
-              setInvalid(valid ? null : `Enter an amount between ${dollars(min)} and ${dollars(max)}.`);
+              setInvalid(valid ? null : `Enter an amount between ${dollars(min)} and ${dollars(max)} with up to two decimal places.`);
               if (!valid) event.preventDefault();
             }}
           >
@@ -501,7 +510,7 @@ function QuotePayment({
       {choosing && invalid !== null && (
         <Alert variant="destructive">
           <CircleAlert aria-hidden="true" />
-          <AlertDescription>{invalid}</AlertDescription>
+          <AlertDescription id={`${id}-error`}>{invalid}</AlertDescription>
         </Alert>
       )}
       {short !== null && status === "waiting" && session !== null && paying !== undefined && (

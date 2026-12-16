@@ -529,6 +529,33 @@ def _create_quote(console: DemoConsole, cookie: str) -> dict[str, Any]:
     return dict(body)
 
 
+def test_quote_attempts_are_stable_and_scoped(demo: tuple[DemoConsole, Service]) -> None:
+    console, service = demo
+    cookie = _account(console)
+    request = {
+        "amount": 2500,
+        "chain_id": 11155111,
+        "asset": "pha",
+        "idempotency_key": str(uuid.uuid4()),
+    }
+    for invalid in (None, 42, "", "invalid"):
+        assert _post(console, cookie, "quotes", {**request, "idempotency_key": invalid})[0] == 400
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        attempts = [pool.submit(_post, console, cookie, "quotes", request) for _ in range(2)]
+        results = [attempt.result() for attempt in attempts]
+    assert [status for status, _ in results] == [200, 200]
+    assert results[0][1]["order_id"] == results[1][1]["order_id"]
+    calls = [r for r in service.requests if r.method == "POST" and r.url.path == "/v1/quotes"]
+    assert len(calls) == 2
+    assert calls[0].content == calls[1].content
+    key = calls[0].headers["idempotency-key"]
+    assert calls[1].headers["idempotency-key"] == key
+    # The same browser key from another workspace cannot replay the first secret.
+    _post(console, _account(console), "quotes", request)
+    assert service.requests[-1].headers["idempotency-key"] != key
+
+
 def _steps(console: DemoConsole, cookie: str, path: str = f"quotes/{QUOTE}") -> dict[str, str]:
     status, body = _get(console, cookie, path)
     assert status == HTTPStatus.OK
