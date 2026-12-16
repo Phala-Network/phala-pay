@@ -70,6 +70,10 @@ class OnchainUpgradeTests(unittest.TestCase):
                     result = '0x2105'
                 elif method == 'eth_getTransactionReceipt':
                     result = fixture.receipt
+                elif method == 'eth_getBlockByNumber':
+                    fixture.assertEqual(payload['params'], ['finalized', False])
+                    fixture.assertFalse(fixture.lease.exists())
+                    result = {'number': fixture.finalized.pop(0), 'transactions': []}
                 elif method == 'eth_getStorageAt':
                     impl = fixture.pin['app_implementation' if payload['params'][0].lower() == APP.lower() else 'kms_implementation']
                     result = '0x' + impl[2:].lower().rjust(64, '0')
@@ -246,6 +250,9 @@ with Path(os.environ['STUB_LOG']).open('a') as stream: stream.write(json.dumps([
             self.assertEqual(Path(str(output) + '.device-batch.json').exists(), not allowed)
 
     def test_commit_updates_after_pause_then_waits_and_verifies_before_resume(self):
+        self.env['TRANSACTION_HASH'] = '0x' + 'ab' * 32
+        self.receipt = {'status': '0x1', 'blockNumber': '0x10', 'logs': []}
+        self.finalized = ['0xf', '0x10']
         selected = {'Prepare the Base compose and Safe batches', 'Verify Base approval before pausing',
             'Pause new mutations before upgrading', 'Deploy (${{ inputs.mode }}) and wait for the CVM',
             'Read back and verify the attested compose', 'Wait for the service',
@@ -254,6 +261,7 @@ with Path(os.environ['STUB_LOG']).open('a') as stream: stream.write(json.dumps([
         for name in re.findall(r'^      - name: (.*)$', workflow, re.MULTILINE):
             if name in selected:
                 self.step(name)
+        self.assertEqual(self.finalized, [])
         self.assertEqual(self.events.count('PATCH'), 1)
         self.assertEqual(self.events[self.events.index('PATCH') - 1], '0x2f6622e5')
         self.assertTrue((self.tmp / 'verified').exists())

@@ -257,7 +257,8 @@ immediately.
 
 For `kms: base`, dispatch `prepare`, review and execute the Base Safe batches, then dispatch
 `commit` with `transaction_hash`. Prepare renders and preflights without pausing service. Commit
-re-prepares from the same reviewed inputs, checks owner/hash/device and both proxy pins before
+re-prepares from the same reviewed inputs. For an existing CVM with a transaction hash, it waits
+up to 40 minutes for Base finality. It checks owner/hash/device and both proxy pins before
 pausing, then commits, waits, verifies attestation and resumes. Rollback uses a retained N-1
 release/configuration and `already-registered`. See the [upgrade runbook](runbooks/onchain-kms-upgrade.md)
 for initial provisioning through the same workflow, private token handling and device approvals.
@@ -335,7 +336,7 @@ The upgrade monitor keeps sampling through both reboots and the healthy interval
 stop file appears, bounded by its 3,600-second budget. It records each outage window and their total.
 Convergence ceilings are 15 minutes for OS change (including its PATCH), 10 minutes for old-compose
 health, 60 seconds for the fresh pause, and 5/15/10 minutes for compose submission/convergence/health.
-The deployment step allows 60 minutes; the overall job still stops after 75 minutes. A timeout
+The deployment step allows 60 minutes. The job allows 115 minutes for commit and 75 for other modes. A timeout
 requires inspection and recovery; it does not prove the image change was undone.
 
 Generate an independent key per Environment on the owner's machine using the installed Python
@@ -1349,8 +1350,9 @@ Bash 4.4 or newer. The quick-start bootstrap downloads the verifier and its dead
 the same release tag; release checksums and provenance verification still run before kit scripts.
 
 Deploy stages have workflow step deadlines (10 minutes, 20 for preflight/attestation/health,
-60 for deployment including an optional OS-image reboot, and 25 for provision's gateway update), in addition
-to the 75-minute job ceiling. Shell stages use absolute elapsed-time deadlines: anonymous pulls
+50 for Base approval verification including finality, 60 for deployment including an optional
+OS-image reboot, and 25 for provision's gateway update). The job ceiling is 115 minutes for commit
+and 75 minutes for other modes. Shell stages use absolute elapsed-time deadlines: anonymous pulls
 share 600 seconds (each pull <=180 seconds, three attempts); Phala preflight shares 120 seconds
 (each call <=30 seconds); deployment submission <=300 seconds; CVM convergence <=900 seconds;
 OS-image PATCH and convergence share <=900 seconds, followed by old-compose health <=600 seconds

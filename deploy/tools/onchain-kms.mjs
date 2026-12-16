@@ -187,8 +187,16 @@ async function main([command, ...args]) {
     case 'approval': console.log(JSON.stringify(await approval(await client(), ...args))); break;
     case 'verify': console.log(JSON.stringify(await verify(await client(), ...args))); break;
     case 'receipt': {
-      const receipt = await (await client()).getTransactionReceipt({hash: hex(args[0], 32)});
+      const c = await client();
+      const receipt = await c.getTransactionReceipt({hash: hex(args[0], 32)});
       requireThat(receipt.status === 'success', 'Safe transaction reverted');
+      if (args[1] === '--finalized') {
+        const block = await c.getBlock({blockTag: 'finalized'});
+        requireThat(receipt.blockNumber != null && block.number != null, 'missing Base block number');
+        console.error(`Base approval block=${receipt.blockNumber} finalized=${block.number}`);
+        console.log(receipt.blockNumber <= block.number ? 'finalized' : 'pending');
+        break;
+      }
       console.log('confirmed'); break;
     }
     case 'deployment': console.log(await deployment(await client(), ...args)); break;

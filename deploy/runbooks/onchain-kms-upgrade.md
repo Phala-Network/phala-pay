@@ -203,10 +203,12 @@ Phala Cloud had delisted 0.6.1, so the recovery plan used the backup on 0.6.5.
    device using its measured PPID hash, while keeping `allowAnyDevice=false`.
 3. Dispatch `commit` with the transaction hash and the same reviewed release/configuration.
    For an already-approved hash use `transaction_hash: already-registered` or the executed
-   transaction hash. Commit reproduces the render without a prepare PATCH for approved hashes,
-   verifies the hash is approved, checks device/owner and
-   both proxy pins **before pausing**. A transaction receipt check establishes success only;
-   separate state reads establish the expected owner, approved hash/device and proxy pins. It
+   transaction hash. Commit reproduces the render without a prepare PATCH for approved hashes.
+   With a transaction hash, it checks receipt success and waits up to 40 minutes for Base's
+   `finalized` block to reach the receipt block **before pausing**. It logs both heights on each
+   poll. A timeout stops the run before the maintenance lease or update request. Use
+   `already-registered` only for approvals that have already finalized, as it skips this wait.
+   Commit separately verifies the owner, approved hash/device and both proxy pins before pausing. It
    re-verifies policy after pausing and applies the update with the supported ordinary PATCH,
    or token commit when preparation produced a token. A fresh Cloud read immediately before
    applying must report `in_progress: false` and `running` or `stopped`. If it reports exactly
