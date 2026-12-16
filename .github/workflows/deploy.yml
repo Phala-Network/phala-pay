@@ -114,7 +114,7 @@ jobs:
     concurrency:
       group: deploy-${{ inputs.environment }}-${{ inputs.target }}
       cancel-in-progress: false
-    timeout-minutes: 75
+    timeout-minutes: ${{ inputs.mode == 'commit' && 115 || 75 }}
     env:
       RELEASE_REPOSITORY: Phala-Network/phala-pay
       VERSION: ${{ inputs.version }}
@@ -446,15 +446,23 @@ jobs:
 
       - name: Verify Base approval before pausing
         if: inputs.mode == 'commit' && env.INITIAL_BASE != 'true'
-        timeout-minutes: 10
+        timeout-minutes: 50
         run: |
+          if [[ "$TRANSACTION_HASH" != already-registered ]]; then
+            source "$KIT/deploy/deadline.sh"
+            stage_start base-finality 2400
+            while stage_remaining; do
+              status=$(stage_call 120 node "$KIT/deploy/tools/onchain-kms.mjs" receipt "$TRANSACTION_HASH" --finalized)
+              [[ "$status" == finalized ]] && break
+              [[ "$status" == pending ]] || exit 1
+              stage_sleep 30
+            done
+            [[ "$status" == finalized ]] || { stage_expired; exit 124; }
+          fi
           hash=$(jq -er .compose_hash "$WORK/onchain-prepare.json")
           device=$(jq -er .device_id "$WORK/onchain-prepare.json")
           "$KIT/deploy/verify-onchain-app.sh" "$(cat "$ENVIRONMENT_DIR/dstack-app")" \
             "$(cat "$ENVIRONMENT_DIR/dstack-owner")" "$hash" "$device" >"$WORK/onchain-verification.json"
-          if [[ "$TRANSACTION_HASH" != already-registered ]]; then
-            node "$KIT/deploy/tools/onchain-kms.mjs" receipt "$TRANSACTION_HASH"
-          fi
           # An OS upgrade is a separate approved operation. Do not introduce an unprepared reboot.
           [[ $(jq -er .os.name "$WORK/cvm-before.json") == "$DSTACK_OS_IMAGE" ]] ||
             { echo "::error::Base OS change needs a separately prepared operation; see onchain-kms-upgrade.md"; exit 1; }
@@ -556,7 +564,7 @@ jobs:
         if: inputs.mode != 'prepare'
         # OS-image change: <=15 min convergence + <=10 min health + a fresh lease;
         # compose: <=5 min submit + <=15 min stopped apply + <=15 min boot + <=10 min health.
-        # These are ceilings, not outage promises; the job still has its 75-minute ceiling.
+        # These are ceilings, not outage promises.
         timeout-minutes: 60
         env:
           PHALA_CLOUD_API_KEY: ${{ secrets.PHALA_CLOUD_API_KEY }}

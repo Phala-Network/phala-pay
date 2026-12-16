@@ -14,6 +14,11 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
 
 ## [Unreleased]
 
+### Fixed
+
+- Base KMS upgrades with a Safe transaction hash wait for finality before pausing mutations,
+  so the approval wait no longer consumes the 900-second maintenance lease.
+
 ## [0.13.17] - 2026-12-16
 
 ### Breaking (operators)
