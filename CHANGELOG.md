@@ -14,6 +14,11 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
 
 ## [Unreleased]
 
+### Security
+
+- Update Debian’s `login.defs` and `passwd` packages in the PostgreSQL/WAL-G and reference-product
+  images to fix CVE-2026-150246.
+
 ## [0.13.16] - 2026-12-16
 
 ### Breaking (operators)
