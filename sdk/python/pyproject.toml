@@ -18,7 +18,7 @@ classifiers = [
 # alongside their own dependencies; uv.lock pins the exact versions used by CI and the examples.
 dependencies = [
     "attrs>=26.1,<27",
-    "cryptography>=50.0.1,<51",
+    "cryptography>=50.0.1,<52",
     "http-sf>=1.3,<2",
     "httpx>=0.28.1,<0.29",
     "pycryptodome>=3.23,<4",
