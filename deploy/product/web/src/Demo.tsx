@@ -7,7 +7,7 @@ import { queryView } from "./queryView.js";
 import { GRID, LEFT, RIGHT } from "./layout.js";
 import { cn } from "@/lib/utils";
 import { Product, type Method } from "./Product.js";
-import { queryClient, keys, useAccount, useDepositAddress, useNetworks, useTimeline, useTrust } from "./queries.js";
+import { queryClient, keys, useAccount, useDepositAddress, useNetworks, useTimeline } from "./queries.js";
 import { useTheme } from "./theme.js";
 
 export default function Demo() {
@@ -21,7 +21,6 @@ function DemoContent() {
   const queryClient = useQueryClient();
   const account = useAccount();
   const networks = useNetworks();
-  const trust = useTrust();
   const [method, setMethod] = useState<Method>("quote");
   const [session, setSession] = useState<CreatedQuote | null>(null);
   const [selected, setSelected] = useState<Selection | null>(null);
@@ -34,7 +33,6 @@ function DemoContent() {
     account: queryView(account, "Account is"),
     networks: queryView(networks, "Networks are"),
     timeline: queryView(timeline, "Timeline is"),
-    trust: queryView(trust, "Trust information is"),
     address: queryView(current, "Deposit address is"),
   };
 
@@ -117,7 +115,6 @@ function DemoContent() {
             account={views.account}
             selected={selected}
             timeline={views.timeline}
-            trust={views.trust}
             address={views.address}
             networks={views.networks}
             onSelect={setSelected}

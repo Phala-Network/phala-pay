@@ -499,6 +499,18 @@ class DemoConsole:
         amount = request.get("amount")
         if type(amount) is not int or not MIN_AMOUNT <= amount <= MAX_AMOUNT:
             return _json(HTTPStatus.BAD_REQUEST, {"code": "amount_invalid"})
+        # Older clients omit the key and get a fresh attempt for each request.
+        if "idempotency_key" in request:
+            key = request["idempotency_key"]
+            if not isinstance(key, str) or not re.fullmatch(
+                r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", key, re.I
+            ):
+                return _json(HTTPStatus.BAD_REQUEST, {"code": "idempotency_key_invalid"})
+            # The service shares one merchant key across visitors. Scope the SDK's UUID
+            # to this workspace and let the service check the body on replay.
+            attempt = uuid.uuid5(uuid.UUID(key), account)
+        else:
+            attempt = uuid.uuid4()
         # A token on a network the product offers, as the service's quote request names both.
         chain_id, asset = request.get("chain_id"), request.get("asset")
         offered = {
@@ -516,14 +528,14 @@ class DemoConsole:
         ):
             return _json(HTTPStatus.TOO_MANY_REQUESTS, {"code": "rate_limited"})
         # The console's order id travels in `metadata`, to the deposit and its webhooks.
-        order_id = f"order_{secrets.token_hex(6)}"
+        order_id = f"order_{attempt.hex[:12]}"
         with self.recorder.capture() as calls:
             quote = self._service().create_quote(
                 account,
                 amount,
                 chain_id=chain_id,
                 asset=asset,
-                idempotency_key=str(uuid.uuid4()),
+                idempotency_key=str(attempt),
                 metadata={"order_id": order_id, "workspace": account},
             )
         if not isinstance(quote.client_secret, str):

@@ -376,12 +376,14 @@ export async function createQuote({
   amount,
   chainId,
   asset,
+  idempotencyKey,
 }: {
+  idempotencyKey: string;
   amount: number;
   chainId: number;
   asset: string;
 }): Promise<CreatedQuote> {
-  const body = await post("quotes", { amount, chain_id: chainId, asset });
+  const body = await post("quotes", { amount, chain_id: chainId, asset, idempotency_key: idempotencyKey });
   return expect<CreatedQuote>(body, ["quote", "client_secret", "expected_address", "exchange_rate", "expires_at"]);
 }
 

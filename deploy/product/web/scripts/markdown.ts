@@ -62,8 +62,7 @@ const element = (tagName: string, properties: Element["properties"], children: E
 /**
  * Each code block, highlighted and framed: a header with its language and a copy button (hidden
  * until src/docs-main.tsx wires it up), then the code, focusable so the keyboard scrolls it. A
- * Mermaid diagram stays as its source, with a link to GitHub, which renders it: drawing it here
- * would take a browser at build time or a diagram library on the page.
+ * Mermaid block becomes a pair of prebuilt images for the two themes.
  */
 function rehypeCodeBlocks(file: string) {
   return async (tree: Root) => {
@@ -119,10 +118,17 @@ async function diagram(file: string, index: number, source: string): Promise<Ele
       loading: "lazy", decoding: "async", className: [`diagram-${theme}`],
     }, []);
   }));
-  // Wider than the text, a diagram scales to it; its caption opens the drawing at full size.
-  const caption = element("figcaption", {}, THEMES.map((theme) =>
-    element("a", { href: `/diagrams/${diagramName(file, index, theme)}`, className: [`diagram-${theme}`] }, [text("Open the diagram full size")])));
-  return element("figure", { className: ["diagram"] }, [...images, caption]);
+  // Keep the SVG in image mode even at full size. A standalone SVG document would
+  // inherit the page CSP, which blocks Mermaid's embedded font and style rules.
+  const id = `diagram-${index}`;
+  const caption = element("figcaption", {}, [
+    element("button", { type: "button", popovertarget: id }, [text("Open the diagram full size")]),
+  ]);
+  const viewer = element("div", { id, popover: "auto", className: ["diagram-viewer"] }, [
+    element("button", { type: "button", popovertarget: id, popovertargetaction: "hide" }, [text("Close diagram")]),
+    ...images,
+  ]);
+  return element("figure", { className: ["diagram"] }, [...images, caption, viewer]);
 }
 
 /**

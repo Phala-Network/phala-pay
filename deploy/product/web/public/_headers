@@ -8,11 +8,17 @@
 # that exact dependency stylesheet. The prerendered demo carries the style attributes Radix renders
 # (a tab list's and a tab panel's, a radio group's form input); style-src-attr permits those values
 # by their exact hashes ('unsafe-hashes') and no others (scripts/prerender.ts checks every page's).
-# The script hash permits only the theme bootstrap. SDK and application CSS are static assets.
+# Cloudflare injects a versioned Web Analytics script under beacon.min.js/ and reports to
+# same-origin /cdn-cgi/rum. The trailing slash matches the version suffix.
+# The first two hashes pin the Google tag gateway snippets (GTM-TX3VQZP).
+# Refresh both the hashes and browser fixtures if their bytes change. The gateway at
+# /3ous/ loads gtm.js. The last hash permits the theme bootstrap.
 /*
-  Content-Security-Policy: default-src 'none'; script-src 'self' 'sha256-jL+r/wyn21X9/1x5JDr0VxnGQROJD5W7MmAaQIYsJRQ='; style-src 'self' 'sha256-vGQdhYJbTuF+M8iCn1IZCHpdkiICocWHDq4qnQF4Rjw='; style-src-attr 'unsafe-hashes' 'sha256-MtxTLcyxVEJFNLEIqbVTaqR4WWr0+lYSZ78AzGmNsuA=' 'sha256-PhrR5O1xWiklTp5YfH8xWeig83Y/rhbrdb5whLn1pSg=' 'sha256-2cnE1GtP/E924RqY1dke4GjgMTwo242VoJSnZn4Jdcw='; font-src 'self'; img-src 'self' data:; connect-src 'self' https://pay-demo-api.phala.com https://pay-api-staging.phala.com; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+  Content-Security-Policy: default-src 'none'; script-src 'self' https://www.googletagmanager.com/gtm.js 'sha256-qYZSLMm6ZldzP5VKBxRyTeCAQUQACOTwKAv2u8i43OA=' 'sha256-yekz+QagbknbDpP1JQZG0VL0GYnJtXGACQpyrTRk8Bk=' https://static.cloudflareinsights.com/beacon.min.js/ 'sha256-jL+r/wyn21X9/1x5JDr0VxnGQROJD5W7MmAaQIYsJRQ='; style-src 'self' 'sha256-vGQdhYJbTuF+M8iCn1IZCHpdkiICocWHDq4qnQF4Rjw='; style-src-attr 'unsafe-hashes' 'sha256-MtxTLcyxVEJFNLEIqbVTaqR4WWr0+lYSZ78AzGmNsuA=' 'sha256-PhrR5O1xWiklTp5YfH8xWeig83Y/rhbrdb5whLn1pSg=' 'sha256-2cnE1GtP/E924RqY1dke4GjgMTwo242VoJSnZn4Jdcw='; font-src 'self'; img-src 'self' data:; connect-src 'self' https://pay-demo-api.phala.com https://pay-api-staging.phala.com; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
   X-Content-Type-Options: nosniff
   Referrer-Policy: no-referrer
+  Strict-Transport-Security: max-age=31536000
+  Permissions-Policy: camera=(), microphone=(), geolocation=()
 
 # The page may change; its assets are named by content hash and never do.
 /
@@ -35,6 +41,8 @@
 
 # The icons, the manifest, the link preview image, and the crawlers' files keep fixed names that
 # index.html, the manifest, and other sites link to: cached for a day.
+/diagrams/*
+  Cache-Control: public, max-age=86400
 /favicon.svg
   Cache-Control: public, max-age=86400
 /favicon-32.png

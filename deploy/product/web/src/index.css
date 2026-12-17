@@ -422,7 +422,11 @@
   .docs-prose :where(.diagram-dark) { display: none; }
   .dark .docs-prose :where(.diagram-light) { display: none; }
   .dark .docs-prose :where(img.diagram-dark) { display: block; }
-  .dark .docs-prose :where(a.diagram-dark) { display: inline; }
+  .docs-prose .diagram button { @apply min-h-11 cursor-pointer font-medium underline underline-offset-4; }
+  .docs-prose .diagram-viewer { @apply m-auto max-h-[95dvh] max-w-[95vw] overflow-auto rounded-lg bg-background p-4 text-foreground; }
+  .docs-prose .diagram-viewer::backdrop { @apply bg-black/60; }
+  .docs-prose .diagram-viewer button { @apply sticky top-0 left-0 rounded bg-background px-2; }
+  .docs-prose .diagram-viewer img { max-width: none; }
   /* A heading that is a link (a changelog's version) keeps the heading's look. */
   .docs-prose :where(h2, h3, h4) :where(a:not(.heading-anchor)) { color: inherit; font-weight: inherit; text-decoration: none; }
   .docs-prose :where(.heading-anchor) { @apply ml-2 text-muted-foreground no-underline opacity-0 transition-opacity; }

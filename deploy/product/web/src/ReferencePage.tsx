@@ -215,7 +215,7 @@ export function ReferencePage({ model }: { model: ReferenceModel }) {
         ))}
         {model.tags.map(({ name, title, anchor, html, operations }) => (
           <section key={name} id={anchor} aria-labelledby={`${anchor}-title`} className="scroll-mt-20 pt-20">
-            <h2 id={`${anchor}-title`} className="text-title-sm font-semibold">{title}</h2>
+            <h2 id={`${anchor}-title`} className="text-title-sm font-semibold">{title}<span className="sr-only"> operations</span></h2>
             {html !== "" && <div className={cn(PROSE, "mt-4")} dangerouslySetInnerHTML={{ __html: html }} />}
             <div className="mt-8">
               {operations.map((operation) => <OperationSection key={operation.id} operation={operation} />)}

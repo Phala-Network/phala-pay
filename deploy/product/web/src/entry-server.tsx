@@ -67,6 +67,7 @@ function docOf(page: Page) {
 export function render(page: Page): { head: string; html: string } {
   const html = renderToString(
     <div className="flex min-h-svh flex-col">
+      <a href="#top" className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[60] focus:rounded-md focus:bg-background focus:p-3">Skip to main content</a>
       <Island id="site-header" prefix={ISLAND_PREFIXES.header} className="sticky top-0 z-50 [view-transition-name:site-header]" current={sectionOf(page)}><Header current={sectionOf(page)} /></Island>
       <Main page={page} />
       <Island id="site-footer" prefix={ISLAND_PREFIXES.footer}><SiteFooter /></Island>
