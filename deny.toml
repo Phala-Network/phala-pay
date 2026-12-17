@@ -9,7 +9,7 @@ ignore = [
     { id = "RUSTSEC-2026-0374", reason = "Build-time age localization parser only, no fix available. Expires 2026-12-30T00:00:00Z; review enforced in .github/security/trivy-ignore.yaml. Tracking: https://github.com/Phala-Network/phala-pay/issues/625" },
     { id = "RUSTSEC-2024-0436", reason = "paste is a transitive Alloy dependency and the advisory has no safe upgrade" },
     { id = "RUSTSEC-2026-0387", reason = "Alloy signer-local 2.8.0 and dstack-sdk 0.6.0 still require k256 0.13. Secret-scalar validation is limited to TEE startup, key provisioning, and operator-run migration import and verification initialization. Expires 2026-12-30T00:00:00Z; exposure review and expiry enforced via .github/security/trivy-ignore.yaml. Tracking: https://github.com/Phala-Network/phala-pay/issues/536" },
-    { id = "RUSTSEC-2026-0543", reason = "chrono 0.4.45 is unmaintained and required by application timestamps, SQLx codecs, and object_store 0.14.3. Expires 2026-12-30T00:00:00Z; review and expiry enforced via .github/security/trivy-ignore.yaml. Tracking: https://github.com/Phala-Network/phala-pay/issues/699" },
+    { id = "RUSTSEC-2026-0543", reason = "chrono 0.4.46 is unmaintained and required by application timestamps, SQLx codecs, and object_store 0.14.3. Expires 2026-12-30T00:00:00Z; review and expiry enforced via .github/security/trivy-ignore.yaml. Tracking: https://github.com/Phala-Network/phala-pay/issues/699" },
 ]
 
 [licenses]
