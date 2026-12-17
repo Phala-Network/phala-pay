@@ -139,6 +139,13 @@ describe("Checkout", () => {
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
     await renderCheckout();
     await user.click(screen.getByRole("tab", { name: "Manual transfer" }));
+    // The address and amount to send first; the token contract last, named as not the address.
+    expect(screen.getAllByRole("term").map((term) => term.textContent)).toEqual([
+      "Send to address",
+      "Exact amount",
+      "Network",
+      expect.stringMatching(/^Token \(\w+\) contract, not the address to send to$/),
+    ]);
     // In full, in groups of four after 0x, which copy without spaces.
     const groups = screen.getByText(shownValue(ADDRESS)).querySelectorAll(".pp-field__group");
     expect([...groups].map((group) => group.textContent)).toEqual(["0x1111", ...Array<string>(9).fill("1111")]);

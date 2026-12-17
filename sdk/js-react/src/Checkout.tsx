@@ -573,10 +573,10 @@ function ManualPanel({ quote }: { quote: ClientQuote }) {
   return (
     <>
       <dl className="pp-fields">
-        <Field label="Network" value={`${networkName(quote.chain_id)} (chain ID ${quote.chain_id})`} />
-        <Field label={`Token (${symbol}) contract`} value={token} copy />
         <Field label="Send to address" value={quote.address} copy />
         <Field label="Exact amount" value={`${formatTokenAmount(quote)} ${symbol}`} copy={tokenAmount(quote)} />
+        <Field label="Network" value={`${networkName(quote.chain_id)} (chain ID ${quote.chain_id})`} />
+        <Field label={`Token (${symbol}) contract, not the address to send to`} value={token} copy secondary />
       </dl>
       <p className="pp-message">Exchange withdrawal fees must not reduce the amount received.</p>
     </>
