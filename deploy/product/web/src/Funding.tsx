@@ -60,10 +60,15 @@ function FaucetLink({ href, icon, title, children }: { href: string; icon?: Reac
 
 /** The mint button: the token's mark and the amount; 44px on a phone. */
 function MintButton({ token, label, mint }: { token: Asset } & ReturnType<typeof useMint>) {
+  const confirming = mint.isPending && mint.variables.asset === token.asset;
   return (
     <Button type="button" variant="secondary" size="sm" className={TOUCH} onClick={() => mint.mutate(token)} disabled={mint.isPending}>
       <AssetIcon asset={token.asset} size={16} />
-      {mint.isPending && mint.variables.asset === token.asset ? "Confirm in your wallet…" : label(token)}
+      {/* Size to both labels so the next mint stays put when the wallet responds. */}
+      <span className="grid">
+        <span className="col-start-1 row-start-1 aria-hidden:invisible" aria-hidden={confirming}>{label(token)}</span>
+        <span className="col-start-1 row-start-1 aria-hidden:invisible" aria-hidden={!confirming}>Confirm in your wallet…</span>
+      </span>
     </Button>
   );
 }
