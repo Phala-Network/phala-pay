@@ -10,7 +10,7 @@ import { renderPage } from "./scripts/prerender-page.ts";
 
 // The website, pay.phala.com: static pages (`/`, `/compare`, `/docs`, `/reference`) with their assets in `assets/`, served by Cloudflare
 // (cloudflare.config.ts, with the headers of public/_headers). The Cloudflare plugin writes the
-// build as cf's Build Output, the page in .cloudflare/output/v0/workers/default/assets, and `vite
+// build as cf's Build Output, the page in .cloudflare/output/v1/workers/default/assets, and `vite
 // preview` serves it in the Workers runtime. Its demo calls the reference product's API at
 // VITE_DEMO_API_ORIGIN (.env.production). Content hashes in file names come from the content only,
 // so two builds of the same sources are identical. Cloudflare asset routing also returns 404 for
@@ -33,7 +33,7 @@ export default defineConfig({
   resolve: { alias: { "@": resolve(import.meta.dirname, "src") } },
   build: {
     sourcemap: false,
-    rollupOptions: { input: Object.fromEntries(Object.entries(ENTRIES).map(([name, template]) => [name, resolve(import.meta.dirname, template)])) },
+    rolldownOptions: { input: Object.fromEntries(Object.entries(ENTRIES).map(([name, template]) => [name, resolve(import.meta.dirname, template)])) },
   },
   logLevel: "warn",
 });

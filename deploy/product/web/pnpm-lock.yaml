@@ -166,7 +166,6 @@ overrides:
   ws@8.21.0: 8.23.2
   minimatch@^10.0.0: ^11.0.1
   '@phala/pay': file:../../../sdk/js
-  '@mermaid-js/mermaid-cli@12.0.0>katex': ^0.18.2
 
 importers:
 
