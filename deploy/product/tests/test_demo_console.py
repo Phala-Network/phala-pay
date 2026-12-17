@@ -565,7 +565,7 @@ def test_quote_attempts_are_stable_and_scoped(demo: tuple[DemoConsole, Service])
     assert service.requests[-1].headers["idempotency-key"] != key
 
 
-def test_a_replayed_quote_spends_no_rate_limit_budget(demo: tuple[DemoConsole, Service]) -> None:
+def test_a_replayed_quote_spends_no_quote_budget(demo: tuple[DemoConsole, Service]) -> None:
     console, service = demo
     cookie = _account(console)
     request = {"amount": 2500, "chain_id": 11155111, "asset": "pha"}
@@ -579,6 +579,39 @@ def test_a_replayed_quote_spends_no_rate_limit_budget(demo: tuple[DemoConsole, S
     new = [{**request, "idempotency_key": str(uuid.uuid4())} for _ in range(3)]
     statuses = [_post(console, cookie, "quotes", each)[0] for each in new]
     assert statuses == [HTTPStatus.OK, HTTPStatus.OK, HTTPStatus.TOO_MANY_REQUESTS]
+
+
+def test_a_replay_flood_is_held_to_the_write_budget(demo: tuple[DemoConsole, Service]) -> None:
+    console, service = demo
+    cookie = _account(console)
+    request = {"amount": 2500, "chain_id": 11155111, "asset": "pha"}
+    replayed = {**request, "idempotency_key": str(uuid.uuid4())}
+    assert _post(console, cookie, "quotes", replayed)[0] == HTTPStatus.OK
+    # Each replay spends one of the workspace's ten writes a minute; the eleventh is refused
+    # before it reaches the service.
+    statuses = [_post(console, cookie, "quotes", replayed)[0] for _ in range(11)]
+    assert statuses == [HTTPStatus.OK] * 10 + [HTTPStatus.TOO_MANY_REQUESTS]
+    calls = [r for r in service.requests if r.method == "POST" and r.url.path == "/v1/quotes"]
+    assert len(calls) == 11
+
+
+def test_a_quote_key_older_than_a_day_is_a_new_quote(
+    demo: tuple[DemoConsole, Service], clock: Clock
+) -> None:
+    console, _ = demo
+    cookie = _account(console)
+    request = {"amount": 2500, "chain_id": 11155111, "asset": "pha"}
+    old = {**request, "idempotency_key": str(uuid.uuid4())}
+    assert _post(console, cookie, "quotes", old)[0] == HTTPStatus.OK
+    # Past the service's 24 hours the key is no replay: it spends a quote budget again, the
+    # third of the workspace's three a minute, so a fourth quote is refused.
+    clock.now += 86_401
+    for _ in range(2):
+        new = {**request, "idempotency_key": str(uuid.uuid4())}
+        assert _post(console, cookie, "quotes", new)[0] == HTTPStatus.OK
+    assert _post(console, cookie, "quotes", old)[0] == HTTPStatus.OK
+    another = {**request, "idempotency_key": str(uuid.uuid4())}
+    assert _post(console, cookie, "quotes", another)[0] == HTTPStatus.TOO_MANY_REQUESTS
 
 
 def test_a_quote_key_with_another_amount_or_still_running_is_refused(
