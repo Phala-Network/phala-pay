@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use sentry::integrations::tracing::{EventFilter, SentryLayer};
+use sentry::integrations::tracing::{BreadcrumbLayer, ErrorLayer};
 use sentry::protocol::{
     Breadcrumb, Context, Event, MonitorCheckIn, MonitorCheckInStatus, MonitorConfig,
     MonitorIntervalUnit, MonitorSchedule,
@@ -20,7 +20,7 @@ use sentry::protocol::{
 use sentry::types::Dsn;
 use sentry::{ClientInitGuard, ClientOptions, Envelope, Hub};
 use tracing::{Level, Metadata, Subscriber};
-use tracing_subscriber::registry::LookupSpan;
+use tracing_subscriber::{Layer, filter::filter_fn, registry::LookupSpan};
 use uuid::Uuid;
 
 /// Tracing field that marks a WARN line as an alert event; its value is the alert name.
@@ -122,24 +122,22 @@ fn commit_release(commit: Option<&str>) -> Option<&str> {
 ///
 /// ERROR lines and WARN lines carrying [`ALERT_FIELD`] become events; other INFO and WARN lines
 /// become breadcrumbs. Spans are not sent, so span fields never reach Sentry.
-pub(crate) fn tracing_layer<S>() -> Option<SentryLayer<S>>
+pub(crate) fn tracing_layer<S>() -> Option<impl Layer<S>>
 where
     S: Subscriber + for<'span> LookupSpan<'span>,
 {
     Hub::current().client().map(|_| {
-        sentry::integrations::tracing::layer()
-            .event_filter(event_filter)
-            .span_filter(|_| false)
+        let errors = ErrorLayer::new().with_filter(filter_fn(is_error_event));
+        let breadcrumbs = BreadcrumbLayer::new().with_filter(filter_fn(|metadata| {
+            matches!(*metadata.level(), Level::WARN | Level::INFO) && !is_error_event(metadata)
+        }));
+        errors.and_then(breadcrumbs)
     })
 }
 
-fn event_filter(metadata: &Metadata<'_>) -> EventFilter {
-    match *metadata.level() {
-        Level::ERROR => EventFilter::Event,
-        Level::WARN if metadata.fields().field(ALERT_FIELD).is_some() => EventFilter::Event,
-        Level::WARN | Level::INFO => EventFilter::Breadcrumb,
-        _ => EventFilter::Ignore,
-    }
+fn is_error_event(metadata: &Metadata<'_>) -> bool {
+    *metadata.level() == Level::ERROR
+        || (*metadata.level() == Level::WARN && metadata.fields().field(ALERT_FIELD).is_some())
 }
 
 /// Scrubs fields, and gives alert events a stable fingerprint and their runbook.

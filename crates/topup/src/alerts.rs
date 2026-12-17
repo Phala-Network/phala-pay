@@ -13,8 +13,11 @@ use sentry::protocol::Event;
 use sqlx::PgPool;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
-use tracing::Subscriber;
-use tracing_subscriber::{Layer, layer::Context, registry::LookupSpan};
+use tracing::{
+    Subscriber,
+    field::{Field, Visit},
+};
+use tracing_subscriber::{Layer, layer::Context};
 use uuid::Uuid;
 
 type Group = (String, String);
@@ -106,19 +109,20 @@ pub(crate) struct Observation {
     pub(crate) resolved: bool,
 }
 
-impl Observation {
-    fn from_event(event: &Event<'_>) -> Option<Self> {
-        Some(Self {
-            name: event.tags.get("alert")?.clone(),
-            tags: event.tags.clone(),
-            severity: event
-                .tags
-                .get("severity")
-                .cloned()
-                .unwrap_or_else(|| event.level.to_string()),
-            at: DateTime::<Utc>::from(event.timestamp),
-            resolved: false,
-        })
+#[derive(Default)]
+struct AlertTags(BTreeMap<String, String>);
+
+impl Visit for AlertTags {
+    fn record_str(&mut self, field: &Field, value: &str) {
+        if let Some(name) = field.name().strip_prefix("tags.") {
+            self.0.insert(name.to_owned(), value.to_owned());
+        }
+    }
+
+    fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
+        if let Some(name) = field.name().strip_prefix("tags.") {
+            self.0.insert(name.to_owned(), format!("{value:?}"));
+        }
     }
 }
 
@@ -163,17 +167,31 @@ pub(crate) fn condition(name: &str, component: &str, severity: Option<&str>, now
 /// Captures existing tagged WARN/ERROR events even when Sentry is disabled.
 pub(crate) struct AlertLayer;
 
-impl<S> Layer<S> for AlertLayer
-where
-    S: Subscriber + for<'a> LookupSpan<'a>,
-{
-    fn on_event(&self, event: &tracing::Event<'_>, context: Context<'_, S>) {
+impl<S: Subscriber> Layer<S> for AlertLayer {
+    fn on_event(&self, event: &tracing::Event<'_>, _: Context<'_, S>) {
         if RECORDER.get().is_none() || event.metadata().fields().field("tags.alert").is_none() {
             return;
         }
-        let event = sentry::integrations::tracing::event_from_event(event, &context);
-        if let Some(observation) = Observation::from_event(&event) {
-            enqueue(observation);
+        let mut tags = AlertTags::default();
+        event.record(&mut tags);
+        let AlertTags(tags) = tags;
+        if let Some(name) = tags.get("alert") {
+            let level = match *event.metadata().level() {
+                tracing::Level::ERROR => "error",
+                tracing::Level::WARN => "warning",
+                tracing::Level::INFO => "info",
+                _ => "debug",
+            };
+            enqueue(Observation {
+                name: name.clone(),
+                severity: tags
+                    .get("severity")
+                    .cloned()
+                    .unwrap_or_else(|| level.to_owned()),
+                tags,
+                at: Utc::now(),
+                resolved: false,
+            });
         }
     }
 }
