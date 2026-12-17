@@ -273,7 +273,8 @@
     --focus: oklch(0.93 0.19 124);
     --ring: var(--focus);
     --code: oklch(0.17 0 0);
-    --code-border: oklch(1 0 0 / 10%);
+    /* A clear edge where the code window meets the dark page. */
+    --code-border: oklch(1 0 0 / 14%);
     --brand-ink: oklch(0.93 0.19 124);
     --band: oklch(0.215 0.014 118);
     /* On a dark page, elevation is a lighter edge on top rather than a shadow. */
