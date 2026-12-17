@@ -14,6 +14,8 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
 
 ## [Unreleased]
 
+## [0.13.19] - 2026-12-17
+
 ### Changed
 
 - Update the service to alloy-consensus and alloy-eips 2.8.0 and the reference product to uv 0.13.17,
@@ -2929,7 +2931,8 @@ happens only from two-provider finalized data.
   events were held for up to an hour at a time. A notice's outcome now neither cools nor clears
   the endpoint.
 
-[unreleased]: https://github.com/Phala-Network/phala-pay/compare/v0.13.18...HEAD
+[unreleased]: https://github.com/Phala-Network/phala-pay/compare/v0.13.19...HEAD
+[0.13.19]: https://github.com/Phala-Network/phala-pay/releases/tag/v0.13.19
 [0.13.18]: https://github.com/Phala-Network/phala-pay/releases/tag/v0.13.18
 [0.13.17]: https://github.com/Phala-Network/phala-pay/releases/tag/v0.13.17
 [0.13.16]: https://github.com/Phala-Network/phala-pay/releases/tag/v0.13.16
