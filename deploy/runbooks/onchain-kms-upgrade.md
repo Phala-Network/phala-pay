@@ -210,7 +210,27 @@ Phala Cloud had delisted 0.6.1, so the recovery plan used the backup on 0.6.5.
    `already-registered` only for approvals that have already finalized, as it skips this wait.
    Commit separately verifies the owner, approved hash/device and both proxy pins before pausing. It
    re-verifies policy after pausing and applies the update with the supported ordinary PATCH,
-   or token commit when preparation produced a token. A fresh Cloud read immediately before
+   or token commit when preparation produced a token.
+
+   Cloud may wait for the Base head at submission to finalize, even for an already-approved
+   hash. Commit polls the returned correlation ID in `GET /cvms/{id}/operations` for up to
+   40 minutes, logging the policy block and RPC finalized height. Cloud determines when
+   the wait ends. Apply and boot retain their separate 15-minute convergence budgets.
+   Topup pauses before submission because Cloud can begin applying between polls. During
+   finality and convergence the same run renews its 900-second lease with five minutes left.
+   At handoff, commit requests a full lease even if renewal is not yet due. From then on,
+   renewal errors produce warnings because the old process can exit and its replacement
+   owns a startup pause. Fenced exports skip renewals after handoff.
+
+   If finality times out or renewal fails during the wait, commit rechecks the operation.
+   If still awaiting finality, it requests cancellation using the update correlation ID
+   with `POST /cvms/{id}/operations/cancel` before failure cleanup releases the lease.
+   Cancellation preserves on-chain registration. The endpoint can also cancel an executing
+   operation if apply begins between the check and the request. If cancellation is unconfirmed,
+   inspect the operation and maintenance status immediately. Cloud may apply unpaused.
+   Confirm the stored and attested hashes before retrying.
+
+   A fresh Cloud read immediately before
    applying must report `in_progress: false` and `running` or `stopped`. If it reports exactly
    `stopped`, commit waits up to 900 seconds for the approved apply to settle with the target
    compose hash and `in_progress: false`, requires the settled state to remain `stopped`, then

@@ -72,7 +72,7 @@ class OnchainUpgradeTests(unittest.TestCase):
                     result = fixture.receipt
                 elif method == 'eth_getBlockByNumber':
                     fixture.assertEqual(payload['params'], ['finalized', False])
-                    fixture.assertFalse(fixture.lease.exists())
+                    fixture.assertEqual(fixture.lease.exists(), "PATCH" in fixture.events)
                     result = {'number': fixture.finalized.pop(0), 'transactions': []}
                 elif method == 'eth_getStorageAt':
                     impl = fixture.pin['app_implementation' if payload['params'][0].lower() == APP.lower() else 'kms_implementation']
@@ -158,6 +158,15 @@ if args[:2] == ['cvms', 'get']:
             pending.unlink()
             record(['settled', state['status'], state['compose_hash']])
     print(cvm.read_text())
+elif args == ['api', '/cvms/cvm-1/operations?correlation_id=fixture-id']:
+    operation = {'correlation_id': 'fixture-id', 'status': os.environ.get('FIXTURE_OPERATION', 'completed')}
+    if os.environ.get('FIXTURE_FINALITY') and (os.environ.get('FIXTURE_RENEW_FAILURE') or not cvm.with_suffix('.polled').exists()):
+        cvm.with_suffix('.polled').touch()
+        operation.update(status='in_progress', finality_wait={'phase': 'awaiting_finality',
+            'finality': {'policy_block_number': 32}})
+    print(json.dumps({'items': [{'correlation_id': 'other', 'status': 'failed'}, operation]}))
+elif args == ['api', '/cvms/cvm-1/operations/cancel', '-X', 'POST', '-F', 'correlation_id=fixture-id']:
+    print(json.dumps({'cancelled': True, 'correlation_id': 'fixture-id'}))
 elif args[:2] == ['cvms', 'start']:
     if os.environ.get('FIXTURE_START_STATUS'): raise SystemExit(int(os.environ['FIXTURE_START_STATUS']))
     state = json.loads(cvm.read_text())
@@ -179,8 +188,11 @@ else: raise SystemExit('unexpected Cloud call')
         pause.write_text('''#!/bin/sh
 "$FIXTURE_NODE" -e 'require("fs").appendFileSync(process.env.STUB_LOG, JSON.stringify(["maintenance", ...process.argv.slice(1)]) + "\\n")' "$@"
 if [ "$1" = pause ]; then
+    if [ -f "$FIXTURE_LEASE" ] && [ -n "$FIXTURE_RENEW_FAILURE" ]; then exit 22; fi
+    duration=900
+    if [ -n "$FIXTURE_FINALITY" ] && [ ! -f "$FIXTURE_LEASE" ]; then duration=240; fi
     touch "$FIXTURE_LEASE"
-    printf '{"paused_scopes":["mutations"]}\\n'
+    jq -nc --arg owner "$3" --argjson seconds "$duration" '{owner:$owner,paused_scopes:["mutations"],expires_at:(now+$seconds)}'
 else
     test -f "$FIXTURE_VERIFIED" || exit 99
     rm "$FIXTURE_LEASE"
@@ -252,7 +264,8 @@ with Path(os.environ['STUB_LOG']).open('a') as stream: stream.write(json.dumps([
     def test_commit_updates_after_pause_then_waits_and_verifies_before_resume(self):
         self.env['TRANSACTION_HASH'] = '0x' + 'ab' * 32
         self.receipt = {'status': '0x1', 'blockNumber': '0x10', 'logs': []}
-        self.finalized = ['0xf', '0x10']
+        self.finalized = ['0xf', '0x10', '0x11']
+        self.env['FIXTURE_FINALITY'] = '1'
         selected = {'Prepare the Base compose and Safe batches', 'Verify Base approval before pausing',
             'Pause new mutations before upgrading', 'Deploy (${{ inputs.mode }}) and wait for the CVM',
             'Read back and verify the attested compose', 'Wait for the service',
@@ -267,9 +280,26 @@ with Path(os.environ['STUB_LOG']).open('a') as stream: stream.write(json.dumps([
         self.assertTrue((self.tmp / 'verified').exists())
         self.assertFalse(self.lease.exists())
         self.assertTrue((self.work / 'ingress-evidence.txt').exists())
-        self.assertIn(['maintenance', 'pause', self.env['PUBLIC_URL'], '1-1'], self.calls())
+        calls = self.calls()
+        pause = ['maintenance', 'pause', self.env['PUBLIC_URL'], '1-1']
+        self.assertEqual(calls.count(pause), 3)
+        polls = [i for i, call in enumerate(calls) if call == ['api', '/cvms/cvm-1/operations?correlation_id=fixture-id']]
+        self.assertEqual(len(polls), 2)
+        self.assertIn(pause, calls[polls[0]:polls[1]])
+        self.assertEqual(calls[polls[1] + 1], pause)
         self.assertTrue(any(call[:2] == ['monitor', self.env['PUBLIC_URL']] for call in self.calls()))
         self.assertFalse(any(call[:2] == ['cvms', 'start'] for call in self.calls()))
+
+    def test_failed_renewal_stops_commit_before_acceptance(self):
+        self.env.update(FIXTURE_FINALITY='1', FIXTURE_RENEW_FAILURE='1')
+        self.prepare()
+        self.verify_and_pause()
+        result = self.run_step('Deploy (${{ inputs.mode }}) and wait for the CVM')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Maintenance renewal failed', result.stderr)
+        self.assertIn('Cloud cancelled update fixture-id', result.stderr)
+        self.assertEqual(self.events.count('PATCH'), 1)
+        self.assertFalse((self.work / 'cvm.json').exists())
 
     def test_stopped_changed_commit_applies_then_starts_before_verification(self):
         self.prepare()
@@ -288,6 +318,8 @@ with Path(os.environ['STUB_LOG']).open('a') as stream: stream.write(json.dumps([
         self.assertLess(applied, started)
         self.assertLess(started, attested)
         self.assertEqual(calls[applied + 1:started], [
+            ['api', '/cvms/cvm-1/operations?correlation_id=fixture-id'],
+            ['maintenance', 'pause', self.env['PUBLIC_URL'], '1-1'],
             ['cvms', 'get', 'cvm-1', '--json'], ['updating', 3],
             ['cvms', 'get', 'cvm-1', '--json'], ['updating', 2],
             ['cvms', 'get', 'cvm-1', '--json'], ['updating', 1],

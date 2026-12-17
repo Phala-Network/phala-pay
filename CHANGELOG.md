@@ -14,6 +14,11 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
 
 ## [Unreleased]
 
+### Fixed
+
+- Base KMS upgrades now allow up to 40 minutes for Phala Cloud to finalize the submission
+  block before timing CVM convergence. Topup renews its mutation pause during the wait.
+
 ## [0.13.18] - 2026-12-17
 
 ### Changed

@@ -179,13 +179,19 @@ async function main([command, ...args]) {
     case 'cloud-update': {
       const result = await patchCvm(createClient({timeout: 30000}), updateRequest(args[0], json(args[1])));
       requireThat(!result.requiresOnChainHash, 'Cloud still requires onchain approval; stop and prepare again');
-      console.log(JSON.stringify({status: 'accepted', correlation_id: result.correlationId}));
+      console.log(JSON.stringify({status: result.status, correlation_id: result.correlationId}));
       break;
     }
     case 'verify-provider-event': verifyProviderEvent(json(args[0]), args[1]); break;
     case 'identity': console.log(await identity(await client(), {provision: args[0] === '--provision'})); break;
     case 'approval': console.log(JSON.stringify(await approval(await client(), ...args))); break;
     case 'verify': console.log(JSON.stringify(await verify(await client(), ...args))); break;
+    case 'finalized-block': {
+      const block = await (await client()).getBlock({blockTag: 'finalized'});
+      requireThat(block.number != null, 'missing Base block number');
+      console.log(block.number.toString());
+      break;
+    }
     case 'receipt': {
       const c = await client();
       const receipt = await c.getTransactionReceipt({hash: hex(args[0], 32)});

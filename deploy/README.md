@@ -259,7 +259,9 @@ For `kms: base`, dispatch `prepare`, review and execute the Base Safe batches, t
 `commit` with `transaction_hash`. Prepare renders and preflights without pausing service. Commit
 re-prepares from the same reviewed inputs. For an existing CVM with a transaction hash, it waits
 up to 40 minutes for Base finality. It checks owner/hash/device and both proxy pins before
-pausing, then commits, waits, verifies attestation and resumes. Rollback uses a retained N-1
+pausing. After submission, Cloud can wait for the Base head at submission to finalize.
+Commit follows the returned operation for up to 40 additional minutes before starting the
+15-minute CVM convergence deadline. It then verifies attestation and resumes. Rollback uses a retained N-1
 release/configuration and `already-registered`. See the [upgrade runbook](runbooks/onchain-kms-upgrade.md)
 for initial provisioning through the same workflow, private token handling and device approvals.
 
@@ -333,10 +335,10 @@ staging upgrade took 163 seconds ([deployment study](../docs/design/zero-downtim
 The standalone 0.6.5 reboot on staging Base KMS took about 2.5 minutes from pause to health
 recovery. Allow a separate 900-second lease for each reboot, since a lease ends on process exit.
 The upgrade monitor keeps sampling through both reboots and the healthy interval until the step's
-stop file appears, bounded by its 3,600-second budget. It records each outage window and their total.
+stop file appears, bounded by the deployment step budget. It records each outage window and their total.
 Convergence ceilings are 15 minutes for OS change (including its PATCH), 10 minutes for old-compose
 health, 60 seconds for the fresh pause, and 5/15/10 minutes for compose submission/convergence/health.
-The deployment step allows 60 minutes. The job allows 115 minutes for commit and 75 for other modes. A timeout
+Commit allows 100 minutes for deployment and 155 for the job. Other modes allow 60 and 75 minutes respectively. A timeout
 requires inspection and recovery; it does not prove the image change was undone.
 
 Generate an independent key per Environment on the owner's machine using the installed Python
@@ -375,7 +377,10 @@ execution; reads and already admitted requests continue. Scanners and outbox wor
 existing graceful shutdown drains them. A replacement process starts with a `startup` mutation pause, lifted only by its first successful
 `/healthz` database check; the old process's health probes never lift its explicit deployment
 drain. The workflow then confirms resume with the deployment owner after health checks. Failed
-runs attempt to resume the serving process. Each process lease expires after at most 900 seconds
+runs attempt to resume the serving process. During Base Cloud finality and CVM convergence, Deploy renews the
+same owner's lease when five minutes or less remain. It also requests a full lease when
+Cloud starts applying. Once apply begins, renewal failures during reboot produce warnings
+and a fenced export skips renewal. Each lease expires within 900 seconds of its last renewal
 according to its monotonic clock, even without a runner or expiry worker. Process exit discards
 its lease; startup health protects the replacement, so a failed deploy cannot persist maintenance.
 Pause/resume are audited using the existing audit table; maintenance adds no database migration
@@ -1350,11 +1355,11 @@ Bash 4.4 or newer. The quick-start bootstrap downloads the verifier and its dead
 the same release tag; release checksums and provenance verification still run before kit scripts.
 
 Deploy stages have workflow step deadlines (10 minutes, 20 for preflight/attestation/health,
-50 for Base approval verification including finality, 60 for deployment including an optional
-OS-image reboot, and 25 for provision's gateway update). The job ceiling is 115 minutes for commit
+50 for Base approval verification including finality, 100 for commit deployment, 60 for other deployment including an optional
+OS-image reboot, and 25 for provision's gateway update). The job ceiling is 155 minutes for commit
 and 75 minutes for other modes. Shell stages use absolute elapsed-time deadlines: anonymous pulls
 share 600 seconds (each pull <=180 seconds, three attempts); Phala preflight shares 120 seconds
-(each call <=30 seconds); deployment submission <=300 seconds; CVM convergence <=900 seconds;
+(each call <=30 seconds); deployment submission <=300 seconds; Cloud finality <=2400 seconds; CVM convergence <=900 seconds;
 OS-image PATCH and convergence share <=900 seconds, followed by old-compose health <=600 seconds
 and a fresh maintenance pause <=60 seconds before compose deployment;
 attestation and health convergence <=600 seconds each. Each call is capped by remaining stage

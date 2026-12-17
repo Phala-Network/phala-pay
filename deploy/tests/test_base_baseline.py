@@ -97,6 +97,10 @@ esac
         Path(str(prepared) + '.request.json').write_text(json.dumps(BASELINE))
         phala = self.deploy / 'phala'
         phala.write_text("""#!/bin/sh
+if [ "$2" = "/cvms/cvm-test/operations?correlation_id=fixture-id" ]; then
+    echo '{"items":[{"correlation_id":"fixture-id","status":"completed"}]}'
+    exit 0
+fi
 if [ "$1 $2" = "cvms get" ]; then
     printf '%s\\n' '{"status":"running","in_progress":false}'
     exit 0
