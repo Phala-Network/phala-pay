@@ -2076,6 +2076,31 @@ test("a credit whose bonus the ledger has not applied yet shows the bonus pendin
   expect(shown.filter((text) => text.includes("+$0.00") || /Total\$(?!22\.00)/.test(text)), "a bonus of $0.00 or a wrong total").toEqual([]);
 });
 
+test("the mint buttons stay in place through wallet confirmation and the receipt", async ({ page }) => {
+  const { holdSends } = await installWallet(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(new URL("#demo", env("SITE_URL")).href);
+  const helper = page.getByRole("note", { name: "Test tokens" });
+  const buttons = helper.getByRole("button", { name: /^(Mint |Confirm in your wallet)/ });
+  await expect(buttons).toHaveCount(2);
+  // Measure document coordinates even when Chromium discounts shifts after a click.
+  const positions = () => buttons.evaluateAll((elements) => elements.map((element) => {
+    const { left, top } = element.getBoundingClientRect();
+    return [left + window.scrollX, top + window.scrollY];
+  }));
+  const before = await positions();
+  const release = holdSends();
+  try {
+    await helper.getByRole("button", { name: "Mint 1,000 test PHA" }).click();
+    await expect(helper.getByRole("button", { name: "Confirm in your wallet…" })).toBeDisabled();
+    expect(await positions()).toEqual(before);
+  } finally {
+    release();
+  }
+  await expect(helper).toContainText("Minted:");
+  expect(await positions()).toEqual(before);
+});
+
 test("the demo's states move nothing on the page: one height in each state and on each tab, no layout shift, nothing clipped", async ({ page }) => {
   test.setTimeout(1_200_000);
   await installWallet(page);

@@ -3,7 +3,7 @@
 # comes from /etc/product/config.json and the ledger lives in /data. It serves the demo's API only:
 # the website (deploy/product/web) is built and served by Cloudflare (deploy/phala.md, "Website").
 
-FROM ghcr.io/astral-sh/uv:0.13.16-python3.14-trixie-slim@sha256:f2d2167dba93301db72c4abb7eac15033ea3e10f93d8cf4fcf0aaad7b403f74d
+FROM ghcr.io/astral-sh/uv:0.13.17-python3.14-trixie-slim@sha256:4648f52de7c1fa4f0c72f5db9e57aac7eb079ffa2c0be692b7fe39ac0fd50fd3
 
 ARG SOURCE_DATE_EPOCH
 # Use a signed, fixed Debian snapshot for runtime security updates.

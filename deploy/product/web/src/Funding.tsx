@@ -60,10 +60,15 @@ function FaucetLink({ href, icon, title, children }: { href: string; icon?: Reac
 
 /** The mint button: the token's mark and the amount; 44px on a phone. */
 function MintButton({ token, label, mint }: { token: Asset } & ReturnType<typeof useMint>) {
+  const confirming = mint.isPending && mint.variables.asset === token.asset;
   return (
     <Button type="button" variant="secondary" size="sm" className={TOUCH} onClick={() => mint.mutate(token)} disabled={mint.isPending}>
       <AssetIcon asset={token.asset} size={16} />
-      {mint.isPending && mint.variables.asset === token.asset ? "Confirm in your wallet…" : label(token)}
+      {/* Size to both labels so the next mint stays put when the wallet responds. */}
+      <span className="grid">
+        <span className="col-start-1 row-start-1 aria-hidden:invisible" aria-hidden={confirming}>{label(token)}</span>
+        <span className="col-start-1 row-start-1 aria-hidden:invisible" aria-hidden={!confirming}>Confirm in your wallet…</span>
+      </span>
     </Button>
   );
 }
@@ -114,13 +119,15 @@ export function TestTokens({ network, need }: { network: Network; need: Need | n
           {network.faucet !== null && <FaucetLink href={network.faucet}>{chain} ETH faucets</FaucetLink>}
         </div>
       </div>
-      <p aria-live="polite" className="flex items-start gap-2 text-sm text-muted-foreground empty:hidden">
+      {/* Reserve two lines of hash text in the fixed-height layouts, including while the
+          wallet confirms. A late receipt would otherwise push the mint buttons up. */}
+      <p aria-live="polite" className="flex items-start gap-2 text-mono text-muted-foreground max-sm:empty:hidden sm:min-h-[2lh]">
         {mint.isSuccess && (
           <>
-            <span className="shrink-0">Minted:</span> <ExplorerLink chainId={network.chain_id} kind="tx" value={mint.data} copy />
+            <span className="shrink-0 text-sm">Minted:</span> <ExplorerLink chainId={network.chain_id} kind="tx" value={mint.data} copy />
           </>
         )}
-        {mint.isError && <MintError error={mint.error} />}
+        {mint.isError && <span className="text-sm"><MintError error={mint.error} /></span>}
       </p>
     </div>
   );
