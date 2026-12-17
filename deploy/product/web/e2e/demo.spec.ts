@@ -541,8 +541,31 @@ async function declareRefund(scenes: Locator, amount: string, open = true): Prom
   return refund;
 }
 
-test("CSP permits the versioned Cloudflare beacon and same-origin reporting", async ({ page }) => {
+test("CSP permits Cloudflare Web Analytics and the Google tag gateway", async ({ page }) => {
   const problems = await watchConsole(page);
+  // Exact inline bytes from Cloudflare, including the tabs hashed by script-src.
+  const snippets = [
+    "(function(w,i,g){w[g]=w[g]||[];if(typeof w[g].push=='function')w[g].push(i)})\n" +
+      "(window,'GTM-TX3VQZP','google_tags_first_party');",
+    "(function(w,d,s,l){w[l]=w[l]||[];(function(){w[l].push(arguments);})('set', 'developer_id.dYzg1YT', true);\n" +
+      "\t\tw[l].push({'gtm.start':new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],\n" +
+      "\t\tj=d.createElement(s);j.async=true;j.src='/3ous/';\n" +
+      "\t\tf.parentNode.insertBefore(j,f);\n" +
+      "\t\t})(window,document,'script','dataLayer');",
+  ];
+  const gtm = "https://www.googletagmanager.com/gtm.js?id=GTM-TX3VQZP";
+  await page.route("**/3ous/", (route) => route.fulfill({
+    contentType: "application/javascript",
+    body: `if (window.google_tags_first_party?.includes('GTM-TX3VQZP')) {
+      const script = document.createElement('script');
+      script.src = '${gtm}';
+      document.head.append(script);
+    }`,
+  }));
+  await page.route(gtm, (route) => route.fulfill({
+    contentType: "application/javascript",
+    body: "document.documentElement.dataset.gateway = 'loaded'",
+  }));
   const beacon = "https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092";
   await page.route(beacon, (route) => route.fulfill({
     contentType: "application/javascript",
@@ -550,12 +573,14 @@ test("CSP permits the versioned Cloudflare beacon and same-origin reporting", as
   }));
   await page.route("**/cdn-cgi/rum", (route) => route.fulfill({ status: 204 }));
   await page.goto(env("SITE_URL"));
+  for (const content of snippets) await page.addScriptTag({ content });
+  await expect(page.locator("html")).toHaveAttribute("data-gateway", "loaded");
   const report = page.waitForRequest(new URL("/cdn-cgi/rum", env("SITE_URL")).href);
   await page.addScriptTag({ url: beacon });
   expect((await report).method()).toBe("POST");
   expect(problems).toEqual([]);
 
-  // A zone-wide inline tag has no matching hash.
+  // Arbitrary inline code still needs its own hash.
   await page.evaluate(() => {
     const script = document.createElement("script");
     script.textContent = "document.title = 'inline tag ran'";
