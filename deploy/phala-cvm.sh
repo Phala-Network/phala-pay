@@ -73,21 +73,27 @@ cloud_operation() {
 
 # The cancel endpoint also accepts executing operations. Recheck immediately before POST.
 cancel_finality_wait() {
-    local operation result
+    local operation result failure_reason
     stage_start cloud-cancel 60
     if operation=$(cloud_operation "$1" "$2") &&
         jq -e '.status == "completed" or (.status == "in_progress" and .finality_wait.phase == "applying")' <<<"$operation" >/dev/null; then
         echo "::warning::Cloud left finality during the last poll. Continuing through reboot." >&2
         return 0
     fi
-    if [[ -n "$operation" ]] &&
-        jq -e '.status == "in_progress" and .finality_wait.phase == "awaiting_finality"' <<<"$operation" >/dev/null &&
+    # Cloud can infer a cancelled status from a newer operation. Only a failed
+    # finality record carries the reason that confirms how this wait ended.
+    failure_reason=$(jq -r 'select(.status == "failed") | .failure_reason // empty' <<<"$operation")
+    if jq -e '.status == "in_progress" and .finality_wait.phase == "awaiting_finality"' <<<"$operation" >/dev/null &&
         result=$(phala api "/cvms/$1/operations/cancel" -X POST -F "correlation_id=$2") &&
         jq -se --arg id "$2" 'length == 1 and .[0].cancelled == true and .[0].correlation_id == $id' <<<"$result" >/dev/null; then
-        echo "::error::$3. Cloud cancelled update $2. The on-chain registration remains valid." >&2
-    else
-        echo "::error::$3. Cancellation unconfirmed. Treat Cloud update $2 as still pending. It may apply unpaused. See deploy/runbooks/onchain-kms-upgrade.md." >&2
+        failure_reason=cancelled
     fi
+    case "$failure_reason" in
+        tx_dropped | tx_reverted | registration_removed | superseded | outdated)
+            echo "::error::$3. Cloud update $2 failed and did not apply ($failure_reason)." >&2 ;;
+        cancelled) echo "::error::$3. Cloud cancelled update $2. The on-chain registration remains valid." >&2 ;;
+        *) echo "::error::$3. Cancellation unconfirmed. Treat Cloud update $2 as still pending. It may apply unpaused. See deploy/runbooks/onchain-kms-upgrade.md." >&2 ;;
+    esac
     exit 1
 }
 
