@@ -3,7 +3,7 @@ import { userEvent } from "@testing-library/user-event";
 import { createWalletClient, custom } from "viem";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Checkout, type CheckoutChange } from "../src/index.js";
-import type { ClientQuote, WalletError } from "../../js/src/index.js";
+import type { ClientQuote } from "../../js/src/index.js";
 import { ADDRESS, API_BASE, CLIENT_SECRET, QUOTE_ID, TOKEN, browserWallet, quote, shownValue } from "./fixtures.js";
 
 const NOW = (quote().expires_at - 14 * 60 - 32) * 1000;
@@ -294,15 +294,15 @@ describe("Checkout", () => {
   it("sends nothing from a wallet holding too little, says so, and reports it to the page", async () => {
     const { provider, methods } = browserWallet(`0x${"ef".repeat(32)}`, 10n ** 18n);
     vi.stubGlobal("ethereum", provider);
-    const errors: [WalletError, unknown][] = [];
+    const errors: [string, unknown][] = [];
     const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
-    await renderCheckout({ onWalletError: (error, wallet) => errors.push([error, wallet]) });
+    await renderCheckout({ onWalletError: (error, wallet) => errors.push([error.code, wallet]) });
     await user.click(await screen.findByRole("button", { name: "Pay with Browser wallet" }));
     await screen.findByText(
       "Your wallet holds 1 PHA, less than the 100.502512562814070352 PHA to pay. Nothing was sent.",
     );
     // With the wallet that tried, so the page funds that one.
-    expect(errors.map(([error, wallet]) => [error.code, wallet])).toEqual([["insufficient_balance", provider]]);
+    expect(errors).toEqual([["insufficient_balance", provider]]);
     expect(methods).not.toContain("eth_sendTransaction");
   });
 });
