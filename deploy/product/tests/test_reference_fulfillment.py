@@ -16,7 +16,8 @@ from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import Mock, call, create_autospec
+from unittest import mock
+from unittest.mock import Mock, create_autospec
 
 import httpx
 import pytest
@@ -795,8 +796,8 @@ def test_deposit_driver_submits_after_payment_and_keeps_scanner_fallback(
     driver.run_deposit(CONFIG, DRIVER, amount_minor=2500, timeout=1)
     team = api.register.call_args.args[0]
     assert actions.mock_calls == [
-        call.pay(TOKEN, "0x" + "66" * 20, 25_000_000_000_000_000_000),
-        call.submit(team, QUOTE_ID, tx_hash),
+        mock.call.pay(TOKEN, "0x" + "66" * 20, 25_000_000_000_000_000_000),
+        mock.call.submit(team, QUOTE_ID, tx_hash),
     ]
     api.account.assert_called_once_with(team)
     assert ("scanner discovery will continue" in caplog.text) == (hint_error is not None)
