@@ -23,6 +23,7 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
 
 - Base KMS upgrades now allow up to 40 minutes for Phala Cloud to finalize the submission
   block before timing CVM convergence. Topup renews its mutation pause during the wait.
+- Keep the demo's test token buttons in place when a mint receipt arrives on tablets and desktops.
 
 ### Python SDK (`phala-pay`)
 

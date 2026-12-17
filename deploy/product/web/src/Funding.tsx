@@ -114,13 +114,15 @@ export function TestTokens({ network, need }: { network: Network; need: Need | n
           {network.faucet !== null && <FaucetLink href={network.faucet}>{chain} ETH faucets</FaucetLink>}
         </div>
       </div>
-      <p aria-live="polite" className="flex items-start gap-2 text-sm text-muted-foreground empty:hidden">
+      {/* Reserve two lines of hash text in the fixed-height layouts, including while the
+          wallet confirms. A late receipt would otherwise push the mint buttons up. */}
+      <p aria-live="polite" className="flex items-start gap-2 text-mono text-muted-foreground max-sm:empty:hidden sm:min-h-[2lh]">
         {mint.isSuccess && (
           <>
-            <span className="shrink-0">Minted:</span> <ExplorerLink chainId={network.chain_id} kind="tx" value={mint.data} copy />
+            <span className="shrink-0 text-sm">Minted:</span> <ExplorerLink chainId={network.chain_id} kind="tx" value={mint.data} copy />
           </>
         )}
-        {mint.isError && <MintError error={mint.error} />}
+        {mint.isError && <span className="text-sm"><MintError error={mint.error} /></span>}
       </p>
     </div>
   );

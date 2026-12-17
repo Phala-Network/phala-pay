@@ -2163,8 +2163,12 @@ test("the demo's states move nothing on the page: one height in each state and o
   await expect(product.getByRole("alert").filter({ hasText: "two decimal places" })).toBeVisible();
   await steady("an amount refused");
   await product.getByRole("radio", { name: "$20", exact: true }).click();
+  // A fast mint can finish inside the layout observer's recent-input window.
+  const footerTop = () => testTokens.evaluate((element) => element.getBoundingClientRect().top + window.scrollY);
+  const beforeMint = await footerTop();
   await testTokens.getByRole("button", { name: "Mint 1,000 test PHA" }).click();
   await expect(testTokens).toContainText("Minted:");
+  expect(await footerTop(), "mint receipt moved the test tokens").toBe(beforeMint);
   await product.getByRole("button", { name: PAY }).click();
   await expect(product.locator(".pp-summary")).toContainText("80 PHA");
   await steady("paying");
