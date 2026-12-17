@@ -20,9 +20,12 @@ export const PAGE_COLUMN = "min-w-0 pt-12 pb-28 lg:pt-14";
 /** A small label (src/index.css, `mono-label`), muted: the one kind of text under 14px. */
 export const LABEL = "mono-label text-muted-foreground";
 /**
- * A link in a sidebar: the current page marked by the brand's rule at its edge, on the muted fill.
+ * A link in a sidebar: the current page marked by the brand's rule at its edge, on the muted fill;
+ * the section in view (src/scroll-spy.ts, `aria-current="location"`) by the rule alone.
  */
-export const NAV_LINK = "flex min-h-11 items-center rounded-r-md border-l-2 border-transparent px-2 py-1 text-balance text-body-foreground transition-colors hover:bg-muted hover:text-foreground aria-[current=page]:border-brand-ink aria-[current=page]:bg-muted aria-[current=page]:font-medium aria-[current=page]:text-foreground lg:min-h-8";
+export const NAV_LINK = "flex min-h-11 items-center rounded-r-md border-l-2 border-transparent px-2 py-1 text-balance text-body-foreground transition-colors hover:bg-muted hover:text-foreground aria-[current=page]:border-brand-ink aria-[current=page]:bg-muted aria-[current=page]:font-medium aria-[current=page]:text-foreground aria-[current=location]:border-brand-ink aria-[current=location]:text-foreground lg:min-h-8";
+/** A link in a page's outline: the section in view (src/scroll-spy.ts) marked by the rule beside it. */
+const OUTLINE_LINK = "-ml-px flex items-center border-l border-transparent py-1 text-balance text-muted-foreground transition-colors hover:border-foreground hover:text-foreground aria-[current=location]:border-brand-ink aria-[current=location]:font-medium aria-[current=location]:text-foreground";
 
 /**
  * Rendered markdown, in the site's type: the `docs-prose` rules in src/index.css set its headings,
@@ -50,10 +53,10 @@ function DocsNav({ current, toc = [] }: { current: string | null; toc?: TocEntry
                   <span>{unbroken(label)}</span>
                 </a>
                 {slug === current && toc.some(({ depth }) => depth === 2) && (
-                  <ul aria-label="On this page" className="my-1 ml-2 border-l xl:hidden">
+                  <ul aria-label="On this page" data-scroll-spy className="my-1 ml-2 border-l xl:hidden">
                     {toc.filter(({ depth }) => depth === 2).map(({ id, text }) => (
                       <li key={id}>
-                        <a href={`#${id}`} className="-ml-px flex min-h-11 items-center border-l border-transparent py-1 pr-2 pl-3 text-balance text-muted-foreground transition-colors hover:border-foreground hover:text-foreground lg:min-h-7">
+                        <a href={`#${id}`} className={cn(OUTLINE_LINK, "min-h-11 pr-2 pl-3 lg:min-h-7")}>
                           <span>{unbroken(text)}</span>
                         </a>
                       </li>
@@ -119,10 +122,10 @@ function Outline({ toc }: { toc: TocEntry[] }) {
       <div className="sticky top-16 max-h-[calc(100svh-4rem)] overflow-y-auto pb-10">
         <nav aria-label="On this page" className="text-sm">
           <p className={cn(LABEL, "pb-2")}>On this page</p>
-          <ul className="border-l">
+          <ul data-scroll-spy className="border-l">
             {sections.map(({ id, text }) => (
               <li key={id}>
-                <a href={`#${id}`} className="-ml-px flex min-h-7 items-center border-l border-transparent py-1 pl-3 text-balance text-muted-foreground transition-colors hover:border-foreground hover:text-foreground">
+                <a href={`#${id}`} className={cn(OUTLINE_LINK, "min-h-7 pl-3")}>
                   <span>{unbroken(text)}</span>
                 </a>
               </li>

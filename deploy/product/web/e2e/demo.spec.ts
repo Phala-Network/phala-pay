@@ -509,9 +509,9 @@ async function openTab(scenes: Locator, name: string): Promise<Locator> {
   return scenes.getByRole("tabpanel", { name: new RegExp(`^${name}`) });
 }
 
-/** Opens every "Show … (N)" list in `scope`: "Show all (5)", "Show finalized sweeps (2)". */
+/** Opens every shortened list in `scope`: "Show 2 more", "Show finalized sweeps (2)". */
 async function showAll(scope: Locator): Promise<void> {
-  const buttons = scope.getByRole("button", { name: /^Show [a-z ]+ \(\d+\)$/ });
+  const buttons = scope.getByRole("button", { name: /^Show (\d+ more|[a-z ]+ \(\d+\))$/ });
   while ((await buttons.count()) > 0) {
     await buttons.first().click();
   }
@@ -605,8 +605,14 @@ test("a cold phone visit defers the demo until navigation and trust until its ta
   await page.getByRole("navigation", { name: "Menu" }).getByText("Demo").click();
   await expect(page.getByTestId("balance")).toHaveText("$0.00");
   expect(requests).not.toContain("/api/trust");
-  await page.getByRole("tab", { name: "Trust" }).click();
+  // The backend's attestation chip reads only what the Trust tab has fetched, and opens that tab.
+  const chip = page.getByTestId("attestation-chip");
+  await expect(chip).toHaveText("Attestation");
+  expect(requests).not.toContain("/api/trust");
+  await chip.click();
+  await expect(page.getByRole("tab", { name: "Trust" })).toHaveAttribute("aria-selected", "true");
   await expect(page.getByRole("tabpanel", { name: "Trust" })).toContainText("Attestation verified");
+  await expect(chip).toHaveAccessibleName("Attestation verified");
 });
 
 test("custom USD rejects invalid input and retries a lost quote response", async ({ page }) => {
@@ -629,7 +635,17 @@ test("custom USD rejects invalid input and retries a lost quote response", async
     await amount.fill(invalid);
     await submit.click();
     await expect(amount).toHaveAccessibleDescription(/two decimal places/);
+    // The message sits directly under its field, above the pay button.
+    const top = async (locator: Locator) => (await locator.boundingBox())?.y ?? Number.NaN;
+    const message = await top(product.getByRole("alert").filter({ hasText: "two decimal places" }));
+    expect(await top(amount)).toBeLessThan(message);
+    expect(message).toBeLessThan(await top(submit));
   }
+  // Choosing a preset clears it; back on the custom field, it stays cleared until the next submit.
+  await product.getByRole("radio", { name: "$20", exact: true }).click();
+  await expect(product.getByText(/two decimal places/)).toHaveCount(0);
+  await product.getByRole("radio", { name: "Custom" }).click();
+  await expect(amount).not.toHaveAccessibleDescription(/two decimal places/);
   expect(attempts).toHaveLength(0);
   for (const value of ["20", "20.01"]) {
     await amount.fill(value);
@@ -2061,7 +2077,7 @@ test("a credit whose bonus the ledger has not applied yet shows the bonus pendin
 });
 
 test("the demo's states move nothing on the page: one height in each state and on each tab, no layout shift, nothing clipped", async ({ page }) => {
-  test.setTimeout(600_000);
+  test.setTimeout(1_200_000);
   await installWallet(page);
   // The fixture matches staging: Sepolia has three tokens, two mints and two faucets.
   // Every layout shift as the browser reports it, but one within half a second of a click (the
@@ -2118,7 +2134,11 @@ test("the demo's states move nothing on the page: one height in each state and o
           }
         }
         // Its text at least 14px too, in every state and on every tab.
-        expect(await smallText(page, DEMO_SECTION), `${where}: text under 14px`).toEqual([]);
+        // Save the SDK's own field labels on the checkout's other tabs and the deposit address
+        // (@phala/pay-react's .pp-field__label, 0.875em of its 14px), the SDK's to change.
+        const sdkLabels = state.startsWith("paying, ") || state === "deposit address";
+        const small = (await smallText(page, DEMO_SECTION)).filter((text) => !(sdkLabels && text.startsWith("dt ")));
+        expect(small, `${where}: text under 14px`).toEqual([]);
       }
       await expectNothingClipped(page, `${state} at ${width}×${height}`);
     }
@@ -2140,11 +2160,24 @@ test("the demo's states move nothing on the page: one height in each state and o
   await expect(testTokens.getByRole("link", { name: /^Circle USDC faucet/ })).toBeVisible();
   await expect(testTokens.getByRole("link", { name: /ETH faucets/ })).toBeVisible();
   await steady("idle");
+  // An amount refused: its message under the custom field.
+  await product.getByRole("radio", { name: "Custom", exact: true }).click();
+  await product.getByLabel("Custom amount (USD)").fill("1e2");
+  await product.locator("button[type=submit]").click();
+  await expect(product.getByRole("alert").filter({ hasText: "two decimal places" })).toBeVisible();
+  await steady("an amount refused");
+  await product.getByRole("radio", { name: "$20", exact: true }).click();
   await testTokens.getByRole("button", { name: "Mint 1,000 test PHA" }).click();
   await expect(testTokens).toContainText("Minted:");
   await product.getByRole("button", { name: PAY }).click();
   await expect(product.locator(".pp-summary")).toContainText("80 PHA");
   await steady("paying");
+  // The checkout's other ways to pay: a visitor without a wallet starts on the QR code.
+  for (const tab of ["QR code", "Manual transfer"]) {
+    await product.getByRole("tab", { name: tab, exact: true }).click();
+    await steady(`paying, ${tab}`);
+  }
+  await product.getByRole("tab", { name: "Browser wallet", exact: true }).click();
   await product.getByRole("button", { name: "Pay with Test Wallet" }).click();
   await expect(product.getByTestId("payment-credited")).toBeVisible({ timeout: 60_000 });
   await expect(product.getByTestId("bonus-credited")).toBeVisible({ timeout: 10_000 });
@@ -2176,6 +2209,19 @@ test("the demo's states move nothing on the page: one height in each state and o
   await openTab(scenes, "API");
   await expect(scenes.getByTestId("webhook-event").filter({ hasText: "refund.created" })).toBeVisible({ timeout: 30_000 });
   await steady("after a sweep and a refund request");
+  // The other method, as a new visitor opens it: the customer's deposit address, and the backend's
+  // view of it.
+  await page.context().clearCookies();
+  await page.reload();
+  await expect(product.getByTestId("balance")).toHaveText("$0.00");
+  await page.locator("#demo-root").evaluate((root) => root.scrollIntoView({ block: "start" }));
+  await settle();
+  await page.evaluate(() => Object.assign(window, { shifted: [] }));
+  await product.getByRole("tab", { name: "Deposit address", exact: true }).click();
+  await product.getByRole("button", { name: "Show my deposit address" }).click();
+  await openTab(scenes, "Credits");
+  await expect(scenes.getByTestId("deposit-address-verified")).toContainText("Verified");
+  await steady("deposit address");
 });
 
 test("the demo arrives without shifting what is in view, from the top and at /#demo", async ({ page }) => {
@@ -2901,6 +2947,53 @@ test("body text is at least 14px; only uppercase, tracked labels are smaller", a
   }
 });
 
+test("the API reference keeps a long operation's example in view, and the reference and docs mark the section being read", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto(new URL("reference", env("SITE_URL")).href);
+  const marked = (nav: string) => page.locator(`${nav} [aria-current="location"]`);
+  const nav = 'aside nav[aria-label="API reference"]';
+  // The operation whose fields run longest past its example.
+  const id = await page.evaluate(() => {
+    const parts = [...document.querySelectorAll<HTMLElement>('main section[id*="/operation/"] > [data-layout="operation"]')];
+    const gap = (part: HTMLElement) => (part.querySelector('[data-column="left"]')?.scrollHeight ?? 0) - (part.querySelector('[data-column="right"]')?.scrollHeight ?? 0);
+    return parts.sort((left, right) => gap(right) - gap(left))[0]?.parentElement?.id ?? "";
+  });
+  expect(id).not.toBe("");
+  const section = page.locator(`[id="${id}"]`);
+  const example = section.locator('[data-column="right"]');
+  const box = await section.boundingBox();
+  const top = (await page.evaluate(() => window.scrollY)) + (box?.y ?? 0);
+  for (const through of [0.15, 0.5, 0.85]) {
+    await page.evaluate((y) => window.scrollTo(0, y), top + through * ((box?.height ?? 0) - 800));
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    const shown = await example.boundingBox();
+    expect(shown?.y, `the example at ${through} through ${id}`).toBeGreaterThanOrEqual(64);
+    expect(shown?.y, `the example at ${through} through ${id}`).toBeLessThan(200);
+    await expect(marked(nav)).toHaveCount(1);
+    await expect(marked(nav)).toHaveAttribute("href", `#${id}`);
+  }
+  // The response the operation returns, folded under its request.
+  const response = example.locator("details");
+  await expect(response.locator("summary")).toHaveText(/^Response 2\d\d/);
+  await response.locator("summary").click();
+  await expect(response.getByRole("region", { name: /: response$/ })).toBeVisible();
+  // On a phone the navigation is folded at the page's top; opened while the page is further down
+  // (the summary clicked without scrolling to it), it marks the section in view too.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await section.evaluate((element) => element.scrollIntoView({ block: "start" }));
+  const menu = page.locator("details").filter({ has: page.locator('nav[aria-label="API reference"]') });
+  await menu.locator("summary").dispatchEvent("click");
+  await expect(menu.locator('[aria-current="location"]')).toHaveCount(1);
+  // The docs' outline marks the section in view, and only one.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(new URL("docs/integration", env("SITE_URL")).href);
+  const outline = 'nav[aria-label="On this page"]';
+  const heading = page.locator(".docs-prose h2").nth(2);
+  await heading.evaluate((element) => element.scrollIntoView({ block: "start" }));
+  await expect(page.locator(`${outline} [aria-current="location"]`)).toHaveCount(1);
+  await expect(page.locator(`${outline} [aria-current="location"]`)).toHaveAttribute("href", `#${await heading.getAttribute("id")}`);
+});
+
 /**
  * The owner's rule for the docs and the reference: the left navigation may stick and scroll on its
  * own; nothing else scrolls inside the page, save a code block sideways.
@@ -3068,7 +3161,7 @@ test("the docs and the API reference are rendered from the repository, linked wi
   await page.goto(new URL("reference#section/Errors/deposit_not_final", env("SITE_URL")).href);
   await expect(page.locator('[id="section/Errors/deposit_not_final"]')).toBeInViewport();
   await expect(page.locator('[id="tag/quotes/operation/create_quote"]')).toContainText("POST");
-  const example = (operation: string) => page.locator(`section[id$="/operation/${operation}"] pre`);
+  const example = (operation: string) => page.getByRole("region", { name: /: request$/ }).and(page.locator(`section[id$="/operation/${operation}"] pre`));
   await expect(example("get_attestation")).toContainText("?nonce=$NONCE");
   await expect(example("get_guest_info")).toContainText("/v1/attestation/info");
   await expect(example("get_guest_info")).not.toContainText("Authorization");

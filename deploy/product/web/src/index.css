@@ -77,12 +77,12 @@
        payment goes through (e2e/demo.spec.ts measures every state and asserts the height holds):
        where the panels stack (a tablet), the customer's view, which the payment changes; from lg,
        where they sit side by side, their row. Each is measured at its layout's narrowest width
-       (sm, lg, xl; 2xl is no taller than xl), with 1rem to spare. On a phone the view is as tall
-       as its content: a fixed height would leave the form a screen of empty card, and the view
+       (sm, lg, xl; 2xl is no taller than xl), with 1rem to spare: the tallest are the deposit
+       address and the checkout's "Manual transfer" and QR code tabs. On a phone the view is as tall as its content: a fixed height would leave the form a screen of empty card, and the view
        changes there only on the payer's action. */
-    --spacing-demo-view-sm: 56.5rem;
-    --spacing-demo-lg: 70.5rem;
-    --spacing-demo-xl: 54rem;
+    --spacing-demo-view-sm: 69rem;
+    --spacing-demo-lg: 76rem;
+    --spacing-demo-xl: 69rem;
     /* Running text's measure: 36em, about 75 characters of Geist at any size (a lead's line is as
        long, in words, as a paragraph's), however wide its column. */
     --container-measure: 36em;
@@ -273,7 +273,8 @@
     --focus: oklch(0.93 0.19 124);
     --ring: var(--focus);
     --code: oklch(0.17 0 0);
-    --code-border: oklch(1 0 0 / 10%);
+    /* A clear edge where the code window meets the dark page. */
+    --code-border: oklch(1 0 0 / 14%);
     --brand-ink: oklch(0.93 0.19 124);
     --band: oklch(0.215 0.014 118);
     /* On a dark page, elevation is a lighter edge on top rather than a shadow. */
@@ -403,6 +404,13 @@
      index's first column (short links, package names) not at all. */
   .docs-prose :where(td code, th code) { overflow-wrap: normal; }
   .docs-prose :where(.unbroken) { white-space: nowrap; }
+  /* Inline code of up to 32 characters (scripts/markdown.ts) on one line, from a 360px screen: its
+     spaces kept and its word-break opportunities (<wbr>, which a browser honours even in nowrap
+     text) taken out. */
+  @media (width >= 22.5rem) {
+    .docs-prose :where(.code-whole) { white-space: nowrap; }
+    .docs-prose :where(.code-whole wbr) { display: none; }
+  }
   .docs-prose :where(table.index td:first-child) { white-space: nowrap; }
   /* On a phone, each row is a block, each cell under its column's name (scripts/markdown.ts gives
      every cell its header as data-label): long identifiers keep their line instead of breaking
@@ -427,6 +435,11 @@
   .docs-prose .diagram-viewer::backdrop { @apply bg-black/60; }
   .docs-prose .diagram-viewer button { @apply sticky top-0 left-0 rounded bg-background px-2; }
   .docs-prose .diagram-viewer img { max-width: none; }
+  /* A changelog version's date: the one small label, above its number. */
+  .docs-prose :where(.changelog-date) { @apply mb-2 block mono-label text-muted-foreground; }
+  /* The changelog's earlier versions, folded under one native disclosure. */
+  .docs-prose :where(.changelog-earlier) { @apply mt-16 border-t pt-8; }
+  .docs-prose :where(.changelog-earlier > summary) { @apply inline-flex min-h-11 cursor-pointer items-center rounded-md border bg-card px-4 text-sm font-medium text-foreground shadow-card hover:bg-muted; }
   /* A heading that is a link (a changelog's version) keeps the heading's look. */
   .docs-prose :where(h2, h3, h4) :where(a:not(.heading-anchor)) { color: inherit; font-weight: inherit; text-decoration: none; }
   .docs-prose :where(.heading-anchor) { @apply ml-2 text-muted-foreground no-underline opacity-0 transition-opacity; }

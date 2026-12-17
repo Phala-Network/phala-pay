@@ -10,6 +10,12 @@ const UNITS = /((?:-{0,2}[\p{L}\p{N}@/.~$]+(?:[-–][\p{L}\p{N}.$]+)+)|Phala Pay
 
 /** The longest run kept on one line: 16 characters fit the narrowest column the site sets text in. */
 export const LONGEST_UNBROKEN = 16;
+/**
+ * The longest inline code kept on one line in running text: an identifier such as
+ * `asset_not_accepted` reads as two tokens when it breaks at its underscore. Longer code still
+ * breaks where it divides.
+ */
+export const LONGEST_UNBROKEN_CODE = 32;
 
 /**
  * `text` split around its units: the parts at odd indices are units (none longer than

@@ -261,6 +261,10 @@ class Service:
         self.sweeps_block = False
         self.sweeps_started = threading.Event()
         self.sweeps_release = threading.Event()
+        # Quote creations' idempotency, as the service keeps it: each key's body, and whether a
+        # request with the key is still running (`409 idempotency_key_in_use`).
+        self.quote_keys: dict[str, bytes] = {}
+        self.quote_in_use = False
         # Test PHA and a second token on the product's chain, and a token on a chain the
         # product's pins do not cover.
         self.assets = [
@@ -286,6 +290,11 @@ class Service:
             }
             return httpx.Response(200, json=config)
         if path == "/v1/quotes":
+            key = request.headers.get("idempotency-key", "")
+            if self.quote_keys.setdefault(key, request.content) != request.content:
+                return _error(400, "idempotency_key_reused")
+            if self.quote_in_use:
+                return _error(409, "idempotency_key_in_use")
             self.quote = _quote(
                 body["client_reference_id"],
                 metadata=body["metadata"],
@@ -554,6 +563,80 @@ def test_quote_attempts_are_stable_and_scoped(demo: tuple[DemoConsole, Service])
     # The same browser key from another workspace cannot replay the first secret.
     _post(console, _account(console), "quotes", request)
     assert service.requests[-1].headers["idempotency-key"] != key
+
+
+def test_a_replayed_quote_spends_no_quote_budget(demo: tuple[DemoConsole, Service]) -> None:
+    console, service = demo
+    cookie = _account(console)
+    request = {"amount": 2500, "chain_id": 11155111, "asset": "pha"}
+    replayed = {**request, "idempotency_key": str(uuid.uuid4())}
+    # The browser retrying a lost response: each replay reaches the service, which answers it.
+    for _ in range(5):
+        assert _post(console, cookie, "quotes", replayed)[0] == HTTPStatus.OK
+    calls = [r for r in service.requests if r.method == "POST" and r.url.path == "/v1/quotes"]
+    assert len(calls) == 5
+    # The first attempt spent one of the workspace's three a minute; the replays spent none.
+    new = [{**request, "idempotency_key": str(uuid.uuid4())} for _ in range(3)]
+    statuses = [_post(console, cookie, "quotes", each)[0] for each in new]
+    assert statuses == [HTTPStatus.OK, HTTPStatus.OK, HTTPStatus.TOO_MANY_REQUESTS]
+
+
+def test_a_replay_flood_is_held_to_the_write_budget(demo: tuple[DemoConsole, Service]) -> None:
+    console, service = demo
+    cookie = _account(console)
+    request = {"amount": 2500, "chain_id": 11155111, "asset": "pha"}
+    replayed = {**request, "idempotency_key": str(uuid.uuid4())}
+    assert _post(console, cookie, "quotes", replayed)[0] == HTTPStatus.OK
+    # Each replay spends one of the workspace's ten writes a minute; the eleventh is refused
+    # before it reaches the service.
+    statuses = [_post(console, cookie, "quotes", replayed)[0] for _ in range(11)]
+    assert statuses == [HTTPStatus.OK] * 10 + [HTTPStatus.TOO_MANY_REQUESTS]
+    calls = [r for r in service.requests if r.method == "POST" and r.url.path == "/v1/quotes"]
+    assert len(calls) == 11
+
+
+def test_a_quote_key_older_than_a_day_is_a_new_quote(
+    demo: tuple[DemoConsole, Service], clock: Clock
+) -> None:
+    console, _ = demo
+    cookie = _account(console)
+    request = {"amount": 2500, "chain_id": 11155111, "asset": "pha"}
+    old = {**request, "idempotency_key": str(uuid.uuid4())}
+    assert _post(console, cookie, "quotes", old)[0] == HTTPStatus.OK
+    # Past the service's 24 hours the key is no replay: it spends a quote budget again, the
+    # third of the workspace's three a minute, so a fourth quote is refused.
+    clock.now += 86_401
+    for _ in range(2):
+        new = {**request, "idempotency_key": str(uuid.uuid4())}
+        assert _post(console, cookie, "quotes", new)[0] == HTTPStatus.OK
+    assert _post(console, cookie, "quotes", old)[0] == HTTPStatus.OK
+    another = {**request, "idempotency_key": str(uuid.uuid4())}
+    assert _post(console, cookie, "quotes", another)[0] == HTTPStatus.TOO_MANY_REQUESTS
+
+
+def test_a_quote_key_with_another_amount_or_still_running_is_refused(
+    demo: tuple[DemoConsole, Service],
+) -> None:
+    console, service = demo
+    cookie = _account(console)
+    request = {
+        "amount": 2500,
+        "chain_id": 11155111,
+        "asset": "pha",
+        "idempotency_key": str(uuid.uuid4()),
+    }
+    assert _post(console, cookie, "quotes", request)[0] == HTTPStatus.OK
+    # The same key with another amount: the service refuses it, and so does the demo.
+    assert _post(console, cookie, "quotes", {**request, "amount": 2600}) == (
+        HTTPStatus.BAD_REQUEST,
+        {"code": "idempotency_key_reused"},
+    )
+    # While the first request with a key still runs: a conflict the browser retries with the key.
+    service.quote_in_use = True
+    assert _post(console, cookie, "quotes", request) == (
+        HTTPStatus.CONFLICT,
+        {"code": "idempotency_key_in_use"},
+    )
 
 
 def _steps(console: DemoConsole, cookie: str, path: str = f"quotes/{QUOTE}") -> dict[str, str]:

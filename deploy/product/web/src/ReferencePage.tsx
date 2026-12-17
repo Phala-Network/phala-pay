@@ -1,9 +1,11 @@
+import { ChevronRight } from "lucide-react";
 import type { ReactNode } from "react";
 import type { Field, OperationModel, ReferenceModel, TypeNode } from "../scripts/reference.ts";
 import { CodeBody, CodeWindow, HighlightedLines } from "@/components/code";
 import { cn } from "@/lib/utils";
 import { Eyebrow } from "./Site.js";
 import { divided } from "./text.js";
+import { LONGEST_UNBROKEN_CODE } from "@/lib/typesetting";
 import { DocsMobileNav, LABEL, NAV_LINK, NAV_COLUMN, NAV_SCROLL, PAGE_COLUMN, PROSE, SIDEBAR_LAYOUT } from "./DocsPage.js";
 
 /**
@@ -14,14 +16,15 @@ import { DocsMobileNav, LABEL, NAV_LINK, NAV_COLUMN, NAV_SCROLL, PAGE_COLUMN, PR
 const PART = "grid gap-y-10 xl:grid-cols-9 xl:items-baseline xl:gap-x-12 2xl:gap-x-16";
 
 /**
- * A method as a small mono badge, tinted by its family (a read, a write, a removal); its text stays
- * in the foreground colour, so it keeps its contrast whatever the tint.
+ * A method as a small mono badge, tinted by its family: a read in the success tint, a write neutral,
+ * a removal in the destructive tint. Its text stays in the foreground colour, so it keeps its
+ * contrast whatever the tint.
  */
 function Method({ method, className }: { method: string; className?: string }) {
   return (
     <span className={cn(
       "inline-flex h-5 min-w-12 shrink-0 items-center justify-center rounded-sm border px-1.5 font-mono text-xs font-semibold text-foreground uppercase",
-      method === "get" ? "border-success/30 bg-success-muted" : method === "delete" ? "border-destructive/30 bg-destructive-muted" : "border-brand-ink/30 bg-brand/15",
+      method === "get" ? "border-success/40 bg-success-muted" : method === "delete" ? "border-destructive/40 bg-destructive-muted" : "border-border-strong bg-muted",
       className,
     )}>
       {method}
@@ -66,7 +69,10 @@ function Fields({ fields, nested = false }: { fields: Field[]; nested?: boolean 
       {fields.map((field) => (
         <div key={field.name} className="py-4">
           <dt className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-            <code className="min-w-0 font-mono text-mono font-semibold text-foreground">{divided(field.name)}</code>
+            {/* A name up to LONGEST_UNBROKEN_CODE characters on one line; a longer one breaks where it divides. */}
+            <code className="min-w-0 font-mono text-mono font-semibold text-foreground">
+              {field.name.length <= LONGEST_UNBROKEN_CODE ? <span className="whitespace-nowrap">{field.name}</span> : divided(field.name)}
+            </code>
             <span className="font-mono text-xs text-muted-foreground"><TypeLabel type={field.type} /></span>
             {field.required && <span className="mono-label text-foreground">required</span>}
           </dt>
@@ -88,7 +94,9 @@ function Fields({ fields, nested = false }: { fields: Field[]; nested?: boolean 
   );
 }
 
-function Example({ title, label, lines }: { title: string; label: string; lines: Parameters<typeof HighlightedLines>[0]["lines"] }) {
+type Lines = Parameters<typeof HighlightedLines>[0]["lines"];
+
+function Example({ title, label, lines }: { title: string; label: string; lines: Lines }) {
   return (
     <CodeWindow header={<span className="text-sm text-code-muted">{title}</span>}>
       <CodeBody label={label}>
@@ -98,8 +106,9 @@ function Example({ title, label, lines }: { title: string; label: string; lines:
   );
 }
 
-function OperationSection({ operation }: { operation: OperationModel }) {
+function OperationSection({ operation, examples }: { operation: OperationModel; examples: ReadonlyMap<string, Lines> }) {
   const success = operation.responses.find(({ status }) => status.startsWith("2"));
+  const response = success?.type?.kind === "ref" ? examples.get(success.type.name) : undefined;
   return (
     <section id={operation.anchor} aria-labelledby={`${operation.anchor}-title`} className="scroll-mt-20 border-t py-14 2xl:py-16">
       <div data-layout="operation" className={PART}>
@@ -139,16 +148,26 @@ function OperationSection({ operation }: { operation: OperationModel }) {
             </dl>
           </div>
         </div>
-        {/* The request; the response is the object it returns, whose example is under Objects (once
-            for every operation that returns it). In the page's flow: only the navigation scrolls on
-            its own. */}
-        <div data-column="right" className="flex min-w-0 flex-col gap-3 xl:col-span-5">
+        {/* The request, and folded under it the object the response returns (its example, as under
+            Objects). From xl the column stays in view beside a long operation, as Stripe's API
+            reference keeps its examples. */}
+        <div data-column="right" className="flex min-w-0 flex-col gap-3 xl:sticky xl:top-20 xl:col-span-5">
           <Example title="Request" label={`${operation.summary}: request`} lines={operation.request} />
-          {success?.type !== undefined && (
+          {success?.type !== undefined && (response === undefined ? (
             <p className="text-sm text-muted-foreground">
               Response {success.status}: <span className="font-mono text-xs"><TypeLabel type={success.type} /></span>
             </p>
-          )}
+          ) : (
+            <details className="group">
+              <summary className="inline-flex min-h-8 cursor-pointer items-center gap-1.5 rounded-md text-sm text-muted-foreground hover:text-foreground [&::-webkit-details-marker]:hidden">
+                <ChevronRight aria-hidden="true" strokeWidth={1.75} className="size-4 group-open:rotate-90 motion-safe:transition-transform" />
+                Response {success.status}: <span className="font-mono text-xs"><SchemaName name={success.type.kind === "ref" ? success.type.name : ""} /></span>
+              </summary>
+              <div className="mt-2">
+                <Example title={`Response ${success.status}`} label={`${operation.summary}: response`} lines={response} />
+              </div>
+            </details>
+          ))}
         </div>
       </div>
     </section>
@@ -158,7 +177,7 @@ function OperationSection({ operation }: { operation: OperationModel }) {
 /** The reference's navigation: the introduction's sections, then each tag with its operations. */
 function ReferenceNav({ model }: { model: ReferenceModel }) {
   return (
-    <nav aria-label="API reference" className="text-sm">
+    <nav aria-label="API reference" data-scroll-spy className="text-sm">
       <p className={cn(LABEL, "pr-2 pb-1.5 pl-2.5")}>Introduction</p>
       <ul>
         {model.intro.map(({ id, title }) => (
@@ -167,7 +186,7 @@ function ReferenceNav({ model }: { model: ReferenceModel }) {
       </ul>
       {model.tags.map(({ name, title, anchor, operations }) => (
         <div key={name} className="mt-5">
-          <a href={`#${anchor}`} className={cn(LABEL, "block pr-2 pb-1 pl-2.5 hover:text-foreground")}>{title}</a>
+          <a href={`#${anchor}`} className={cn(LABEL, "block pr-2 pb-1 pl-2.5 hover:text-foreground aria-[current=location]:text-foreground")}>{title}</a>
           <ul>
             {operations.map((operation) => (
               <li key={operation.id}>
@@ -180,12 +199,13 @@ function ReferenceNav({ model }: { model: ReferenceModel }) {
           </ul>
         </div>
       ))}
-      <a href="#objects" className={cn(LABEL, "mt-5 block pr-2 pl-2.5 hover:text-foreground")}>Objects</a>
+      <a href="#objects" className={cn(LABEL, "mt-5 block pr-2 pl-2.5 hover:text-foreground aria-[current=location]:text-foreground")}>Objects</a>
     </nav>
   );
 }
 
 export function ReferencePage({ model }: { model: ReferenceModel }) {
+  const examples = new Map(model.schemas.flatMap(({ name, example }) => (example === undefined ? [] : [[name, example] as const])));
   return (
     <div data-layout="sidebar" className={SIDEBAR_LAYOUT}>
       {/* The one part of the site that scrolls on its own: the reference's navigation. */}
@@ -218,7 +238,7 @@ export function ReferencePage({ model }: { model: ReferenceModel }) {
             <h2 id={`${anchor}-title`} className="text-title-sm font-semibold">{title}<span className="sr-only"> operations</span></h2>
             {html !== "" && <div className={cn(PROSE, "mt-4")} dangerouslySetInnerHTML={{ __html: html }} />}
             <div className="mt-8">
-              {operations.map((operation) => <OperationSection key={operation.id} operation={operation} />)}
+              {operations.map((operation) => <OperationSection key={operation.id} operation={operation} examples={examples} />)}
             </div>
           </section>
         ))}

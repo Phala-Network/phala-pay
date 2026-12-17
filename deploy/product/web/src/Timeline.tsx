@@ -26,7 +26,7 @@ import { divided, unbroken } from "./text.js";
 // A step that usually takes a known time says so on its line until it happens (`usually`); the
 // credit's comes from the chain's `typical_credit_seconds` (`GET /v1/config`).
 // `short` names a step in the stepper's narrow columns from lg.
-const STEP_COPY: Record<StepKey, { title: string; short: string; hint: string; failed?: string; usually?: string }> = {
+const STEP_COPY: Record<StepKey, { title: string; short: string; hint: string; failed?: string; usually?: string; waiting?: { title: string; short: string } }> = {
   quote_created: {
     short: "Quote",
     title: "Quote created",
@@ -35,6 +35,9 @@ const STEP_COPY: Record<StepKey, { title: string; short: string; hint: string; f
   sent: {
     short: "Sent",
     title: "Sent on chain",
+    // Until a transaction is seen, the step is named for what it waits for, with no time: a time
+    // beside "Sent" would read as a payment that went out.
+    waiting: { short: "Awaiting", title: "Awaiting payment" },
     hint: "Waiting for a transfer to the address.",
     failed: "The quote expired without a payment.",
   },
@@ -137,7 +140,7 @@ export function EventStream({ timeline: timelineView, loading }: { timeline: Que
             sent={sent}
             // The current step shows when it started: when the step before it completed.
             since={
-              step.state === "current" && step.at === null
+              step.state === "current" && step.at === null && STEP_COPY[step.key].waiting === undefined
                 ? Math.max(0, ...steps.slice(0, index).map((each) => each.at ?? 0)) || null
                 : null
             }
@@ -192,6 +195,12 @@ interface StepToken {
   creditSeconds: number | null;
 }
 
+/** A step's copy as it stands: a step still waiting for its event under its waiting name. */
+function stepCopy(step: Step) {
+  const copy = STEP_COPY[step.key];
+  return step.state === "current" && copy.waiting !== undefined ? { ...copy, ...copy.waiting } : copy;
+}
+
 /** Seconds since the payment was sent, for the steps after it. */
 function elapsedOf(step: Step, sent: number | null): number | null {
   return step.at !== null && sent !== null && step.key !== "sent" && step.key !== "quote_created" ? step.at - sent : null;
@@ -220,7 +229,7 @@ function StreamStep({
   details: string;
   onToggle: () => void;
 }) {
-  const copy = STEP_COPY[step.key];
+  const copy = stepCopy(step);
   const usually =
     step.key === "credited" ? (token.creditSeconds === null ? undefined : approx(token.creditSeconds)) : copy.usually;
   const elapsed = elapsedOf(step, sent);
@@ -297,7 +306,7 @@ function RequestPath({ path, summary = false, query = false }: { path: string; s
 
 /** An opened step: what it waits for, when it happened, and its data. */
 function StepDetails({ id, step, sent, token }: { id: string; step: Step; sent: number | null; token: StepToken }) {
-  const copy = STEP_COPY[step.key];
+  const copy = stepCopy(step);
   const elapsed = elapsedOf(step, sent);
   return (
     <section id={id} aria-label={`${copy.title}: details`} data-step-details={step.key}

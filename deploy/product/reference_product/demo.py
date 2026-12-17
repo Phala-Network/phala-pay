@@ -48,7 +48,7 @@ import secrets
 import threading
 import time
 import uuid
-from collections import deque
+from collections import OrderedDict, deque
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
@@ -154,6 +154,13 @@ class _LastGoodSweepGroup:
     as_of: int
 
 
+# How long the service keeps a request's idempotency record (it prunes keys after 24 hours): a
+# quote's key repeated within it is a replay, answered from that record.
+QUOTE_REPLAY_SECONDS = 86_400
+# The most quote keys remembered as sent, oldest forgotten first.
+QUOTE_ATTEMPTS_KEPT = 10_000
+
+
 class RateLimiter:
     """At most `limit` events per key in any `window` seconds."""
 
@@ -244,6 +251,14 @@ class DemoConsole:
         self._quotes_per_account = RateLimiter(3, 60, clock)
         self._quotes_per_day = RateLimiter(20, 86_400, clock)
         self._quotes = RateLimiter(30, 60, clock)
+        # The scoped idempotency keys of quotes already sent to the service, with when each was
+        # first sent, oldest first: a replay (the browser retrying a lost response) spends the
+        # write budgets below rather than the quote budgets above, and the service answers it from
+        # its idempotency record. Only while the service keeps that record (QUOTE_REPLAY_SECONDS);
+        # later, and once forgotten here (bounded, as the limiters' own keys are), a key is a new
+        # quote again.
+        self._sent_quote_attempts: OrderedDict[uuid.UUID, float] = OrderedDict()
+        self._sent_quote_attempts_lock = threading.Lock()
         self._writes_per_account = RateLimiter(10, 60, clock)
         self._writes = RateLimiter(60, 60, clock)
         self._reads = RateLimiter(120, 60, clock)
@@ -521,11 +536,7 @@ class DemoConsole:
         pair = (chain_id, asset)
         if type(chain_id) is not int or not isinstance(asset, str) or pair not in offered:
             return _json(HTTPStatus.BAD_REQUEST, {"code": "asset_invalid"})
-        if not (
-            self._quotes.allow("global")
-            and self._quotes_per_account.allow(account)
-            and self._quotes_per_day.allow(account)
-        ):
+        if not self._spend_quote_budget(account, attempt):
             return _json(HTTPStatus.TOO_MANY_REQUESTS, {"code": "rate_limited"})
         # The console's order id travels in `metadata`, to the deposit and its webhooks.
         order_id = f"order_{attempt.hex[:12]}"
@@ -579,6 +590,29 @@ class DemoConsole:
                 "api": calls,
             },
         )
+
+    def _spend_quote_budget(self, account: str, attempt: uuid.UUID) -> bool:
+        """Whether a quote attempt may reach the service: a replay of one sent in the last
+        QUOTE_REPLAY_SECONDS spends the global and per-account write budgets; any other attempt
+        spends the global, per-account, and daily quote budgets."""
+        now = self._clock()
+        with self._sent_quote_attempts_lock:
+            sent = self._sent_quote_attempts
+            # Oldest first, and never reordered: what has outlived the service's record goes.
+            while sent and next(iter(sent.values())) <= now - QUOTE_REPLAY_SECONDS:
+                sent.popitem(last=False)
+            if attempt in sent:
+                return self._writes.allow("global") and self._writes_per_account.allow(account)
+            if not (
+                self._quotes.allow("global")
+                and self._quotes_per_account.allow(account)
+                and self._quotes_per_day.allow(account)
+            ):
+                return False
+            sent[attempt] = now
+            if len(sent) > QUOTE_ATTEMPTS_KEPT:
+                sent.popitem(last=False)
+            return True
 
     def _quote_timeline(self, account: str, quote_id: str) -> dict[str, Any] | None:
         with self.ledger.transaction() as db:
@@ -1640,6 +1674,10 @@ def _failure_value(error: Exception) -> Failure:
     if isinstance(error, ApiError):
         if error.status_code == 429:
             status = HTTPStatus.TOO_MANY_REQUESTS
+        elif error.status_code == 409:
+            # Only `idempotency_key_in_use`: the first request with the key still runs, and the
+            # same request retried with the same key gets its response.
+            status = HTTPStatus.CONFLICT
         elif 400 <= error.status_code < 500:
             status = HTTPStatus.BAD_REQUEST
         else:

@@ -75,9 +75,14 @@ export function useNetworks() {
   });
 }
 
-/** The service's attestation, checked by the product (cached there for 5 minutes). */
-export function useTrust() {
+/**
+ * The service's attestation, checked by the product (cached there for 5 minutes). With `fetch`
+ * false, only what is already cached: the backend's header reads it without asking for it, so
+ * nothing requests it before the Trust tab is opened.
+ */
+export function useTrust({ fetch = true }: { fetch?: boolean } = {}) {
   return useQuery({
+    enabled: fetch,
     queryKey: keys.trust,
     queryFn: ({ signal }) => getTrust(signal),
     staleTime: CONFIG_STALE_TIME_MS,

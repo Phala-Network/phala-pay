@@ -6,7 +6,7 @@ import { Suspense, lazy, useId, useState, type ReactNode } from "react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
-import { Field, FieldLabel } from "@/components/ui/field";
+import { Field, FieldError, FieldLabel } from "@/components/ui/field";
 import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from "@/components/ui/input-group";
 import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmented-control";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -123,11 +123,11 @@ export function Product({
             <AlertDescription>{accountView.error}</AlertDescription>
           </Alert>
         ) : (
-          <section aria-labelledby="pay-title" className="flex flex-col">
+          <section aria-labelledby="pay-title" className="flex flex-1 flex-col">
             <h4 id="pay-title" className="sr-only">
               Add credits
             </h4>
-            <Tabs value={method} onValueChange={(value) => onMethodChange(value === "address" ? "address" : "quote")}>
+            <Tabs value={method} className="flex-1" onValueChange={(value) => onMethodChange(value === "address" ? "address" : "quote")}>
               <TabsList aria-label="Payment method" className="w-full">
                 {/* Under 384px, labels padded 4px rather than 8px, so both fit the pill. */}
                 {METHODS.map(({ id, label }) => (
@@ -138,7 +138,7 @@ export function Product({
               </TabsList>
               {/* Kept mounted, as the address's tab is, so that a quote being paid survives a look at
                   the other method. */}
-              <TabsContent value="quote" forceMount hidden={method !== "quote"} className="pt-6">
+              <TabsContent value="quote" forceMount hidden={method !== "quote"} className="flex flex-col pt-6">
                 <QuotePayment
                   account={account}
                   networks={networksView}
@@ -388,7 +388,7 @@ function QuotePayment({
 
   return (
     // The form's fields apart; the checkout close to the bonus over it, as the receipt under it.
-    <div className={cn("flex flex-col", choosing ? "gap-5" : "gap-3")}>
+    <div className={cn("flex flex-1 flex-col", choosing ? "gap-5" : "gap-3")}>
       {choosing && (
         <>
           <Field>
@@ -402,6 +402,7 @@ function QuotePayment({
                 setPreset(value === "custom" ? "custom" : Number(value));
               }}
               aria-labelledby={`${id}-amount-label`}
+              aria-describedby={preset !== "custom" && invalid !== null ? `${id}-error` : undefined}
               disabled={!ready || step === "creating"}
             >
               {amounts.map((each) => (
@@ -410,6 +411,8 @@ function QuotePayment({
                 </SegmentedControlItem>
               ))}
             </SegmentedControl>
+            {/* A preset out of the token's range has no field of its own: its error under the amounts. */}
+            {preset !== "custom" && invalid !== null && <FieldError id={`${id}-error`}>{invalid}</FieldError>}
           </Field>
           {preset === "custom" && (
             <Field>
@@ -434,6 +437,7 @@ function QuotePayment({
                   }}
                 />
               </InputGroup>
+              {invalid !== null && <FieldError id={`${id}-error`}>{invalid}</FieldError>}
             </Field>
           )}
         </>
@@ -507,11 +511,14 @@ function QuotePayment({
           </p>
         </div>
       )}
-      {choosing && invalid !== null && (
-        <Alert variant="destructive">
-          <CircleAlert aria-hidden="true" />
-          <AlertDescription id={`${id}-error`}>{invalid}</AlertDescription>
-        </Alert>
+      {/* Until the checkout opens, its place: the card keeps the height of its tallest state (from
+          sm, src/index.css), and this takes the spare height of the form's, so the form does not
+          sit over an empty card. It is no taller than its text, which the spare height always exceeds, so its going moves nothing. */}
+      {choosing && (
+        <div data-testid="checkout-placeholder"
+          className="hidden flex-1 items-center justify-center rounded-lg border border-dashed px-6 py-4 text-center text-sm text-pretty text-muted-foreground sm:flex">
+          <p className="max-w-64">Your checkout opens here: pay from a browser wallet, by QR code, or by manual transfer.</p>
+        </div>
       )}
       {short !== null && status === "waiting" && session !== null && paying !== undefined && (
         <FundWallet network={paying.network} token={paying.token} needed={BigInt(session.amount_atomic)} wallet={short} />

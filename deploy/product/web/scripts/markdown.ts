@@ -9,11 +9,11 @@ import rehypeStringify from "rehype-stringify";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import remarkRehype, { type Options as RemarkRehypeOptions } from "remark-rehype";
-import { unified, type PluggableList } from "unified";
+import { unified, type Pluggable, type PluggableList } from "unified";
 import { visit } from "unist-util-visit";
 import { DOCS, docPath } from "../src/content/docs.ts";
 import { tokenize } from "./highlight.ts";
-import { LONGEST_UNBROKEN, splitIdentifier, splitUnits } from "../src/lib/typesetting.ts";
+import { LONGEST_UNBROKEN, LONGEST_UNBROKEN_CODE, splitIdentifier, splitUnits } from "../src/lib/typesetting.ts";
 
 /**
  * The site's markdown, rendered at build time: GitHub-flavoured markdown (tables, task lists,
@@ -150,8 +150,10 @@ function rehypeLinks(file: string) {
 
 /**
  * Line breaks where they read well. The units of src/lib/typesetting.ts ("ERC-20", "Phala Pay",
- * "~7 s") are kept whole (`unbroken`, src/index.css), and so is each identifier of up to
- * LONGEST_UNBROKEN characters in inline code outside a table (rehypeTables segments a table's). A
+ * "~7 s") are kept whole (`unbroken`, src/index.css); so is inline code of up to
+ * LONGEST_UNBROKEN_CODE characters outside a table and a heading from a 360px screen (`code-whole`;
+ * rehypeTables segments a table's), and each identifier of up to LONGEST_UNBROKEN characters in
+ * any code. A
  * longer one, an identifier or a URL in text,
  * and any in a heading (set larger) break only where they divide (`splitIdentifier`): after `_`,
  * `/`, `.`, `-`, … or before a capital; a part longer still (a hash) anywhere.
@@ -164,9 +166,14 @@ function rehypeLineBreaks() {
   ]);
   const words = (value: string, each: (word: string) => ElementContent[]) =>
     value.split(/(\s+)/).flatMap((word) => word === "" ? [] : /^\s+$/.test(word) ? [text(word)] : each(word));
-  const code = (value: string, heading: boolean): ElementContent[] => splitUnits(value).flatMap((part, index) =>
+  const parts = (value: string, heading: boolean): ElementContent[] => splitUnits(value).flatMap((part, index) =>
     index % 2 === 1 && !heading ? [kept(part)]
       : words(part, (word) => word.length <= LONGEST_UNBROKEN && !heading ? [kept(word)] : divide(word, true)));
+  // Short code is kept whole where the column holds it (`code-whole`, src/index.css); narrower, it
+  // breaks where it divides, as longer code does.
+  const code = (value: string, heading: boolean): ElementContent[] => !heading && value.length <= LONGEST_UNBROKEN_CODE
+    ? [element("span", { className: ["code-whole"] }, parts(value, heading))]
+    : parts(value, heading);
   const prose = (value: string): ElementContent[] => splitUnits(value).flatMap((part, index) =>
     index % 2 === 1 ? [kept(part)]
       : words(part, (word) => word.length <= LONGEST_UNBROKEN ? [text(word)] : divide(word, false)));
@@ -209,7 +216,7 @@ function rehypeTables() {
         }
       });
       // An identifier in a cell wraps where it divides (`TOPUP_ADMIN_` / `PUBLIC_KEY`) and nowhere
-      // else: each word's parts between separators are kept whole (`unbroken`, src/index.css),
+      // else (kept whole, it would widen its column and fold the others' headers): each word's parts between separators are kept whole (`unbroken`, src/index.css),
       // with a word-break opportunity after each separator; spaces still break.
       visit(table, "element", (code: Element) => {
         if (code.tagName !== "code") return;
@@ -262,6 +269,51 @@ function rehypeOutline(outline: { title: string; description: string; toc: TocEn
   };
 }
 
+/** The changelog's versions shown open; the earlier ones fold under one native disclosure. */
+const CHANGELOG_OPEN_VERSIONS = 10;
+const EARLIER_VERSIONS_ID = "earlier-versions";
+
+/**
+ * The changelog as Linear's reads: each version's date a small mono label above its number, the
+ * latest CHANGELOG_OPEN_VERSIONS versions open, and the earlier ones folded in one `<details>` (no
+ * script; a link to an earlier version opens it, src/docs-main.tsx), which the outline lists as
+ * one entry in their place.
+ */
+function rehypeChangelog(outline: { toc: TocEntry[] }) {
+  return (tree: Root) => {
+    const versions: number[] = [];
+    tree.children.forEach((node, index) => {
+      if (node.type !== "element" || node.tagName !== "h2") return;
+      const last = node.children.at(-1);
+      const dated = last?.type === "text" ? /^\s*-\s*(\d{4}-\d{2}-\d{2})\s*$/.exec(last.value) : null;
+      if (dated === null || dated[1] === undefined) return;
+      versions.push(index);
+      // The outline names the version alone; its date is the label above it.
+      const entry = outline.toc.find(({ id }) => id === node.properties.id);
+      if (entry !== undefined) entry.text = entry.text.replace(/\s*-\s*\d{4}-\d{2}-\d{2}\s*$/, "");
+      node.children = [
+        element("span", { className: ["changelog-date"] }, [element("time", { dateTime: dated[1] }, [text(dated[1])])]),
+        ...node.children.slice(0, -1),
+      ];
+    });
+    const fold = versions[CHANGELOG_OPEN_VERSIONS];
+    if (fold === undefined) return;
+    const earlier = tree.children.splice(fold).filter((node): node is ElementContent => node.type !== "doctype");
+    const folded = new Set<string>();
+    visit({ type: "root", children: earlier }, "element", (node: Element) => {
+      if (typeof node.properties.id === "string") folded.add(node.properties.id);
+    });
+    const count = versions.length - CHANGELOG_OPEN_VERSIONS;
+    tree.children.push(element("details", { id: EARLIER_VERSIONS_ID, className: ["changelog-earlier"] }, [
+      element("summary", {}, [text(`Earlier versions (${count})`)]),
+      ...earlier,
+    ]));
+    const at = outline.toc.findIndex(({ id }) => folded.has(id));
+    outline.toc = outline.toc.filter(({ id }) => !folded.has(id));
+    outline.toc.splice(at === -1 ? outline.toc.length : at, 0, { depth: 2, id: EARLIER_VERSIONS_ID, text: "Earlier versions" });
+  };
+}
+
 /** At most 160 characters, cut at a word, for a meta description. */
 export function summarize(value: string): string {
   if (value.length <= 160) return value;
@@ -297,7 +349,8 @@ export async function renderDoc(file: string): Promise<RenderedDoc> {
   const source = await readFile(resolve(REPO_ROOT, file), "utf8");
   const outline = { title: "", description: "", toc: [] as TocEntry[] };
   const html = await toHtml(source, [
-    rehypeSlug, [rehypeOutline, outline], [rehypeAutolinkHeadings, anchors], [rehypeLinks, file], [rehypeCodeBlocks, file], rehypeTables, rehypeLineBreaks,
+    rehypeSlug, [rehypeOutline, outline], ...(file === "CHANGELOG.md" ? [[rehypeChangelog, outline] satisfies Pluggable] : []),
+    [rehypeAutolinkHeadings, anchors], [rehypeLinks, file], [rehypeCodeBlocks, file], rehypeTables, rehypeLineBreaks,
   ]);
   return { title: outline.title, description: summarize(outline.description), html, toc: outline.toc };
 }

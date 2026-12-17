@@ -22,7 +22,7 @@ await test("an identifier or a URL divides after its separators, and only there"
 await test("rendered markdown keeps units and short identifiers whole, and breaks long ones only where they divide", async () => {
   const { renderFragment } = await import("./markdown.ts");
   const html = await renderFragment(
-    "A five-minute scan at ~7 s by Phala Pay; set `topup_admin` or `payment_settings_unconfirmed`, an operator-supplement entry.\n\n### `refund_attachment_limit_exceeded`\n",
+    "A five-minute scan at ~7 s by Phala Pay; set `topup_admin`, `payment_settings_unconfirmed`, or `quote.payment_settings.unconfirmed_threshold`, an operator-supplement entry.\n\n### `refund_attachment_limit_exceeded`\n",
     "docs/integration.md",
   );
   for (const unit of ["five-minute", "~7 s", "Phala Pay", "topup_admin"]) {
@@ -30,7 +30,9 @@ await test("rendered markdown keeps units and short identifiers whole, and break
   }
   // Longer than a narrow column holds: it may break, at its hyphen or after its separators only.
   assert.ok(!html.includes(`<span class="unbroken">operator-supplement</span>`));
-  assert.ok(html.includes(`<span class="unbroken">payment_</span><wbr><span class="unbroken">settings_</span><wbr><span class="unbroken">unconfirmed</span>`));
+  // Inline code of up to 32 characters is kept whole as one (src/index.css, `code-whole`).
+  assert.ok(html.includes(`<span class="code-whole"><span class="unbroken">payment_</span><wbr><span class="unbroken">settings_</span><wbr><span class="unbroken">unconfirmed</span></span>`));
+  assert.ok(html.includes(`<span class="unbroken">quote.</span><wbr><span class="unbroken">payment_</span><wbr><span class="unbroken">settings.</span><wbr>`));
   // In a heading, an identifier divides even when short enough to keep whole elsewhere.
   assert.ok(html.includes(`refund_</span><wbr>`));
 });

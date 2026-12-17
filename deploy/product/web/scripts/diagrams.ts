@@ -32,6 +32,9 @@ function config(theme: Theme, seed: string) {
     // Some shapes' outlines are drawn by rough.js, which is otherwise seeded at random.
     handDrawnSeed: 1,
     htmlLabels: false,
+    // Labels on the page's colour, so no line runs through them: an edge label's box opaque (Mermaid
+    // draws it at half opacity), and a message's text over the lifelines it crosses haloed in it.
+    themeCSS: `.edgeLabel rect { opacity: 1; } .messageText { paint-order: stroke; stroke: ${colour.ground}; stroke-width: 4px; stroke-linejoin: round; }`,
     // Mermaid copies this over each diagram's own text sizes: the size it measures and draws.
     fontSize: 14,
     // Sized for the docs' prose column (768px) at 14px text: a flowchart top to bottom, a sequence

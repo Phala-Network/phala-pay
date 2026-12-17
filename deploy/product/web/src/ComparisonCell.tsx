@@ -24,10 +24,11 @@ export function ComparisonCell({ cell, linkSource }: { cell: Cell; linkSource: b
         {partial && <span className="text-body-foreground">(partial)</span>}
         {linkSource && sourceNumber > 0 && (
           <sup className="ml-0.5">
-            {/* Padding widens the target to about 24px without raising the line: an inline box's
-                padding takes clicks but no layout. */}
+            {/* Padding makes the target at least 24px each way (WCAG 2.5.8) and moves nothing: an
+                inline box's vertical padding takes clicks but no layout, and its negative margin
+                gives back the width its padding adds beyond 4px a side. */}
             <a href={`#source-${sourceNumber}`} aria-label={`Source ${sourceNumber}`}
-              className="rounded-sm px-1 py-1.5 text-xs text-body-foreground tabular-nums underline decoration-foreground/30 underline-offset-2 hover:text-foreground hover:decoration-foreground">
+              className="-mx-1.25 rounded-sm px-2.25 py-1.5 text-xs text-body-foreground tabular-nums underline decoration-foreground/30 underline-offset-2 hover:text-foreground hover:decoration-foreground">
               {sourceNumber}
             </a>
           </sup>

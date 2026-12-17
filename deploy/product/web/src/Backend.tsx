@@ -1,5 +1,5 @@
-import { ExternalLink, ReceiptText, Undo2, Webhook } from "lucide-react";
-import { useId, type ReactNode } from "react";
+import { ExternalLink, ReceiptText, ShieldCheck, Undo2, Webhook } from "lucide-react";
+import { useId, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { CARD_INSET, Card, CardHeader, CardTitle } from "@/components/ui/card";
 import { CodeBlock } from "@/components/ui/code-block";
@@ -51,12 +51,22 @@ export function Backend({
   const deposit = timeline?.deposit ?? null;
   const status = selected === null ? "Idle" : timelineView.error !== null ? "Unavailable" : live ? "Live" : "Done";
   const tabsId = useId();
+  const [tab, setTab] = useState("credits");
+  // The attestation as far as it is known: read from the cache, never fetched from here.
+  const verified = useTrust({ fetch: false }).data?.attestation.binding_verified === true;
+  const openTab = (value: string) => {
+    setTab(value);
+    // The chosen tab scrolled into view in its row, where the row scrolls (below 360px).
+    requestAnimationFrame(() =>
+      document.getElementById(tabsId)?.querySelector('[data-state="active"]')?.scrollIntoView({ block: "nearest", inline: "nearest" }));
+  };
   return (
     <Card role="complementary" aria-label="Your backend" className="flex-1 rounded-xl shadow-frame">
       {/* The title and the stream's status, and under them the ids: where an id arrives, or grows,
-          nothing before it moves. */}
-      <CardHeader className="flex-col gap-y-1 rounded-t-xl bg-muted/40">
-        <div className="flex min-w-0 items-baseline gap-x-3">
+          nothing before it moves. On a phone the rows sit apart, so the attestation chip's 44px
+          target and the ids' copy buttons' do not meet. */}
+      <CardHeader className="flex-col gap-y-1 rounded-t-xl bg-muted/40 max-sm:gap-y-3.5">
+        <div className="flex w-full min-w-0 items-baseline gap-x-3">
           <CardTitle>Your backend</CardTitle>
           <p className="text-sm text-muted-foreground">
             <span
@@ -70,6 +80,14 @@ export function Backend({
               {status}
             </span>
           </p>
+          {/* The strongest proof the demo has, on its surface: the service's attestation, its
+              details on the Trust tab. Verified only once that tab has checked it. */}
+          <button type="button" onClick={() => openTab("trust")} data-testid="attestation-chip"
+            className={cn("ml-auto inline-flex h-7 shrink-0 items-center gap-1.5 self-center rounded-full border bg-card px-2.5 text-sm font-medium text-body-foreground shadow-card transition-colors hover:text-foreground", TOUCH)}>
+            <ShieldCheck className={cn("size-3.5", verified ? "text-success" : "text-muted-foreground")} aria-hidden="true" />
+            {/* On a phone the word is left to the icon's colour and to speech, so the row stays one line. */}
+            Attestation{verified && <span className="max-[30rem]:sr-only"> verified</span>}
+          </button>
         </div>
         <dl className="flex max-w-full flex-wrap items-center gap-x-5 gap-y-1 text-sm">
           {account !== null && selected === null && <MetaItem label="Workspace" value={account.account_id} testId="meta-workspace" />}
@@ -92,9 +110,7 @@ export function Backend({
         <EventStream timeline={timelineView} loading={selected?.id ?? null} />
         {timelineView.data !== undefined && <QueryState view={timelineView} />}
       </div>
-      {/* The chosen tab scrolled into view in its row, where the row scrolls (below 360px). */}
-      <Tabs defaultValue="credits" className="flex-1 gap-0 border-t" onValueChange={() => requestAnimationFrame(() =>
-        document.getElementById(tabsId)?.querySelector('[data-state="active"]')?.scrollIntoView({ block: "nearest", inline: "nearest" }))}>
+      <Tabs value={tab} className="flex-1 gap-0 border-t" onValueChange={openTab}>
         <TabsList
           id={tabsId}
           variant="line"
@@ -262,9 +278,6 @@ function CreditsTab({
                   <TableHead scope="col" className="text-right">
                     Credited
                   </TableHead>
-                  <TableHead scope="col" className="text-right">
-                    Net
-                  </TableHead>
                   <TableHead scope="col">
                     <span className="sr-only">Timeline</span>
                   </TableHead>
@@ -279,17 +292,14 @@ function CreditsTab({
                     aria-current={isSelected ? "true" : undefined}
                     className={SELECTED_ROW}
                   >
-                    <TableCell className="whitespace-normal">
+                    <TableCell>
                       <PaymentAmount row={row} symbol={symbol} decimals={decimals} />
                     </TableCell>
                     <TableCell>
                       <PaymentStatus row={row} />
                     </TableCell>
                     <TableCell className="text-right">
-                      <Credit row={row} />
-                    </TableCell>
-                    <TableCell className="text-right">
-                      <Net row={row} symbol={symbol} decimals={decimals} />
+                      <CreditAndNet row={row} symbol={symbol} decimals={decimals} />
                     </TableCell>
                     <TableCell className="text-right">
                       <ViewButton selected={isSelected} id={row.id} onClick={() => onSelect(selection)} />
@@ -314,8 +324,8 @@ function CreditsTab({
                     </div>
                     <ViewButton selected={isSelected} id={row.id} onClick={() => onSelect(selection)} />
                   </div>
-                  {/* The status, the credit, and the net, each as wide as its value: where they do not fit
-                      one row (a long status on a phone), the last goes under them. */}
+                  {/* The status and the credit (with what changed it, as the table's one money column),
+                      each as wide as its value: where they do not fit one row, the credit goes under. */}
                   <dl className="flex flex-wrap gap-x-6 gap-y-3">
                     <div>
                       <dt className="text-muted-foreground">Status</dt>
@@ -326,13 +336,7 @@ function CreditsTab({
                     <div>
                       <dt className="text-muted-foreground">Credited</dt>
                       <dd className="mt-1">
-                        <Credit row={row} />
-                      </dd>
-                    </div>
-                    <div>
-                      <dt className="text-muted-foreground">Net</dt>
-                      <dd className="mt-1">
-                        <Net row={row} symbol={symbol} decimals={decimals} />
+                        <CreditAndNet row={row} symbol={symbol} decimals={decimals} />
                       </dd>
                     </div>
                   </dl>
@@ -382,18 +386,19 @@ function CreditsTab({
   );
 }
 
-/** A payment's amount and the rate it was valued at, then its kind and when it was created. */
+/**
+ * A payment on two lines that never wrap: its amount and the rate it was valued at, then its kind
+ * and when it was created.
+ */
 function PaymentAmount({ row, symbol, decimals }: { row: PaymentRow; symbol: string; decimals: number | undefined }) {
   return (
     <>
-      <div>
+      <div className="whitespace-nowrap">
         <span className="font-medium">{tokens(row.amount_atomic, symbol, decimals)}</span>
-        {row.exchange_rate !== null && (
-          <span className="text-muted-foreground"> at <span className="whitespace-nowrap">{price(row.exchange_rate)} / {symbol}</span></span>
-        )}
+        {row.exchange_rate !== null && <span className="text-muted-foreground"> at {price(row.exchange_rate)} / {symbol}</span>}
       </div>
-      <div className="text-muted-foreground">
-        {row.kind === "quote" ? "Quote" : "Deposit address"} · <span title={time(row.created)} className="whitespace-nowrap">{day(row.created)}</span>
+      <div className="whitespace-nowrap text-muted-foreground">
+        {row.kind === "quote" ? "Quote" : "Deposit address"} · <span title={time(row.created)}>{day(row.created)}</span>
       </div>
     </>
   );
@@ -410,23 +415,21 @@ function PaymentStatus({ row }: { row: PaymentRow }) {
   );
 }
 
-function Credit({ row }: { row: PaymentRow }) {
+/**
+ * A payment's money, in one column of the table and one item of the list: the credit, then under it what changed it (the bonus, a refund) and
+ * the net where it differs, so no column is left holding only a dash.
+ */
+function CreditAndNet({ row, symbol, decimals }: { row: PaymentRow; symbol: string; decimals: number | undefined }) {
+  const credit = row.tx_hash === null ? null : row.amount;
   return (
-    <>
-      <div>{row.amount === null || row.tx_hash === null ? "—" : dollars(row.amount)}</div>
+    <div className="whitespace-nowrap">
+      <div className="font-medium">{credit === null ? "—" : dollars(credit)}</div>
       {row.bonus !== null && row.bonus !== 0 && <div className="text-muted-foreground">{signedDollars(row.bonus)} bonus</div>}
-    </>
-  );
-}
-
-function Net({ row, symbol, decimals }: { row: PaymentRow; symbol: string; decimals: number | undefined }) {
-  return (
-    <>
-      <div className="font-medium">{row.net === null ? "—" : dollars(row.net)}</div>
       {row.amount_refunded_atomic !== "0" && (
         <div className="text-muted-foreground">−{tokens(row.amount_refunded_atomic, symbol, decimals)} refunded</div>
       )}
-    </>
+      {credit !== null && row.net !== null && row.net !== credit && <div className="text-muted-foreground">Net {dollars(row.net)}</div>}
+    </div>
   );
 }
 

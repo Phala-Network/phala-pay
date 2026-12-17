@@ -138,7 +138,7 @@ export function Disclosure({ summary, children }: { summary: ReactNode; children
 }
 
 /**
- * A long list's most recent `limit` items, and a "Show all (N)" button that shows the rest in the
+ * A long list's most recent `limit` items, and a "Show N more" button (N hidden) that shows the rest in the
  * page's flow (the page grows; nothing scrolls inside). `newestFirst` lists keep their first items;
  * the others (logs, oldest first) their last. With a `limit` of 0 the list is a disclosure, the
  * button named by `name`: "Show finalized sweeps (3)".
@@ -150,7 +150,7 @@ export function useShowAll<T>(items: T[], limit: number, newestFirst = true, nam
   // The label lines up with the list above it; the button's hover fill reaches into the gutter.
   const toggle = hidden <= 0 ? null : (
     <Button type="button" variant="ghost" size="sm" className={cn("-ml-3 self-start", TOUCH)} aria-expanded={all} onClick={() => setAll((open) => !open)}>
-      {all ? (limit === 0 ? `Hide ${name}` : "Show fewer") : `Show ${name} (${items.length})`}
+      {all ? (limit === 0 ? `Hide ${name}` : "Show fewer") : limit === 0 ? `Show ${name} (${items.length})` : `Show ${hidden} more`}
     </Button>
   );
   return { shown, toggle };

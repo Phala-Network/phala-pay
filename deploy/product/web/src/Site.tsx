@@ -33,6 +33,7 @@ export const LINKS = {
   changelog: "/docs/changelog",
   license: `${REPO}/blob/main/LICENSE`,
   security: `${REPO}/blob/main/SECURITY.md`,
+  disclosure: `${REPO}/blob/main/SECURITY.md#reporting-a-vulnerability`,
   issues: `${REPO}/issues`,
 };
 
@@ -77,15 +78,15 @@ export function Eyebrow({ children, className }: { children: ReactNode; classNam
   );
 }
 
-/** A section's label, heading, and introduction, stacked; centred in a band that centres its content. */
-function Intro({ id, eyebrow, title, lead, align = "start", className }: {
-  id: string; eyebrow: string; title: string; lead?: ReactNode; align?: "start" | "center"; className?: string;
+/** A section's label, heading, and introduction, stacked, on the page's left edge as every section's are. */
+function Intro({ id, eyebrow, title, lead, className }: {
+  id: string; eyebrow: string; title: string; lead?: ReactNode; className?: string;
 }) {
   return (
-    <div className={cn("max-w-3xl", align === "center" && "mx-auto text-center", className)}>
+    <div className={cn("max-w-3xl", className)}>
       <Eyebrow>{eyebrow}</Eyebrow>
       <h2 id={id} className={cn(H2, "mt-4")}>{unbroken(title)}</h2>
-      {lead !== undefined && <p className={cn(LEAD, "mt-6", align === "center" && "mx-auto")}>{lead}</p>}
+      {lead !== undefined && <p className={cn(LEAD, "mt-6")}>{lead}</p>}
     </div>
   );
 }
@@ -134,9 +135,13 @@ export function SiteHeader({ theme, onThemeChange, current }: { theme: Theme; on
 
   return (
     // The site's links beside the mark, the utilities and the one action at the other end.
+    // Opaque, so no text reads through it. Focus moving out of the header (Tab past its last link)
+    // closes the menu. A blur with no
+    // relatedTarget is left to the pointerdown handler: Safari does not focus a link on a mouse
+    // press, so closing here would hide the menu before the click on its link arrives.
     <header ref={header} onBlur={(event) => {
-      if (!event.currentTarget.contains(event.relatedTarget)) setMenuOpen(false);
-    }} className="sticky top-0 z-50 border-b bg-background/85 backdrop-blur-md">
+      if (event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget)) setMenuOpen(false);
+    }} className="sticky top-0 z-50 border-b bg-background">
       <div className={`${CONTAINER} flex h-16 items-center`}>
         <a href="/" className="flex rounded-md" aria-label="Phala Pay home">
           <Lockup />
@@ -253,7 +258,7 @@ export function Hero({ code }: { code: ReactNode }) {
   return (
     // The two columns centred on each other: the pitch, and the code window with its caption inside.
     <section aria-labelledby="hero-title" className="border-b">
-      <div data-layout="split" data-align="center" className={cn(CONTAINER, GRID, "gap-y-16 pt-16 pb-20 sm:pt-24 lg:items-center lg:py-28 2xl:py-36")}>
+      <div data-layout="split" data-align="center" className={cn(CONTAINER, GRID, "gap-y-16 pt-16 pb-20 sm:pt-24 lg:items-center lg:py-28")}>
         <div data-column="left" className={LEFT}>
           <ReleaseBadge />
           {/* On a phone a step smaller, so the claim's second line ("without a custodian") stays
@@ -442,7 +447,7 @@ function CustodyPath() {
           );
         })}
       </ol>
-      <figcaption className="mx-auto mt-12 flex max-w-2xl items-start justify-center gap-2.5 text-base text-pretty text-body-foreground xl:items-center">
+      <figcaption className="mt-12 flex max-w-2xl items-start gap-2.5 text-base text-pretty text-body-foreground xl:items-center">
         <ShieldCheck {...ICON} className="mt-1 size-4 shrink-0 text-brand-ink xl:mt-0" />
         <span>{CUSTODY_NOTE}</span>
       </figcaption>
@@ -450,13 +455,13 @@ function CustodyPath() {
   );
 }
 
-/** Where the money goes, told once, on the band: the claim, centred, and the path under it. */
+/** Where the money goes, told once, on the band: the claim, and the path under it. */
 export function WhereTheMoneyGoes() {
   const [custody] = PROPERTIES;
   return (
     <section aria-labelledby="money-title" className={BAND}>
       <div className={cn(CONTAINER, SECTION)}>
-        <Intro id="money-title" align="center" eyebrow={EYEBROWS.custody} title={MONEY_TITLE}
+        <Intro id="money-title" eyebrow={EYEBROWS.custody} title={MONEY_TITLE}
           lead={custody === undefined ? undefined : unbroken(custody.text)} />
         <div className="mt-16 lg:mt-20"><CustodyPath /></div>
       </div>
@@ -514,15 +519,15 @@ function CreditTimes() {
 }
 
 /**
- * Names as chips, two to a row from sm (none left alone on a row: each list has four), one below;
- * their label beside them.
+ * Names as chips, two to a row from sm (none left alone on a row: each list has four), wrapping as
+ * they fit on a phone; their label beside them.
  */
 function Chips({ label, items }: { label: string; items: string[] }) {
   return (
     <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
       <p className={cn(CARD_LABEL, "sm:w-24 sm:shrink-0")}>{label}</p>
       {/* Two columns as wide as their names (a name never breaks inside its chip). */}
-      <ul className="grid gap-2.5 sm:grid-cols-[repeat(2,max-content)] 2xl:gap-3">
+      <ul className="flex flex-wrap gap-2.5 sm:grid sm:grid-cols-[repeat(2,max-content)] 2xl:gap-3">
         {items.map((item) => (
           <li key={item} className="inline-flex h-7 items-center justify-self-start rounded-md border bg-muted/50 px-2 font-mono text-mono whitespace-nowrap 2xl:h-8 2xl:px-2.5 2xl:text-sm">{item}</li>
         ))}
@@ -693,11 +698,11 @@ export function ClosingCta({ command }: { command: ReactNode }) {
   return (
     <section aria-labelledby="closing-title" className={BAND}>
       <div data-layout="split" data-align="center" className={cn(CONTAINER, GRID, "gap-y-14 py-28 lg:items-center lg:py-40 2xl:py-48")}>
-        <div data-column="left" className={cn(LEFT, "flex flex-col items-center text-center lg:items-start lg:text-left")}>
+        <div data-column="left" className={cn(LEFT, "flex flex-col items-start")}>
           <Mark className="size-12" />
           <h2 id="closing-title" className={cn(H2, "mt-8")}>{CLOSING_TITLE}</h2>
           <p className={cn(LEAD, "mt-6")}>{CLOSING_LEAD}</p>
-          <div className="mt-10 flex w-full flex-col justify-center gap-3 sm:w-auto sm:flex-row lg:justify-start">
+          <div className="mt-10 flex w-full flex-col gap-3 sm:w-auto sm:flex-row">
             <DeployButton variant="brand" />
             <Button asChild size="lg" variant="secondary"><a href={LINKS.repo}>View on GitHub</a></Button>
           </div>
@@ -743,7 +748,6 @@ const FOOTER: { title: string; links: { href: string; label: string }[] }[] = [
       { href: "/compare", label: "Compare" },
       { href: LINKS.overview, label: "How it works" },
       { href: LINKS.selfHosting, label: "Self-hosting" },
-      { href: LINKS.security, label: "Security" },
     ],
   },
   {
@@ -771,6 +775,24 @@ const FOOTER: { title: string; links: { href: string; label: string }[] }[] = [
       { href: LINKS.license, label: "Apache-2.0 license" },
     ],
   },
+];
+
+/** Phala's own pages: the company, its cloud, and the policies that cover its products. */
+const PHALA = {
+  home: "https://phala.com",
+  // Phala Cloud's own overview: the console (cloud.phala.com) sends a visitor who is not signed in
+  // to phala.com, which "A Phala product" already links.
+  cloud: "https://docs.phala.com/phala-cloud/what-is/what-is-phala-cloud",
+  privacy: "https://phala.com/privacy",
+  terms: "https://phala.com/terms",
+};
+
+const TRUST_LINKS: { href: string; label: string }[] = [
+  { href: PHALA.cloud, label: "Phala Cloud" },
+  { href: LINKS.security, label: "Security policy" },
+  { href: LINKS.disclosure, label: "Responsible disclosure" },
+  { href: PHALA.privacy, label: "Privacy" },
+  { href: PHALA.terms, label: "Terms" },
 ];
 
 /**
@@ -805,7 +827,23 @@ export function SiteFooter() {
             </nav>
           ))}
         </div>
-        <p className="border-t pt-10 text-muted-foreground lg:col-span-12">© 2026 Phala Network</p>
+        {/* Who makes it, and the policies a payments product is judged by, as Stripe's and Coinbase
+            Commerce's footers close: the maker on the left, the legal and security links beside it. */}
+        <div className="flex flex-col gap-4 border-t pt-8 text-muted-foreground md:flex-row md:items-center md:justify-between lg:col-span-12">
+          <p>
+            © 2026 Phala Network ·{" "}
+            <a className="inline-flex min-h-11 items-center text-body-foreground transition-colors hover:text-foreground md:min-h-8" href={PHALA.home}>A Phala product</a>
+          </p>
+          <nav aria-label="Legal and security">
+            <ul className="flex flex-wrap gap-x-6">
+              {TRUST_LINKS.map(({ href, label }) => (
+                <li key={label}>
+                  <a className="inline-flex min-h-11 items-center transition-colors hover:text-foreground md:min-h-8" href={href}>{label}</a>
+                </li>
+              ))}
+            </ul>
+          </nav>
+        </div>
       </div>
     </footer>
   );
