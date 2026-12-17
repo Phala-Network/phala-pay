@@ -24,8 +24,9 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
 - Base KMS upgrades now allow up to 40 minutes for Phala Cloud to finalize the submission
   block before timing CVM convergence. Topup renews its mutation pause during the wait.
 - Keep the demo's test token buttons in place when a mint receipt arrives on tablets and desktops.
-- Base KMS upgrades report when Cloud has already failed or cancelled an update at the
-  final cancellation check.
+- Base KMS upgrades use Cloud's failure reason to confirm cancellation or failure before
+  apply. When the outcome is uncertain, the cancellation check warns that the update may
+  still apply after the pause ends.
 
 ### Security
 
