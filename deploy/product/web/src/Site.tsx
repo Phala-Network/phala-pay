@@ -135,12 +135,13 @@ export function SiteHeader({ theme, onThemeChange, current }: { theme: Theme; on
 
   return (
     // The site's links beside the mark, the utilities and the one action at the other end.
-    // Focus moving out of the header (Tab past its last link) closes the menu. A blur with no
+    // Opaque, so no text reads through it. Focus moving out of the header (Tab past its last link)
+    // closes the menu. A blur with no
     // relatedTarget is left to the pointerdown handler: Safari does not focus a link on a mouse
     // press, so closing here would hide the menu before the click on its link arrives.
     <header ref={header} onBlur={(event) => {
       if (event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget)) setMenuOpen(false);
-    }} className="sticky top-0 z-50 border-b bg-background/95 backdrop-blur-xl">
+    }} className="sticky top-0 z-50 border-b bg-background">
       <div className={`${CONTAINER} flex h-16 items-center`}>
         <a href="/" className="flex rounded-md" aria-label="Phala Pay home">
           <Lockup />

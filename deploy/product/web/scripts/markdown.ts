@@ -288,6 +288,9 @@ function rehypeChangelog(outline: { toc: TocEntry[] }) {
       const dated = last?.type === "text" ? /^\s*-\s*(\d{4}-\d{2}-\d{2})\s*$/.exec(last.value) : null;
       if (dated === null || dated[1] === undefined) return;
       versions.push(index);
+      // The outline names the version alone; its date is the label above it.
+      const entry = outline.toc.find(({ id }) => id === node.properties.id);
+      if (entry !== undefined) entry.text = entry.text.replace(/\s*-\s*\d{4}-\d{2}-\d{2}\s*$/, "");
       node.children = [
         element("span", { className: ["changelog-date"] }, [element("time", { dateTime: dated[1] }, [text(dated[1])])]),
         ...node.children.slice(0, -1),
