@@ -2947,6 +2947,46 @@ test("body text is at least 14px; only uppercase, tracked labels are smaller", a
   }
 });
 
+test("the API reference keeps a long operation's example in view, and the reference and docs mark the section being read", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto(new URL("reference", env("SITE_URL")).href);
+  const marked = (nav: string) => page.locator(`${nav} [aria-current="location"]`);
+  const nav = 'aside nav[aria-label="API reference"]';
+  // The operation whose fields run longest past its example.
+  const id = await page.evaluate(() => {
+    const parts = [...document.querySelectorAll<HTMLElement>('main section[id*="/operation/"] > [data-layout="operation"]')];
+    const gap = (part: HTMLElement) => (part.querySelector('[data-column="left"]')?.scrollHeight ?? 0) - (part.querySelector('[data-column="right"]')?.scrollHeight ?? 0);
+    return parts.sort((left, right) => gap(right) - gap(left))[0]?.parentElement?.id ?? "";
+  });
+  expect(id).not.toBe("");
+  const section = page.locator(`[id="${id}"]`);
+  const example = section.locator('[data-column="right"]');
+  const box = await section.boundingBox();
+  const top = (await page.evaluate(() => window.scrollY)) + (box?.y ?? 0);
+  for (const through of [0.15, 0.5, 0.85]) {
+    await page.evaluate((y) => window.scrollTo(0, y), top + through * ((box?.height ?? 0) - 800));
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    const shown = await example.boundingBox();
+    expect(shown?.y, `the example at ${through} through ${id}`).toBeGreaterThanOrEqual(64);
+    expect(shown?.y, `the example at ${through} through ${id}`).toBeLessThan(200);
+    await expect(marked(nav)).toHaveCount(1);
+    await expect(marked(nav)).toHaveAttribute("href", `#${id}`);
+  }
+  // The response the operation returns, folded under its request.
+  const response = example.locator("details");
+  await expect(response.locator("summary")).toHaveText(/^Response 2\d\d/);
+  await response.locator("summary").click();
+  await expect(response.getByRole("region", { name: /: response$/ })).toBeVisible();
+  // The docs' outline marks the section in view, and only one.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(new URL("docs/integration", env("SITE_URL")).href);
+  const outline = 'nav[aria-label="On this page"]';
+  const heading = page.locator(".docs-prose h2").nth(2);
+  await heading.evaluate((element) => element.scrollIntoView({ block: "start" }));
+  await expect(page.locator(`${outline} [aria-current="location"]`)).toHaveCount(1);
+  await expect(page.locator(`${outline} [aria-current="location"]`)).toHaveAttribute("href", `#${await heading.getAttribute("id")}`);
+});
+
 /**
  * The owner's rule for the docs and the reference: the left navigation may stick and scroll on its
  * own; nothing else scrolls inside the page, save a code block sideways.
@@ -3114,7 +3154,7 @@ test("the docs and the API reference are rendered from the repository, linked wi
   await page.goto(new URL("reference#section/Errors/deposit_not_final", env("SITE_URL")).href);
   await expect(page.locator('[id="section/Errors/deposit_not_final"]')).toBeInViewport();
   await expect(page.locator('[id="tag/quotes/operation/create_quote"]')).toContainText("POST");
-  const example = (operation: string) => page.locator(`section[id$="/operation/${operation}"] pre`);
+  const example = (operation: string) => page.getByRole("region", { name: /: request$/ }).and(page.locator(`section[id$="/operation/${operation}"] pre`));
   await expect(example("get_attestation")).toContainText("?nonce=$NONCE");
   await expect(example("get_guest_info")).toContainText("/v1/attestation/info");
   await expect(example("get_guest_info")).not.toContainText("Authorization");
