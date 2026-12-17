@@ -50,7 +50,7 @@ codegen = [
 ]
 product = [
     "anyio==4.16.0",
-    "cachetools==7.2.4",
+    "cachetools==8.0.5",
     "granian==2.8.9",
     "starlette==1.10.0",
     "web3==8.0.0",
