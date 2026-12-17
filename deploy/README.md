@@ -13,8 +13,8 @@ Steps outside the workflows that change a registry, Phala Cloud, a CVM, a Safe, 
 a secret are marked **HUMAN-ONLY**. Backup and restore: [RESTORE.md](RESTORE.md). Incident response:
 [runbooks](runbooks/README.md). Contracts: [CONTRACTS.md](CONTRACTS.md).
 
-`deploy/phala` runs the locked Phala Cloud CLI **1.2.7**, with `@phala/cloud` **0.6.5** and
-viem **2.57.1**. Install it with `npm ci --prefix deploy/tools`. The
+`deploy/phala` runs the locked Phala Cloud CLI **1.3.1**, with `@phala/cloud` **0.8.0** and
+viem **2.58.13**. Install it with `npm ci --prefix deploy/tools`. The
 [CLI compatibility record](runbooks/phala-cli-compatibility.md) cites the tagged upstream
 sources and records the Base environment-encryption fix, response contracts and hash behavior.
 
@@ -921,7 +921,7 @@ the initial Base commit succeeds after creation, receipt/app and stored full-com
 without readiness, attestation or public-origin checks. Its artifact includes
 `deployment-record.json` (CVM id, app id, approved hash, device id and gateway), the exact render
 and an acceptance-pending notice. Unsealed `postgres-walg` requires S3 credentials. Follow the
-summary to seal from the operator machine with CLI 1.2.7 and the full `--migration-import`
+summary to seal from the operator machine with CLI 1.3.1 and the full `--migration-import`
 preflight, then start if stopped. While import waits for its manifest, Cloud reports
 `starting`/`is_online=false` and no attested compose hash. Verify
 `recipient.json`'s own quote with `verify_key_evidence import` before export; retain the public

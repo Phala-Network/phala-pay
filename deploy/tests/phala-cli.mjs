@@ -51,6 +51,11 @@ test('locked CLI and SDK retain the Base encryption key and deployment response 
         signature: badSignature ? '00' : pubkeyResponse.signature});
       else if (path === `/cvms/${id}/envs`) json({status: 'in_progress', message: 'accepted',
         correlation_id: 'env-id', allowed_envs_changed: false});
+      else if (path === '/os-images' && request.method === 'GET') json({
+        items: [{name: 'dstack-0.6.7', slug: 'dstack-0.6.7', version: '0.6.7',
+          os_image_hash: null, is_dev: false, requires_gpu: false}],
+        page: 1, pages: 1, page_size: 100, total: 1,
+      });
       else if (path === '/serial') {
         response.writeHead(200, {'content-type': 'text/plain'});
         response.end('booted\n');
@@ -114,7 +119,7 @@ test('locked CLI and SDK retain the Base encryption key and deployment response 
   await context.test('SDK normalizes no_change and preserves prepare-only and token commit wire fields', async () => {
     for (const prepareOnly of [true, false]) {
       const result = await patchCvm(client, {id, docker_compose_file: 'services: {}', prepareOnly});
-      assert.deepEqual(result, {requiresOnChainHash: false, correlationId: ''});
+      assert.deepEqual(result, {status: 'no_change', requiresOnChainHash: false, correlationId: ''});
       assert.equal(calls.at(-1).prepare, prepareOnly ? 'true' : undefined);
       assert.deepEqual(calls.at(-1).body, {docker_compose_file: 'services: {}'});
     }
