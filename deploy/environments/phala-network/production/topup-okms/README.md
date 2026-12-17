@@ -10,7 +10,7 @@ the 1/1 code-approval Safe `0x604384C9053437ebcf8A74EAD80774D5c6653097` on Base 
 ## Reviewed values and sources
 
 The read-only production snapshot was taken on November 13, 2026 (PST), using the locked
-Phala Cloud CLI 1.2.7 and the `phala` workspace profile in `~/.phala-cloud/credentials.json`.
+Phala Cloud CLI 1.3.1 and the `phala` workspace profile in `~/.phala-cloud/credentials.json`.
 No credentials or sealed values are recorded here. The source CVM UUID was read from the
 repository's production `TOPUP_CVM_ID` Environment variable. The live metadata was read with
 `deploy/phala cvms get "$OLD_CVM_ID" --profile phala --json`, its app-compose with
@@ -81,7 +81,7 @@ standby device remains a separate approval gate. No new CVM, app, instance or st
 guessed here; `dstack-app` must be added only from batch #1's verified deployment receipt.
 
 The baseline retains both gateway aliases because that is the stored/attested shape. Initial
-provisioning omits **only** `tproxy_enabled` on the wire, matching SDK 0.6.5's compatibility
+provisioning omits **only** `tproxy_enabled` on the wire, matching SDK 0.8.0's compatibility
 handling. Keep the string manifest version and all other fields/types unchanged; an unexplained
 backend normalization must fail before producing a Safe batch. See the
 [upstream schema](https://github.com/Phala-Network/phala-docs/blob/c098ff18da4cb66a4691afa0979e210313a1b6c6/openapi.json)
@@ -148,7 +148,7 @@ jq -n --arg source "$OLD_APP_ID" \
 
 After batch #1 and initial provisioning, retain the created CVM id and artifact even if the
 workflow's readiness step fails. Do not retry initial provisioning after creation succeeded.
-Import cannot boot unsealed: seal locally with CLI 1.2.7 (`envs update -e`) and the runbook's
+Import cannot boot unsealed: seal locally with CLI 1.3.1 (`envs update -e`) and the runbook's
 full plan-aware preflight, then inspect/start the CVM if stopped. Pending import has no full
 Cloud attestation and the public origin still serves the source. Verify the recipient's own
 quote **before export**; require full Cloud attestation **after import**. Use the runbook's

@@ -155,7 +155,7 @@ mkdir -p "$EVIDENCE"
    cannot accept an import still waiting for the manifest either. Full acceptance is at T0.
 5. **T-1: seal locally, then start.** From the **operator machine**, prepare `.env.ENV` with
    the complete secret set and pull the pinned image as directed by this runbook and the
-   successful commit's step summary. Use Phala CLI **1.2.7** for Base sealing:
+   successful commit's step summary. Use Phala CLI **1.3.1** for Base sealing:
    CLI 1.1.22 dropped `kms_info.k256_pubkey` and failed with
    `KMS k256_pubkey is required`. Use the supported `-e` path, with the full plan-aware preflight:
 

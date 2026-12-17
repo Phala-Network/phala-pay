@@ -85,7 +85,7 @@ waits for a new CVM to start, including with `--json`. The workflow omits `--wai
 wrapper's bounded readiness polling. JSON extraction and error propagation remain covered by
 the deployment tests.
 
-The workflow/script command audit against the installed 1.2.7 `--help` covers `deploy` (both
+The workflow/script command audit against the installed 1.3.1 `--help` covers `deploy` (both
 workflow and interactive provisioning arguments), `cvms get --json`, `cvms start --json`,
 `cvms attestation --json`, and `cvms list --search NAME --page-size 100 --json`. No other removed
 flags were found in those invocations.

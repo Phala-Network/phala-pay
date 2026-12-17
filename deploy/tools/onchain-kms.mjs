@@ -30,7 +30,7 @@ export function canonical(compose) {
   const sort = value => Array.isArray(value) ? value.map(sort) : value && typeof value === 'object'
     ? Object.fromEntries(Object.keys(value).sort().map(key => [key, sort(value[key])])) : value;
   // Matches attested raw bytes and @phala/dstack-sdk's default unnormalized sorted compact JSON.
-  // @phala/cloud 0.6.5 normalizes before hashing; approvals must preserve the raw bytes.
+  // @phala/cloud 0.8.0 normalizes before hashing; approvals must preserve the raw bytes.
   return JSON.stringify(sort(compose));
 }
 export function composeHash(compose) { return createHash('sha256').update(canonical(compose)).digest('hex'); }

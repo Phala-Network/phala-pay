@@ -242,7 +242,7 @@ Until these gates and the drill pass, keep the graceful restart path; do not cla
 [run]: https://github.com/Phala-Network/phala-pay/actions/runs/37215125136
 [replicas]: https://docs.phala.com/phala-cloud/cvm/replicating-cvms
 [add]: https://docs.phala.com/phala-cloud/phala-cloud-cli/instances/add
-[cli-source]: https://github.com/Phala-Network/phala-cloud/blob/cli-v1.2.7/cli/src/commands/instances/add/index.ts#L270-L302
+[cli-source]: https://github.com/Phala-Network/phala-cloud/blob/cli-v1.3.1/cli/src/commands/instances/add/index.ts
 [gateway]: https://github.com/Dstack-TEE/dstack/blob/v0.5.9/gateway/src/main_service.rs
 [passthrough]: https://github.com/Dstack-TEE/dstack/blob/v0.5.9/gateway/src/proxy/tls_passthough.rs
 [gateway-config]: https://github.com/Dstack-TEE/dstack/blob/v0.5.9/gateway/gateway.toml
