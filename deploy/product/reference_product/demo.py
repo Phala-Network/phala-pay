@@ -48,7 +48,7 @@ import secrets
 import threading
 import time
 import uuid
-from collections import deque
+from collections import OrderedDict, deque
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
@@ -244,6 +244,12 @@ class DemoConsole:
         self._quotes_per_account = RateLimiter(3, 60, clock)
         self._quotes_per_day = RateLimiter(20, 86_400, clock)
         self._quotes = RateLimiter(30, 60, clock)
+        # The scoped idempotency keys of quotes already sent to the service, newest last: a replay
+        # (the browser retrying a lost response) reaches the service without spending the limits
+        # above again, and the service answers it from its idempotency record. Bounded, as the
+        # limiters' own keys are; a key forgotten here is only counted once more.
+        self._sent_quote_attempts: OrderedDict[uuid.UUID, None] = OrderedDict()
+        self._sent_quote_attempts_lock = threading.Lock()
         self._writes_per_account = RateLimiter(10, 60, clock)
         self._writes = RateLimiter(60, 60, clock)
         self._reads = RateLimiter(120, 60, clock)
@@ -521,11 +527,7 @@ class DemoConsole:
         pair = (chain_id, asset)
         if type(chain_id) is not int or not isinstance(asset, str) or pair not in offered:
             return _json(HTTPStatus.BAD_REQUEST, {"code": "asset_invalid"})
-        if not (
-            self._quotes.allow("global")
-            and self._quotes_per_account.allow(account)
-            and self._quotes_per_day.allow(account)
-        ):
+        if not self._spend_quote_budget(account, attempt):
             return _json(HTTPStatus.TOO_MANY_REQUESTS, {"code": "rate_limited"})
         # The console's order id travels in `metadata`, to the deposit and its webhooks.
         order_id = f"order_{attempt.hex[:12]}"
@@ -579,6 +581,24 @@ class DemoConsole:
                 "api": calls,
             },
         )
+
+    def _spend_quote_budget(self, account: str, attempt: uuid.UUID) -> bool:
+        """Whether a quote attempt may reach the service: a new one spends the global, per-account,
+        and daily budgets; a replay of one already sent spends nothing."""
+        with self._sent_quote_attempts_lock:
+            if attempt in self._sent_quote_attempts:
+                self._sent_quote_attempts.move_to_end(attempt)
+                return True
+            if not (
+                self._quotes.allow("global")
+                and self._quotes_per_account.allow(account)
+                and self._quotes_per_day.allow(account)
+            ):
+                return False
+            self._sent_quote_attempts[attempt] = None
+            if len(self._sent_quote_attempts) > 10_000:
+                self._sent_quote_attempts.popitem(last=False)
+            return True
 
     def _quote_timeline(self, account: str, quote_id: str) -> dict[str, Any] | None:
         with self.ledger.transaction() as db:
@@ -1640,6 +1660,10 @@ def _failure_value(error: Exception) -> Failure:
     if isinstance(error, ApiError):
         if error.status_code == 429:
             status = HTTPStatus.TOO_MANY_REQUESTS
+        elif error.status_code == 409:
+            # Only `idempotency_key_in_use`: the first request with the key still runs, and the
+            # same request retried with the same key gets its response.
+            status = HTTPStatus.CONFLICT
         elif 400 <= error.status_code < 500:
             status = HTTPStatus.BAD_REQUEST
         else:
