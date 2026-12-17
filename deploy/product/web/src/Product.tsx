@@ -6,7 +6,7 @@ import { Suspense, lazy, useId, useState, type ReactNode } from "react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
-import { Field, FieldLabel } from "@/components/ui/field";
+import { Field, FieldError, FieldLabel } from "@/components/ui/field";
 import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from "@/components/ui/input-group";
 import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmented-control";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -402,6 +402,7 @@ function QuotePayment({
                 setPreset(value === "custom" ? "custom" : Number(value));
               }}
               aria-labelledby={`${id}-amount-label`}
+              aria-describedby={preset !== "custom" && invalid !== null ? `${id}-error` : undefined}
               disabled={!ready || step === "creating"}
             >
               {amounts.map((each) => (
@@ -410,6 +411,8 @@ function QuotePayment({
                 </SegmentedControlItem>
               ))}
             </SegmentedControl>
+            {/* A preset out of the token's range has no field of its own: its error under the amounts. */}
+            {preset !== "custom" && invalid !== null && <FieldError id={`${id}-error`}>{invalid}</FieldError>}
           </Field>
           {preset === "custom" && (
             <Field>
@@ -434,6 +437,7 @@ function QuotePayment({
                   }}
                 />
               </InputGroup>
+              {invalid !== null && <FieldError id={`${id}-error`}>{invalid}</FieldError>}
             </Field>
           )}
         </>
@@ -506,12 +510,6 @@ function QuotePayment({
             Price locked for {minutes} minutes; other amounts at the market rate.
           </p>
         </div>
-      )}
-      {choosing && invalid !== null && (
-        <Alert variant="destructive">
-          <CircleAlert aria-hidden="true" />
-          <AlertDescription id={`${id}-error`}>{invalid}</AlertDescription>
-        </Alert>
       )}
       {short !== null && status === "waiting" && session !== null && paying !== undefined && (
         <FundWallet network={paying.network} token={paying.token} needed={BigInt(session.amount_atomic)} wallet={short} />

@@ -33,4 +33,19 @@ function FieldLabel({
   )
 }
 
-export { Field, FieldLabel }
+/**
+ * A field's error, directly under its control, as shadcn's FieldError: the control names it with
+ * aria-describedby, and it is announced as it appears.
+ */
+function FieldError({ className, ...props }: React.ComponentProps<"p">) {
+  return (
+    <p
+      role="alert"
+      data-slot="field-error"
+      className={cn("text-sm text-pretty text-destructive", className)}
+      {...props}
+    />
+  )
+}
+
+export { Field, FieldError, FieldLabel }
