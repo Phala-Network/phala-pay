@@ -134,7 +134,7 @@ exit 22
 STUB
 chmod +x "$tmp/deploy/instance-pause.sh"
 output=$({ state updating true "$old"; state starting true "$new"; state running false "$new"; } |
-    wait_for cvm-1 "$old") || fail "a reboot interrupted convergence"
+    CVM_WAIT_SECONDS=30 wait_for cvm-1 "$old") || fail "a reboot interrupted convergence"
 [[ $(grep -c '::warning::Maintenance renewal failed' "$tmp/err") == 2 ]] || fail "missing renewal warnings"
 grep -q 'another deployment owns' "$tmp/err" || fail "missing startup conflict"
 export VARIANT=export
@@ -148,6 +148,10 @@ cat >"$tmp/deploy/phala" <<'STUB'
 #!/usr/bin/env bash
 if [[ "$*" == 'api /cvms/cvm-1/operations?correlation_id=fixture-id' ]]; then
     if [[ -e "$STUB_COUNT.advance" ]]; then
+        if [[ -n "$STUB_TERMINAL" ]]; then
+            jq -nc --arg status "$STUB_TERMINAL" '{items:[{status:$status,correlation_id:"fixture-id"}]}'
+            exit 0
+        fi
         echo '{"items":[{"status":"in_progress","correlation_id":"fixture-id","finality_wait":{"phase":"applying"}}]}'
         exit 0
     fi
@@ -175,5 +179,18 @@ rm "$STUB_COUNT.cancel"
 "$tmp/deploy/phala-cvm.sh" cloud-finality cvm-1 fixture-id 2>"$tmp/err" || fail "failed a concurrent handoff"
 [[ ! -e "$STUB_COUNT.cancel" ]] || fail "cancelled an applying update"
 grep -q '::warning::Maintenance renewal failed' "$tmp/err" || fail "missing handoff warning"
+
+for status in failed cancelled; do
+    rm "$STUB_COUNT.advance"
+    if STUB_TERMINAL="$status" "$tmp/deploy/phala-cvm.sh" cloud-finality cvm-1 fixture-id 2>"$tmp/err"; then
+        fail "accepted a $status update"
+    fi
+    [[ ! -e "$STUB_COUNT.cancel" ]] || fail "requested cancellation of a $status update"
+    if [[ $status == failed ]]; then
+        grep -q 'Cloud update fixture-id failed and did not apply' "$tmp/err" || fail "missing failure outcome"
+    else
+        grep -q 'Cloud cancelled update fixture-id' "$tmp/err" || fail "missing cancellation outcome"
+    fi
+done
 
 echo "CVM wait test passed"
