@@ -55,7 +55,7 @@ the pinned KmsAuth implementation before reading its public CA identity.
 
 The baseline pins the stored `manifest_version: "3"` string; the current OpenAPI accepts both
 strings and integers, and the staging prepare response serializes it as a string. The raw API
-call preserves that type; SDK 0.6.5 also preserves it through its open compose schema.
+call preserves that type; SDK 0.8.0 also preserves it through its open compose schema.
 Node selection uses the physical name `node`; `node_id` and `teepod_id` are rejected.
 
 The stored/attested baseline includes both `gateway_enabled: true` and its legacy
@@ -114,7 +114,7 @@ to seal/start and complete the two evidence stages below; the failed waits above
 Before DNS switch, the public origin was the old service. The new import included ingress/topup gated on
 `import-verify`; Cloud reported `starting`/`is_online=false` and no attested compose while the
 manifest was pending. The recipient's own quote was verified before export, then full Cloud
-attestation after import. Unsealed boot was impossible without S3 credentials. Use CLI 1.2.7
+attestation after import. Unsealed boot was impossible without S3 credentials. Use CLI 1.3.1
 for local `envs update -e`, followed by `cvms start` when stopped, with the runbook's full
 plan-aware preflight. CLI 1.1.22 could not seal Base CVMs because it lost `kms_info.k256_pubkey`.
 

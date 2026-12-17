@@ -58,6 +58,10 @@ updates:
       interval: weekly
       day: monday
     open-pull-requests-limit: 5
+    ignore:
+      # Generated clients use httpx2 from 0.30.0. Migrate the SDK's public httpx transport first.
+      - dependency-name: openapi-python-client
+        versions: [">=0.30.0"]
     groups:
       python:
         patterns: ["*"]

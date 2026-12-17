@@ -1,4 +1,4 @@
-FROM rust:1.99.0-slim-trixie@sha256:2752b332db73fdbb7dc576f06c82ed1f312005784ef913d7e04a28f5f55dc581 AS builder
+FROM rust:1.100.1-slim-trixie@sha256:391b75c3f92c9be38199a8c5b93a4e05394f1b33e288aac99f327706f918a578 AS builder
 
 ARG SOURCE_DATE_EPOCH=0
 # The commit the image is built from, compiled in as the Sentry release (unset: none).

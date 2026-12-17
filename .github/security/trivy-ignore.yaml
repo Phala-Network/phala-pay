@@ -8,8 +8,8 @@
     },
     {
       "id": "RUSTSEC-2026-0543",
-      "purls": ["pkg:cargo/chrono@0.4.45"],
-      "statement": "Re-reviewed 2026-12-15. RustSec marks all chrono versions unmaintained with no patch. Native webhook delivery timestamps, SQLx PostgreSQL codecs and adapter pricing use chrono 0.4.45. Even after replacing those types, object_store 0.14.3 requires chrono for object metadata and conditional reads in migration jobs. Remove when the graph drops chrono or RustSec withdraws the notice. Reassess if usage or advisory scope changes. Tracking and required re-review: https://github.com/Phala-Network/phala-pay/issues/699.",
+      "purls": ["pkg:cargo/chrono@0.4.46"],
+      "statement": "Re-reviewed 2026-12-15. RustSec marks all chrono versions unmaintained with no patch. Native webhook delivery timestamps, SQLx PostgreSQL codecs and adapter pricing use chrono 0.4.46. Even after replacing those types, object_store 0.14.3 requires chrono for object metadata and conditional reads in migration jobs. Remove when the graph drops chrono or RustSec withdraws the notice. Reassess if usage or advisory scope changes. Tracking and required re-review: https://github.com/Phala-Network/phala-pay/issues/699.",
       "expired_at": "2026-12-30T00:00:00Z"
     },
     {

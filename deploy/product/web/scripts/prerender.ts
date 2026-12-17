@@ -8,7 +8,7 @@ import { ALL_PAGES, ENTRIES, ROOT_MARKER, route } from "../src/content/template.
 import { renderPage } from "./prerender-page.ts";
 
 const web = resolve(import.meta.dirname, "..");
-const assets = resolve(web, ".cloudflare/output/v0/workers/default/assets");
+const assets = resolve(web, ".cloudflare/output/v1/workers/default/assets");
 const origin = "https://pay.phala.com";
 
 type Node = DefaultTreeAdapterMap["node"];

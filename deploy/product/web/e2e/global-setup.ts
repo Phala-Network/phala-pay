@@ -255,7 +255,7 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
     execFileSync(process.execPath, [join(web, "scripts/prerender.ts")], { cwd: web, stdio: ["ignore", "ignore", "inherit"] });
     const stagingApi = "https://pay-demo-api.phala.com";
     const stagingService = "https://pay-api-staging.phala.com";
-    const headersFile = join(buildOutput, "v0/workers/default/assets/_headers");
+    const headersFile = join(buildOutput, "v1/workers/default/assets/_headers");
     const headers = readFileSync(headersFile, "utf8");
     if (!/^\s+Content-Security-Policy: .+$/m.exec(headers)?.[0].includes(` ${stagingApi} ${stagingService};`)) {
       throw new Error(`public/_headers has no CSP connecting to ${stagingApi} and ${stagingService}`);

@@ -14,6 +14,13 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
 
 ## [Unreleased]
 
+### Changed
+
+- Update the Rust builder and local simulator images to 1.100.1 and the reference product to
+  uv 0.13.16. Rebuild and release the images to adopt these pins.
+- Update deployment tooling to Phala CLI 1.3.1, SDK 0.8.0 and viem 2.58.13. The CLI now
+  reads the OS image catalog when provisioning.
+
 ### Fixed
 
 - Base KMS upgrades with a Safe transaction hash wait for finality before pausing mutations,

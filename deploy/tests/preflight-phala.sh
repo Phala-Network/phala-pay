@@ -52,7 +52,7 @@ expect "FAIL: down did not pull in 3 attempts: Error response from daemon: Get \
     sort "$tmp/pulls" | uniq -c >&2
     exit 1
 }
-expect "FAIL: the Phala CLI is error: request failed: ECONNRESET; these steps are verified against 1.2.7"
+expect "FAIL: the Phala CLI is error: request failed: ECONNRESET; these steps are verified against 1.3.1"
 expect "FAIL: the CLI is not logged in to workspace 'workspace': request failed: ECONNRESET"
 expect "FAIL: 'os-images --prod' failed: request failed: ECONNRESET"
 expect "FAIL: 'api /teepods/available' failed: request failed: ECONNRESET"
@@ -61,7 +61,7 @@ expect "FAIL: 'api /teepods/available' failed: request failed: ECONNRESET"
 cat >"$tmp/bin/phala" <<'STUB'
 #!/usr/bin/env bash
 case "$1" in
-    --version) echo v1.2.7 ;;
+    --version) echo v1.3.1 ;;
     status) echo '{"team_name":"workspace"}' ;;
     os-images) jq -nc --arg version "$STUB_VERSION" --argjson dev "$STUB_DEV" \
         '{items: [{name: "dstack-0.6.7", version: $version, is_dev: $dev}]}' ;;
@@ -80,6 +80,10 @@ check_listing() {
     ) >"$tmp/out"
 }
 check_listing 0.6.7 '[0,6,7]' false
+if grep -q '^FAIL:' "$tmp/out"; then
+    cat "$tmp/out" >&2
+    exit 1
+fi
 expect 'ok: OS image dstack-0.6.7 is a production (non-dev) dstack 0.6.7 image'
 expect 'ok: 1 node(s) of the workspace offer OS image dstack-0.6.7'
 for rejected in '0.5.9 [0,5,9] false' '0.5.12 [0,5,12] false' '0.6.1 [0,6,1] false' '0.6.5 [0,6,5] false' '0.6.7 [0,6,7] true'; do

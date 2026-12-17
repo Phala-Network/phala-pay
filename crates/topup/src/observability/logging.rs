@@ -21,12 +21,12 @@ where
         Targets::new().with_default(LevelFilter::INFO),
         |targets, target| targets.with_target(target, LevelFilter::OFF),
     );
-    tracing_subscriber::fmt()
+    let json = tracing_subscriber::fmt::layer()
         .json()
-        .with_max_level(LevelFilter::DEBUG)
         .with_target(false)
-        .with_writer(writer)
-        .finish()
+        .with_writer(writer);
+    tracing_subscriber::registry()
+        .with(json)
         .with(targets)
         .with(crate::alerts::AlertLayer)
         .with(super::reporting::tracing_layer())
