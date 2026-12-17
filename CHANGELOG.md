@@ -14,8 +14,14 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
 
 ## [Unreleased]
 
+## [0.13.18] - 2026-12-17
+
 ### Changed
 
+- Load the demo when a visitor interacts with it and fetch attestation details when they open
+  the Trust tab. Keep the layout stable across checkout tabs and show amount errors inline.
+- Refresh Rust crates, GitHub Actions and web dependencies, including the Vite security
+  update in the reference product. The web build now prerenders Cloudflare Build Output v1.
 - Update the Rust builder and local simulator images to 1.100.1 and the reference product to
   uv 0.13.16. Rebuild and release the images to adopt these pins.
 - Update deployment tooling to Phala CLI 1.3.1, SDK 0.8.0 and viem 2.58.13. The CLI now
@@ -23,6 +29,10 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
 
 ### Fixed
 
+- Scope demo quote retries to each visitor and validate exact USD amounts. Show a payment as
+  sent only once its transaction appears on chain.
+- Fix keyboard navigation, API examples and diagram viewing across the demo and documentation,
+  and improve the layout of the API reference and footer.
 - Base KMS upgrades with a Safe transaction hash wait for finality before pausing mutations,
   so the approval wait no longer consumes the 900-second maintenance lease.
 
@@ -30,10 +40,18 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
 
 #### Changed
 
+- Update Playwright to 1.66.0 and Vite to 8.4.2, including the security fixes in 8.3.7.
 - `@phala/pay-react`: the deposit address and the checkout's manual transfer list the address
   to send to first, and the token contract last, quieter (`.pp-field--secondary`) and labelled
   as not the address, so that a payer does not copy the contract by mistake. Field labels
   (`.pp-field__label`) are at the body size, `--pp-font-size` (14px by default), not 0.875em of it.
+
+### Python SDK (`phala-pay`)
+
+#### Changed
+
+- Update build and test tools, the FastAPI example and the reference product's AnyIO,
+  Granian and Starlette dependencies.
 
 ## [0.13.17] - 2026-12-16
 
@@ -2886,7 +2904,8 @@ happens only from two-provider finalized data.
   events were held for up to an hour at a time. A notice's outcome now neither cools nor clears
   the endpoint.
 
-[unreleased]: https://github.com/Phala-Network/phala-pay/compare/v0.13.17...HEAD
+[unreleased]: https://github.com/Phala-Network/phala-pay/compare/v0.13.18...HEAD
+[0.13.18]: https://github.com/Phala-Network/phala-pay/releases/tag/v0.13.18
 [0.13.17]: https://github.com/Phala-Network/phala-pay/releases/tag/v0.13.17
 [0.13.16]: https://github.com/Phala-Network/phala-pay/releases/tag/v0.13.16
 [0.13.15]: https://github.com/Phala-Network/phala-pay/releases/tag/v0.13.15
