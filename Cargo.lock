@@ -114,7 +114,7 @@ version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f5a08ebfa51fdc243e0c6a662f5cf3428f04d1ad858e3fe77238cc78063eb86d"
 dependencies = [
- "alloy-consensus 2.5.0",
+ "alloy-consensus 2.8.0",
  "alloy-core",
  "alloy-eips 2.8.0",
  "alloy-ens",
@@ -169,9 +169,9 @@ dependencies = [
 
 [[package]]
 name = "alloy-consensus"
-version = "2.5.0"
+version = "2.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "727016fed834c2392d014dd697ea473f3e47bcec31ba31ccffa9c1d18ed904e5"
+checksum = "eb7250a046438f22aeed55cf8499c047fc6f608b11312f1e224b418420839479"
 dependencies = [
  "alloy-eips 2.8.0",
  "alloy-primitives",
@@ -214,7 +214,7 @@ version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6ea5ae60bbb3ce9dc52685a70a3755ad4432045fd38079b763cfe5127c706134"
 dependencies = [
- "alloy-consensus 2.5.0",
+ "alloy-consensus 2.8.0",
  "alloy-eips 2.8.0",
  "alloy-primitives",
  "alloy-rlp",
@@ -228,7 +228,7 @@ version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8c807c974ae5ac07fa98431310b498d85f029da0d2f9a088b3ea673e5e33bb81"
 dependencies = [
- "alloy-consensus 2.5.0",
+ "alloy-consensus 2.8.0",
  "alloy-dyn-abi",
  "alloy-json-abi",
  "alloy-network 2.5.0",
@@ -490,7 +490,7 @@ version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e11dfba13dac9e54576bf41e1b7461491367e0bce6a2a4293b9e40ffa3ebd5e9"
 dependencies = [
- "alloy-consensus 2.5.0",
+ "alloy-consensus 2.8.0",
  "alloy-consensus-any 2.5.0",
  "alloy-eips 2.8.0",
  "alloy-json-rpc 2.5.0",
@@ -529,7 +529,7 @@ version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3819bf6794d25f679d42c3f2b168e12cae08c56bb41d393cb6249b55e6d5933e"
 dependencies = [
- "alloy-consensus 2.5.0",
+ "alloy-consensus 2.8.0",
  "alloy-eips 2.8.0",
  "alloy-primitives",
  "alloy-serde 2.8.0",
@@ -572,7 +572,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f8250dbbc93fab5b00fe0d3c1db3ede67d2a5fdbae8255de70b34ae39da244b"
 dependencies = [
  "alloy-chains",
- "alloy-consensus 2.5.0",
+ "alloy-consensus 2.8.0",
  "alloy-eips 2.8.0",
  "alloy-json-rpc 2.5.0",
  "alloy-network 2.5.0",
@@ -715,7 +715,7 @@ version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32c475e21fe8a8caa02166b326ed22207a1a0597fc9b0dcdfb46e2fe6f80dadf"
 dependencies = [
- "alloy-consensus 2.5.0",
+ "alloy-consensus 2.8.0",
  "alloy-consensus-any 2.5.0",
  "alloy-eips 2.8.0",
  "alloy-network-primitives 2.5.0",
@@ -805,7 +805,7 @@ version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d6909c09d586c7b55eced688754d57dde8a6bcbae2b83e69a9b9250e74cfd79e"
 dependencies = [
- "alloy-consensus 2.5.0",
+ "alloy-consensus 2.8.0",
  "alloy-network 2.5.0",
  "alloy-primitives",
  "alloy-signer 2.8.0",
@@ -6640,7 +6640,7 @@ version = "0.13.18"
 dependencies = [
  "age",
  "alloy 2.5.0",
- "alloy-consensus 2.5.0",
+ "alloy-consensus 2.8.0",
  "alloy-eips 2.8.0",
  "alloy-network 2.5.0",
  "alloy-primitives",
@@ -6696,7 +6696,7 @@ name = "topup-adapters"
 version = "0.13.18"
 dependencies = [
  "alloy 2.5.0",
- "alloy-consensus 2.5.0",
+ "alloy-consensus 2.8.0",
  "alloy-eips 2.8.0",
  "alloy-primitives",
  "alloy-serde 2.8.0",

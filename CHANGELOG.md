@@ -16,7 +16,7 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
 
 ### Changed
 
-- Update the service to alloy-eips 2.8.0 and the reference product to uv 0.13.17,
+- Update the service to alloy-consensus and alloy-eips 2.8.0 and the reference product to uv 0.13.17,
   cachetools 8.0.5 and Granian 2.8.10. Rebuild and release the images to adopt these pins.
 
 ### Fixed
