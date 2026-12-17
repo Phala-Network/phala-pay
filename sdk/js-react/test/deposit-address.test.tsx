@@ -107,6 +107,11 @@ describe("DepositAddress", () => {
     expect(screen.queryByText(/chain ID/)).toBeNull();
     expect(screen.getByText(shownValue(ADDRESS))).toBeDefined();
     expect(screen.getByText(shownValue(TOKEN))).toBeDefined();
+    // The address first; the token contract after it, named as not the address.
+    expect(screen.getAllByRole("term").map((term) => term.textContent)).toEqual([
+      "Deposit address",
+      "Token (PHA) contract, not the deposit address",
+    ]);
     expect(screen.getByRole("button", { name: "Copy Deposit address" })).toBeDefined();
     expect(screen.getByText(/Send PHA on Sepolia\. Other tokens and networks aren’t credited\./)).toBeDefined();
     // Without the address's public view it knows no network's credit time, and names none.

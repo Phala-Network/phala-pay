@@ -2,18 +2,21 @@ import { Fragment, useEffect, useState } from "react";
 import { CheckGlyph, CopyGlyph, CrossGlyph } from "./Glyphs.js";
 
 /** One `dt`/`dd` pair of a `.pp-fields` list; `copy` adds a copy button, copying `value`, or the
- * given string when it differs from it. A copyable value is monospace. */
+ * given string when it differs from it. A copyable value is monospace. A `secondary` field, a
+ * detail to check rather than to act on, is drawn quieter than the rest. */
 export function Field({
   label,
   value,
   copy = false,
+  secondary = false,
 }: {
   label: string;
   value: string;
   copy?: boolean | string;
+  secondary?: boolean;
 }) {
   return (
-    <div className="pp-field">
+    <div className={secondary ? "pp-field pp-field--secondary" : "pp-field"}>
       <dt className="pp-field__label">{label}</dt>
       <dd className="pp-field__value">
         <span className={copy === false ? "pp-field__text" : "pp-field__text pp-field__text--mono"}>

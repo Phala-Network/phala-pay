@@ -142,15 +142,17 @@ a.pp-tx__hash { color: inherit; text-decoration: underline; text-underline-offse
 .pp-qr__caption { margin: 0; color: var(--pp-color-text-muted); }
 .pp-qr + .pp-fields { margin-top: 1.25em; }
 
-/* Payment details */
+/* Payment details: labels at body size (hosts may hold text to a minimum size), in the muted
+   color; a secondary field (the token contract, to check, never to send to) quiet throughout. */
 .pp-fields { display: grid; gap: 1em; margin: 0; }
-.pp-field__label { color: var(--pp-color-text-muted); font-size: 0.875em; }
+.pp-field__label { color: var(--pp-color-text-muted); }
 .pp-field__value { display: flex; gap: 0.5em; align-items: center; margin: 0.25em 0 0; }
 .pp-field__text { flex: 1; min-width: 0; }
 .pp-field__text--mono { font-family: var(--pp-font-family-mono); font-size: 0.9375em; word-break: break-all;
   text-wrap: balance; }
 .pp-field__group { margin-inline-end: 0.5ch; white-space: nowrap; }
 .pp-field__group:last-child { margin-inline-end: 0; }
+.pp-field--secondary .pp-field__value { color: var(--pp-color-text-muted); }
 
 /* Copy: a 44px target drawn as a 32px icon button; its block margins keep the row's height. */
 .pp-copy { position: relative; display: inline-flex; flex: none; align-items: center; justify-content: center;

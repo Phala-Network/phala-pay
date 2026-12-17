@@ -50,7 +50,7 @@ export interface DepositAddressProps {
 /**
  * A customer's persistent deposit address: one address for every supported token on every
  * supported network. The payer picks a token and network; the component shows a QR code of that
- * EIP-681 transfer request, per-transfer limits, and the address and token contract to copy.
+ * EIP-681 transfer request, per-transfer limits, and the address to copy, then the token contract to check.
  * Eligible transfers are credited at the market rate; follow them from your backend's
  * `deposit.credited` webhook.
  */
@@ -107,8 +107,8 @@ export function DepositAddressContent({
         <QrCode value={token.payment_uri} label={`Deposit address for ${symbol} on ${name}`} />
       </div>
       <dl className="pp-fields">
-        <Field label={`Token (${symbol}) contract`} value={contract} copy />
         <Field label="Deposit address" value={to} copy />
+        <Field label={`Token (${symbol}) contract, not the deposit address`} value={contract} copy secondary />
       </dl>
       <p className="pp-message" role="status">{reconnecting ? "Reconnecting…" : ""}</p>
       {payments.length > 0 && (

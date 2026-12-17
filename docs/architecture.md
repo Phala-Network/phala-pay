@@ -1542,8 +1542,9 @@ from fetched state, never from webhook order.
 - When a quote's `expires_at` has passed, hide its QR code and address and show "Payment
   window closed. A payment sent in time is still credited at the quoted price." Offer a re-quote; the quote stays `open` until chain-time expiry (§9).
 - Deposit address page: "One address for all supported tokens and networks; send only supported
-  tokens." The payer picks a network and a token; the page shows that network, the token contract,
-  the address with a copy button, and a QR of that token's EIP-681 URI (no amount), with the selected
+  tokens." The payer picks a network and a token; the page shows that network, a QR of that token's
+  EIP-681 URI (no amount), and the address with a copy button, then the token contract last, quieter
+  and labelled as not the address to send to, with the selected
   token’s per-transfer limits from the account’s resolved `min_amount` (USD cents),
   `min_deposit_atomic`, and `max_deposit_atomic` at view time: "Send at least $5.00 and up to
   10,100 USDC per transfer on Ethereum. Other tokens and networks aren’t credited. Credited at the

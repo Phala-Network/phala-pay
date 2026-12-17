@@ -2134,11 +2134,7 @@ test("the demo's states move nothing on the page: one height in each state and o
           }
         }
         // Its text at least 14px too, in every state and on every tab.
-        // Save the SDK's own field labels on the checkout's other tabs and the deposit address
-        // (@phala/pay-react's .pp-field__label, 0.875em of its 14px), the SDK's to change.
-        const sdkLabels = state.startsWith("paying, ") || state === "deposit address";
-        const small = (await smallText(page, DEMO_SECTION)).filter((text) => !(sdkLabels && text.startsWith("dt ")));
-        expect(small, `${where}: text under 14px`).toEqual([]);
+        expect(await smallText(page, DEMO_SECTION), `${where}: text under 14px`).toEqual([]);
       }
       await expectNothingClipped(page, `${state} at ${width}×${height}`);
     }

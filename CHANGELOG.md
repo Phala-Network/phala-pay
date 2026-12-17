@@ -19,6 +19,15 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
 - Base KMS upgrades with a Safe transaction hash wait for finality before pausing mutations,
   so the approval wait no longer consumes the 900-second maintenance lease.
 
+### JS SDK (`@phala/pay`, `@phala/pay-react`, `@phala/pay-server`)
+
+#### Changed
+
+- `@phala/pay-react`: the deposit address and the checkout's manual transfer list the address
+  to send to first, and the token contract last, quieter (`.pp-field--secondary`) and labelled
+  as not the address, so that a payer does not copy the contract by mistake. Field labels
+  (`.pp-field__label`) are at the body size, `--pp-font-size` (14px by default), not 0.875em of it.
+
 ## [0.13.17] - 2026-12-16
 
 ### Breaking (operators)

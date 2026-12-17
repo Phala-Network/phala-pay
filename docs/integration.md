@@ -736,9 +736,9 @@ address = pay.deposit_addresses.create(client_reference_id="team-42",
   future quotes to the new address version.
 
 **Page copy.** "One address for all listed tokens and networks. Send only listed tokens." Let the
-customer pick the network and the token; show that network, the token contract, the full address
-with a copy button, and a QR of that token's `payment_uri` (it carries the token, chain, and address
-and no amount). State the USD credit minimum and selected token’s maximum on its network, for
+customer pick the network and the token; show that network, a QR of that token's `payment_uri` (it
+carries the token, chain, and address and no amount), and the full address with a copy button, then
+the token contract last, quieter and labelled as not the address to send to. State the USD credit minimum and selected token’s maximum on its network, for
 example: "Send at least $5.00 and up to 10,100 USDC per transfer on Base. Other tokens and
 networks aren’t credited. Credited at the market rate after confirmation." If the atomic minimum is positive, state both independent floors: "Send at least $5.00
 and 10 USDC, up to 10,100 USDC per transfer on Base." Omit the atomic minimum when it is zero;
