@@ -24,6 +24,13 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
 - Base KMS upgrades now allow up to 40 minutes for Phala Cloud to finalize the submission
   block before timing CVM convergence. Topup renews its mutation pause during the wait.
 - Keep the demo's test token buttons in place when a mint receipt arrives on tablets and desktops.
+- Base KMS upgrades report when Cloud has already failed or cancelled an update at the
+  final cancellation check.
+
+### Security
+
+- Renew the scoped RustSec exceptions for basic-toml, crypto-bigint and chrono through
+  January 16, 2027 after reviewing upstream dependencies and exposure.
 
 ### Python SDK (`phala-pay`)
 
