@@ -14,10 +14,21 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
 
 ## [Unreleased]
 
+### Changed
+
+- Update the service to alloy-eips 2.8.0 and the reference product to uv 0.13.17,
+  cachetools 8.0.5 and Granian 2.8.10. Rebuild and release the images to adopt these pins.
+
 ### Fixed
 
 - Base KMS upgrades now allow up to 40 minutes for Phala Cloud to finalize the submission
   block before timing CVM convergence. Topup renews its mutation pause during the wait.
+
+### Python SDK (`phala-pay`)
+
+#### Changed
+
+- Allow cryptography 51 and python-dateutil 4 alongside all previously supported versions.
 
 ## [0.13.18] - 2026-12-17
 
