@@ -56,6 +56,7 @@ test('locked CLI and SDK retain the Base encryption key and deployment response 
           os_image_hash: null, is_dev: false, requires_gpu: false}],
         page: 1, pages: 1, page_size: 100, total: 1,
       });
+      else if (request.url === '/cvms/cvm-test/operations?correlation_id=commit-id') json({items: []});
       else if (path === '/serial') {
         response.writeHead(200, {'content-type': 'text/plain'});
         response.end('booted\n');
@@ -113,6 +114,8 @@ test('locked CLI and SDK retain the Base encryption key and deployment response 
       /not supported for serial/.test(error.stdout + error.stderr));
     const raw = JSON.parse((await run('api', `/cvms/${id}`)).stdout);
     assert.equal(raw.kms_info.k256_pubkey, kmsPubkey);
+    const history = await run('api', '/cvms/cvm-test/operations?correlation_id=commit-id');
+    assert.deepEqual(JSON.parse(history.stdout), {items: []});
     assert.equal((await run('api', '/empty', '-X', 'PATCH', '-F', 'os_image_name=dstack-0.6.7')).stdout.trim(), '');
     assert.deepEqual(calls.at(-1).body, {os_image_name: 'dstack-0.6.7'});
   });

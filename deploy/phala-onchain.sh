@@ -179,11 +179,16 @@ case "$command" in
             ((status == 0)) || fail "Cloud commit-update failed (exit $status); prepare again if the token expired"
         fi
         # A token endpoint's response is untrusted; never print arbitrary stdout or stderr.
-        jq '{status: (if .status == "in_progress" then .status else "accepted" end),
+        response=$(jq '{status: (if .status == "in_progress" or .status == "no_change" then .status else "accepted" end),
             correlation_id: (if (.correlation_id | type) == "string" and
                 (.correlation_id | test("^[A-Za-z0-9_-]{1,100}$")) then .correlation_id else null end)}' \
-            "$output.commit-response.json" 2>"$output.commit-parse-error.txt" ||
+            "$output.commit-response.json" 2>"$output.commit-parse-error.txt") ||
             fail "Cloud commit-update returned an invalid response"
+        echo "$response"
+        if ! jq -e '.status == "no_change"' <<<"$response" >/dev/null; then
+            correlation=$(jq -er .correlation_id <<<"$response") || fail "Cloud update missing correlation ID"
+            "$root/phala-cvm.sh" cloud-finality "$cvm_id" "$correlation"
+        fi
         if jq -e '.status == "stopped"' "$output.commit-cvm.json" >/dev/null; then
             "$root/phala-cvm.sh" wait --unsealed --compose-hash "$hash" "$cvm_id" >"$output.applied-cvm.json"
             jq -e '.status == "stopped" and .in_progress == false' "$output.applied-cvm.json" >/dev/null ||

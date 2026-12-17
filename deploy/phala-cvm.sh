@@ -21,6 +21,7 @@
 #   deploy/phala-cvm.sh os-image CVM_ID IMAGE >cvm.json
 #                                                    change the OS image, then wait for it to run,
 #                                                    settled (15 minutes including the PATCH)
+#   deploy/phala-cvm.sh cloud-finality CVM_ID CORRELATION_ID
 #   deploy/phala-cvm.sh wait [--unsealed] [--compose-hash HASH] CVM_ID [PREVIOUS_HASH] >cvm.json
 #                                                    until the CVM runs, settled, with a compose hash
 #                                                    other than PREVIOUS_HASH (15 minutes); with
@@ -40,6 +41,23 @@ source "$(dirname -- "$0")/deadline.sh"
 
 phala() {
     stage_call 30 "$(dirname -- "$0")/phala" "$@"
+}
+
+# Only renew an existing Base topup lease. Leave five minutes for polling and retries.
+renew_pause() {
+    [[ -n "${BASE_PAUSE_FILE:-}" ]] || return 0
+    local owner="$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" remaining
+    remaining=$(jq -er --arg owner "$owner" 'select(.owner == $owner and .paused_scopes == ["mutations"])
+        | (.expires_at - now | floor)' "$BASE_PAUSE_FILE") || { echo "Invalid maintenance lease" >&2; exit 1; }
+    ((remaining <= 300)) || return 0
+    echo "Renewing mutation pause for $owner" >&2
+    if ! stage_call 65 "$(dirname -- "$0")/instance-pause.sh" pause "$PUBLIC_URL" "$owner" >"$BASE_PAUSE_FILE.next" ||
+        ! jq -e --arg owner "$owner" '.owner == $owner and .paused_scopes == ["mutations"] and
+            (.expires_at | numbers) > now + 300' "$BASE_PAUSE_FILE.next" >/dev/null; then
+        echo "::error::Maintenance renewal failed. Inspect the pending Cloud update immediately." >&2
+        exit 1
+    fi
+    mv "$BASE_PAUSE_FILE.next" "$BASE_PAUSE_FILE"
 }
 
 # The compose hash of a `cvms get` or attestation document: lowercase hex without 0x.
@@ -183,6 +201,32 @@ case "$command" in
         echo "::error::CVM $1 did not run OS image $2" >&2
         exit 1
         ;;
+    cloud-finality)
+        [[ $# == 2 && "$1" =~ ^[A-Za-z0-9_-]+$ && "$2" =~ ^[A-Za-z0-9_-]{1,100}$ ]] || exit 64
+        stage_start cloud-finality "${CLOUD_FINALITY_SECONDS:-2400}"
+        while stage_remaining; do
+            renew_pause
+            if operations=$(phala api "/cvms/$1/operations?correlation_id=$2") &&
+                operation=$(jq -ec --arg id "$2" '.items[] | select(.correlation_id == $id)' <<<"$operations"); then
+                case $(jq -r '.status' <<<"$operation") in
+                    completed) exit 0 ;;
+                    in_progress)
+                        [[ $(jq -r '.finality_wait.phase' <<<"$operation") == awaiting_finality ]] || exit 0
+                        policy=$(jq -r '.finality_wait.finality.policy_block_number | numbers' <<<"$operation")
+                        finalized=$(stage_call 30 node "$(dirname -- "$0")/tools/onchain-kms.mjs" finalized-block) || finalized=unknown
+                        echo "Cloud awaiting_finality policy_block_number=${policy:-unknown} finalized=$finalized" >&2
+                        ;;
+                    *) echo "::error::Cloud update $2 failed or returned an unexpected status" >&2; exit 1 ;;
+                esac
+            else
+                echo "Waiting for Cloud operation $2" >&2
+            fi
+            stage_sleep 15
+        done
+        stage_expired
+        echo "::error::Cloud update $2 may still apply. Inspect the operation before retrying." >&2
+        exit 1
+        ;;
     wait)
         # Settled: no operation in progress, with a new compose. A provision (--unsealed) only
         # creates the CVM: an unsealed CVM's app-compose fails until its owner seals the secrets
@@ -219,6 +263,7 @@ case "$command" in
                     exit 0
                 fi
             fi
+            renew_pause
             stage_sleep 15
         done
         stage_expired
