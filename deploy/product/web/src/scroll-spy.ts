@@ -44,6 +44,8 @@ export function mountScrollSpy() {
   addEventListener("scroll", schedule, { passive: true });
   addEventListener("resize", schedule, { passive: true });
   addEventListener("hashchange", schedule);
+  // A list shown later (the phone's navigation, a native <details>, opened) is marked as it opens.
+  document.addEventListener("toggle", schedule, { capture: true });
   update();
 }
 

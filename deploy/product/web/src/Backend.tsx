@@ -324,8 +324,8 @@ function CreditsTab({
                     </div>
                     <ViewButton selected={isSelected} id={row.id} onClick={() => onSelect(selection)} />
                   </div>
-                  {/* The status, the credit, and the net, each as wide as its value: where they do not fit
-                      one row (a long status on a phone), the last goes under them. */}
+                  {/* The status and the credit (with what changed it, as the table's one money column),
+                      each as wide as its value: where they do not fit one row, the credit goes under. */}
                   <dl className="flex flex-wrap gap-x-6 gap-y-3">
                     <div>
                       <dt className="text-muted-foreground">Status</dt>
@@ -336,13 +336,7 @@ function CreditsTab({
                     <div>
                       <dt className="text-muted-foreground">Credited</dt>
                       <dd className="mt-1">
-                        <Credit row={row} />
-                      </dd>
-                    </div>
-                    <div>
-                      <dt className="text-muted-foreground">Net</dt>
-                      <dd className="mt-1">
-                        <Net row={row} symbol={symbol} decimals={decimals} />
+                        <CreditAndNet row={row} symbol={symbol} decimals={decimals} />
                       </dd>
                     </div>
                   </dl>
@@ -421,17 +415,8 @@ function PaymentStatus({ row }: { row: PaymentRow }) {
   );
 }
 
-function Credit({ row }: { row: PaymentRow }) {
-  return (
-    <>
-      <div>{row.amount === null || row.tx_hash === null ? "—" : dollars(row.amount)}</div>
-      {row.bonus !== null && row.bonus !== 0 && <div className="text-muted-foreground">{signedDollars(row.bonus)} bonus</div>}
-    </>
-  );
-}
-
 /**
- * The table's one money column: the credit, then under it what changed it (the bonus, a refund) and
+ * A payment's money, in one column of the table and one item of the list: the credit, then under it what changed it (the bonus, a refund) and
  * the net where it differs, so no column is left holding only a dash.
  */
 function CreditAndNet({ row, symbol, decimals }: { row: PaymentRow; symbol: string; decimals: number | undefined }) {
@@ -445,17 +430,6 @@ function CreditAndNet({ row, symbol, decimals }: { row: PaymentRow; symbol: stri
       )}
       {credit !== null && row.net !== null && row.net !== credit && <div className="text-muted-foreground">Net {dollars(row.net)}</div>}
     </div>
-  );
-}
-
-function Net({ row, symbol, decimals }: { row: PaymentRow; symbol: string; decimals: number | undefined }) {
-  return (
-    <>
-      <div className="font-medium">{row.net === null ? "—" : dollars(row.net)}</div>
-      {row.amount_refunded_atomic !== "0" && (
-        <div className="text-muted-foreground">−{tokens(row.amount_refunded_atomic, symbol, decimals)} refunded</div>
-      )}
-    </>
   );
 }
 

@@ -270,8 +270,8 @@ function rehypeOutline(outline: { title: string; description: string; toc: TocEn
 }
 
 /** The changelog's versions shown open; the earlier ones fold under one native disclosure. */
-export const CHANGELOG_OPEN_VERSIONS = 10;
-export const EARLIER_VERSIONS_ID = "earlier-versions";
+const CHANGELOG_OPEN_VERSIONS = 10;
+const EARLIER_VERSIONS_ID = "earlier-versions";
 
 /**
  * The changelog as Linear's reads: each version's date a small mono label above its number, the

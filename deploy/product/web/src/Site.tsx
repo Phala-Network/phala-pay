@@ -780,7 +780,9 @@ const FOOTER: { title: string; links: { href: string; label: string }[] }[] = [
 /** Phala's own pages: the company, its cloud, and the policies that cover its products. */
 const PHALA = {
   home: "https://phala.com",
-  cloud: "https://cloud.phala.com",
+  // Phala Cloud's own overview: the console (cloud.phala.com) sends a visitor who is not signed in
+  // to phala.com, which "A Phala product" already links.
+  cloud: "https://docs.phala.com/phala-cloud/what-is/what-is-phala-cloud",
   privacy: "https://phala.com/privacy",
   terms: "https://phala.com/terms",
 };

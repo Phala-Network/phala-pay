@@ -2977,6 +2977,13 @@ test("the API reference keeps a long operation's example in view, and the refere
   await expect(response.locator("summary")).toHaveText(/^Response 2\d\d/);
   await response.locator("summary").click();
   await expect(response.getByRole("region", { name: /: response$/ })).toBeVisible();
+  // On a phone the navigation is folded at the page's top; opened while the page is further down
+  // (the summary clicked without scrolling to it), it marks the section in view too.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await section.evaluate((element) => element.scrollIntoView({ block: "start" }));
+  const menu = page.locator("details").filter({ has: page.locator('nav[aria-label="API reference"]') });
+  await menu.locator("summary").dispatchEvent("click");
+  await expect(menu.locator('[aria-current="location"]')).toHaveCount(1);
   // The docs' outline marks the section in view, and only one.
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(new URL("docs/integration", env("SITE_URL")).href);
