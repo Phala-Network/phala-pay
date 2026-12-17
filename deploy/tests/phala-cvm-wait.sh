@@ -119,4 +119,61 @@ for events in "" "$id $id" "${id}0"; do
     ! "$tmp/deploy/phala-cvm.sh" instance-id "$tmp/attestation.json" >/dev/null 2>&1 ||
         fail "instance-id accepted the events '$events'"
 done
+
+# The handoff can race the reboot. Keep converging through transport and startup-owner failures.
+export BASE_PAUSE_FILE="$tmp/lease" GITHUB_RUN_ID=1 GITHUB_RUN_ATTEMPT=1 PUBLIC_URL=https://example.invalid
+jq -nc '{owner:"1-1",paused_scopes:["mutations"],expires_at:(now+200)}' >"$BASE_PAUSE_FILE"
+cat >"$tmp/deploy/instance-pause.sh" <<'STUB'
+#!/usr/bin/env bash
+if [[ ! -e "$BASE_PAUSE_FILE.retry" ]]; then
+    touch "$BASE_PAUSE_FILE.retry"
+    exit 7
+fi
+echo '400 another deployment owns the active pause' >&2
+exit 22
+STUB
+chmod +x "$tmp/deploy/instance-pause.sh"
+output=$({ state updating true "$old"; state starting true "$new"; state running false "$new"; } |
+    wait_for cvm-1 "$old") || fail "a reboot interrupted convergence"
+[[ $(grep -c '::warning::Maintenance renewal failed' "$tmp/err") == 2 ]] || fail "missing renewal warnings"
+grep -q 'another deployment owns' "$tmp/err" || fail "missing startup conflict"
+export VARIANT=export
+{ state updating true "$old"; state stopped false "$new"; } | wait_for --unsealed cvm-1 "$old" >/dev/null ||
+    fail "export convergence failed"
+if grep -q 'Renewing' "$tmp/err"; then fail "attempted to renew on fenced exporter"; fi
+
+# A timeout rechecks the operation before requesting cancellation with the exact correlation ID.
+unset BASE_PAUSE_FILE
+cat >"$tmp/deploy/phala" <<'STUB'
+#!/usr/bin/env bash
+if [[ "$*" == 'api /cvms/cvm-1/operations?correlation_id=fixture-id' ]]; then
+    if [[ -e "$STUB_COUNT.advance" ]]; then
+        echo '{"items":[{"status":"in_progress","correlation_id":"fixture-id","finality_wait":{"phase":"applying"}}]}'
+        exit 0
+    fi
+    echo '{"items":[{"status":"in_progress","correlation_id":"fixture-id","finality_wait":{"phase":"awaiting_finality"}}]}'
+elif [[ "$*" == 'api /cvms/cvm-1/operations/cancel -X POST -F correlation_id=fixture-id' ]]; then
+    echo '{"cancelled":false}'
+    touch "$STUB_COUNT.cancel"
+else exit 1; fi
+STUB
+if CLOUD_FINALITY_SECONDS=1 "$tmp/deploy/phala-cvm.sh" cloud-finality cvm-1 fixture-id 2>"$tmp/err"; then
+    fail "accepted a timed-out finality wait"
+fi
+[[ -f "$STUB_COUNT.cancel" ]] || fail "missing cancellation attempt"
+grep -q '::error::.*may apply unpaused.*onchain-kms-upgrade.md' "$tmp/err" || fail "missing recovery instructions"
+
+# Recheck after a failed renewal can discover that apply has already started.
+unset VARIANT
+export BASE_PAUSE_FILE="$tmp/lease"
+cat >"$tmp/deploy/instance-pause.sh" <<'STUB'
+#!/usr/bin/env bash
+touch "$STUB_COUNT.advance"
+exit 7
+STUB
+rm "$STUB_COUNT.cancel"
+"$tmp/deploy/phala-cvm.sh" cloud-finality cvm-1 fixture-id 2>"$tmp/err" || fail "failed a concurrent handoff"
+[[ ! -e "$STUB_COUNT.cancel" ]] || fail "cancelled an applying update"
+grep -q '::warning::Maintenance renewal failed' "$tmp/err" || fail "missing handoff warning"
+
 echo "CVM wait test passed"

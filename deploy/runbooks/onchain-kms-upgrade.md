@@ -218,9 +218,17 @@ Phala Cloud had delisted 0.6.1, so the recovery plan used the backup on 0.6.5.
    the wait ends. Apply and boot retain their separate 15-minute convergence budgets.
    Topup pauses before submission because Cloud can begin applying between polls. During
    finality and convergence the same run renews its 900-second lease with five minutes left.
-   A renewal error fails the run. After any post-submission timeout or failure, inspect the
-   operation and maintenance status immediately. Cloud can still apply after cleanup resumes
-   mutations. Confirm the stored and attested hashes before retrying.
+   At handoff, commit requests a full lease even if renewal is not yet due. From then on,
+   renewal errors produce warnings because the old process can exit and its replacement
+   owns a startup pause. Fenced exports skip renewals after handoff.
+
+   If finality times out or renewal fails during the wait, commit rechecks the operation.
+   If still awaiting finality, it requests cancellation using the update correlation ID
+   with `POST /cvms/{id}/operations/cancel` before failure cleanup releases the lease.
+   Cancellation preserves on-chain registration. The endpoint can also cancel an executing
+   operation if apply begins between the check and the request. If cancellation is unconfirmed,
+   inspect the operation and maintenance status immediately. Cloud may apply unpaused.
+   Confirm the stored and attested hashes before retrying.
 
    A fresh Cloud read immediately before
    applying must report `in_progress: false` and `running` or `stopped`. If it reports exactly

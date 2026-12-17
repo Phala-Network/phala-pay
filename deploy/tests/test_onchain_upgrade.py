@@ -160,11 +160,13 @@ if args[:2] == ['cvms', 'get']:
     print(cvm.read_text())
 elif args == ['api', '/cvms/cvm-1/operations?correlation_id=fixture-id']:
     operation = {'correlation_id': 'fixture-id', 'status': os.environ.get('FIXTURE_OPERATION', 'completed')}
-    if os.environ.get('FIXTURE_FINALITY') and not cvm.with_suffix('.polled').exists():
+    if os.environ.get('FIXTURE_FINALITY') and (os.environ.get('FIXTURE_RENEW_FAILURE') or not cvm.with_suffix('.polled').exists()):
         cvm.with_suffix('.polled').touch()
         operation.update(status='in_progress', finality_wait={'phase': 'awaiting_finality',
             'finality': {'policy_block_number': 32}})
     print(json.dumps({'items': [{'correlation_id': 'other', 'status': 'failed'}, operation]}))
+elif args == ['api', '/cvms/cvm-1/operations/cancel', '-X', 'POST', '-F', 'correlation_id=fixture-id']:
+    print(json.dumps({'cancelled': True, 'correlation_id': 'fixture-id'}))
 elif args[:2] == ['cvms', 'start']:
     if os.environ.get('FIXTURE_START_STATUS'): raise SystemExit(int(os.environ['FIXTURE_START_STATUS']))
     state = json.loads(cvm.read_text())
@@ -279,8 +281,12 @@ with Path(os.environ['STUB_LOG']).open('a') as stream: stream.write(json.dumps([
         self.assertFalse(self.lease.exists())
         self.assertTrue((self.work / 'ingress-evidence.txt').exists())
         calls = self.calls()
-        self.assertEqual(calls.count(['maintenance', 'pause', self.env['PUBLIC_URL'], '1-1']), 2)
-        self.assertEqual(calls.count(['api', '/cvms/cvm-1/operations?correlation_id=fixture-id']), 2)
+        pause = ['maintenance', 'pause', self.env['PUBLIC_URL'], '1-1']
+        self.assertEqual(calls.count(pause), 3)
+        polls = [i for i, call in enumerate(calls) if call == ['api', '/cvms/cvm-1/operations?correlation_id=fixture-id']]
+        self.assertEqual(len(polls), 2)
+        self.assertIn(pause, calls[polls[0]:polls[1]])
+        self.assertEqual(calls[polls[1] + 1], pause)
         self.assertTrue(any(call[:2] == ['monitor', self.env['PUBLIC_URL']] for call in self.calls()))
         self.assertFalse(any(call[:2] == ['cvms', 'start'] for call in self.calls()))
 
@@ -291,6 +297,7 @@ with Path(os.environ['STUB_LOG']).open('a') as stream: stream.write(json.dumps([
         result = self.run_step('Deploy (${{ inputs.mode }}) and wait for the CVM')
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('Maintenance renewal failed', result.stderr)
+        self.assertIn('Cloud cancelled update fixture-id', result.stderr)
         self.assertEqual(self.events.count('PATCH'), 1)
         self.assertFalse((self.work / 'cvm.json').exists())
 
@@ -312,6 +319,7 @@ with Path(os.environ['STUB_LOG']).open('a') as stream: stream.write(json.dumps([
         self.assertLess(started, attested)
         self.assertEqual(calls[applied + 1:started], [
             ['api', '/cvms/cvm-1/operations?correlation_id=fixture-id'],
+            ['maintenance', 'pause', self.env['PUBLIC_URL'], '1-1'],
             ['cvms', 'get', 'cvm-1', '--json'], ['updating', 3],
             ['cvms', 'get', 'cvm-1', '--json'], ['updating', 2],
             ['cvms', 'get', 'cvm-1', '--json'], ['updating', 1],

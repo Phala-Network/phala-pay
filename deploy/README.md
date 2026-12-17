@@ -378,7 +378,9 @@ existing graceful shutdown drains them. A replacement process starts with a `sta
 `/healthz` database check; the old process's health probes never lift its explicit deployment
 drain. The workflow then confirms resume with the deployment owner after health checks. Failed
 runs attempt to resume the serving process. During Base Cloud finality and CVM convergence, Deploy renews the
-same owner's lease when five minutes or less remain. Each lease expires within 900 seconds of its last renewal
+same owner's lease when five minutes or less remain. It also requests a full lease when
+Cloud starts applying. Once apply begins, renewal failures during reboot produce warnings
+and a fenced export skips renewal. Each lease expires within 900 seconds of its last renewal
 according to its monotonic clock, even without a runner or expiry worker. Process exit discards
 its lease; startup health protects the replacement, so a failed deploy cannot persist maintenance.
 Pause/resume are audited using the existing audit table; maintenance adds no database migration
