@@ -78,13 +78,20 @@ const test = base.extend<{ timelineReads: undefined }>({
   }, { auto: true }],
 });
 
+// Checkout updates can invalidate a poll after its headers arrive. Playwright 1.66 never
+// resolves response.finished() for that aborted request. Observe the completed read instead.
+async function waitForTimelineStatus(page: Page) {
+  const timeline = new URLPattern(`${env("API_URL")}/api/quotes/*`);
+  const request = await page.waitForEvent("requestfinished", (request) =>
+    request.method() === "GET" && timeline.test(request.url()));
+  return (await request.response())?.status();
+}
+
 /** Finish the visible page's initial timeline refresh before observing its polling interval. */
 async function refetchTimeline(page: Page) {
-  const response = page.waitForResponse("**/api/quotes/*");
+  const status = waitForTimelineStatus(page);
   await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
-  const current = await response;
-  await current.finished();
-  return current;
+  return status;
 }
 
 /**
@@ -725,7 +732,7 @@ test("a missing timeline shows a terminal message and stops polling", async ({ p
   await expect(product.getByRole("tab", { name: "QR code", exact: true })).toBeVisible();
   await expect(scenes.getByTestId("stream-status")).toHaveText("Unavailable");
   await expect(scenes.getByRole("list", { name: /^Loading/ })).toHaveCount(0);
-  expect((await refetchTimeline(page)).status()).toBe(404);
+  expect(await refetchTimeline(page)).toBe(404);
   await expectNoTimelineRequests(page, 3 * TIMELINE_INTERVAL_MS);
 });
 
@@ -750,14 +757,11 @@ test("a refused timeline keeps its cached data and shows paused updates", async 
   const timeline = scenes.getByRole("list", { name: "Payment timeline" });
   await expect(step(timeline, "quote_created")).toHaveAttribute("data-state", "complete");
   await expect(product.getByRole("tab", { name: "QR code", exact: true })).toBeVisible();
-  expect((await refetchTimeline(page)).status()).toBe(200);
+  expect(await refetchTimeline(page)).toBe(200);
   missing = true;
-  const timelineUrl = new URLPattern(`${env("API_URL")}/api/quotes/*`);
-  const response = page.waitForResponse((response) => timelineUrl.test(response.url()) && response.status() === 404);
+  const status = waitForTimelineStatus(page);
   await page.clock.runFor(TIMELINE_INTERVAL_MS);
-  const refused = await response;
-  expect(refused.status()).toBe(404);
-  await refused.finished();
+  expect(await status).toBe(404);
   await expect(scenes.getByText("Updates paused.", { exact: true })).toBeVisible();
   await expect(step(timeline, "quote_created")).toHaveAttribute("data-state", "complete");
   await expectNoTimelineRequests(page, 3 * TIMELINE_INTERVAL_MS);
@@ -793,15 +797,13 @@ for (const sent of [false, true]) {
     await product.getByRole("button", { name: PAY }).click();
     await expect(page.getByRole("list", { name: "Payment timeline" })).toBeVisible();
     await expect(product.getByRole("tab", { name: "QR code", exact: true })).toBeVisible();
-    expect((await refetchTimeline(page)).status()).toBe(200);
+    expect(await refetchTimeline(page)).toBe(200);
     if (!sent) {
       await expectNoTimelineRequests(page, TIMELINE_INTERVAL_MS);
     }
-    const response = page.waitForResponse("**/api/quotes/*");
+    const status = waitForTimelineStatus(page);
     await page.clock.runFor(sent ? TIMELINE_ACTIVE_INTERVAL_MS : EXPIRED_QUOTE_INTERVAL_MS - TIMELINE_INTERVAL_MS);
-    const update = await response;
-    expect(update.status()).toBe(200);
-    await update.finished();
+    expect(await status).toBe(200);
   });
 }
 
@@ -834,13 +836,11 @@ test("a swept payment keeps polling until its webhook arrives", async ({ page })
   await expect(step(scenes, "webhook_received")).toHaveAttribute("data-state", "current");
   await expect(scenes.getByTestId("stream-status")).toHaveText("Live");
   await expect(product.getByRole("tab", { name: "QR code", exact: true })).toBeVisible();
-  expect((await refetchTimeline(page)).status()).toBe(200);
+  expect(await refetchTimeline(page)).toBe(200);
   delivered = true;
-  const response = page.waitForResponse("**/api/quotes/*");
+  const status = waitForTimelineStatus(page);
   await page.clock.runFor(TIMELINE_INTERVAL_MS);
-  const update = await response;
-  expect(update.status()).toBe(200);
-  await update.finished();
+  expect(await status).toBe(200);
   await expect(step(scenes, "webhook_received")).toHaveAttribute("data-state", "complete");
   await expect(scenes.getByTestId("stream-status")).toHaveText("Done");
   await expectNoTimelineRequests(page, 3 * TIMELINE_INTERVAL_MS);
@@ -881,13 +881,13 @@ for (const status of ["reversed", "rejected"] as const) {
     await product.getByRole("button", { name: PAY }).click();
     await expect(page.getByRole("list", { name: "Payment timeline" })).toBeVisible();
     await expect(product.getByRole("tab", { name: "QR code", exact: true })).toBeVisible();
-    expect((await refetchTimeline(page)).status()).toBe(200);
+    expect(await refetchTimeline(page)).toBe(200);
     if (status === "reversed") {
       await expectNoTimelineRequests(page, 3 * TIMELINE_INTERVAL_MS);
     } else {
-      const response = page.waitForResponse("**/api/quotes/*");
+      const update = waitForTimelineStatus(page);
       await page.clock.runFor(TIMELINE_INTERVAL_MS);
-      expect((await response).status()).toBe(200);
+      expect(await update).toBe(200);
     }
   });
 }
@@ -906,19 +906,15 @@ test("a reversed deposit keeps polling while the reversal's webhook has not arri
   await product.getByRole("button", { name: PAY }).click();
   await expect(page.getByRole("list", { name: "Payment timeline" })).toBeVisible();
   await expect(product.getByRole("tab", { name: "QR code", exact: true })).toBeVisible();
-  expect((await refetchTimeline(page)).status()).toBe(200);
+  expect(await refetchTimeline(page)).toBe(200);
   // The service says reversed; the product has not heard yet: the timeline keeps following.
-  const waiting = page.waitForResponse("**/api/quotes/*");
+  const waiting = waitForTimelineStatus(page);
   await page.clock.runFor(TIMELINE_INTERVAL_MS);
-  const stillWaiting = await waiting;
-  expect(stillWaiting.status()).toBe(200);
-  await stillWaiting.finished();
+  expect(await waiting).toBe(200);
   delivered = true;
-  const response = page.waitForResponse("**/api/quotes/*");
+  const status = waitForTimelineStatus(page);
   await page.clock.runFor(TIMELINE_INTERVAL_MS);
-  const update = await response;
-  expect(update.status()).toBe(200);
-  await update.finished();
+  expect(await status).toBe(200);
   await expectNoTimelineRequests(page, 3 * TIMELINE_INTERVAL_MS);
 });
 
@@ -2056,15 +2052,16 @@ test("a credit whose bonus the ledger has not applied yet shows the bonus pendin
       if (confirmation !== null) seen.add(confirmation.textContent);
     }).observe(card, { subtree: true, childList: true, characterData: true });
   });
+  const created = page.waitForResponse((r) => r.request().method() === "POST" && r.url() === `${env("API_URL")}/api/quotes`);
   await product.getByRole("button", { name: PAY }).click();
   await expect(product.locator(".pp-summary")).toContainText("80 PHA");
+  await advanceQuoteWindow(page, await (await created).json() as CreatedQuote);
   await product.getByRole("button", { name: "Pay with Test Wallet" }).click();
   const confirmation = product.getByTestId("payment-credited");
   await expect(confirmation).toBeVisible({ timeout: 60_000 });
-  // The deposit's row, credited but without its bonus, has arrived: the bonus and the total wait
-  // in their places.
-  await page.waitForResponse(async (response) => response.url() === `${env("API_URL")}/api/account` &&
-    ((await response.json()) as { payments: { id: string }[] }).payments.some((row) => row.id.startsWith("dep_")));
+  // Wait for the account's credited deposit to render. The checkout and timeline can each
+  // refresh the account, canceling a response whose headers have already arrived.
+  await expect(page.getByTestId("payment").getByText("Credited", { exact: true })).toBeVisible({ timeout: 30_000 });
   await expect(confirmation).toContainText("PHA bonus +10%");
   await expect(product.getByTestId("bonus-credited")).toHaveCount(0);
   // Released, the next poll brings the bonus: $2.00 on the $20.00 credit.
