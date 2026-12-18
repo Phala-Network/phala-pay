@@ -57,7 +57,7 @@ product = [
 ]
 # The FastAPI example (sdk/examples/fastapi_app.py) and its test.
 examples = [
-    "fastapi==0.168.0",
+    "fastapi==0.168.1",
 ]
 
 [build-system]
