@@ -1184,8 +1184,12 @@ def serve(fake: FakeTopup) -> ThreadingHTTPServer:
                 self.send_header("access-control-allow-headers", "Content-Type")
                 self.send_header("access-control-max-age", "600")
             self.send_header("content-length", str(len(payload)))
-            self.end_headers()
-            self.wfile.write(payload)
+            try:
+                self.end_headers()
+                self.wfile.write(payload)
+            except (BrokenPipeError, ConnectionResetError):
+                # The checkout can cancel an in-flight poll when its state changes.
+                self.close_connection = True
 
         def log_message(self, format: str, *args: Any) -> None:
             LOG.debug(format, *args)
