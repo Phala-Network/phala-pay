@@ -14,6 +14,8 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
 
 ## [Unreleased]
 
+## [0.13.19] - 2026-12-17
+
 ### Changed
 
 - Update the service to alloy-consensus and alloy-eips 2.8.0 and the reference product to uv 0.13.17,
@@ -24,6 +26,14 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
 - Base KMS upgrades now allow up to 40 minutes for Phala Cloud to finalize the submission
   block before timing CVM convergence. Topup renews its mutation pause during the wait.
 - Keep the demo's test token buttons in place when a mint receipt arrives on tablets and desktops.
+- Base KMS upgrades use Cloud's failure reason to confirm cancellation or failure before
+  apply. When the outcome is uncertain, the cancellation check warns that the update may
+  still apply after the pause ends.
+
+### Security
+
+- Renew the scoped RustSec exceptions for basic-toml, crypto-bigint and chrono through
+  January 16, 2027 after reviewing upstream dependencies and exposure.
 
 ### Python SDK (`phala-pay`)
 
@@ -2921,7 +2931,8 @@ happens only from two-provider finalized data.
   events were held for up to an hour at a time. A notice's outcome now neither cools nor clears
   the endpoint.
 
-[unreleased]: https://github.com/Phala-Network/phala-pay/compare/v0.13.18...HEAD
+[unreleased]: https://github.com/Phala-Network/phala-pay/compare/v0.13.19...HEAD
+[0.13.19]: https://github.com/Phala-Network/phala-pay/releases/tag/v0.13.19
 [0.13.18]: https://github.com/Phala-Network/phala-pay/releases/tag/v0.13.18
 [0.13.17]: https://github.com/Phala-Network/phala-pay/releases/tag/v0.13.17
 [0.13.16]: https://github.com/Phala-Network/phala-pay/releases/tag/v0.13.16

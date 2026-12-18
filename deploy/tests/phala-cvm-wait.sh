@@ -134,7 +134,7 @@ exit 22
 STUB
 chmod +x "$tmp/deploy/instance-pause.sh"
 output=$({ state updating true "$old"; state starting true "$new"; state running false "$new"; } |
-    wait_for cvm-1 "$old") || fail "a reboot interrupted convergence"
+    CVM_WAIT_SECONDS=30 wait_for cvm-1 "$old") || fail "a reboot interrupted convergence"
 [[ $(grep -c '::warning::Maintenance renewal failed' "$tmp/err") == 2 ]] || fail "missing renewal warnings"
 grep -q 'another deployment owns' "$tmp/err" || fail "missing startup conflict"
 export VARIANT=export
@@ -148,6 +148,12 @@ cat >"$tmp/deploy/phala" <<'STUB'
 #!/usr/bin/env bash
 if [[ "$*" == 'api /cvms/cvm-1/operations?correlation_id=fixture-id' ]]; then
     if [[ -e "$STUB_COUNT.advance" ]]; then
+        if [[ -n "$STUB_TERMINAL" ]]; then
+            jq -nc --arg status "$STUB_TERMINAL" --arg reason "$STUB_REASON" '
+                {items:[{status:$status, correlation_id:"fixture-id", finality_wait:null,
+                    failure_reason:(if $reason == "" then null else $reason end)}]}'
+            exit 0
+        fi
         echo '{"items":[{"status":"in_progress","correlation_id":"fixture-id","finality_wait":{"phase":"applying"}}]}'
         exit 0
     fi
@@ -175,5 +181,26 @@ rm "$STUB_COUNT.cancel"
 "$tmp/deploy/phala-cvm.sh" cloud-finality cvm-1 fixture-id 2>"$tmp/err" || fail "failed a concurrent handoff"
 [[ ! -e "$STUB_COUNT.cancel" ]] || fail "cancelled an applying update"
 grep -q '::warning::Maintenance renewal failed' "$tmp/err" || fail "missing handoff warning"
+
+check_terminal() {
+    local status=$1 reason=$2 expected=$3
+    rm "$STUB_COUNT.advance"
+    if STUB_TERMINAL="$status" STUB_REASON="$reason" "$tmp/deploy/phala-cvm.sh" cloud-finality cvm-1 fixture-id 2>"$tmp/err"; then
+        fail "accepted a $status update ($reason)"
+    fi
+    [[ ! -e "$STUB_COUNT.cancel" ]] || fail "requested cancellation of a $status update"
+    grep -q "$expected" "$tmp/err" || fail "wrong outcome for $status ($reason)"
+}
+
+check_terminal failed cancelled 'Cloud cancelled update fixture-id'
+for reason in tx_dropped tx_reverted registration_removed superseded outdated; do
+    check_terminal failed "$reason" 'Cloud update fixture-id failed and did not apply'
+done
+warning='Cancellation unconfirmed.*may apply unpaused.*onchain-kms-upgrade.md'
+for reason in apply_failed boot_failed unknown ''; do
+    check_terminal failed "$reason" "$warning"
+done
+check_terminal cancelled '' "$warning"
+check_terminal cancelled cancelled "$warning"
 
 echo "CVM wait test passed"
