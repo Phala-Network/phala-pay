@@ -73,7 +73,9 @@ class OnchainUpgradeTests(unittest.TestCase):
                 elif method == 'eth_getBlockByNumber':
                     fixture.assertEqual(payload['params'], ['finalized', False])
                     fixture.assertEqual(fixture.lease.exists(), "PATCH" in fixture.events)
-                    result = {'number': fixture.finalized.pop(0), 'transactions': []}
+                    if fixture.finalized:
+                        fixture.last_finalized = fixture.finalized.pop(0)
+                    result = {'number': fixture.last_finalized, 'transactions': []}
                 elif method == 'eth_getStorageAt':
                     impl = fixture.pin['app_implementation' if payload['params'][0].lower() == APP.lower() else 'kms_implementation']
                     result = '0x' + impl[2:].lower().rjust(64, '0')

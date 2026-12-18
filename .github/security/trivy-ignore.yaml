@@ -3,20 +3,20 @@
     {
       "id": "RUSTSEC-2026-0387",
       "purls": ["pkg:cargo/crypto-bigint@0.5.5"],
-      "statement": "Re-reviewed 2026-12-15. Alloy signer-local 2.8.0 and primitives 1.8.1 require k256 ^0.13, and dstack-sdk 0.6.0 requires ^0.13.4. Locked k256 0.13.4 requires elliptic-curve ^0.13.8, which requires crypto-bigint ^0.5 (latest 0.5.5). Secret-dependent timing remains possible when DstackSigner validates a scalar via PrivateKeySigner::from_slice inside the TEE. Callers provision backup and database keys, initialize client secrets at startup, or initialize operator-run migration import (including verification). No request handler invokes this validation. Webhooks use Ed25519 and treasury proof recovery uses public inputs. Reassess if requests can trigger secret operations or startup, or if TEE isolation changes. Remove when the graph resolves crypto-bigint >=0.7.6 (RustSec recommends >=0.7.9 after yanks). Tracking and required re-review: https://github.com/Phala-Network/phala-pay/issues/536.",
-      "expired_at": "2026-12-30T00:00:00Z"
+      "statement": "Re-reviewed 2026-12-17. Alloy signer-local 2.9.0 requires k256 ^0.13, and dstack-sdk 0.6.0 requires ^0.13.4. Locked k256 0.13.4 requires elliptic-curve ^0.13.8, which requires crypto-bigint ^0.5 (latest 0.5.5). Secret-dependent timing remains possible when DstackSigner validates a scalar via PrivateKeySigner::from_slice inside the TEE. Callers provision backup and database keys, initialize client secrets at startup, or initialize operator-run migration import (including verification). No request handler invokes this validation. Webhooks use Ed25519 and treasury proof recovery uses public inputs. Reassess if requests can trigger secret operations or startup, or if TEE isolation changes. Remove when the graph resolves crypto-bigint >=0.7.6 (RustSec recommends >=0.7.9 after yanks). Tracking and required re-review: https://github.com/Phala-Network/phala-pay/issues/536.",
+      "expired_at": "2027-01-16T20:47:50Z"
     },
     {
       "id": "RUSTSEC-2026-0543",
       "purls": ["pkg:cargo/chrono@0.4.46"],
-      "statement": "Re-reviewed 2026-12-15. RustSec marks all chrono versions unmaintained with no patch. Native webhook delivery timestamps, SQLx PostgreSQL codecs and adapter pricing use chrono 0.4.46. Even after replacing those types, object_store 0.14.3 requires chrono for object metadata and conditional reads in migration jobs. Remove when the graph drops chrono or RustSec withdraws the notice. Reassess if usage or advisory scope changes. Tracking and required re-review: https://github.com/Phala-Network/phala-pay/issues/699.",
-      "expired_at": "2026-12-30T00:00:00Z"
+      "statement": "Re-reviewed 2026-12-17. RustSec marks all chrono versions unmaintained with no patch. Native webhook delivery timestamps, SQLx PostgreSQL codecs and adapter pricing use chrono 0.4.46, the latest release. Even after replacing those types, object_store 0.14.3 requires chrono for object metadata and conditional reads in migration jobs. Remove when the graph drops chrono or RustSec withdraws the notice. Reassess if usage or advisory scope changes. Tracking and required re-review: https://github.com/Phala-Network/phala-pay/issues/699.",
+      "expired_at": "2027-01-16T20:47:50Z"
     },
     {
       "id": "RUSTSEC-2026-0374",
       "purls": ["pkg:cargo/basic-toml@0.1.10"],
-      "statement": "age 0.13.0 uses i18n-embed-fl and i18n-embed-impl to compile localization macros. Both use i18n-config 0.4.8 to parse crate manifests and localization settings with basic-toml at build time. Payment requests and migration payloads never reach this parser. This is an unmaintained-crate notice, with no fixed supported release. Upstream age and i18n-config releases were checked on 2026-12-15. Remove when an upstream release drops basic-toml; reassess immediately if the dependency enters runtime or processes untrusted inputs. Tracking and required re-review: https://github.com/Phala-Network/phala-pay/issues/625.",
-      "expired_at": "2026-12-30T00:00:00Z"
+      "statement": "age 0.13.0 uses i18n-embed-fl and i18n-embed-impl to compile localization macros. Both use i18n-config 0.4.8 to parse crate manifests and localization settings with basic-toml at build time. Payment requests and migration payloads never reach this parser. This is an unmaintained-crate notice, with no fixed supported release. Upstream age and i18n-config releases were checked on 2026-12-17. Remove when an upstream release drops basic-toml; reassess immediately if the dependency enters runtime or processes untrusted inputs. Tracking and required re-review: https://github.com/Phala-Network/phala-pay/issues/625.",
+      "expired_at": "2027-01-16T20:47:50Z"
     }
   ]
 }
