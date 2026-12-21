@@ -137,6 +137,9 @@ final images with Trivy. Lockfiles fail on every fixable vulnerability; images f
 HIGH/CRITICAL vulnerabilities. Unfixed findings are reported for review. Release repeats the scans against the published final digests after the
 reproducibility comparison, then signs SPDX SBOM attestations. A scan failure blocks the release.
 
+CI does not start on its own for Dependabot pull requests. To test one, select **Re-run all jobs** on
+its CI, CodeQL and Deploy rollback runs. The merge queue always runs the full checks.
+
 Vulnerability exceptions belong only in
 [.github/security/trivy-ignore.yaml](.github/security/trivy-ignore.yaml), written as JSON (valid
 YAML). Each entry needs an advisory `id`, a specific `statement` explaining exposure and mitigation,

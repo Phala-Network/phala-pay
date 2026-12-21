@@ -14,8 +14,11 @@ concurrency:
   group: rollback-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# Dependabot PRs do not start CI on their own. To test one, use "Re-run all jobs" on its run;
+# the merge queue always runs everything.
 jobs:
   rollback:
+    if: github.event_name != 'pull_request' || github.triggering_actor != 'dependabot[bot]'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
