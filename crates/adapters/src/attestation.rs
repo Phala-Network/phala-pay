@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use dstack_sdk::dstack_client_v0::GetKeyConfig;
+use dstack_sdk::dstack_client_v0::{GetKeyConfig, InfoResponse};
 use sha2::{Digest, Sha256};
 use tokio::time::timeout;
 use topup_core::{Ed25519PublicKey, WebhookKeyId};
@@ -171,7 +171,7 @@ impl DstackAttestor {
                 .await
                 .map_err(|_| AttestationError::DstackUnavailable)?
                 .map_err(|_| AttestationError::DstackUnavailable)?;
-            serde_json::to_value(info).map_err(|_| AttestationError::DstackUnavailable)
+            public_guest_info(info)
         }
         .await;
         *cache = Some(CachedInfo {
@@ -288,6 +288,49 @@ impl DstackAttestor {
         }
         Ok(webhook_keys)
     }
+}
+
+// Keep the public v0 response independent of SDK additions such as cloud metadata and event
+// preimages. SDK 0.6 also made the previously required TDX measurements optional.
+fn public_guest_info(info: InfoResponse) -> Result<serde_json::Value, AttestationError> {
+    let tcb = info.tcb_info;
+    let events: Vec<_> = tcb
+        .event_log
+        .iter()
+        .map(|event| {
+            serde_json::json!({
+                "imr": event.imr,
+                "event_type": event.event_type,
+                "digest": event.digest,
+                "event": event.event,
+                "event_payload": event.event_payload,
+            })
+        })
+        .collect();
+    Ok(serde_json::json!({
+        "app_id": info.app_id,
+        "instance_id": info.instance_id,
+        "app_cert": info.app_cert,
+        "app_name": info.app_name,
+        "device_id": info.device_id,
+        "mr_aggregated": info.mr_aggregated,
+        "os_image_hash": info.os_image_hash,
+        "key_provider_info": info.key_provider_info,
+        "compose_hash": info.compose_hash,
+        "vm_config": info.vm_config,
+        "tcb_info": {
+            "mrtd": tcb.mrtd.ok_or(AttestationError::DstackUnavailable)?,
+            "rtmr0": tcb.rtmr0.ok_or(AttestationError::DstackUnavailable)?,
+            "rtmr1": tcb.rtmr1.ok_or(AttestationError::DstackUnavailable)?,
+            "rtmr2": tcb.rtmr2.ok_or(AttestationError::DstackUnavailable)?,
+            "rtmr3": tcb.rtmr3.ok_or(AttestationError::DstackUnavailable)?,
+            "os_image_hash": tcb.os_image_hash,
+            "compose_hash": tcb.compose_hash,
+            "device_id": tcb.device_id,
+            "app_compose": tcb.app_compose,
+            "event_log": events,
+        },
+    }))
 }
 
 #[cfg(test)]
