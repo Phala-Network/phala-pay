@@ -40,6 +40,11 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
   requests for `calls`, 200 RU for `blockpi_ru` and 255 credits for `infura_credits`. These are shares
   of the free tiers' limits, so that production, staging and their preflights fit together
   (deploy/RPC.md). A deployment on a paid plan that lists its accounts there is held to them too.
+- Open quotes are scanned every 15 seconds instead of every minute while under half of
+  `discovery.fresh_quote_rounds_per_day`, then every minute as before. An unhinted payment to an
+  open quote is found in about 8 seconds on average instead of 30. The daily budget is unchanged, so
+  continuous quoting reaches the five-minute fallback after about 3 hours a day instead of 5.
+  `topup_fresh_quote_rounds_total` gains the result `fast_budget_spent`.
 
 ### Fixed
 

@@ -2169,8 +2169,8 @@ checks for the same address coalesce; production permits 100 checks/chain/UTC da
 Counters survive restart/restore and failure consumes admission. Exhaustion silently falls back
 to normal five-minute discovery. The pass reads from the normal fast cursor without advancing
 it, uses existing token/topic filtering, and records only provisional candidates; dual-provider
-confirmation remains required for crediting. Automatic one-minute discovery also watches open,
-unexpired quotes while its independent daily budget remains available.
+confirmation remains required for crediting. Automatic discovery every 15 to 60
+seconds also watches open, unexpired quotes while its independent daily budget remains available.
 
 Use `pay.checkQuote(clientSecret)` (or exported `checkQuote` with API origin and secret) in the
 browser, `pay.quotes.check(quoteId)` in Node, or `pay.quotes.check(quote_id)` in Python. The lower

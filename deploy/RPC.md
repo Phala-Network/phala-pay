@@ -77,12 +77,14 @@ halts that endpoint until UTC midnight (5:00 PM PDT, 4:00 PM PST).
 Read-only discovery runs every five minutes over each payment chain's hot addresses: any quote
 created in the last 24 hours, or any deposit with chain block time in the last seven days.
 For open quotes still before `expires_at`, an extra
-read-only pass runs every 60 seconds, skipping ticks shared with the five-minute round.
+read-only pass runs every 15 seconds, skipping ticks shared with the five-minute round. Ticks
+between minute scans claim only while under half the daily allowance; a refused one counts as
+`fast_budget_spent`, not exhaustion.
 Empty chain sets cost zero RPC and claim no budget. Each nonempty round atomically claims
 `fresh_quote:<chain>` in `daily_budgets` before RPC, including failed rounds; restarts never reset
 usage. Production allows 240 extra rounds/chain/UTC day, staging 30. Overlapping quotes share
-rounds. With four extra ticks per five minutes, this buys about five hours of continuously active
-quote time in production (four hours of one-minute tick count), not all-day one-minute coverage.
+rounds. In production this buys about 32 minutes of continuously active quote time at 15 seconds, then two
+and a half hours at one minute, not all-day coverage.
 Exhaustion silently leaves five-minute discovery in force until UTC rollover. Closed and expired quotes retain the normal discovery path. No additional verify
 traffic is introduced by these rounds: candidates remain provisional until the existing dual
 confirmation pipeline verifies them. Fresh scans re-read from the normal cursor without advancing
@@ -91,8 +93,8 @@ The F bound covers up to the same hot-set budget (`h_fresh≤2` production, `≤
 reads, unexpectedly wide backlog ranges and extra completion use the existing variable/recovery
 allowances. Do not run repeated failed regular rounds on an unlimited stale range.
 `topup_rpc_calls_total{workload="fresh_quote"}` labels actual attempts (including retries), and
-`topup_fresh_quote_rounds_total{chain_id,result}` counts `scanned`, `empty`, `failed` and
-`budget_exhausted` ticks. Durable daily usage/limit gauges use `name="fresh_quote:<chain>"`;
+`topup_fresh_quote_rounds_total{chain_id,result}` counts `scanned`, `empty`, `failed`,
+`fast_budget_spent` and `budget_exhausted` ticks. Durable daily usage/limit gauges use `name="fresh_quote:<chain>"`;
 `TopupRpcFreshQuoteBudgetExhausted` reports exhaustion through the business detector. All actual
 RPC attempts also feed existing persisted provider tallies and the 80% quota warning.
 

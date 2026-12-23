@@ -246,9 +246,10 @@ calls, read-only restore processes and standalone CLI calls are outside the tall
 
 ## Fresh quote discovery budget
 
-`discovery.fresh_quote_rounds_per_day` adds 60-second read-only passes for open quotes
-throughout their validity, before expiry. Production F=240 and staging F=30 per payment chain
-and UTC day. Regular five-minute ticks replace coincident extra ticks. Empty chains make no
+`discovery.fresh_quote_rounds_per_day` adds 15-second read-only passes for open quotes
+throughout their validity, before expiry. Passes between minute scans stop at half the allowance
+(`result="fast_budget_spent"`, normal on a busy day), leaving the rest to one-minute passes.
+Production F=240 and staging F=30 per payment chain and UTC day. Regular five-minute ticks replace coincident extra ticks. Empty chains make no
 RPC calls or claim; failed nonempty rounds spend one claim. Overlapping quotes share rounds.
 `TopupRpcFreshQuoteBudgetExhausted` and `topup_fresh_quote_rounds_total{result="budget_exhausted"}`
 mean normal five-minute discovery is still running. Customers may paste a transaction hash for

@@ -195,11 +195,13 @@ release's budget; a rollback never clears rolling attachment history.
   by chain `block_time`, including the exact cutoff. No activity cache needs refreshing.
   `fresh_quote_rounds_per_day` accepts integers 0–1,440 (default 0, disabled; omitted from resolved
   output when zero). Production sets 240 and staging 30, independently per payment chain and UTC
-  day. Every 60 s, excluding regular five-minute ticks, a nonempty set of open quotes created
-  and still before expiry gets the same read-only discovery pass. It claims
+  day. Every 15 s (every 60 s once half the allowance is spent), excluding regular five-minute
+  ticks, a nonempty set of open quotes created and still before expiry gets the same read-only
+  discovery pass. It claims
   one durable `fresh_quote:<chain>` unit before RPC; failed rounds count, empty sets cost zero,
   and restart does not reset claims. Exhaustion silently falls back to five-minute discovery.
-  Overlapping quotes share rounds; F240 buys about five active hours/day, not an all-day guarantee.
+  Overlapping quotes share rounds; F240 buys about 32 active minutes a day at 15 s and
+  two and a half hours more at 60 s, not an all-day guarantee.
   Candidates still require dual-provider confirmation. Actual calls retain provider quota
   accounting and add `workload="fresh_quote"`; daily usage/limits and the business exhaustion
   alert expose the cap. The funded allocation lowers production D to 132 while preserving H/Q

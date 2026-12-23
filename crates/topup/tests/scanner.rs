@@ -449,7 +449,7 @@ async fn fresh_quotes_use_the_entire_validity_window_and_skip_empty_rpc() -> Res
         sqlx::query("UPDATE quotes SET status='cancelled',closed_at=$1,consumed_by=NULL").bind(now).execute(&d.app_pool).await?;
         let read = Reader::new(200);
         let config = scanner::ScanConfig { fresh_quote_rounds_per_day: 1, ..Default::default() };
-        ensure!(matches!(scanner::fresh_quote_once_at(&d.app_pool,&read,&chain(),config,now).await?, scanner::FreshQuoteRound::Empty));
+        ensure!(matches!(scanner::fresh_quote_once_at(&d.app_pool,&read,&chain(),config,scanner::FreshPace::Minute,now).await?, scanner::FreshQuoteRound::Empty));
         ensure!(*read.finalized_reads.lock().unwrap() == 0 && read.requests.lock().unwrap().is_empty());
         ensure!(sqlx::query_scalar::<_,i64>("SELECT count(*) FROM daily_budgets").fetch_one(&d.app_pool).await? == 0);
         Ok(())
@@ -477,7 +477,7 @@ async fn fresh_budget_survives_restart_falls_back_and_keeps_dual_evidence_requir
         read.logs.push(other);
         let before = db::get_confirmed_cursor(&d.app_pool,1).await?;
         let config = scanner::ScanConfig { fresh_quote_rounds_per_day: 1, ..Default::default() };
-        let scanner::FreshQuoteRound::Scanned(commit) = scanner::fresh_quote_once_at(&d.app_pool,&read,&chain,config,now).await? else { anyhow::bail!("missing fresh scan") };
+        let scanner::FreshQuoteRound::Scanned(commit) = scanner::fresh_quote_once_at(&d.app_pool,&read,&chain,config,scanner::FreshPace::Minute,now).await? else { anyhow::bail!("missing fresh scan") };
         ensure!(commit.inserted == 1);
         ensure!(db::get_confirmed_cursor(&d.app_pool,1).await? == before, "fresh subset skipped normal recipients");
         let provisional: (String,bool) = sqlx::query_as("SELECT state,dual_verified_at IS NOT NULL FROM deposits").fetch_one(&d.app_pool).await?;
@@ -487,7 +487,7 @@ async fn fresh_budget_survives_restart_falls_back_and_keeps_dual_evidence_requir
         let heads = *read.finalized_reads.lock().unwrap();
         // A fresh pool has no process-local scanner state and must still see the spent claim.
         let restarted = topup::db::connect(&d.app_url,"run",2).await?;
-        ensure!(matches!(scanner::fresh_quote_once_at(&restarted,&read,&chain,config,now).await?, scanner::FreshQuoteRound::BudgetExhausted));
+        ensure!(matches!(scanner::fresh_quote_once_at(&restarted,&read,&chain,config,scanner::FreshPace::Minute,now).await?, scanner::FreshQuoteRound::BudgetExhausted));
         restarted.close().await;
         ensure!(read.requests.lock().unwrap().len() == requests && *read.finalized_reads.lock().unwrap() == heads);
         ensure!(scanner::fast_once(&d.app_pool,&read,&chain,config).await?.inserted == 1, "exhaustion blocked normal hot discovery");
@@ -509,10 +509,88 @@ async fn fresh_budget_survives_restart_falls_back_and_keeps_dual_evidence_requir
         let tomorrow = now + chrono::Duration::days(1);
         read.head = 300;
         read.error = true;
-        ensure!(scanner::fresh_quote_once_at(&d.app_pool,&read,&chain,config,tomorrow).await.is_err());
-        ensure!(matches!(scanner::fresh_quote_once_at(&d.app_pool,&read,&chain,config,tomorrow).await?, scanner::FreshQuoteRound::BudgetExhausted));
+        ensure!(scanner::fresh_quote_once_at(&d.app_pool,&read,&chain,config,scanner::FreshPace::Minute,tomorrow).await.is_err());
+        ensure!(matches!(scanner::fresh_quote_once_at(&d.app_pool,&read,&chain,config,scanner::FreshPace::Minute,tomorrow).await?, scanner::FreshQuoteRound::BudgetExhausted));
         Ok(())
     })).await
+}
+
+#[tokio::test]
+async fn fast_ticks_spend_half_the_budget_and_leave_the_rest_to_minute_ticks() -> Result<()> {
+    with_database(|d| {
+        Box::pin(async move {
+            use scanner::{FreshPace, FreshQuoteRound};
+            let now = Utc::now();
+            let fresh = address(d, 100).await?;
+            sqlx::query(
+                "UPDATE quotes SET created_at=$1,expires_at=$2,status='open',closed_at=NULL",
+            )
+            .bind(now)
+            .bind(now + chrono::Duration::minutes(15))
+            .execute(&d.app_pool)
+            .await?;
+            let read = Reader::new(200);
+            scanner::initialize_chain(&d.app_pool, 1, &read, &Reader::new(200)).await?;
+            let config = scanner::ScanConfig {
+                fresh_quote_rounds_per_day: 5,
+                ..Default::default()
+            };
+            let routes = chain();
+            let round =
+                |pace| scanner::fresh_quote_once_at(&d.app_pool, &read, &routes, config, pace, now);
+            for _ in 0..2 {
+                ensure!(matches!(
+                    round(FreshPace::Fast).await?,
+                    FreshQuoteRound::Scanned(_)
+                ));
+            }
+            let requests = read.requests.lock().unwrap().len();
+            ensure!(matches!(
+                round(FreshPace::Fast).await?,
+                FreshQuoteRound::FastBudgetSpent
+            ));
+            ensure!(read.requests.lock().unwrap().len() == requests);
+            for _ in 0..3 {
+                ensure!(matches!(
+                    round(FreshPace::Minute).await?,
+                    FreshQuoteRound::Scanned(_)
+                ));
+            }
+            ensure!(matches!(
+                round(FreshPace::Minute).await?,
+                FreshQuoteRound::BudgetExhausted
+            ));
+            let used: i32 = sqlx::query_scalar("SELECT used FROM daily_budgets")
+                .fetch_one(&d.app_pool)
+                .await?;
+            ensure!(used == 5, "{used} claims for {}", fresh.id);
+
+            // Half spent again. The regular round at 0 s serves that minute; the round started at
+            // 15 s returns at 65 s, so its overdue tick runs the minute scan of 60 s.
+            sqlx::query("UPDATE daily_budgets SET used=2")
+                .execute(&d.app_pool)
+                .await?;
+            let start = tokio::time::Instant::now();
+            let mut next_minute = start;
+            scanner::fresh_pace(&mut next_minute, start);
+            for (second, scans) in [
+                (15, false),
+                (65, true),
+                (75, false),
+                (105, false),
+                (120, true),
+            ] {
+                let now = start + std::time::Duration::from_secs(second);
+                let scanned = matches!(
+                    round(scanner::fresh_pace(&mut next_minute, now)).await?,
+                    FreshQuoteRound::Scanned(_)
+                );
+                ensure!(scanned == scans, "at {second} s");
+            }
+            Ok(())
+        })
+    })
+    .await
 }
 
 #[tokio::test]
