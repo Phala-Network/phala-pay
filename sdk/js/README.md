@@ -141,6 +141,10 @@ Manual tab on a touch device (`(hover: none) and (pointer: coarse)`), which cann
 screen. A wallet that announces itself late moves the payer to the Wallet tab only until they pick or
 use a tab. The address and the exact amount are under the QR code too, with copy buttons.
 
+`onSent(txHash, quote)` is called when the wallet returns the hash, even after the checkout unmounted
+(the page must still be open): store it by `quote.id`. A sped-up transaction's new hash comes from
+`onChange`, when the mounted checkout learns it before the service sees the payment.
+
 ### A payment not seen when the quote closes
 
 A payment the wallet tab sent, or one the payer reported with "I've paid", may still arrive after the

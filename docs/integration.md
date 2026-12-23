@@ -466,6 +466,14 @@ under a `safe` policy, 15 minutes at `finalized`), that they can close the page,
 automatically. `onSuccess(quote)` is called once credited; `quote.amount_credited` is what was
 credited.
 
+**Store the hash when the wallet returns it.** A wallet can approve after the payer went back or your
+dialog closed. `onSent(txHash, quote)`, on `<Checkout>` and `<PaymentElement>`, is called then too, even
+if the component is unmounted, so store `txHash` by `quote.id`. It needs the page's JavaScript to be
+running: after a reload, or once the tab is closed, no hash reaches the page (the service still finds
+the payment). When the payer speeds the transaction up, `onChange` reports the new `txHash` if the
+mounted checkout learns it from the wallet before the service sees the payment. That is not
+guaranteed, so match credits by the quote or the deposit in your webhook, not by this hash.
+
 **When the quote closes on a payment not yet seen.** A payment the wallet tab sent, or one the payer
 reported with "I've paid", may still arrive after `expires_at`, so the checkout never says "Do not
 send funds" about it or asks for another at once. For ten minutes (two of the service's five-minute

@@ -1,9 +1,10 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode, type SyntheticEvent } from "react";
-import type { WalletClient } from "viem";
+import type { Hash, WalletClient } from "viem";
 import {
   assetSymbol,
+  quoteIdFromClientSecret,
   samePaymentOption,
   type CheckoutParams,
   type ClientQuote,
@@ -93,6 +94,9 @@ export interface PaymentElementProps<T extends PaymentOption> {
    * such as "Could not start the payment. Try again."
    */
   errorMessage?: ((cause: unknown) => string | null | undefined) | undefined;
+  /** As `<Checkout onSent>`: also when the wallet approves after the payer went back, or after the
+   * element unmounted. */
+  onSent?: ((txHash: Hash, quote: ClientQuote) => void) | undefined;
   /** As `<Checkout onWalletError>`. */
   onWalletError?: ((error: WalletError, wallet: WalletClient | EthereumProvider) => void) | undefined;
   /** As `<Checkout walletClient>`. */
@@ -137,6 +141,7 @@ export function PaymentElement<T extends PaymentOption>({
   onExpire,
   onError,
   errorMessage,
+  onSent,
   onWalletError,
   walletClient,
   pollInterval,
@@ -158,9 +163,12 @@ export function PaymentElement<T extends PaymentOption>({
   // The idempotency key of the quote being asked for: kept while `createQuote` fails for the same
   // option and amount, so that its retry is the same request; dropped once a quote is created.
   const attempt = useRef<{ option: PaymentOption; amount: number | undefined; currency: string; key: string } | null>(null);
-  const callbacks = useRef({ onChange, onError, errorMessage });
+  const callbacks = useRef({ onChange, onError, errorMessage, onSent });
+  // The quote on screen: a wallet can approve the payment of one the payer left.
+  const shownQuote = useRef<string | null>(null);
   useEffect(() => {
-    callbacks.current = { onChange, onError, errorMessage };
+    callbacks.current = { onChange, onError, errorMessage, onSent };
+    shownQuote.current = current.step === "checkout" ? quoteIdFromClientSecret(current.params.clientSecret) : null;
   });
   const step = current.step;
   useEffect(() => {
@@ -299,7 +307,12 @@ export function PaymentElement<T extends PaymentOption>({
                 setCheckout(state);
                 setInFlight(state.inFlight === true);
               }}
-              onSent={() => setInFlight(true)}
+              onSent={(txHash, quote) => {
+                if (quote.id === shownQuote.current) {
+                  setInFlight(true);
+                }
+                callbacks.current.onSent?.(txHash, quote);
+              }}
               onSuccess={onSuccess}
               onExpire={onExpire}
               onWalletError={onWalletError}

@@ -46,6 +46,11 @@ export interface CheckoutProps {
    * `onChange`: for example, to hide your own "new payment" control while `inFlight`, and to keep
    * `txHash` with the client secret for a reload. */
   onChange?: (state: CheckoutChange) => void;
+  /** Called once each time the wallet returns the transaction it sent, with its hash and the quote it
+   * pays: store them to resume with `txHash`. It is called even when the wallet approves after the
+   * checkout unmounted, as long as the page itself is still open. A sped-up transaction's new hash
+   * comes from `onChange`. */
+  onSent?: ((txHash: Hash, quote: ClientQuote) => void) | undefined;
   /** A payment already sent for this quote, the `txHash` that `onChange` reported, to resume after
    * a reload: the checkout follows it instead of offering to pay again. */
   txHash?: string | undefined;
@@ -95,8 +100,6 @@ export function Checkout({ appearance, className, ...props }: CheckoutProps) {
 }
 
 type ContentProps = Omit<CheckoutProps, "appearance" | "className"> & {
-  /** Called when the wallet sent the payment, in the same update that shows it as sent. */
-  onSent?: ((txHash: Hash) => void) | undefined;
   /** Whether the component around it offers the new payment itself. */
   embedded?: boolean;
 };
@@ -157,10 +160,10 @@ function QuoteCheckout({
     (txHash !== null && (status === "loading" || status === "waiting")) ||
     settling;
 
-  const callbacks = useRef({ onSuccess, onExpire, onChange });
+  const callbacks = useRef({ onSuccess, onExpire, onChange, onSent });
   const state = useRef<CheckoutChange>({ status, quote, error, txHash, inFlight });
   useEffect(() => {
-    callbacks.current = { onSuccess, onExpire, onChange };
+    callbacks.current = { onSuccess, onExpire, onChange, onSent };
     state.current = { status, quote, error, txHash, inFlight };
   });
   // Once per status or payment change, not on every poll.
@@ -261,8 +264,9 @@ function QuoteCheckout({
           walletClient={walletClient}
           onSent={(hash, wallet) => {
             setSent({ hash, wallet });
-            onSent?.(hash);
             refresh();
+            // Even once unmounted: the latest callback, in the same update that shows it as sent.
+            callbacks.current.onSent?.(hash, quote);
           }}
           onWalletError={onWalletError}
           check={<PaymentCheck check={check} />}

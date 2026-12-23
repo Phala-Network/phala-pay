@@ -20,6 +20,8 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
 
 - `@phala/pay-react`: `onChange` reports `inFlight`, whether a payment may be on its way: hide your
   own "new payment" control while it is true.
+- `@phala/pay-react`: `onSent(txHash, quote)` on `Checkout` and `PaymentElement` hands the host the
+  hash as soon as the wallet returns it, also after the payer left the checkout.
 - `@phala/pay-react`: the QR code tab shows the address and the exact amount under the code, with
   copy buttons.
 - `@phala/pay`: `trackPayment` follows a sent transaction through its wallet, and tells one that

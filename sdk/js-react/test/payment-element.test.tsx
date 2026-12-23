@@ -210,3 +210,34 @@ it("offers a new payment only ten minutes after the quote expired on a payment t
   expect(screen.getByText(/a new payment pays twice/)).toBeDefined();
   await waitFor(() => expect(onExpire).toHaveBeenCalledTimes(1));
 });
+
+it.each(["after going back", "after unmounting"])("hands the host a hash the wallet returns %s, for the quote it pays", async (left) => {
+  const hash = `0x${"ab".repeat(32)}`;
+  let approve: (hash: string) => void = () => undefined;
+  const { provider } = browserWallet(hash, 10n ** 30n, (method) =>
+    method === "eth_sendTransaction" ? new Promise<string>((resolve) => { approve = resolve; }) : undefined);
+  const request = vi.spyOn(provider, "request");
+  vi.stubGlobal("ethereum", provider);
+  const onSent = vi.fn();
+  const view = render(<PaymentElement options={OPTIONS} createQuote={() => Promise.resolve(PARAMS)} onSent={onSent} pollInterval={20} />);
+  fireEvent.click(screen.getByRole("button", { name: "Pay in PHA" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Pay with Browser wallet" }));
+  await waitFor(() => expect(request.mock.calls.map(([call]) => call.method)).toContain("eth_sendTransaction"));
+  if (left === "after unmounting") {
+    view.unmount();
+  } else {
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    // Another quote, whose checkout the late hash must not touch.
+    const other = "qt_1111";
+    served = quote({ id: other, expires_at: served.expires_at });
+    view.rerender(<PaymentElement options={OPTIONS} createQuote={() => Promise.resolve({ ...PARAMS, clientSecret: `${other}_secret_ab` })} onSent={onSent} pollInterval={20} />);
+    fireEvent.click(screen.getByRole("button", { name: "Pay in PHA" }));
+    await screen.findByText("Waiting for your payment");
+  }
+  approve(hash);
+  await waitFor(() => expect(onSent).toHaveBeenCalledExactlyOnceWith(hash, expect.objectContaining({ id: quote().id })));
+  if (left === "after going back") {
+    expect(screen.getByRole("button", { name: "Back" })).toBeDefined();
+    expect(screen.queryByText("Sent, waiting for confirmation")).toBeNull();
+  }
+});
