@@ -450,9 +450,9 @@ member; costs use the [RPC budget](../deploy/RPC.md#worst-case-pilot-budget) wei
 RPC calls only update in-memory counters. A background worker persists one batched snapshot
 every 30 seconds on a separate pool, with a one-second deadline and one final shutdown flush.
 Monotonic per-process epoch counters make retries idempotent; failed flushes retain pending
-counts and raise `TopupRpcAccountingFailed`. With a healthy database, a crash can lose the last
-flush interval; an outage extends that window. Committed totals survive restarts. Accounting
-never waits for the database on the RPC path.
+counts, and four in a row raise `TopupRpcAccountingFailed`. A failed final flush loses them, so it
+raises the alert at once. With a healthy database, a crash can lose the last flush interval; an
+outage extends that window. Committed totals survive restarts. Accounting never waits for the database on the RPC path.
 
 RPC warnings start at ceil(80% of the allocation), become critical at the stop line, and deposit
 warnings start at D. Alerts use the existing admin API. These stop lines trigger monitoring;

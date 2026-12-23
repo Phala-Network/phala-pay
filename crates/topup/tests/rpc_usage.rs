@@ -117,6 +117,31 @@ async fn durable_packet_usage_counts_batch_members_retries_and_utc_days() -> Res
     .await
 }
 
+/// One failed flush loses nothing, so only two minutes of them in a row count as an outage.
+#[tokio::test(start_paused = true)]
+async fn only_consecutive_flush_failures_are_an_accounting_outage() -> Result<()> {
+    use topup_adapters::chain::evm::metrics::{rpc_accounting_failures, rpc_accounting_outages};
+    let pool = sqlx::PgPool::connect_lazy("postgres://localhost/closed")?;
+    pool.close().await;
+    let recorder = std::sync::Arc::new(Recorder::default());
+    recorder.record_on(chrono::Utc::now().date_naive(), "ankr", 1, &["eth_call"]);
+    let cancellation = tokio_util::sync::CancellationToken::new();
+    let (failures, outages) = (rpc_accounting_failures(), rpc_accounting_outages());
+    let worker = tokio::spawn({
+        let cancellation = cancellation.clone();
+        async move { recorder.run(pool, cancellation).await }
+    });
+    // Flushes at 0, 30 and 60 s fail without an outage; the fourth, at 90 s, is one.
+    tokio::time::sleep(std::time::Duration::from_secs(75)).await;
+    ensure!(rpc_accounting_failures() >= failures + 3);
+    ensure!(rpc_accounting_outages() == outages);
+    tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+    ensure!(rpc_accounting_outages() == outages + 1);
+    cancellation.cancel();
+    worker.await?;
+    Ok(())
+}
+
 #[tokio::test]
 async fn deposits_count_observation_day_once() -> Result<()> {
     support::with_database(|context| Box::pin(async move {

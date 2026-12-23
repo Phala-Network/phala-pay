@@ -49,6 +49,11 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
   below its own earlier head, instead of failing on one stale gateway node. Hash conflicts still
   freeze the chain at once. Failed rounds log `endpoint` and `reason` and count in the new metric
   `topup_checkpoint_failures_total{chain_id,endpoint,reason}`.
+- `TopupRpcAccountingFailed` fires after four consecutive failed usage flushes (two minutes), not
+  one: a failed flush keeps its counts and the next one writes them. Each failure logs whether it
+  was a timeout or a database error, and `topup_rpc_accounting_failures_total` still counts all. A
+  failed final flush at shutdown has no next one, so it alerts at once with the number of `unsaved`
+  calls.
 
 ### Fixed
 

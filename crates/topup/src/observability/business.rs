@@ -544,7 +544,7 @@ pub async fn monitor_business(
         let probes = async {
             let today = Utc::now();
             let now = today.timestamp();
-            let failures = topup_adapters::chain::evm::metrics::rpc_accounting_failures();
+            let failures = topup_adapters::chain::evm::metrics::rpc_accounting_outages();
             let missed = failures.saturating_sub(accounting_failures);
             accounting_failures = failures;
             if missed > 0 {

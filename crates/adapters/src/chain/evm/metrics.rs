@@ -34,6 +34,7 @@ pub trait RpcCallRecorder: std::fmt::Debug + Send + Sync {
 pub struct RpcAccountingError;
 
 static ACCOUNTING_FAILURES: AtomicU64 = AtomicU64::new(0);
+static ACCOUNTING_OUTAGES: AtomicU64 = AtomicU64::new(0);
 
 /// Failed usage flushes since process start. Calls still proceed on failure.
 pub fn rpc_accounting_failures() -> u64 {
@@ -43,6 +44,17 @@ pub fn rpc_accounting_failures() -> u64 {
 /// Record a failed background usage flush without exposing internal errors.
 pub fn rpc_accounting_failed() {
     ACCOUNTING_FAILURES.fetch_add(1, Ordering::Relaxed);
+}
+
+/// Accounting failures an operator must act on, since process start: calls never counted, and
+/// flushes failing repeatedly. A single failed flush keeps its counts for the next one.
+pub fn rpc_accounting_outages() -> u64 {
+    ACCOUNTING_OUTAGES.load(Ordering::Relaxed)
+}
+
+/// Record an accounting failure that warrants an alert.
+pub fn rpc_accounting_outage() {
+    ACCOUNTING_OUTAGES.fetch_add(1, Ordering::Relaxed);
 }
 
 tokio::task_local! {
@@ -382,6 +394,7 @@ where
                     .is_err()
             {
                 rpc_accounting_failed();
+                rpc_accounting_outage();
             }
             let response = inner.call(request).await;
             // Alloy prefers a decoded JSON-RPC error over an HTTP error. Retain the status

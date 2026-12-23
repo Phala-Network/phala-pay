@@ -231,9 +231,12 @@ rows across all chains and modes, including rejected rows; worker retries do not
 Pause intake and reconcile the remaining RPC budget before resuming. Factory/Safe attempts and
 recovery still require manual tallies; D is an alert, not an automatic rejection gate.
 
-`TopupRpcAccountingFailed` and `topup_rpc_accounting_failures_total` indicate failed/timed-out
-background flushes. RPC calls update only in-memory counters; one batched upsert runs every
-30 seconds with a one-second deadline on a dedicated two-connection pool. Failed flushes retain
+`topup_rpc_accounting_failures_total` counts every failed or timed-out background flush; each logs
+`RPC usage flush failed` with `reason` `timeout` or `database`. `TopupRpcAccountingFailed` means four
+in a row failed (two minutes), or a call could not be counted. One failed flush loses nothing,
+except the final one at shutdown: it alerts at once as `final RPC usage flush failed`, and its
+`unsaved` calls may be missing from that day's total, so add them when reconciling.
+RPC calls update only in-memory counters; one batched upsert runs every 30 seconds with a one-second deadline on a dedicated two-connection pool. Failed flushes retain
 counts for retry, and monotonic epoch snapshots prevent duplicate counting on retries. The
 persisted daily total may lag; this process keeps the alert active for the observed UTC day even
 if accounting recovers. A process restart resets failure tracking; reconcile any accounting

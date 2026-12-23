@@ -761,9 +761,11 @@ RPC packets synchronously update in-memory counters without database I/O. A back
 flushes one batched upsert every 30 seconds on a separate two-connection pool, with a one-second
 deadline and one final shutdown flush. Monotonic epoch counters make retries idempotent even
 after a lost write acknowledgement. Failed flushes retain pending counts for retry:
-`topup_rpc_accounting_failures_total` increments and `TopupRpcAccountingFailed` warns that the
-day's persisted usage may be incomplete. RPC never waits for accounting persistence. With a
-healthy database, a crash can lose the last flush interval; outages extend that window.
+`topup_rpc_accounting_failures_total` increments and the log names a timeout or database error.
+`TopupRpcAccountingFailed` warns that the day's persisted usage may be incomplete once four flushes in
+a row, two minutes, have failed, if a call could not be counted at all, or if the final flush at
+shutdown failed, whose log line gives the `unsaved` calls. RPC never waits for accounting
+persistence. With a healthy database, a crash can lose the last flush interval; outages extend that window.
 External CLI/preflight calls, another service and BlockPI response-size surcharges can also
 undercount billed usage. The provider dashboard remains
 authoritative for combined monthly usage. Counters start at upgrade; reconcile the first day's
