@@ -2141,7 +2141,7 @@ def test_unmapped_sdk_errors_preserve_server_response_and_traceback(
     for record in records:
         assert record.levelno == logging.ERROR
         assert record.getMessage() == "product request failed"
-        assert record.exc_info is not None
+        assert record.exc_info
         assert record.exc_info[0] is ConfigurationError
         assert record.exc_info[2] is not None
 
@@ -2183,9 +2183,9 @@ def test_cache_leader_logs_original_traceback_and_replays_source_message(
     ]
     assert len(records) == 2
     first, replay = records
-    assert first.exc_info is not None
+    assert first.exc_info
     assert first.exc_info[0] is error_type
     assert first.exc_info[2] is not None
-    assert replay.exc_info is not None
+    assert replay.exc_info
     assert replay.exc_info[0] is CachedFailureError
     assert str(replay.exc_info[1]) == f"{error_type.__name__}: original failure text"
