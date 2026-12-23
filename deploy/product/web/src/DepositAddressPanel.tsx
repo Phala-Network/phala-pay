@@ -1,7 +1,7 @@
 import type { Appearance } from "@phala/pay-react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { CircleAlert } from "lucide-react";
-import { Suspense, lazy, useId, useState, type FormEvent, type ReactNode } from "react";
+import { Suspense, lazy, useId, useState, type ReactNode, type SubmitEvent } from "react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { FieldLabel } from "@/components/ui/field";
@@ -203,7 +203,7 @@ function PayFromWallet({
       return transferTokens(network.chain_id, asset, to, atomic);
     },
   });
-  const submit = (event: FormEvent) => {
+  const submit = (event: SubmitEvent) => {
     event.preventDefault();
     const atomic = atomicAmount(amount, asset?.decimals ?? 18);
     if (atomic === null) {
