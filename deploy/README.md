@@ -805,7 +805,7 @@ environment is `topup.yaml`'s `environment`, both attested.
   | `topup-lock-expiry` | after each successful expiry scan, every minute | 5 min |
   | `topup-finality-watch` | after each `finalized` advance's passes, and every minute | 5 min |
   | `topup-reconciler` | `ok` after a complete round or one skipped because nothing newly finalized, `error` after failed checks, every 10 min | 10 min |
-  | `topup-backup` | `ok` while the WAL-G success marker is at most 120 s old, else `error`; 3 errors open an issue | 2 min |
+  | `topup-backup` | `ok` while the newest archived WAL is at most 60 s old, no completed segment has waited over 60 s, WAL progress was sampled in the last 45 s, and a base backup on the current timeline is at most 48 h old, else `error`; 3 errors open an issue, and `TopupBackupUnhealthy` names the cause | 2 min |
 
   After upgrading, delete or mute the old `topup-scanner-<chain>` monitors.
   Independent dual checkpoint checks publish every ten minutes for finality, reversal and

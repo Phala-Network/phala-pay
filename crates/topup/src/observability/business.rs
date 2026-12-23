@@ -33,7 +33,7 @@ pub fn emit_alert(alert: &str, component: &str, severity: &str, observed: i64, t
 /// One state entry per alert/component, independent of how often a probe runs.
 /// The supplied clock makes transitions and reminders deterministic in tests.
 #[derive(Default)]
-struct AlertState {
+pub(super) struct AlertState {
     active: BTreeMap<(&'static str, String), (&'static str, i64)>,
     pending: BTreeMap<(&'static str, String), i64>,
 }
@@ -72,6 +72,20 @@ impl AlertState {
         observed: i64,
         threshold: i64,
     ) {
+        if let Some(severity) = self.due(now, alert, component, severity) {
+            emit_alert(alert, component, severity, observed, threshold);
+        }
+    }
+
+    /// Records the condition and returns its severity when an event is due: on entry, on a
+    /// severity change, or as an hourly reminder.
+    pub(super) fn due(
+        &mut self,
+        now: i64,
+        alert: &'static str,
+        component: &str,
+        severity: Option<&'static str>,
+    ) -> Option<&'static str> {
         let key = (alert, component.to_owned());
         let Some(severity) = severity else {
             crate::alerts::condition(alert, component, None, now);
@@ -79,16 +93,16 @@ impl AlertState {
                 // No alert tag, and INFO stays a breadcrumb rather than a Sentry event.
                 tracing::info!(alert, component, "business health alert resolved");
             }
-            return;
+            return None;
         };
         crate::alerts::condition(alert, component, Some(severity), now);
         if self.active.get(&key).is_some_and(|(previous, sent)| {
             *previous == severity && now.saturating_sub(*sent) < REMINDER_SECONDS
         }) {
-            return;
+            return None;
         }
         self.active.insert(key, (severity, now));
-        emit_alert(alert, component, severity, observed, threshold);
+        Some(severity)
     }
 }
 

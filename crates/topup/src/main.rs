@@ -202,6 +202,8 @@ enum SyntheticAlert {
     RpcAccountingFailed,
     #[value(name = "TopupDepositDailyLimit")]
     DepositDailyLimit,
+    #[value(name = "TopupBackupUnhealthy")]
+    BackupUnhealthy,
 }
 
 #[derive(Subcommand)]

@@ -14,6 +14,19 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
 
 ## [Unreleased]
 
+### Added
+
+- `TopupBackupUnhealthy` alerts once backup evidence has been unhealthy for two minutes. Its
+  `cause` field is `invalid_marker`, `progress_stale`, `base_backup`, `archive_backlog` or
+  `wal_age`; one continuous failure stays one alert when its cause changes.
+
+### Fixed
+
+- The `topup-backup` monitor no longer fails for minutes at a time because a WAL progress sample
+  was taken while a segment was uploading. The WAL gap in bytes is now a diagnostic; every age
+  limit, including the 60-second limit on the newest archived WAL, is unchanged.
+- The backup job keeps sampling WAL progress right after a base backup.
+
 ### JS SDK (`@phala/pay`, `@phala/pay-react`, `@phala/pay-server`)
 
 #### Added

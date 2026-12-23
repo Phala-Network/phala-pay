@@ -61,7 +61,7 @@ pub(crate) fn collect_metrics() -> Result<Vec<MetricFamily>, prometheus::Error> 
     Ok(failures()?.collect())
 }
 
-fn grouping_key(tags: &BTreeMap<String, String>) -> String {
+pub(crate) fn grouping_key(tags: &BTreeMap<String, String>) -> String {
     // Severity changes update an instance rather than creating another group. The Sentry
     // fingerprint retains all of its existing dimensions, including severity.
     let dimensions: BTreeMap<_, _> = tags
