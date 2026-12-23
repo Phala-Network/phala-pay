@@ -3,61 +3,28 @@ updates:
   - package-ecosystem: cargo
     directory: /
     schedule:
-      interval: weekly
-      day: monday
-    open-pull-requests-limit: 5
+      interval: monthly
     groups:
       rust:
         patterns: ["*"]
-        update-types: [minor, patch]
-  # sdk/js is the pnpm workspace root (pnpm-workspace.yaml) for @phala/pay, @phala/pay-react and
-  # @phala/pay-server, which share its one lockfile: a single entry updates all three together.
-  - package-ecosystem: npm
-    directory: /sdk/js
-    schedule:
-      interval: weekly
-      day: monday
-    open-pull-requests-limit: 5
-    groups:
-      js-sdk:
+      rust-security:
+        applies-to: security-updates
         patterns: ["*"]
-        update-types: [minor, patch]
+  # sdk/js owns the shared lockfile for js, js-react and js-server.
   - package-ecosystem: npm
-    directory: /deploy/product/web
+    directories: [/sdk/js, /deploy/product/web, /docs/reference, /deploy/tools]
     schedule:
-      interval: weekly
-      day: monday
-    open-pull-requests-limit: 5
+      interval: monthly
     groups:
-      web:
+      javascript:
         patterns: ["*"]
-        update-types: [minor, patch]
-  - package-ecosystem: npm
-    directory: /docs/reference
-    schedule:
-      interval: weekly
-      day: monday
-    open-pull-requests-limit: 5
-    groups:
-      api-docs:
+      javascript-security:
+        applies-to: security-updates
         patterns: ["*"]
-        update-types: [minor, patch]
-  - package-ecosystem: npm
-    directory: /deploy/tools
-    schedule:
-      interval: weekly
-      day: monday
-    open-pull-requests-limit: 5
-    groups:
-      deploy-tools:
-        patterns: ["*"]
-        update-types: [minor, patch]
   - package-ecosystem: uv
     directory: /sdk/python
     schedule:
-      interval: weekly
-      day: monday
-    open-pull-requests-limit: 5
+      interval: monthly
     ignore:
       # Generated clients use httpx2 from 0.30.0. Migrate the SDK's public httpx transport first.
       - dependency-name: openapi-python-client
@@ -65,44 +32,26 @@ updates:
     groups:
       python:
         patterns: ["*"]
-        update-types: [minor, patch]
+      python-security:
+        applies-to: security-updates
+        patterns: ["*"]
   - package-ecosystem: github-actions
     directory: /
     schedule:
-      interval: weekly
-      day: monday
-    open-pull-requests-limit: 5
+      interval: monthly
     groups:
       actions:
         patterns: ["*"]
-        update-types: [minor, patch]
+      actions-security:
+        applies-to: security-updates
+        patterns: ["*"]
   - package-ecosystem: docker
-    directory: /
+    directories: [/, /deploy, /deploy/local]
     schedule:
-      interval: weekly
-      day: monday
-    open-pull-requests-limit: 5
+      interval: monthly
     groups:
       images:
         patterns: ["*"]
-        update-types: [minor, patch]
-  - package-ecosystem: docker
-    directory: /deploy
-    schedule:
-      interval: weekly
-      day: monday
-    open-pull-requests-limit: 5
-    groups:
-      deploy-images:
+      images-security:
+        applies-to: security-updates
         patterns: ["*"]
-        update-types: [minor, patch]
-  - package-ecosystem: docker
-    directory: /deploy/local
-    schedule:
-      interval: weekly
-      day: monday
-    open-pull-requests-limit: 5
-    groups:
-      local-images:
-        patterns: ["*"]
-        update-types: [minor, patch]

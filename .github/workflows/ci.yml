@@ -318,6 +318,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
+      fail-fast: false
       matrix:
         directory: [sdk/js, sdk/js-react, sdk/js-server, deploy/product/web, sdk/python, docs/reference, deploy/tools]
     steps:
