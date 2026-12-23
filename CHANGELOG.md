@@ -33,8 +33,9 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
   12,000. Before upgrading, run the address capacity check: a deployment with more issued
   addresses than its cap is refused. Ankr's daily alert allocations move to 19,950 calls for
   production and 5,050 for staging.
-- Log requests of one coverage round start at least 550 ms apart per endpoint, within the
-  per-second limits of Infura's and BlockPI's free tiers.
+- Coverage log requests to one endpoint start at least 1.1 s apart, across all ranges of a round:
+  two in one second would exceed Infura's free tier. A full Base catch-up range takes at least 43 s
+  on Ankr and Infura and 127 s on BlockPI.
 
 ### Fixed
 
