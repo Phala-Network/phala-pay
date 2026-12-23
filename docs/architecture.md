@@ -210,7 +210,7 @@ contract ForwarderFactory {                            // no roles, no admin, no
 ## 5. Stack
 
 Rust stable, `#![forbid(unsafe_code)]`, release `overflow-checks = true`. `tokio`, `axum` +
-`utoipa`, `sqlx`, `alloy`, `dstack-sdk = "=0.1.3"` for the compatible dstack v0 guest API, whose
+`utoipa`, `sqlx`, `alloy`, `dstack-sdk = "=0.6.0"` for the compatible dstack v0 guest API, whose
 guest agent the approved OS image `dstack-0.6.7` runs (§14), `secrecy` + `zeroize`. That
 crates.io release is the `rust-sdk-v0.5.9` source (commit
 `282eeb27d22d8f091ad0fa5a90e638f85cf68751`) with only `hickory-dns` dropped from its `reqwest`

@@ -100,6 +100,11 @@ client-supplied forwarding headers are not trusted.
 
 ## The configuration file
 
+When upgrading to serde-saphyr 3, remove quotes around numeric and boolean settings, for example
+change `max_attached_pending_refunds: "2"` to `max_attached_pending_refunds: 2`. Quoted and
+block scalars are strings unless explicitly typed with a standard tag such as `!!int`. Use plain
+field names and run `topup config check` with the new binary before deploying.
+
 One YAML file, parsed with unknown fields refused, holds every public setting of a deployment:
 
 ```yaml

@@ -20,7 +20,7 @@ use axum::http::{Method, Request};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use ed25519_dalek::{Signer as _, SigningKey};
-use sfv::{DictSerializer, Integer, KeyRef, ListSerializer, StringRef};
+use sfv::{DictionarySerializer, Integer, KeyRef, ListSerializer, StringRef};
 use sha2::{Digest, Sha256};
 use sqlx::postgres::PgPoolOptions;
 use sqlx::{AssertSqlSafe, Executor, PgPool};
@@ -381,10 +381,8 @@ pub fn signed_request_with_options(
     let signature = key.sign(base.as_bytes()).to_bytes();
     let label = KeyRef::from_str(&options.label).expect("signature label must be an SFV key");
     let signature_input = format!("{label}={signature_parameters}");
-    let mut signature_serializer = DictSerializer::new();
-    let _ = signature_serializer
-        .bare_item(label, signature.as_slice())
-        .finish();
+    let mut signature_serializer = DictionarySerializer::new();
+    signature_serializer.bare_item(label, signature.as_slice());
     let signature_header = signature_serializer
         .finish()
         .expect("signature dictionary must not be empty");
@@ -419,24 +417,19 @@ fn signature_parameters(
     {
         let mut inner = serializer.inner_list();
         for component in ["@method", "@target-uri", "content-digest"] {
-            let _ = inner
-                .bare_item(
-                    StringRef::from_str(component)
-                        .expect("signature component must be an SFV string"),
-                )
-                .finish();
+            inner.bare_item(
+                StringRef::from_str(component).expect("signature component must be an SFV string"),
+            );
         }
         if include_idempotency_key {
-            let _ = inner
-                .bare_item(
-                    StringRef::from_str("idempotency-key")
-                        .expect("signature component must be an SFV string"),
-                )
-                .finish();
+            inner.bare_item(
+                StringRef::from_str("idempotency-key")
+                    .expect("signature component must be an SFV string"),
+            );
         }
         let mut parameters = inner.finish();
         for parameter in order {
-            parameters = match parameter {
+            match parameter {
                 SignatureParameter::Created => parameters.parameter(
                     KeyRef::from_str("created").expect("created must be an SFV key"),
                     Integer::try_from(created).expect("created must fit an SFV integer"),
@@ -455,7 +448,6 @@ fn signature_parameters(
                 ),
             };
         }
-        let _ = parameters.finish();
     }
     serializer
         .finish()

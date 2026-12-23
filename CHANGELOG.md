@@ -18,6 +18,10 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
 
 - Update the demo to React 19.3.1 and the reference product to uv 0.14.0 and Starlette 1.11.1.
   Rebuild and release the reference product image to adopt the new pins.
+- Rebuild the service with dstack-sdk 0.6.0 using the v0 guest API for existing keys and
+  attestation. Guest info now includes `cloud_vendor` and `cloud_product` when serialized.
+- Before upgrading to serde-saphyr 3.1.0, remove quotes from numeric and boolean YAML settings
+  and check the file with the new binary. See [configuration](docs/configuration.md#the-configuration-file).
 
 ### JS SDK (`@phala/pay`, `@phala/pay-react`, `@phala/pay-server`)
 

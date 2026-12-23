@@ -863,7 +863,7 @@ mod tests {
                 limit
             );
         }
-        for invalid in ["0", "-1", "null"] {
+        for invalid in ["0", "-1", "null", r#""2""#] {
             assert!(
                 Config::parse(&format!(
                     "max_attached_pending_refunds_per_account: {invalid}\n{yaml}"

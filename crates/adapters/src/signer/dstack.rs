@@ -2,7 +2,7 @@
 //!
 //! Keys come from the `GetKey` method of the dstack v0 guest API (supported by 0.6.1) on `/var/run/dstack.sock`. That
 //! agent derives the key from the domain (its `path`) and the app key alone: the algorithm only
-//! selects the public key it signs, so one domain has one secret. The pinned SDK always requests
+//! selects the public key it signs, so one domain has one secret. This adapter always requests
 //! `secp256k1`; a webhook key's secret (`settlement/{account}/{live|test}/v{n}`, design D11) is used
 //! as an ed25519 seed. Every domain here has one
 //! fixed algorithm, which [`DerivedKey`] checks locally because the response carries no public key.
@@ -14,7 +14,7 @@
 
 use std::time::Duration;
 
-use dstack_sdk::dstack_client::DstackClient;
+use dstack_sdk::dstack_client_v0::GetKeyConfig;
 use tokio::time::timeout;
 use topup_core::{
     BACKUP_KEY_DOMAIN, Ed25519PublicKey, Ed25519Signature, SecretKey32, Signer, SignerError,
@@ -23,6 +23,12 @@ use topup_core::{
 use zeroize::{Zeroize as _, Zeroizing};
 
 use super::{ed25519_public_key, sign_ed25519, validate_secp256k1};
+
+#[expect(
+    deprecated,
+    reason = "The v1 guest API derives different keys for existing domains"
+)]
+pub(crate) type DstackClientV0 = dstack_sdk::dstack_client_v0::DstackClientV0;
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -112,11 +118,14 @@ impl DstackSigner {
         domain: &str,
         algorithm: KeyAlgorithm,
     ) -> Result<DerivedKey, SignerError> {
-        let client = DstackClient::new(self.endpoint.as_deref());
-        let mut response = timeout(self.timeout, client.get_key(Some(domain.to_owned()), None))
-            .await
-            .map_err(|_| SignerError::KeyUnavailable)?
-            .map_err(|_| SignerError::KeyUnavailable)?;
+        let client = DstackClientV0::new(self.endpoint.as_deref());
+        let mut response = timeout(
+            self.timeout,
+            client.get_key(GetKeyConfig::builder().path(domain).build()),
+        )
+        .await
+        .map_err(|_| SignerError::KeyUnavailable)?
+        .map_err(|_| SignerError::KeyUnavailable)?;
         let key = response.decode_key().map_err(|_| SignerError::InvalidKey);
         response.key.zeroize();
         DerivedKey::from_bytes(key?, algorithm)

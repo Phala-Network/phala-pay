@@ -78,7 +78,7 @@ Phala staging and production topup configurations. Staging must run this product
 acceptance; a dev image fails verification. Changing the approved pin requires a reviewed PR.
 Both provision and upgrade pass the pin to [verify-attestation.sh](verify-attestation.sh), which
 fails if the official verifier's attested OS hash differs or is missing. [preflight.sh](preflight.sh) accepts only that name and, online, requires a node of the
-workspace to offer it. The service keeps the dstack v0 guest API (`dstack-sdk = "=0.1.3"`); the
+workspace to offer it. The service keeps the dstack v0 guest API (`dstack-sdk = "=0.6.0"`); the
 local simulator is built from the 0.6.7 guest release. As documented in the upstream
 [0.6 upgrade guide](https://github.com/Dstack-TEE/dstack/blob/cff41d01d247e0815e1bb81d591cd942e1150d78/docs/upgrading-to-0.6.md#what-stays-the-same),
 v0 `GetKey`, the app ID, socket paths, disk key and disk format carry over. An in-place upgrade

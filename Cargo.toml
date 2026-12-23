@@ -10,21 +10,21 @@ license = "Apache-2.0"
 publish = false
 
 [workspace.dependencies]
-alloy = { version = "=2.5.0", default-features = false, features = ["json-rpc", "provider-http", "reqwest-rustls-tls", "rpc-client", "rpc-types", "sol-types"] }
-alloy-consensus = { version = "=2.8.0", default-features = false, features = ["k256", "std"] }
-alloy-eips = { version = "=2.8.0", default-features = false, features = ["std"] }
+alloy = { version = "=2.8.0", default-features = false, features = ["json-rpc", "provider-http", "reqwest-rustls-tls", "rpc-client", "rpc-types", "sol-types"] }
+alloy-consensus = { version = "=2.9.0", default-features = false, features = ["k256", "std"] }
+alloy-eips = { version = "=2.9.0", default-features = false, features = ["std"] }
 alloy-network = { version = "=2.8.0", default-features = false }
-alloy-primitives = { version = "=1.7.3", default-features = false, features = ["std", "serde"] }
+alloy-primitives = { version = "=1.8.1", default-features = false, features = ["std", "serde"] }
 alloy-provider = { version = "=2.8.0", default-features = false, features = ["reqwest"] }
 alloy-rpc-client = { version = "=2.5.0", default-features = false }
-alloy-serde = { version = "=2.8.0", default-features = false }
-alloy-signer = { version = "=2.8.0", default-features = false }
+alloy-serde = { version = "=2.9.0", default-features = false }
+alloy-signer = { version = "=2.9.0", default-features = false }
 alloy-signer-local = { version = "=2.8.0", default-features = false }
-alloy-sol-types = { version = "=1.7.3", default-features = false, features = ["std"] }
+alloy-sol-types = { version = "=1.8.1", default-features = false, features = ["std"] }
 alloy-transport = { version = "=2.5.0", default-features = false }
 anyhow = "=1.0.105"
 async-trait = "=0.1.92"
-alloy-tx-macros = { version = "=2.8.0", default-features = false }
+alloy-tx-macros = { version = "=2.9.0", default-features = false }
 axum = { version = "=0.8.9", features = ["json", "query", "tokio"] }
 base64 = "=0.23.1"
 chrono = { version = "=0.4.46", features = ["serde"] }
@@ -43,9 +43,9 @@ reqwest = { version = "=0.13.5", default-features = false, features = ["json", "
 secrecy = "=0.10.3"
 sentry = { version = "=0.49.6", default-features = false, features = ["backtrace", "panic", "reqwest", "rustls", "tracing", "metrics"] }
 serde = { version = "1.0.229", features = ["derive"] }
-serde-saphyr = { version = "=2.0.0", default-features = false, features = ["deserialize"] }
+serde-saphyr = { version = "=3.1.0", default-features = false, features = ["deserialize"] }
 serde_json = "1.0.151"
-sfv = "=0.16.0"
+sfv = "=0.17.0"
 sha2 = "=0.11.3"
 # EIP-4361 (Sign-In with Ethereum) messages; signatures are checked with Alloy.
 siwe = { version = "=0.6.1", default-features = false }

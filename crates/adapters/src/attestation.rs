@@ -3,13 +3,13 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use dstack_sdk::dstack_client::DstackClient;
+use dstack_sdk::dstack_client_v0::GetKeyConfig;
 use sha2::{Digest, Sha256};
 use tokio::time::timeout;
 use topup_core::{Ed25519PublicKey, WebhookKeyId};
 use zeroize::Zeroize as _;
 
-use crate::signer::dstack::{DerivedKey, KeyAlgorithm};
+use crate::signer::dstack::{DerivedKey, DstackClientV0, KeyAlgorithm};
 use crate::signer::ed25519_public_key;
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -165,7 +165,7 @@ impl DstackAttestor {
                 return cached.value.clone();
             }
         }
-        let client = DstackClient::new(self.endpoint.as_deref());
+        let client = DstackClientV0::new(self.endpoint.as_deref());
         let value = async {
             let info = timeout(self.timeout, client.info())
                 .await
@@ -193,7 +193,7 @@ impl DstackAttestor {
         if versions.is_empty() {
             return Err(AttestationError::InvalidRequest);
         }
-        let client = DstackClient::new(self.endpoint.as_deref());
+        let client = DstackClientV0::new(self.endpoint.as_deref());
         let webhook_keys = self
             .derive_webhook_keys(&client, account, livemode, versions)
             .await?;
@@ -215,7 +215,7 @@ impl DstackAttestor {
         &self,
         report_data: [u8; 32],
     ) -> Result<(Vec<u8>, AttestationInfo), AttestationError> {
-        let client = DstackClient::new(self.endpoint.as_deref());
+        let client = DstackClientV0::new(self.endpoint.as_deref());
         let response = timeout(self.timeout, client.attest(report_data.to_vec()))
             .await
             .map_err(|_| AttestationError::DstackUnavailable)?
@@ -250,14 +250,14 @@ impl DstackAttestor {
         livemode: bool,
         versions: &[u32],
     ) -> Result<Vec<AttestedWebhookKey>, AttestationError> {
-        let client = DstackClient::new(self.endpoint.as_deref());
+        let client = DstackClientV0::new(self.endpoint.as_deref());
         self.derive_webhook_keys(&client, account, livemode, versions)
             .await
     }
 
     async fn derive_webhook_keys(
         &self,
-        client: &DstackClient,
+        client: &DstackClientV0,
         account: &str,
         livemode: bool,
         versions: &[u32],
@@ -266,10 +266,13 @@ impl DstackAttestor {
         for &version in versions {
             let id = WebhookKeyId::new(account, livemode, version)
                 .ok_or(AttestationError::InvalidRequest)?;
-            let mut key_response = timeout(self.timeout, client.get_key(Some(id.domain()), None))
-                .await
-                .map_err(|_| AttestationError::DstackUnavailable)?
-                .map_err(|_| AttestationError::DstackUnavailable)?;
+            let mut key_response = timeout(
+                self.timeout,
+                client.get_key(GetKeyConfig::builder().path(id.domain()).build()),
+            )
+            .await
+            .map_err(|_| AttestationError::DstackUnavailable)?
+            .map_err(|_| AttestationError::DstackUnavailable)?;
             let key = key_response.decode_key();
             key_response.key.zeroize();
             let key = key
