@@ -145,8 +145,9 @@ checkpoint_on_start() {
             -printf '%T@\n' 2>/dev/null | sort -n | head -1) || oldest=
         backlog=0
         if [ -n "$oldest" ]; then backlog=$((now - ${oldest%%.*})); fi
-        # A segment completed after `now` was read has no age yet.
-        if [ "$backlog" -lt 0 ]; then backlog=0; fi
+        # A segment completed just after `now` was read has no age yet. A larger negative age means
+        # the clock moved: topup rejects it as an invalid marker.
+        if [ "$backlog" -eq -1 ]; then backlog=0; fi
         if [ -n "$gap" ]; then
             write_marker wal-progress "$now $backlog $gap"
         fi

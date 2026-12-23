@@ -196,5 +196,37 @@ set -e
 [ -s "$tmp/markers/last-base-backup-unix-seconds" ]
 echo 'first base backup retries past the old budget and succeeds'
 
+# A pending segment one second ahead of the sample's clock is rounding; further ahead, the clock
+# moved, and the sample must stay negative so topup rejects it.
+mkdir -p "$tmp/pgdata/pg_wal/archive_status"
+cat >"$tmp/timeline-bin/date" <<'FAKE'
+#!/bin/sh
+[ "$*" != "-u +%s" ] || { echo 1000; exit; }
+exec env PATH="$TEST_REAL_PATH" date "$@"
+FAKE
+cat >"$tmp/timeline-bin/sleep" <<'FAKE'
+#!/bin/sh
+# Stop the sampler after one sample, then the scheduler.
+[ "$1" -ne 30 ] || exit 77
+until [ -e "$WALG_OBSERVABILITY_DIR/wal-progress" ]; do env PATH="$TEST_REAL_PATH" sleep 0.1; done
+exit 77
+FAKE
+chmod +x "$tmp/timeline-bin/date"
+real_path=$PATH
+for case in 990:10 1000:0 1001:0 1002:-2 1045:-45; do
+    touch -d "@${case%:*}" "$tmp/pgdata/pg_wal/archive_status/000000010000000000000001.ready"
+    rm -f "$tmp/markers/wal-progress"
+    PATH="$tmp/timeline-bin:$root/deploy/scripts:$PATH" TEST_REAL_PATH="$real_path" TEST_TIMELINE=1 \
+        TEST_COUNTER="$tmp/retry-count" TEST_SUCCEEDED="$tmp/succeeded" PGDATA="$tmp/pgdata" \
+        AWS_ACCESS_KEY_ID=test WALG_BASE_ATTEMPTS=1 WALG_OBSERVABILITY_DIR="$tmp/markers" \
+        timeout 30 "$root/deploy/scripts/walg-cron" backup-push '0 3 * * *' >/dev/null 2>&1 || true
+    [ "$(cat "$tmp/markers/wal-progress")" = "1000 ${case#*:} 1" ] || {
+        echo "backlog of a segment completed at ${case%:*}, sampled at 1000:" \
+            "$(cat "$tmp/markers/wal-progress"), expected ${case#*:}" >&2
+        exit 1
+    }
+done
+echo 'WAL progress clamps only a rounding error in the backlog age'
+
 # Keep the real-client network fault injection in the existing CI regression entry point.
 "$root/deploy/tests/walg-stalled-s3.sh" "$image"
