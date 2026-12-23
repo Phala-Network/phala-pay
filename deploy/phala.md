@@ -132,7 +132,7 @@ deterministic factory ([Contracts](README.md#contracts)); any test key quotes on
 | Chain | `confirmations` | RPC providers | Legacy oracle (unused by screening) |
 |---|---|---|---|
 | Sepolia (11155111) | `2`, Ethereum L1's default | `ankr-sepolia`, `infura-sepolia` | `0x28A73f8235d966244210D9c49E34EDdA4fF9e1f6` |
-| Base Sepolia (84532) | `3`, the OP-stack default: the payment's block and two more on the sequencer's unsafe head, credited about 7 s after paying (architecture §8) | `ankr-base-sepolia`, `infura-base-sepolia` | `0x8A0C93d85a05aD30741C193068abF2e5E16e7b35` |
+| Base Sepolia (84532) | `21`, Base's default: the payment's 200 ms block and 20 more on the sequencer's unsafe head, credited about 7 s after paying (architecture §8) | `ankr-base-sepolia`, `infura-base-sepolia` | `0x8A0C93d85a05aD30741C193068abF2e5E16e7b35` |
 
 Tether publishes no testnet USDT, so the Sepolia USDT route takes Aave's testnet USDT.
 Aave's app no longer lists its Sepolia market, but its faucet contract

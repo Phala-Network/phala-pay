@@ -89,7 +89,7 @@ flowchart TB
    by the five-minute read scan for recent quote/deposit recipients, or hourly dual coverage for
    cold addresses (about 70 minutes with healthy endpoints and caught-up coverage).
 5. It is recorded once its block reaches the confirmation (2 blocks on Ethereum, about 30 s after
-   paying; 3 blocks on an OP-stack chain such as Base, about 7 s; or the account's stricter
+   paying; 21 blocks of 200 ms on Base, about 7 s; or the account's stricter
    policy).
 6. Both RPC providers independently agree on receipt, transaction, header and transfer fields;
    the quote is taken at that instant.

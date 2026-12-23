@@ -219,10 +219,10 @@ mod tests {
     fn base_sepolia_routes_credit_at_the_op_stack_depth_on_their_own_providers() {
         let usdc = staging(DEPLOY_BASE_USDC_ROUTE).expect("Base USDC route");
         assert!(!usdc.livemode, "Base Sepolia is a test route");
-        // An OP-stack chain credits at the family's depth on the unsafe head (design D1).
+        // Base credits at its default depth on the unsafe head (design D1).
         assert_eq!(
             usdc.chain.confirmations,
-            topup_core::route::ChainFamily::OpStack.default_confirmations()
+            topup_core::route::default_confirmations(84_532)
         );
         assert_eq!(usdc.chain.rpc_providers, ["read", "verify"]);
         let sepolia = staging(DEPLOY_ROUTE).expect("staging route must pass");

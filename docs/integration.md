@@ -295,8 +295,8 @@ where you have a treasury, each with your terms: the asset (chain, asset code, c
 decimals), the minimum `amount` in cents (`min_amount`), the minimum and maximum deposit in token
 units (`min_deposit_atomic`, `max_deposit_atomic`), the refund floor, the quote window, spread,
 and tolerance, `confirmations` (the stricter of the chain's floor and yours: `"2"` on Ethereum
-by default, the payment's block and one more; `"3"` on an OP-stack chain such as Base, the
-payment's 2-second block and two more), the typical credit time (`typical_credit_seconds`, 30 on
+by default, the payment's block and one more; `"21"` on
+Base, the payment's 200 ms block and 20 more, 4 seconds), the typical credit time (`typical_credit_seconds`, 30 on
 Ethereum, 7 on Base), and the typical finality time (`typical_finality_seconds`, 900); and your
 caps in the key's mode: open quotes (`max_open_quotes`), their credit in cents
 (`max_open_amount_per_account`), one customer's (`max_open_amount_per_customer`, which also
@@ -1697,7 +1697,7 @@ Sepolia) and test objects, `ppay_*_live_` keys, issued once the operator enables
 routes. Integrate in test mode. The repository's test routes are Phala's staging routes on
 Sepolia and Base Sepolia, listed with their tokens and faucets in
 [deploy/phala.md, "Staging routes"](../deploy/phala.md#staging-routes); Base Sepolia's credit at
-depth 3, typically about 7 seconds after paying. Route files carry no treasury, so set your own on
+depth 21, typically about 7 seconds after paying. Route files carry no treasury, so set your own on
 each chain first (§1.6).
 
 For example, Phala's instance serves its own products: RedPill (live) and Phala Cloud (planned),

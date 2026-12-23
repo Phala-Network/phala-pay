@@ -389,7 +389,7 @@ The `FOR SHARE` lock stops a concurrent write from changing the revision between
 insert.
 
 **Confirmations.** The merchant's requirement is frozen at binding, whether a quote's or a
-deposit's. Until it is credited, a deposit waits for the stricter of its bound requirement and
+deposit's. Until it is `confirmed`, a deposit waits for the stricter of its bound requirement and
 the **current** operator floor. When a deposit pays a quote's address in the quote's asset, it
 waits for the stricter of the quote's and the deposit's requirements, since which one governs is
 known only after confirmation.
@@ -600,7 +600,7 @@ signed delivered credit carries forward the outcome already delivered to the mer
 | Unconfigured account | `GET /v1/config` lists nothing. Quotes and addresses answer `asset_not_accepted`. A payment to an old address is bound to the `unconfigured` revision, then `rejected(asset_not_accepted)`, and refundable once final and above the route's default dust floor. |
 | Reorg successor | The watch reverses the deposit and records the transfer now at the position. The successor binds to the record-time revision of its recipient's account and mode; the reversed deposit keeps its own binding. |
 | Late quote payment | A payment after `expires_at`, or out of tolerance, follows its record-time binding at spot: rejected if the asset is no longer accepted, credited at spot otherwise. A valid payment is honoured at the quote's terms even after the asset was removed. |
-| Operator tightens a floor | A new route version raises `chain.confirmations`. Uncredited deposits wait for the stricter of the new floor and their bound requirement; credited ones are unaffected. A tightened bound that invalidates a merchant's tuple disables that pair, which raises `TopupPaymentSettingsInvalid`. |
+| Operator tightens a floor | A new route version raises `chain.confirmations`. Deposits still `detected` wait for the stricter of the new floor and their bound requirement; `confirmed` and credited ones are unaffected. A tightened bound that invalidates a merchant's tuple disables that pair, which raises `TopupPaymentSettingsInvalid`. |
 | Lost webhook | A settings change whose `payment_settings.updated` was never delivered is lost in a restore. Every account is `held`, so nothing is decided on stale settings. The merchant re-POSTs after the unfreeze, and the pending deposits bind to the new revision. |
 | Delivered-outcome restore | A rebuilt deposit with an imported `deposit.credited` is credited at the delivered credit, even if the restored settings no longer accept its asset or its amount is now out of bounds. One with an imported `deposit.rejected` stays rejected with the delivered reason, even if the settings would now accept it. |
 | Restore: an undelivered later update | The merchant removed an asset after the restore point, and that `payment_settings.updated` was never delivered. The account is `held`, and its signed deliveries show the asset still accepted. No delivery lifts the hold, so payments of the removed asset stay `pending` until the merchant re-POSTs its configuration without it; they are then rejected. |

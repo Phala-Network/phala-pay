@@ -562,7 +562,7 @@ credit not yet final (§7) bounds what is exposed meanwhile.
 | Chain family | Values | Default |
 |---|---|---|
 | Ethereum L1 (mainnet 1, Sepolia, Holesky, Hoodi, Anvil 31337) | a depth ≥ 1, or `finalized` | 2 (credited about 30 s after paying): depth-1 reorgs are routine, deeper ones were not observed |
-| OP-stack L2 (OP 10, Base 8453, Base Sepolia, OP Sepolia) | a depth ≥ 1 on the sequencer's unsafe head, `safe` (derived from data posted to L1), or `finalized` | 3 (credited about 7 s after paying): Base reports one reorged L2 block ever and none after batching to L1 (design D1, owner decision of 2026-10-02) |
+| OP-stack L2 (OP 10, Base 8453, Base Sepolia, OP Sepolia) | a depth ≥ 1 on the sequencer's unsafe head, `safe` (derived from data posted to L1), or `finalized` | 21 on Base and Base Sepolia, 3 on OP Mainnet and OP Sepolia (4 s after inclusion, credited about 7 s after paying): Base reports one reorged L2 block ever and none after batching to L1 (design D1, owner decision of 2026-10-02) |
 | Any other chain | `finalized` | `finalized` |
 
 **Endpoints and evidence.** Each payment or price chain has one Ankr `read` and one independent
@@ -1660,7 +1660,7 @@ defaulted addresses from it. The defaults and why:
 
 | Value | Default |
 |---|---|
-| `chain.confirmations` | per chain family (§8): 2 on Ethereum L1, 3 on OP-stack, `finalized` elsewhere; a route may require more (for example `finalized`), and a family accepts only its values |
+| `chain.confirmations` | per chain (§8): 2 on Ethereum L1, 21 on Base, 3 on OP Mainnet, `finalized` elsewhere; a route may require more (for example `finalized`), and a family accepts only its values |
 | `chain.implementation` | the factory's first `CREATE` (nonce 1), which its constructor deploys; startup verifies `implementation()` on chain (§4) |
 | `chain.sanctions_oracle` | Deprecated: parsed for N-1 rollback, unused by N; removed in N+1. |
 | `sanctions.max_staleness` | Service configuration, default `24h`; maximum successful verification age for a clear verdict. |

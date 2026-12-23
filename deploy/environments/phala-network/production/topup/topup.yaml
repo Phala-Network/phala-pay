@@ -166,7 +166,7 @@ routes:
     chain:
       chain_id: 8453
       forwarder_factory: "0x45466D37587E6E46DC35eB96b74ba3D3b1E5b747"
-      confirmations: 3
+      confirmations: 21 # 4 s of 200 ms blocks after inclusion (design D1)
       sanctions_oracle: "0x3A91A31cB3dC49b4db9Ce721F50a9D076c8D739B"
 
     asset:
