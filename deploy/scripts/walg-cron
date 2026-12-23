@@ -117,8 +117,8 @@ if [ "${WALG_CRON_DRY_RUN:-0}" = "1" ]; then
 fi
 
 # archive_timeout only switches a segment that contains new WAL; the heartbeat service commits a
-# row every minute, which keeps a segment switch, wal-push, and marker refresh every minute on an
-# otherwise idle database. PostgreSQL 15+ (still true on 18) ignores archive_timeout after startup until the
+# row every 15 seconds, which keeps a segment switch, wal-push, and marker refresh every 30 seconds
+# on an otherwise idle database. PostgreSQL 15+ (still true on 18) ignores archive_timeout after startup until the
 # checkpointer first wakes (up to checkpoint_timeout later), so a CHECKPOINT is requested once per
 # postmaster start.
 checkpoint_on_start() {
@@ -134,15 +134,19 @@ checkpoint_on_start() {
             fi
         fi
         now=$(date -u +%s)
+        # Diagnostic only: while a completed segment uploads, a healthy gap exceeds one segment. A
+        # base backup's history file (SEGMENT.OFFSET.backup) is archived after the segment it names.
         gap=$(psql -XAtq -c "SELECT GREATEST(pg_wal_lsn_diff(pg_current_wal_insert_lsn(),
             (substr(last_archived_wal, 9, 8) || '/0')::pg_lsn)
             - (('x' || substr(last_archived_wal, 17, 8))::bit(32)::bigint + 1)
               * pg_size_bytes(current_setting('wal_segment_size')), 0)::bigint
-            FROM pg_stat_archiver WHERE last_archived_wal ~ '^[0-9A-F]{24}$'") || gap=
+            FROM pg_stat_archiver WHERE last_archived_wal ~ '^[0-9A-F]{24}'") || gap=
         oldest=$(find "${PGDATA:-/var/lib/postgresql/data}/pg_wal/archive_status" -name '*.ready' \
             -printf '%T@\n' 2>/dev/null | sort -n | head -1) || oldest=
         backlog=0
         if [ -n "$oldest" ]; then backlog=$((now - ${oldest%%.*})); fi
+        # A segment completed after `now` was read has no age yet.
+        if [ "$backlog" -lt 0 ]; then backlog=0; fi
         if [ -n "$gap" ]; then
             write_marker wal-progress "$now $backlog $gap"
         fi

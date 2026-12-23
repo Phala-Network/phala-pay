@@ -11,6 +11,7 @@ set -eu
 
 root=$(CDPATH='' cd -- "$(dirname "$0")/../.." && pwd)
 prefix="topup-archive-switch-$$"
+tmp=$(mktemp -d)
 containers=
 volume="$prefix-data"
 built_image=
@@ -20,6 +21,7 @@ cleanup() {
         docker rm -f "$container" >/dev/null 2>&1 || true
     done
     docker volume rm "$volume" >/dev/null 2>&1 || true
+    find "$tmp" -depth -delete
     if [ -n "$built_image" ]; then
         docker image rm "$built_image" >/dev/null 2>&1 || true
     fi
@@ -184,5 +186,58 @@ for missing in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY; do
     expect_store 64 "$missing must be set" "$store_bucket" https://s3.example auto \
         -e "$missing=" "$image" walg-cron
 done
+
+# The backup job's WAL progress samples, with real PostgreSQL and WAL-G. The wrapper holds each WAL
+# upload while /tmp/hold-wal exists.
+cat >"$tmp/wal-g-hold" <<'HOLD'
+#!/bin/sh
+while [ "$1" = wal-push ] && [ -e /tmp/hold-wal ]; do sleep 0.1; done
+exec wal-g "$@"
+HOLD
+chmod 755 "$tmp" "$tmp/wal-g-hold"
+start progress -v "$tmp/wal-g-hold:/usr/local/bin/wal-g-hold:ro" -e WALG_BIN=wal-g-hold \
+    -e WALG_WAL_TIMEOUT_SECONDS=120 -e WALG_FILE_PREFIX=/tmp -e AWS_ACCESS_KEY_ID=test "$image"
+# sample: run the backup job for a few seconds and set progress_gap from its first sample.
+sample() {
+    marker=/run/topup-observability/wal-progress
+    docker exec "$prefix-progress" rm -f "$marker"
+    docker exec -u postgres "$prefix-progress" \
+        timeout --kill-after=2 5 walg-cron backup-push "0 3 * * *" >/dev/null 2>&1 || true
+    sampled=$(docker exec "$prefix-progress" cat "$marker") || {
+        echo "the backup job wrote no WAL progress $1" >&2
+        exit 1
+    }
+    progress_gap=${sampled##* }
+}
+# wait_archived SQL: wait until SQL over pg_stat_archiver's last archived name is true.
+wait_archived() {
+    attempts=60
+    until [ "$(sql progress "SELECT $1 FROM pg_stat_archiver")" = t ]; do
+        attempts=$((attempts - 1))
+        [ "$attempts" -gt 0 ] || { echo "WAL was not archived: $1" >&2; exit 1; }
+        sleep 1
+    done
+}
+docker exec -u postgres "$prefix-progress" walg-cron run base backup-push \
+    /var/lib/postgresql/data >/dev/null 2>&1
+wait_archived "last_archived_wal LIKE '%.backup'"
+sample "after a base backup, whose history file is the last archived name"
+[ "$progress_gap" -le 16777216 ]
+
+# A sample during the upload right after a segment switch: more than one segment is unarchived
+# although nothing is late. topup must not read that gap as stale (observability/backup.rs).
+docker exec "$prefix-progress" touch /tmp/hold-wal
+sql progress 'CREATE TABLE progress_probe (id int)' >/dev/null
+held=$(sql progress 'SELECT pg_walfile_name(pg_current_wal_insert_lsn())')
+sql progress 'SELECT pg_switch_wal()' >/dev/null
+sample "during an upload"
+[ "$progress_gap" -ge 16777256 ] && [ "$progress_gap" -lt 33554432 ] || {
+    echo "a sample during an upload has a gap of $progress_gap bytes, expected one segment and its header" >&2
+    exit 1
+}
+docker exec "$prefix-progress" rm /tmp/hold-wal
+wait_archived "last_archived_wal >= '$held'"
+sample "after the upload"
+[ "$progress_gap" -le 16777216 ]
 
 echo "postgres-walg bootstrap and archive switch tests passed"
