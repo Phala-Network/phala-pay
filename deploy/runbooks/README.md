@@ -76,7 +76,7 @@ changing it is a route PR and Deploy `upgrade` ([deploy/README.md, "Deploy"](../
 | `TopupLockExpiryFailing`, `topup-lock-expiry` | [Lock expiry worker failure](lock-expiry-worker-failure.md) |
 | `topup-fast-scanner-<chain_id>`, `topup-coverage-scanner-<chain_id>` | [Scanner lag](scanner-lag.md) |
 | `TopupHeartbeatStale`, `TopupTreasuryProgressAge`, `TopupCertificateExpiry`, `TopupCertificateProbeFailed`, `TopupBusinessProbeFailed` | [Business health](business-health.md) |
-| `topup-backup` | [Backup age](backup-age.md) |
+| `topup-backup`, `TopupBackupUnhealthy` | [Backup age](backup-age.md) |
 | `TopupOutboxBacklog`, `TopupOutboxStalled`, `TopupOutboxInternalFailure`, `topup-outbox-test`, `topup-outbox-live`, `outbox delivery claim failed` or `outbox delivery failed`, daily report `credited_undelivered` or `failing_webhook_endpoints`, a merchant reports missing webhooks or credits | [Outbox backlog](outbox-backlog.md) |
 | `TopupRefundProgressAge`, refund transaction unseen for 24 hours | [Pending refund transaction](rejected-funds-at-treasury.md#pending-refund-transaction-alert) |
 | `TopupUnsupportedInflows`, rejected funds at the treasury | [Rejected funds at treasury](rejected-funds-at-treasury.md) |
@@ -162,6 +162,7 @@ was performed by the implementation PR.
 | `TopupCertificateProbeFailed` | `topup alert-test --alert TopupCertificateProbeFailed --severity critical` | invalid DER rejected; TLS/network failures raise this alert |
 | `TopupAddressCapacity` | `topup alert-test --alert TopupAddressCapacity` | `capacity_counts_all_history_and_alerts_at_seventy_and_ninety_percent`: historical count reaches 70% warning, 90% critical of the configured cap; pre-upgrade checks the target cap |
 | `TopupBusinessProbeFailed` | `topup alert-test --alert TopupBusinessProbeFailed --severity critical` | failed/timed-out database scan |
+| `TopupBackupUnhealthy` | `topup alert-test --alert TopupBackupUnhealthy --severity critical` | tests `every_time_limit_holds_at_its_boundary` and `a_continuous_failure_alerts_once_even_when_its_cause_changes`: unhealthy for two minutes |
 
 The internal pilot checks share this loop and its reminder/recovery state. Their synthetic
 commands and detector boundaries are:

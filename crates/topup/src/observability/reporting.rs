@@ -223,6 +223,7 @@ fn runbook(alert: &str, tags: &BTreeMap<String, String>) -> &'static str {
         }
         "TopupReconciliationMismatch" => "reconciliation-mismatch.md",
         "TopupAddressCapacity" => "address-capacity.md",
+        "TopupBackupUnhealthy" => "backup-age.md",
         "TopupLockExpiryFailing" => "lock-expiry-worker-failure.md",
         "TopupLockExposureNearCap" => "lock-exposure-near-cap.md",
         "TopupRefundProgressAge" => {
@@ -368,8 +369,8 @@ impl CronMonitor {
         Self::heartbeat("topup-lock-expiry".to_owned(), 5)
     }
 
-    /// Freshness of the WAL-G success marker; three stale observations in a row open an issue,
-    /// so a restart's first minute does not.
+    /// Freshness of the base backup and archived WAL; three unhealthy observations in a row open
+    /// an issue, so a restart's first minute does not.
     #[must_use]
     pub fn backup() -> Self {
         let mut monitor = Self::heartbeat("topup-backup".to_owned(), 2);
@@ -542,6 +543,7 @@ mod tests {
             "TopupRpcQuotaPressure",
             "TopupRpcAccountingFailed",
             "TopupDepositDailyLimit",
+            "TopupBackupUnhealthy",
         ];
         let events = with_captured_events_options(
             || {
@@ -561,6 +563,8 @@ mod tests {
                 "outbox-backlog.md"
             } else if alert == "TopupAddressCapacity" {
                 "address-capacity.md"
+            } else if alert == "TopupBackupUnhealthy" {
+                "backup-age.md"
             } else if alert.starts_with("TopupRpcUnresolvedDeposit") {
                 "deposit-reversed.md"
             } else if alert.starts_with("TopupRpc") || alert == "TopupDepositDailyLimit" {

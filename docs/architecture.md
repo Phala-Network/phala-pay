@@ -1715,7 +1715,7 @@ services:
   topup:    { image: ghcr.io/phala-network/phala-pay@sha256:…, command: ["topup", "run", "--config", "/etc/topup/topup.yaml", …] }
   smokescreen: { image: ghcr.io/phala-network/phala-pay@sha256:…, command: ["smokescreen", …] }  # webhook egress (§11)
   postgres: { image: ghcr.io/phala-network/postgres-walg@sha256:…,     # postgres:18 + WAL-G
-              volumes: [pgdata:/var/lib/postgresql] }   # archive_timeout=60, archive_command=walg-cron wal-push %p
+              volumes: [pgdata:/var/lib/postgresql] }   # archive_timeout=30, archive_command=walg-cron wal-push %p
   backup:   { image: ghcr.io/phala-network/postgres-walg@sha256:…, command: ["walg-cron", "backup-push", "0 3 * * *"] }
 ```
 
@@ -1727,7 +1727,7 @@ dstack-ingress terminates inside the CVM with the certificate evidence published
 (`deploy/README.md`, "Custom domain"); `topup run` refuses to start without a valid value.
 
 Postgres on the CVM's encrypted disk; WAL-G daily base backups and continuous WAL with
-`archive_timeout=60` and a one-row heartbeat a minute, encrypted with `get_key("backup/v1")`
+`archive_timeout=30` and a one-row heartbeat every 15 seconds, encrypted with `get_key("backup/v1")`
 before leaving the CVM, one key per backup prefix (RPO ≤ 1 min, RTO ≤ 1 h). Restore is a
 bootstrap from backup: a new instance of the same app boots the attested restore-check variant of
 the compose, whose PostgreSQL restores and promotes with archiving off, whose `topup` is
@@ -1869,7 +1869,7 @@ credit delivered before a restore whose sender is now listed: the credit stands 
 is never offered for a sweep; §14). Alerts
 are platform health only (design §13): an unswept balance or a `FlushFailed` target is the
 merchant's, recorded for it, not an alert. Each loop checks in to a Sentry Crons
-monitor, which pages on scanner lag, backup age over 2 minutes, a failed reconciliation check, and
+monitor, which pages on scanner lag, archived WAL over 60 seconds old, a failed reconciliation check, and
 any stopped loop. Phala's pilot disables Sentry Uptime at the owner's request; manual
 [`pilot_watch`](../deploy/runbooks/production-launch.md#11-pilot-caps-monitoring-and-stop-actions)
 checks external `/healthz` at least every two staffed hours for the first 72 h, at each UTC day
@@ -1956,7 +1956,7 @@ need operator tallies; rolling accounting needs a real time-series collector.
 | API latency | During an observed interval, p95 successful GET/HEAD response headers ≤ 250 ms and POST ≤ 1 s. Use HTTP histogram bucket deltas for matched routes; exclude admin reports/attestation and intentional waits. | This percentile is a diagnostic target with no automatic alert; investigate an external-health or worker incident using snapshots. |
 | RPC evidence availability | Every configured read/verify pair is ready; three consecutive request failures make its endpoint not-ready, and recovery probes run at most every five minutes. Infura 402 remains unavailable until UTC midnight. | `TopupRpcEndpointUnavailable` after five minutes; `TopupRpcDisagreement` and chain freezes require immediate triage. Address capacity warns at 70% and 90%. |
 | Deposit progress | For unpaused, supported deposits, target 99% leaving `detected` and `confirmed` within 30 minutes after satisfying the configured confirmation policy (for example `depth2`, `depth3`, or `finalized`), rather than starting all clocks at finalization. Review the policy, daily report ages and deposit timelines; this target is not a measured percentile. | Route age alerts and scanner/finality Crons identify stalled work. Sanctions holds alert after the configured confirmation window. Fast and coverage scanner monitors expect 5-minute and 60-minute check-ins with 2-minute margins; checkpoints publish independently every 10 minutes. This is not an automatically computed percentile. |
-| Reconciliation and backup | Every scheduled reconciliation succeeds before its next round; backup success marker age ≤ 2 minutes. Inspect Sentry Crons and the daily report. | Existing reconciliation and backup monitors alert; backup requires three stale observations to avoid restart noise. |
+| Reconciliation and backup | Every scheduled reconciliation succeeds before its next round; newest archived WAL ≤ 60 seconds old. Inspect Sentry Crons and the daily report. | Existing reconciliation and backup monitors alert; backup requires three unhealthy check-ins, or two unhealthy minutes for `TopupBackupUnhealthy`, to avoid restart noise. |
 
 Configure Sentry issue rules for the internal pilot alert names in
 [production launch §11](../deploy/runbooks/production-launch.md#11-pilot-caps-monitoring-and-stop-actions)

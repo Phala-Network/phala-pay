@@ -470,11 +470,11 @@ directory's scenarios play late, partial, rejected, and refunded payments.
 
 ## 10. Backups and restore
 
-The CVM backs itself up: PostgreSQL archives WAL every minute and WAL-G takes base backups into
+The CVM backs itself up: PostgreSQL archives WAL every 30 seconds and WAL-G takes base backups into
 `WALG_S3_PREFIX`, encrypted with a key derived in the CVM from the app id. The same app id
 derives the same key and database passwords, so a restore needs no secret; a new app can never
 read the old app's backups, so never delete the app, and give a new app a new prefix. The
-`topup-backup` Crons monitor alerts when WAL-G has not uploaded for over two minutes
+`topup-backup` Crons monitor alerts when the newest archived WAL stays over a minute old
 ([Backup age](../deploy/runbooks/backup-age.md)).
 
 - **Restore**: a new instance of the same app boots the read-only restore-check variant, which

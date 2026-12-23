@@ -514,17 +514,16 @@ absent segment. Bootstrap refuses to initialize after a listing timeout.
 The first base backup on the current timeline retries indefinitely with backoff from five seconds
 to five minutes. A daily backup failure preserves its old age and does not terminate the scheduler.
 Backup health requires an existing current-timeline base backup no older than 48 hours, segment
-data age and oldest pending archive age at most 60 seconds, a WAL LSN gap at most 16 MiB, and a
-progress observation no older than 45 seconds. Successful upload of old WAL keeps the old data age.
+data age and oldest pending archive age at most 60 seconds, and a progress observation no older
+than 45 seconds. Successful upload of old WAL keeps the old data age. The observation's WAL LSN gap
+is a diagnostic, not a limit: it exceeds one 16 MiB segment during every healthy upload.
 The base timestamp is cleared on scheduler startup until a current-timeline backup is verified;
 existence is revalidated every five minutes, and a failed revalidation clears the timestamp.
 
 To guarantee the one-minute target on an otherwise idle database, run the heartbeat with
 `topup heartbeat --interval-s 15` or faster: 15 seconds sampling + 30 seconds segment switching +
-10 seconds upload leaves five seconds of margin. The current compose heartbeat defaults to 60
-seconds and requires the batch 2 owner to set this argument. The monitor will correctly report
-RPO degradation until that cadence is corrected. Overrides that increase upload retry budgets
-must also budget their latency. A boot-time unanchored report does not prove RPO; compare its
+10 seconds upload leaves five seconds of margin. The compose sets this interval. Overrides that
+increase upload retry budgets must also budget their latency. A boot-time unanchored report does not prove RPO; compare its
 newest restored commit with the externally recorded failure instant, never merely with the last
 source heartbeat. `--failure-at` takes that failure instant; the report records it as `failure_at`.
 

@@ -33,7 +33,7 @@ pub fn emit_alert(alert: &str, component: &str, severity: &str, observed: i64, t
 /// One state entry per alert/component, independent of how often a probe runs.
 /// The supplied clock makes transitions and reminders deterministic in tests.
 #[derive(Default)]
-struct AlertState {
+pub(super) struct AlertState {
     active: BTreeMap<(&'static str, String), (&'static str, i64)>,
     pending: BTreeMap<(&'static str, String), i64>,
 }
@@ -63,7 +63,7 @@ impl AlertState {
         self.observe(now, alert, component, severity, elapsed, after);
     }
 
-    fn observe(
+    pub(super) fn observe(
         &mut self,
         now: i64,
         alert: &'static str,
