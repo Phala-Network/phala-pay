@@ -120,8 +120,8 @@ stored cursor is more than 3,000 blocks behind the checkpoint, 19,200 on Ethereu
 on Base and Base Sepolia. Those make 18,000 blocks an hour (200 ms blocks), so their ordinary round
 already uses the larger limit. Coverage log requests to one endpoint start at least 1.1 s
 apart, across the forward and lagging ranges of a round: Infura's 500 credits/s fit one 255-credit
-request in any second. BlockPI's 400 RU/s would fit eight. Chains sharing one key are not paced
-together, so overlapping rounds can still draw a 429, which is retried. Discovery is not paced.
+request in any second. BlockPI's 400 RU/s would fit eight. Chains sharing one key also share its
+[per-second limit](#per-second-limits). Discovery is not paced.
 Lagging address history uses
 its own backlog to select the same catch-up bound, even with a caught-up cursor. Restarting
 preserves both choices. Address history is backfilled separately in chunks of at most 1,000 addresses.
@@ -325,6 +325,64 @@ Safe probes immediately and every 384 s, at most three probes in a 768 s window;
 allows seven in a 2,304 s window. Missed slots are skipped, deadlines do not extend, and
 normal/L together permit only one full confirmation-evidence read per endpoint. See the
 [confirmation schedule](../docs/design/chain-reads.md#confirmation-waits-and-slow-lane-l).
+
+### Per-second limits
+
+Every endpoint listed in a `quota_alerts.rpc` account waits for that account's per-second budget
+before each send, retries included, in arrival order. The budget holds over any 1.1 s; the extra
+0.1 s absorbs delivery jitter. An endpoint in no account is not limited.
+
+| Account | Published limit | Processes on one key at once | Budget per process | Sum |
+|---|---|---|---:|---:|
+| Ankr | [≈1,800 requests/min guaranteed, all endpoints](https://www.ankr.com/docs/rpc-service/service-plans/), 30/s | production, staging, and a deploy preflight of each | 7 requests | 28 |
+| BlockPI | [20 requests/s and 400 RU/s](https://docs.blockpi.io/pricing/pricing-and-rate-limit) | production and its preflight | 200 RU, each request at least 20 | 400 RU, 20 requests |
+| Infura | [500 credits/s](https://www.infura.io/pricing) | staging and its preflight | 255 credits | 510 |
+
+BlockPI's page says its limit is "effective on a single endpoint", which is one key per chain. The
+budget takes the stricter reading, one limit for both keys, and so meets both.
+
+Without the budget these limits can be exceeded. One production process has about 20 independent
+callers on Ankr: discovery, checkpoint and coverage on two chains, the pump, finality watch, refund
+worker, custody, opening captures, two price snapshots, four hint tasks and four quote checks. Their
+timers can meet, for example at startup, and each sends its next request as soon as the last one
+returns. At 100 ms a reply, 20 callers send up to 200 requests/s.
+
+A queued request spends its caller's 10-second timeout. If every caller queues once, the last waits
+about 4 s on Ankr and BlockPI and 8 s on staging's Infura. A request that also needs a retry can time
+out there, and its loop runs again later.
+
+Not covered:
+
+- Infura: one 255-credit log request from staging and one from its preflight in the same second bill
+  510 credits. No smaller budget fits a log request. A 429 is retried.
+- Tools that do not use this client, such as contract verification scripts and manual calls, and more
+  than one preflight of an environment at a time.
+
+### Daily and monthly limits
+
+The model above, at every cap and with its ×1.1 retry allowance:
+
+| Account | Provider limit | Stop line | At the caps |
+|---|---|---|---|
+| Ankr, both environments | 1,000,000 requests/month | 25,000/day | 22,198/day; 665,940 in 30 days (67% of the limit) |
+| BlockPI, production | 50M RU/32 days | 1,250,000/day | 525,567/day; 16.8M in 32 days (34%) |
+| Infura, staging | 3M credits/day | 1,500,000/day | 506,641/day (17%) |
+
+If every request used all three sends all month, Ankr would need 55,296/day, 1.66M a month, and
+exceed its quota. BlockPI (1.27M/day, 81% of 32 days' quota) and Infura (1.34M/day, 45%) would not.
+
+What is enforced by code, and what only alerts:
+
+| Enforced by code | Only an alert or an operator rule |
+|---|---|
+| Per-second budgets above | Daily stop lines: `TopupRpcQuotaPressure` warns at 80% and is critical at 100%, and sends continue |
+| H, Q, F and quote checks per day | D, deposits per day: anyone can pay an issued address |
+| Refund attachments per day and pending; issued addresses | Hot addresses, issuances per day, factory and Safe proofs, S and L |
+| At most three sends per request | The ×1.1 retry allowance and the monthly recovery reserve |
+| Infura's own HTTP 402 stops staging's verify endpoint until UTC midnight | Ankr's and BlockPI's monthly quotas |
+
+No code therefore stops usage at a daily or monthly limit. A hard cut-off is deliberately absent: it
+would stop discovery and crediting just as the provider's own refusal would, only sooner.
 
 ### Immutable facts and proof reuse
 
@@ -767,7 +825,7 @@ dashboards. Stop adding load at shared Ankr's 25,000/day seven-day run rate, sta
 Infura's 1,500,000 credits/day, or production-only BlockPI's 1,250,000 RU/day seven-day run rate.
 BlockPI's counter estimate uses the RU table (unknown methods cost 35) and excludes payload
 surcharges; its account dashboard is authoritative. Its free rate limits are 20 requests/s
-and 400 RU/s per endpoint; at 50 RU/log, at most eight log requests/s fit. Run preflights
+and 400 RU/s ([per-second limits](#per-second-limits)). Run preflights
 serially, count bursts against the reserve, and investigate retry/range growth and 429s before
 adding load. Alerts do not authorize exceeding stop lines or adding another free key.
 

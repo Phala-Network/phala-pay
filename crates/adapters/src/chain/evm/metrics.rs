@@ -336,7 +336,9 @@ where
             Response = ResponsePacket,
             Error = TransportError,
             Future = TransportFut<'static>,
-        >,
+        > + Clone
+        + Send
+        + 'static,
 {
     type Response = ResponsePacket;
     type Error = TransportError;
@@ -362,20 +364,26 @@ where
                 ))
             });
         }
-        for method in &methods {
-            record(&self.labels, method);
-        }
         let labels = self.labels.clone();
-        if let Some(recorder) = self.state.recorder.get()
-            && recorder
-                .record(&labels.provider, labels.chain_id, &methods)
-                .is_err()
-        {
-            rpc_accounting_failed();
-        }
-        let future = self.inner.call(request);
+        let state = self.state.clone();
+        // The service that was polled ready sends; its clone replaces it.
+        let clone = self.inner.clone();
+        let mut inner = std::mem::replace(&mut self.inner, clone);
         Box::pin(HTTP_STATUS.scope(std::cell::Cell::new(None), async move {
-            let response = future.await;
+            if let Some(limiter) = state.limiter.get() {
+                limiter.acquire(&methods).await;
+            }
+            for method in &methods {
+                record(&labels, method);
+            }
+            if let Some(recorder) = state.recorder.get()
+                && recorder
+                    .record(&labels.provider, labels.chain_id, &methods)
+                    .is_err()
+            {
+                rpc_accounting_failed();
+            }
+            let response = inner.call(request).await;
             // Alloy prefers a decoded JSON-RPC error over an HTTP error. Retain the status
             // for the one standard retry layer, even when the error body is valid JSON-RPC.
             let result = match HTTP_STATUS.with(std::cell::Cell::get) {
