@@ -1,8 +1,9 @@
 # Phala Cloud CLI compatibility
 
-The deploy kit pins `phala` **1.3.1**, `@phala/cloud` **0.8.0**, and viem **2.58.13** in
-`deploy/tools/package.json` and its npm lockfile. The [CLI](https://registry.npmjs.org/phala/1.3.1)
-uses a nested SDK 0.7.0. Deployment scripts import SDK 0.8.0 directly.
+The deploy kit pins `phala` **1.3.1**, `@phala/cloud` **0.8.0**, and viem in
+`deploy/tools/package.json` and its [npm lockfile](../tools/package-lock.json).
+The [CLI](https://registry.npmjs.org/phala/1.3.1) uses a nested SDK 0.7.0.
+Deployment scripts import SDK 0.8.0 directly.
 Install with `npm ci --prefix deploy/tools --ignore-scripts`.
 
 ## Changes relevant to deployment
