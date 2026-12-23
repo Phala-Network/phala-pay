@@ -34,7 +34,7 @@ use topup_adapters::risk::SanctionsSource;
 use topup_core::deposit::DepositState;
 use topup_core::identity::{credited_event_id, deposit_id, reversed_event_id};
 use topup_core::money::{AtomicAmount, PRICE_SCALE, ScaledPrice};
-use topup_core::route::{ChainFamily, ChainHeads, Confirmations, RouteFile};
+use topup_core::route::{ChainHeads, Confirmations, RouteFile};
 use topup_core::screening::{SanctionsResult, SanctionsVerdict};
 use topup_core::valuation::{SourceId, UnixSeconds};
 use tracing_test::traced_test;
@@ -70,10 +70,10 @@ const L1: Network = Network {
     confirmations: Confirmations::Depth(2),
 };
 
-/// An OP-stack chain id at the family's default, a depth on the sequencer's unsafe head.
+/// An OP-stack chain id at its default, a depth on the sequencer's unsafe head.
 const OP_STACK: Network = Network {
     chain_id: BASE_SEPOLIA,
-    confirmations: ChainFamily::OpStack.default_confirmations(),
+    confirmations: topup_core::route::default_confirmations(BASE_SEPOLIA),
 };
 
 #[tokio::test]

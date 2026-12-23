@@ -422,7 +422,7 @@ mod tests {
     }
 
     /// A Base route of the fixture, with `confirmations` written or, for `None`, left to the
-    /// OP-stack default.
+    /// chain's default.
     fn base_route(route: &str, token: u8, confirmations: Option<&str>) -> RouteFile {
         let written =
             confirmations.map_or_else(String::new, |value| format!("  confirmations: {value}\n"));
@@ -448,7 +448,7 @@ mod tests {
         let default = base_route("base-pha", 0x41, None);
         assert_eq!(
             default.chain.confirmations,
-            topup_core::route::Confirmations::Depth(3)
+            topup_core::route::Confirmations::Depth(21)
         );
         for stricter in ["safe", "finalized"] {
             let explicit = base_route("base-usdc", 0x42, Some(stricter));
@@ -461,7 +461,7 @@ mod tests {
                     .expect_err("one chain has one confirmation floor");
                 assert!(
                     error.contains("must share one confirmation floor")
-                        && error.contains("`3`")
+                        && error.contains("`21`")
                         && error.contains(&format!("`{stricter}`")),
                     "{error}"
                 );
@@ -469,7 +469,7 @@ mod tests {
             }
         }
         // The default written out is the same floor.
-        RouteSet::new(vec![default, base_route("base-usdc", 0x42, Some("3"))])
+        RouteSet::new(vec![default, base_route("base-usdc", 0x42, Some("21"))])
             .expect("routes that agree on the floor load");
     }
 

@@ -16,6 +16,12 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
 
 ### Changed
 
+- Base and Base Sepolia credit at depth 21 by default and in Phala's staging and production, up
+  from 3: with 200 ms blocks that is again 4 s after inclusion, about 7 s after paying. Open quotes
+  and deposits still `detected` at the upgrade wait for the new depth; a deposit already `confirmed`
+  at depth 3 is credited without waiting again. No route version changes. A deployment
+  whose routes write `confirmations: 3` on Base keeps it, but every route of a chain must agree, so
+  write the value on all of them or none.
 - Production's `max_issued_addresses` on Base is 1,000, down from 12,000, so that the shared Ankr
   budget keeps ten-percent headroom with Base's 200 ms blocks (deploy/RPC.md). Ethereum keeps
   12,000. Before upgrading, run the address capacity check: a deployment with more issued
