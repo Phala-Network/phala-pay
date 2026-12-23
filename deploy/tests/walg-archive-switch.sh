@@ -188,25 +188,35 @@ for missing in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY; do
 done
 
 # The backup job's WAL progress samples, with real PostgreSQL and WAL-G. The wrapper holds each WAL
-# upload while /tmp/hold-wal exists.
+# upload while /tmp/hold-wal exists. The job runs in its own container in a deployment; here --init
+# reaps its killed processes, which PostgreSQL as PID 1 would take for a crash of its own.
 cat >"$tmp/wal-g-hold" <<'HOLD'
 #!/bin/sh
 while [ "$1" = wal-push ] && [ -e /tmp/hold-wal ]; do sleep 0.1; done
 exec wal-g "$@"
 HOLD
 chmod 755 "$tmp" "$tmp/wal-g-hold"
-start progress -v "$tmp/wal-g-hold:/usr/local/bin/wal-g-hold:ro" -e WALG_BIN=wal-g-hold \
+start progress --init -v "$tmp/wal-g-hold:/usr/local/bin/wal-g-hold:ro" -e WALG_BIN=wal-g-hold \
     -e WALG_WAL_TIMEOUT_SECONDS=120 -e WALG_FILE_PREFIX=/tmp -e AWS_ACCESS_KEY_ID=test "$image"
-# sample: run the backup job for a few seconds and set progress_gap from its first sample.
+# sample WHEN: run the backup job until its first sample and set progress_gap from it.
 sample() {
     marker=/run/topup-observability/wal-progress
     docker exec "$prefix-progress" rm -f "$marker"
-    docker exec -u postgres "$prefix-progress" \
-        timeout --kill-after=2 5 walg-cron backup-push "0 3 * * *" >/dev/null 2>&1 || true
-    sampled=$(docker exec "$prefix-progress" cat "$marker") || {
-        echo "the backup job wrote no WAL progress $1" >&2
-        exit 1
-    }
+    docker exec -d -u postgres "$prefix-progress" sh -c \
+        'echo $$ >/tmp/job.pid; exec timeout --kill-after=2 90 walg-cron backup-push "0 3 * * *" >/tmp/job.log 2>&1'
+    attempts=60
+    until sampled=$(docker exec "$prefix-progress" cat "$marker" 2>/dev/null); do
+        attempts=$((attempts - 1))
+        if [ "$attempts" -eq 0 ]; then
+            docker exec "$prefix-progress" cat /tmp/job.log >&2
+            sql progress 'SELECT * FROM pg_stat_archiver' >&2
+            echo "the backup job wrote no WAL progress $1" >&2
+            exit 1
+        fi
+        sleep 1
+    done
+    # timeout forwards the signal to the job's process group.
+    docker exec "$prefix-progress" sh -c 'kill "$(cat /tmp/job.pid)"'
     progress_gap=${sampled##* }
 }
 # wait_archived SQL: wait until SQL over pg_stat_archiver's last archived name is true.
@@ -221,12 +231,13 @@ wait_archived() {
 docker exec -u postgres "$prefix-progress" walg-cron run base backup-push \
     /var/lib/postgresql/data >/dev/null 2>&1
 wait_archived "last_archived_wal LIKE '%.backup'"
+# From here no later segment replaces that name.
+docker exec "$prefix-progress" touch /tmp/hold-wal
 sample "after a base backup, whose history file is the last archived name"
 [ "$progress_gap" -le 16777216 ]
 
 # A sample during the upload right after a segment switch: more than one segment is unarchived
 # although nothing is late. topup must not read that gap as stale (observability/backup.rs).
-docker exec "$prefix-progress" touch /tmp/hold-wal
 sql progress 'CREATE TABLE progress_probe (id int)' >/dev/null
 held=$(sql progress 'SELECT pg_walfile_name(pg_current_wal_insert_lsn())')
 sql progress 'SELECT pg_switch_wal()' >/dev/null
@@ -239,5 +250,9 @@ docker exec "$prefix-progress" rm /tmp/hold-wal
 wait_archived "last_archived_wal >= '$held'"
 sample "after the upload"
 [ "$progress_gap" -le 16777216 ]
+if docker logs "$prefix-progress" 2>&1 | grep -F 'all server processes terminated; reinitializing'; then
+    echo "PostgreSQL restarted during the WAL progress test" >&2
+    exit 1
+fi
 
 echo "postgres-walg bootstrap and archive switch tests passed"
