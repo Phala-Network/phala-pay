@@ -1541,6 +1541,9 @@ from fetched state, never from webhook order.
   and copy-amount buttons for wallets and exchanges that do not read the URI.
 - When a quote's `expires_at` has passed, hide its QR code and address and show "Payment
   window closed. A payment sent in time is still credited at the quoted price." Offer a re-quote; the quote stays `open` until chain-time expiry (§9).
+  After a payment sent or reported but not yet seen, say not to pay again instead, and offer the
+  re-quote only later, with a warning that it could pay twice: the payment is credited at the quoted
+  price if mined in time, else at the market rate (and then does not show on the quote).
 - Deposit address page: "One address for all supported tokens and networks; send only supported
   tokens." The payer picks a network and a token; the page shows that network, a QR of that token's
   EIP-681 URI (no amount), and the address with a copy button, then the token contract last, quieter

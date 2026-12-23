@@ -8,6 +8,9 @@ import { ADDRESS, API_BASE, CLIENT_SECRET, QUOTE_ID, TOKEN, browserWallet, quote
 
 const NOW = (quote().expires_at - 14 * 60 - 32) * 1000;
 let served: ClientQuote;
+// viem draws its clients' ids, which key its block number cache, from one random buffer: filled
+// here, before `Math.random` is mocked, they differ.
+createWalletClient({ transport: custom(browserWallet("0x").provider) });
 
 beforeEach(() => {
   vi.spyOn(Math, "random").mockReturnValue(0.5);
@@ -83,7 +86,7 @@ describe("Checkout", () => {
 
   it("states the exact amount, the network, and the time left", async () => {
     await renderCheckout();
-    expect(screen.getByText("100.502512562814070352 PHA")).toBeDefined();
+    expect(screen.getByText("100.502512562814070352 PHA", { selector: ".pp-summary__amount" })).toBeDefined();
     expect(screen.getByText(/^\$25\.00 ·/).textContent).toContain("Sepolia");
     expect(screen.getByText(/Test mode/)).toBeDefined();
     expect(screen.getByText(/exactly 100.502512562814070352 PHA/)).toBeDefined();
@@ -398,5 +401,197 @@ describe("Checkout payment check", () => {
     await screen.findByText(/expired/);
     expect(screen.queryByRole("button", { name: "I've paid — check now" })).toBeNull();
     expect(screen.queryByText(NOTICE)).toBeNull();
+  });
+});
+
+const HASH = `0x${"ab".repeat(32)}`;
+const OTHER_HASH = `0x${"cd".repeat(32)}`;
+const word = (address: string) => `0x${address.slice(2).toLowerCase().padStart(64, "0")}`;
+const TRANSFER = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
+
+/**
+ * The node behind a wallet that sent `HASH`: with `mined`, block 101 holds that transaction or the
+ * one that took its place, two blocks deep; without, the node knows no such transaction.
+ */
+function node(mined: { hash: string; reverted?: boolean; pays?: boolean; chainId?: number } | null) {
+  const transaction = (hash: string) => ({
+    hash, from: ADDRESS, to: TOKEN, nonce: "0x7", value: "0x0", input: hash === HASH ? "0x01" : "0x02", type: "0x2",
+    chainId: `0x${(mined?.chainId ?? quote().chain_id).toString(16)}`, gas: "0x1", transactionIndex: "0x0",
+    ...(mined?.hash === hash ? { blockNumber: "0x65", blockHash: OTHER_HASH } : { blockNumber: null, blockHash: null }),
+  });
+  let blocks = 100;
+  return (method: string, params: unknown): unknown => {
+    const [first] = params === undefined ? [] : (params as unknown[]);
+    switch (method) {
+      case "eth_blockNumber":
+        return `0x${(blocks += 1).toString(16)}`;
+      case "eth_getTransactionByHash":
+        return mined === null ? null : transaction(String(first));
+      case "eth_getBlockByNumber":
+        return { number: "0x65", hash: OTHER_HASH, transactions: mined === null ? [] : [transaction(mined.hash)] };
+      case "eth_getTransactionReceipt":
+        return first !== mined?.hash || mined === null ? null : {
+          transactionHash: mined.hash, blockNumber: "0x65", blockHash: OTHER_HASH, from: ADDRESS, to: TOKEN, type: "0x2",
+          status: mined.reverted === true ? "0x0" : "0x1", transactionIndex: "0x0", gasUsed: "0x1", cumulativeGasUsed: "0x1", effectiveGasPrice: "0x1",
+          logs: mined.pays === true
+            ? [{ address: TOKEN, topics: [TRANSFER, word(ADDRESS), word(ADDRESS)], data: word("0x01"), logIndex: "0x0",
+                blockNumber: "0x65", blockHash: OTHER_HASH, transactionHash: mined.hash, transactionIndex: "0x0" }]
+            : [],
+        };
+      default:
+        return undefined;
+    }
+  };
+}
+
+describe("Checkout whose quote closes on an unseen payment", () => {
+  const user = () => userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
+  const SENT = "Payment sent. It will be credited once confirmed, at the market rate if that is after the quote closed.";
+  const statusText = () => screen.getByRole("status").textContent;
+  const tone = () => document.querySelector(".pp-status")?.getAttribute("data-tone");
+
+  async function pay(chain: ReturnType<typeof node>, props: Partial<Parameters<typeof Checkout>[0]> = {}) {
+    vi.stubGlobal("ethereum", browserWallet(HASH, 10n ** 30n, chain).provider);
+    await renderCheckout(props);
+    await user().click(await screen.findByRole("button", { name: "Pay with Browser wallet" }));
+    await screen.findByRole("link", { name: HASH });
+  }
+
+  async function reach(seconds: number) {
+    vi.setSystemTime((quote().expires_at + seconds) * 1000);
+    await act(() => vi.advanceTimersByTimeAsync(2000));
+  }
+
+  it("follows a sent payment past expiry, then offers a new one with a warning, never by itself", async () => {
+    const onExpire = vi.fn();
+    const onChange = vi.fn<(state: CheckoutChange) => void>();
+    // The wallet returned a hash that no node knows.
+    await pay(node(null), { onExpire, onChange });
+    await reach(0);
+    expect(statusText()).toBe(SENT);
+    expect(tone()).toBe("neutral");
+    expect(document.body.textContent).not.toMatch(/Do not send funds/);
+    expect(screen.queryByRole("button", { name: "Start a new payment" })).toBeNull();
+    expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ status: "expired", txHash: HASH, inFlight: true }));
+
+    await reach(9 * 60);
+    expect(statusText()).toBe(SENT);
+    await reach(10 * 60);
+    expect(statusText()).toBe("Payment sent, but it has not shown here.");
+    expect(screen.getByText(/a new payment pays twice/)).toBeDefined();
+    expect(screen.getByRole("link", { name: HASH })).toBeDefined();
+    expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ status: "expired", txHash: HASH, inFlight: false }));
+    expect(onExpire).not.toHaveBeenCalled();
+    await user().click(screen.getByRole("button", { name: "Start a new payment" }));
+    expect(onExpire).toHaveBeenCalledTimes(1);
+  });
+
+  it("credits a sent payment seen after expiry without ever calling onExpire", async () => {
+    const onExpire = vi.fn();
+    const onSuccess = vi.fn();
+    await pay(node(null), { onExpire, onSuccess });
+    await reach(60);
+    served = quote({ payment_status: "credited", amount_credited: 2500 });
+    await poll();
+    expect(statusText()).toBe("Payment credited");
+    expect(onSuccess).toHaveBeenCalledTimes(1);
+    expect(onExpire).not.toHaveBeenCalled();
+  });
+
+  it("follows a payment resumed after expiry from txHash", async () => {
+    vi.setSystemTime((quote().expires_at + 60) * 1000);
+    render(<Checkout clientSecret={CLIENT_SECRET} expectedAddress={ADDRESS} apiBase={API_BASE} txHash={HASH} />);
+    expect(await screen.findByText(SENT)).toBeDefined();
+  });
+
+  it.each([
+    ["reverted", { hash: HASH, reverted: true }, "Your transaction failed on chain, so no payment was made."],
+    ["replaced", { hash: OTHER_HASH }, "Your transaction was replaced or canceled, so no payment was made."],
+  ])("offers to pay again once the transaction is %s", async (_, mined, message) => {
+    const onChange = vi.fn<(state: CheckoutChange) => void>();
+    await pay(node(mined), { onChange });
+    await act(() => vi.advanceTimersByTimeAsync(20_000));
+    expect(screen.getByRole("alert").textContent).toBe(message);
+    expect(screen.getByRole("button", { name: "Pay with Browser wallet" })).toBeDefined();
+    expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ status: "waiting", txHash: null, inFlight: false }));
+    // Nothing is on its way, so the quote expires as an unpaid one.
+    await reach(0);
+    expect(statusText()).toMatch(/expired. Do not send funds/);
+  });
+
+  it("follows the transaction that replaced a sped-up payment", async () => {
+    const onChange = vi.fn<(state: CheckoutChange) => void>();
+    await pay(node({ hash: OTHER_HASH, pays: true }), { onChange });
+    await act(() => vi.advanceTimersByTimeAsync(20_000));
+    expect(screen.getByRole("link", { name: OTHER_HASH })).toBeDefined();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ txHash: OTHER_HASH, inFlight: true }));
+  });
+
+  it("does not take another chain's transaction for a replacement", async () => {
+    await pay(node({ hash: OTHER_HASH, chainId: 1 }));
+    await act(() => vi.advanceTimersByTimeAsync(20_000));
+    expect(statusText()).toBe("Sent, waiting for confirmation");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("does not claim a payment the payer only reported, nor ask for another right away", async () => {
+    const onExpire = vi.fn();
+    await renderCheckout({ onExpire });
+    await user().click(screen.getByRole("button", { name: "I've paid — check now" }));
+    await reach(0);
+    expect(statusText()).toBe("Quote expired. Your payment has not shown here yet.");
+    expect(screen.getByText(/^If you paid, do not pay again:.* If you have not paid, do not send funds\.$/)).toBeDefined();
+    expect(screen.queryByText(shownValue(ADDRESS))).toBeNull();
+    expect(screen.queryByRole("button", { name: "Start a new payment" })).toBeNull();
+    await reach(10 * 60);
+    expect(statusText()).toBe("Quote expired. No payment has shown here.");
+    expect(onExpire).not.toHaveBeenCalled();
+    await user().click(screen.getByRole("button", { name: "Start a new payment" }));
+    expect(onExpire).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("Checkout's first payment method", () => {
+  const announce = () =>
+    act(() => {
+      window.dispatchEvent(new CustomEvent("eip6963:announceProvider", {
+        detail: { info: { uuid: "late", name: "Late wallet", icon: "", rdns: "wallet.test" }, provider: browserWallet(HASH).provider },
+      }));
+    });
+  const selected = () => screen.getByRole("tab", { selected: true }).textContent;
+  const touch = () => vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === "(hover: none) and (pointer: coarse)" }));
+
+  it("is manual on a touch device, and its wallet once one announces itself late", async () => {
+    touch();
+    await renderCheckout();
+    // Discovery has started.
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(selected()).toBe("Manual");
+    announce();
+    expect(selected()).toBe("Wallet");
+  });
+
+  it("stays where the payer is already using it when a wallet announces itself", async () => {
+    touch();
+    await renderCheckout();
+    // Discovery has started.
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    fireEvent.pointerDown(screen.getByRole("button", { name: "Copy Send to address" }));
+    announce();
+    expect(selected()).toBe("Manual");
+  });
+
+  it("shows the address and exact amount to copy under the QR code", async () => {
+    await renderCheckout();
+    expect(selected()).toBe("QR code");
+    const panel = within(screen.getByRole("tabpanel"));
+    expect(panel.getByText(shownValue(ADDRESS))).toBeDefined();
+    const writeText = vi.fn(() => Promise.resolve());
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    fireEvent.click(panel.getByRole("button", { name: "Copy Send to address" }));
+    fireEvent.click(panel.getByRole("button", { name: "Copy Exact amount" }));
+    expect(writeText.mock.calls).toEqual([[ADDRESS], ["100.502512562814070352"]]);
+    await act(() => vi.advanceTimersByTimeAsync(0));
   });
 });

@@ -7,8 +7,10 @@ import {
   getAddress,
   http,
   parseEther,
+  parseGwei,
   walletActions,
   type Address,
+  type Hash,
 } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { sepolia } from "viem/chains";
@@ -213,13 +215,14 @@ test("retains checkout through a three-minute gateway outage and reconnects", as
   await page.goto(`/?client_secret=${secret}&expected_address=${quote.address}&api_base=${API_BASE}`);
   await expect(page.getByRole("status")).toHaveText("Waiting for your payment");
   await page.getByRole("tab", { name: "Manual transfer" }).click();
-  const details = await page.locator(".pp-fields").textContent();
+  const fields = page.locator(".pp-fields").first();
+  const details = await fields.textContent();
   await page.clock.pauseAt(new Date(Date.now() + 1000));
   online = false;
   await page.clock.runFor(180000);
   await expect(page.getByRole("status")).toContainText("reconnecting…");
   await expect(page.locator(".pp-status")).toHaveAttribute("data-tone", "neutral");
-  await expect(page.locator(".pp-fields")).toHaveText(details ?? "");
+  await expect(fields).toHaveText(details ?? "");
   await expect(page.getByTestId("events")).toBeEmpty();
   online = true;
   await page.clock.fastForward(30000);
@@ -319,6 +322,35 @@ test("checks for a payment sent from another wallet when the payer asks, then fo
   const checks = requests.filter((r) => r.path === `/v1/quotes/${quote.id}/check`);
   // A simple request (no preflight), authenticated by the client secret alone.
   expect(checks.map((r) => [r.method, r.body])).toEqual([["POST", null]]);
+});
+
+test("offers to pay again once the payer cancels the sent transaction in their wallet", async ({ page }) => {
+  const { quote, secret } = newQuote();
+  await serveQuote(page, quote, secret);
+  await installWallet(page);
+  const anvil = createTestClient({ mode: "anvil", chain: sepolia, transport: http(env("ANVIL_URL")) }).extend(walletActions);
+  const payer = getAddress(env("PAYER_ADDRESS"));
+  await page.goto(`/?client_secret=${secret}&expected_address=${quote.address}&api_base=${API_BASE}`);
+  await anvil.setAutomine(false);
+  try {
+    await page.getByRole("button", { name: "Pay with Test Wallet" }).click();
+    await expect(page.getByRole("status")).toHaveText("Sent, waiting for confirmation");
+    const hash = (await page.locator(".pp-tx__hash").textContent()) as Hash;
+    // The page reads the pending transaction before it is replaced, as a wallet's cancel comes later.
+    await expect.poll(() => page.evaluate(() => window.walletCalls)).toContain("eth_getTransactionByHash");
+    const { nonce } = await chain().getTransaction({ hash });
+    const fee = parseGwei("100");
+    await anvil.sendTransaction({ account: payer, chain: sepolia, to: payer, value: 0n, nonce, maxFeePerGas: fee, maxPriorityFeePerGas: fee });
+    await anvil.mine({ blocks: 1 });
+    // One block at a time, as a chain adds them.
+    await expect(async () => {
+      await anvil.mine({ blocks: 1 });
+      await expect(page.getByRole("alert")).toHaveText("Your transaction was replaced or canceled, so no payment was made.", { timeout: 2000 });
+    }).toPass({ timeout: 25_000 });
+  } finally {
+    await anvil.setAutomine(true);
+  }
+  await expect(page.getByRole("button", { name: "Pay with Test Wallet" })).toBeEnabled();
 });
 
 test("shows the payment request as a scannable EIP-681 QR code", async ({ page }) => {

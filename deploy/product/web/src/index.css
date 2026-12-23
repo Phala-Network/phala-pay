@@ -77,12 +77,12 @@
        payment goes through (e2e/demo.spec.ts measures every state and asserts the height holds):
        where the panels stack (a tablet), the customer's view, which the payment changes; from lg,
        where they sit side by side, their row. Each is measured at its layout's narrowest width
-       (sm, lg, xl; 2xl is no taller than xl), with 1rem to spare: the tallest are the deposit
-       address and the checkout's "Manual transfer" and QR code tabs. On a phone the view is as tall as its content: a fixed height would leave the form a screen of empty card, and the view
+       (sm, lg, xl; 2xl is no taller than xl), with about 1rem to spare: the tallest is the
+       checkout's QR code tab, with the address and the amount under the code. On a phone the view is as tall as its content: a fixed height would leave the form a screen of empty card, and the view
        changes there only on the payer's action. */
-    --spacing-demo-view-sm: 69rem;
-    --spacing-demo-lg: 76rem;
-    --spacing-demo-xl: 69rem;
+    --spacing-demo-view-sm: 75.5rem;
+    --spacing-demo-lg: 81rem;
+    --spacing-demo-xl: 75.5rem;
     /* Running text's measure: 36em, about 75 characters of Geist at any size (a lead's line is as
        long, in words, as a paragraph's), however wide its column. */
     --container-measure: 36em;

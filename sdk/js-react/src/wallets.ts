@@ -18,3 +18,11 @@ export function useWallets(walletClient: WalletClient | undefined): WalletChoice
     ? discovered.map(({ info: { uuid, name, icon }, provider }) => ({ id: uuid, name, icon, wallet: provider }))
     : [{ id: "client", name: "your wallet", icon: "", wallet: walletClient }];
 }
+
+/**
+ * Whether the device is touched, as a phone or tablet is: its own screen cannot be scanned by its
+ * own camera. The primary pointer decides, so a laptop with a touch screen is not one.
+ */
+export function isTouchDevice(): boolean {
+  return typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(hover: none) and (pointer: coarse)").matches;
+}

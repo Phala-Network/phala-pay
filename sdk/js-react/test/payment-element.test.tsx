@@ -191,3 +191,22 @@ it("asks with a new idempotency key once the amount changed after a failure", as
   const [first, second] = createQuote.mock.calls.map((call) => call[1].idempotencyKey);
   expect(second).not.toBe(first);
 });
+
+it("offers a new payment only ten minutes after the quote expired on a payment the payer reported", async () => {
+  const onExpire = vi.fn();
+  render(<PaymentElement options={OPTIONS} createQuote={() => Promise.resolve(PARAMS)} onExpire={onExpire} pollInterval={20} />);
+  fireEvent.click(screen.getByRole("button", { name: "Pay in PHA" }));
+  fireEvent.click(await screen.findByRole("button", { name: "I've paid — check now" }));
+  const closedFor = (seconds: number) => {
+    served = { ...served, expires_at: Math.floor(Date.now() / 1000) - seconds };
+  };
+  closedFor(1);
+  expect(await screen.findByText("Quote expired. Your payment has not shown here yet.")).toBeDefined();
+  await waitFor(() => expect(screen.queryByRole("button", { name: /^(Back|Start a new payment)$/ })).toBeNull());
+  expect(onExpire).not.toHaveBeenCalled();
+  closedFor(600);
+  // The element's own way to a new payment, once, beside the warning.
+  expect(await screen.findAllByRole("button", { name: "Start a new payment" })).toHaveLength(1);
+  expect(screen.getByText(/a new payment pays twice/)).toBeDefined();
+  await waitFor(() => expect(onExpire).toHaveBeenCalledTimes(1));
+});

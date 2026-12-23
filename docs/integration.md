@@ -434,7 +434,9 @@ confirmations, amount_credited, typical_credit_seconds}`, where `payment_status`
 `rejected` (contact support), or `reversed` (a reorganization before finality replaced the credited
 payment). While `credited`, `amount_credited` is what the payment
 credited in cents, the deposit's `amount`: it differs from `amount` for a payment valued at spot
-(another amount, or paid late), so show it rather than the quote's. `typical_credit_seconds` is
+(another amount, for example), so show it rather than the quote's. The view follows only payments
+mined in the quote's window: a later one is credited at spot, with its webhook, but `payment_status`
+stays `none`. `typical_credit_seconds` is
 the typical time from paying to the credit at your account's confirmation for the chain, as
 `GET /v1/config` reports it. It
 carries no account, price, deposit id,
@@ -445,18 +447,17 @@ repeat with the same `Idempotency-Key` within 24 hours returns the same response
 `@phala/pay`'s `<Checkout>` is this page.
 
 **Resume a checkout.** Keep the quote's `client_secret` in the browser (for example
-`localStorage`, keyed by the signed-in account) until the checkout reaches `credited`, `expired`,
-or `canceled`, or reports `error`, together with the `txHash` that `onChange` reports once the
+`localStorage`, keyed by the signed-in account) until the checkout reaches `credited` or `error`, or
+`expired` or `canceled` with `inFlight` false, together with the `txHash` that `onChange` reports once the
 wallet sent the payment; render `<Checkout clientSecret … txHash>` with them. A payer who closes
 the tab after paying then reopens the page on the same quote's progress instead of an empty form,
 and does not pay twice.
 
 **Drive the page from the checkout.** `<Checkout onChange>` is called once per status change with
-`{ status, quote, error, txHash }`, like Stripe Elements' `onChange`; `txHash` is the transaction
-the wallet tab sent, `null` before then. Hide your own "new payment" or amount controls while a
-payment is sent (`txHash` set) and the status is not final, or the status is `seen` or
-`confirming`, so that a waiting payer does not start a second payment. The checkout and
-`<PaymentElement>` do the same for their own controls. While waiting, the checkout also says
+`{ status, quote, error, txHash, inFlight }`, like Stripe Elements' `onChange`, and again when
+`txHash` or `inFlight` changes; `txHash` is the transaction the wallet tab sent, `null` before then.
+Hide your own "new payment" or amount controls while `inFlight`, so that a waiting payer does not
+start a second payment. The checkout and `<PaymentElement>` do the same for their own controls. While waiting, the checkout also says
 that a sent payment usually shows within a minute and not to pay again and, until its wallet tab
 sends a payment, offers "I've paid — check now" for a payment sent by address or QR code (an
 [on-demand quote check](#on-demand-quote-checks)). While waiting, tell the payer that the payment is credited in about the
@@ -464,6 +465,29 @@ quote's `typical_credit_seconds` (30 seconds on Ethereum, about 7 seconds on Bas
 under a `safe` policy, 15 minutes at `finalized`), that they can close the page, and that the credit arrives
 automatically. `onSuccess(quote)` is called once credited; `quote.amount_credited` is what was
 credited.
+
+**When the quote closes on a payment not yet seen.** A payment the wallet tab sent, or one the payer
+reported with "I've paid", may still arrive after `expires_at`, so the checkout never says "Do not
+send funds" about it or asks for another at once. For ten minutes (two of the service's five-minute
+discovery passes) `status` is `expired` or `canceled` with `inFlight` true: the checkout keeps
+following the quote and tells the payer not to pay again. Mined in the window, the payment shows and
+is credited at the quoted price; mined later, it is credited at the market rate and shows in the
+payer's balance, not on this quote. After the ten minutes the checkout tells the payer to check their
+balance or contact support, warns that a new payment could pay twice, and, when you pass `onExpire`,
+offers "Start a new payment", which calls it. `onExpire` is thus never called by itself for such a
+payment; `<PaymentElement>` keeps its own way back and calls it when `inFlight` ends. For an unpaid
+quote it is called at expiry, as before.
+
+Until the service sees the payment, the checkout also follows its transaction through the wallet
+that sent it (or `walletClient` after a reload). A transaction that failed on chain, or that the
+payer canceled or replaced, paid nothing: the checkout says so, `txHash` returns to `null`, and an
+open quote can be paid again. One the payer sped up is followed under its new hash. A hash the
+wallet's node never finds is not proof that nothing was sent, so only the ten minutes end it.
+
+**Where the payer starts.** The checkout opens on the browser wallet when there is one, else on the
+QR code, or on a touch device, whose camera cannot scan its own screen, on the manual transfer. A
+wallet that announces itself late moves the payer only until they pick or use a tab. The QR code has
+the address and the exact amount under it, each with a copy button.
 
 **Theme it.** Import `"@phala/pay-react/styles.css"` once in your application entry point.
 Map your application's light/dark tokens to `--pp-*` properties on `.pp-root[data-theme]` in a
@@ -478,9 +502,9 @@ import "./pay-theme.css";
   expectedAddress={expectedAddress}
   apiBase={PHALA_PAY_API_BASE}
   txHash={storedTxHash}
-  onChange={({ status, txHash }) => {
+  onChange={({ txHash, inFlight }) => {
     saveTxHash(account.id, txHash);
-    setPaymentInFlight(status === "seen" || status === "confirming" || (txHash !== null && status === "waiting"));
+    setPaymentInFlight(inFlight === true);
   }}
   onSuccess={() => { forgetClientSecret(account.id); router.refresh(); }}
   onExpire={() => forgetClientSecret(account.id)}
@@ -1719,8 +1743,7 @@ backend, run on Phala's staging, the model for fulfillment, holds, and refunds.
 - [ ] Quote, waiting, history, and exception UI per
       [architecture §12](architecture.md#customer-experience-obligations-product-ui); amounts
       validated against `/v1/config` and quote-creation errors mapped to messages (§1.2); a
-      checkout resumes after a reload (with its `txHash`); "new payment" hidden while a payment is
-      sent, `seen`, or `confirming`.
+      checkout resumes after a reload (with its `txHash`); "new payment" hidden while `inFlight`.
 - [ ] Refund path in your internal admin, by deposit id with a user-supplied address, also for
       held credits and unknown accounts; a refund marked paid is never canceled (§3).
 - [ ] Every `deposit.*` event applied by the balance rule, per deposit, serially, from its

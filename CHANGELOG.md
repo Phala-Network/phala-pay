@@ -14,6 +14,35 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
 
 ## [Unreleased]
 
+### JS SDK (`@phala/pay`, `@phala/pay-react`, `@phala/pay-server`)
+
+#### Added
+
+- `@phala/pay-react`: `onChange` reports `inFlight`, whether a payment may be on its way: hide your
+  own "new payment" control while it is true.
+- `@phala/pay-react`: the QR code tab shows the address and the exact amount under the code, with
+  copy buttons.
+- `@phala/pay`: `trackPayment` follows a sent transaction through its wallet, and tells one that
+  failed, or was canceled or replaced, from one sped up.
+
+#### Changed
+
+- `@phala/pay-react`: when the quote closes on a payment the payer sent or reported with "I've paid",
+  the checkout calls `onExpire` only when the payer presses "Start a new payment", offered ten
+  minutes later with a warning (`<PaymentElement>` calls it when `inFlight` ends). An unpaid quote
+  still calls it at expiry.
+- `@phala/pay-react`: a touch device without a browser wallet starts on the manual transfer, not on a
+  QR code it cannot scan. A wallet found late no longer moves a payer who is already using a tab.
+- `@phala/pay-react`: "I've paid — check now" is on a small phone's first screen: on the manual
+  transfer it comes before the token contract, and the QR code is smaller there.
+
+#### Fixed
+
+- `@phala/pay-react`: a payer whose payment was sent but not yet seen when the quote expired is no
+  longer told "Do not send funds" and offered another payment, which could pay twice.
+- `@phala/pay-react`: after a transaction that failed, or that the payer canceled or replaced, the
+  checkout says that nothing was paid and lets them pay again, instead of waiting for it.
+
 ## [0.13.19] - 2026-12-17
 
 ### Changed
