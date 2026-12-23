@@ -17,8 +17,8 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
 ### Added
 
 - `TopupBackupUnhealthy` alerts once backup evidence has been unhealthy for two minutes. Its
-  `component` names the cause: `invalid_marker`, `progress_stale`, `base_backup`,
-  `archive_backlog` or `wal_age`.
+  `cause` field is `invalid_marker`, `progress_stale`, `base_backup`, `archive_backlog` or
+  `wal_age`; one continuous failure stays one alert when its cause changes.
 
 ### Fixed
 

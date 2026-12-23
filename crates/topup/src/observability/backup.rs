@@ -16,6 +16,7 @@ const BACKUP_MAX_AGE_S: u64 = 60;
 const BASE_MAX_AGE_S: u64 = 48 * 3600;
 const PROGRESS_MAX_AGE_S: u64 = 45;
 const ALERT: &str = "TopupBackupUnhealthy";
+const COMPONENT: &str = "backup";
 /// Unhealthy this long before the alert, as long as the monitor's three failed check-ins, so a
 /// restart (one segment switch, upload and progress sample) stays quiet.
 const ALERT_AFTER_S: i64 = 120;
@@ -36,14 +37,6 @@ enum Cause {
 }
 
 impl Cause {
-    const ALL: [Self; 5] = [
-        Self::InvalidMarker,
-        Self::ProgressStale,
-        Self::BaseBackup,
-        Self::ArchiveBacklog,
-        Self::WalAge,
-    ];
-
     const fn name(self) -> &'static str {
         match self {
             Self::InvalidMarker => "invalid_marker",
@@ -99,13 +92,13 @@ pub async fn monitor_backup(cancellation: CancellationToken) {
     }
 }
 
-/// One alert per continuous failure. It names the cause seen when it fires and keeps it until
-/// recovery, so a failure whose cause changes stays one alert; each change is logged.
+/// One alert per continuous failure, whatever its causes. Tags identify an alert in Sentry and in
+/// the `alerts` table, so the cause is a field: a restart that finds another cause continues the
+/// same alert, and any healthy check resolves it.
 #[derive(Default)]
 struct BackupAlert {
     since: Option<i64>,
     logged: Option<Cause>,
-    firing: Option<Failure>,
     state: AlertState,
 }
 
@@ -115,29 +108,25 @@ impl BackupAlert {
         let Err(failure) = health else {
             self.since = None;
             self.logged = None;
-            self.firing = None;
-            // Every cause: a restart may have forgotten which one the stored alert names.
-            for cause in Cause::ALL {
-                self.state.observe(now, ALERT, cause.name(), None, 0, 0);
-            }
+            self.state.due(now, ALERT, COMPONENT, None);
             return None;
         };
-        let changed = self.logged.replace(failure.cause) != Some(failure.cause);
-        let new = changed.then_some(failure);
         let since = *self.since.get_or_insert(now);
-        if now.saturating_sub(since) < ALERT_AFTER_S {
-            return new;
+        if now.saturating_sub(since) >= ALERT_AFTER_S
+            && let Some(severity) = self.state.due(now, ALERT, COMPONENT, Some("critical"))
+        {
+            tracing::warn!(
+                tags.alert = ALERT,
+                tags.component = COMPONENT,
+                tags.severity = severity,
+                cause = failure.cause.name(),
+                observed = failure.observed,
+                threshold = failure.limit,
+                "backup health threshold exceeded"
+            );
         }
-        let firing = *self.firing.get_or_insert(failure);
-        self.state.observe(
-            now,
-            ALERT,
-            firing.cause.name(),
-            Some("critical"),
-            i64::try_from(firing.observed).unwrap_or(i64::MAX),
-            i64::try_from(firing.limit).unwrap_or(i64::MAX),
-        );
-        new
+        let changed = self.logged.replace(failure.cause) != Some(failure.cause);
+        changed.then_some(failure)
     }
 }
 
@@ -266,6 +255,7 @@ mod tests {
             Some("200000 0"),
             Some("200000 0 x"),
             Some("200000 0 -1"),
+            Some("200000 -2 0"),
             Some("200000 0 0 0"),
             Some("200001 0 0"),
         ] {
@@ -287,43 +277,72 @@ mod tests {
         })
     }
 
-    /// The `(component, observed)` of each Sentry event the observations send.
-    fn alerts(observations: &[(i64, Result<(), Failure>)]) -> Vec<String> {
-        sentry::test::with_captured_events(|| {
+    /// The cause of each Sentry event sent by detectors that each start afresh, as after a
+    /// restart. Every event must continue the one alert that a healthy check resolves.
+    fn alerts(detectors: &[&[(i64, Result<(), Failure>)]]) -> Vec<String> {
+        let events = sentry::test::with_captured_events(|| {
             tracing::subscriber::with_default(super::super::log_subscriber(std::io::sink), || {
-                let mut alert = BackupAlert::default();
-                for (now, health) in observations {
-                    alert.observe(*now, *health);
+                for observations in detectors {
+                    let mut alert = BackupAlert::default();
+                    for (now, health) in *observations {
+                        alert.observe(*now, *health);
+                    }
                 }
             });
-        })
-        .into_iter()
-        .map(|event| {
-            assert_eq!(event.tags["alert"], ALERT);
-            assert_eq!(event.tags["severity"], "critical");
-            event.tags["component"].clone()
-        })
-        .collect()
+        });
+        let resolved = std::collections::BTreeMap::from([("component".into(), COMPONENT.into())]);
+        events
+            .into_iter()
+            .map(|event| {
+                assert_eq!(event.tags["alert"], ALERT);
+                assert_eq!(event.tags["severity"], "critical");
+                assert_eq!(
+                    crate::alerts::grouping_key(&event.tags),
+                    crate::alerts::grouping_key(&resolved)
+                );
+                let sentry::protocol::Context::Other(fields) =
+                    &event.contexts["Rust Tracing Fields"]
+                else {
+                    panic!("tracing fields missing");
+                };
+                fields["cause"].as_str().unwrap().to_owned()
+            })
+            .collect()
     }
 
     #[test]
     fn a_continuous_failure_alerts_once_even_when_its_cause_changes() {
         assert_eq!(
-            alerts(&[
+            alerts(&[&[
                 (0, failure(Cause::WalAge)),
                 (119, failure(Cause::ArchiveBacklog)),
                 (120, failure(Cause::ArchiveBacklog)),
                 (135, failure(Cause::WalAge)),
                 (3_000, failure(Cause::InvalidMarker)),
-            ]),
+            ]]),
             ["archive_backlog"]
+        );
+    }
+
+    #[test]
+    fn a_restart_that_finds_another_cause_continues_the_same_alert() {
+        assert_eq!(
+            alerts(&[
+                &[(0, failure(Cause::WalAge)), (120, failure(Cause::WalAge))],
+                &[
+                    (200, failure(Cause::ProgressStale)),
+                    (320, failure(Cause::ProgressStale)),
+                ],
+                &[(400, Ok(()))],
+            ]),
+            ["wal_age", "progress_stale"]
         );
     }
 
     #[test]
     fn recovery_ends_the_alert_and_restarts_its_clock() {
         assert_eq!(
-            alerts(&[
+            alerts(&[&[
                 // A restart: unhealthy until the first segment switch, upload and sample.
                 (0, failure(Cause::ProgressStale)),
                 (105, failure(Cause::BaseBackup)),
@@ -334,14 +353,14 @@ mod tests {
                 (255, Ok(())),
                 (270, failure(Cause::BaseBackup)),
                 (390, failure(Cause::BaseBackup)),
-            ]),
+            ]]),
             ["wal_age", "base_backup"]
         );
     }
 
     #[test]
     #[tracing_test::traced_test]
-    fn recovery_resolves_the_cause_that_fired() {
+    fn recovery_resolves_the_alert_once() {
         let mut alert = BackupAlert::default();
         alert.observe(0, failure(Cause::WalAge));
         alert.observe(120, failure(Cause::WalAge));
@@ -353,10 +372,10 @@ mod tests {
                 .iter()
                 .filter(|line| line.contains("business health alert resolved"))
                 .collect();
-            if resolved.len() == 1 && resolved[0].contains("wal_age") {
+            if resolved.len() == 1 && resolved[0].contains(ALERT) {
                 Ok(())
             } else {
-                Err(format!("expected one wal_age recovery: {resolved:?}"))
+                Err(format!("expected one recovery: {resolved:?}"))
             }
         });
     }

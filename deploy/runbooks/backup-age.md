@@ -2,11 +2,11 @@
 
 **Trigger:** the `topup-backup` monitor (three `error` check-ins in a row, or missed check-ins), or
 `TopupBackupUnhealthy` after two unhealthy minutes. One continuous failure is one alert with hourly
-reminders, and it resolves on the first healthy check. Its `component` is the cause when it fired;
-the log line `backup evidence unhealthy`, a breadcrumb of the event, records each later cause with
-the markers' contents.
+reminders, and it resolves on the first healthy check. Its `cause` field is the cause when the event
+was sent; the log line `backup evidence unhealthy` records each change of cause with the markers'
+contents.
 
-| `component` | Meaning | Look first at |
+| `cause` | Meaning | Look first at |
 |---|---|---|
 | `archive_backlog` | a completed segment has waited over 60 seconds: uploads fail or hang | object storage, credentials |
 | `wal_age` | the newest archived segment is over 60 seconds old and nothing older waits: segments are not switching | the heartbeat, PostgreSQL |

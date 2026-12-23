@@ -63,7 +63,7 @@ impl AlertState {
         self.observe(now, alert, component, severity, elapsed, after);
     }
 
-    pub(super) fn observe(
+    fn observe(
         &mut self,
         now: i64,
         alert: &'static str,
@@ -72,6 +72,20 @@ impl AlertState {
         observed: i64,
         threshold: i64,
     ) {
+        if let Some(severity) = self.due(now, alert, component, severity) {
+            emit_alert(alert, component, severity, observed, threshold);
+        }
+    }
+
+    /// Records the condition and returns its severity when an event is due: on entry, on a
+    /// severity change, or as an hourly reminder.
+    pub(super) fn due(
+        &mut self,
+        now: i64,
+        alert: &'static str,
+        component: &str,
+        severity: Option<&'static str>,
+    ) -> Option<&'static str> {
         let key = (alert, component.to_owned());
         let Some(severity) = severity else {
             crate::alerts::condition(alert, component, None, now);
@@ -79,16 +93,16 @@ impl AlertState {
                 // No alert tag, and INFO stays a breadcrumb rather than a Sentry event.
                 tracing::info!(alert, component, "business health alert resolved");
             }
-            return;
+            return None;
         };
         crate::alerts::condition(alert, component, Some(severity), now);
         if self.active.get(&key).is_some_and(|(previous, sent)| {
             *previous == severity && now.saturating_sub(*sent) < REMINDER_SECONDS
         }) {
-            return;
+            return None;
         }
         self.active.insert(key, (severity, now));
-        emit_alert(alert, component, severity, observed, threshold);
+        Some(severity)
     }
 }
 
