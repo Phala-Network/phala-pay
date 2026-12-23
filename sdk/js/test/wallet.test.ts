@@ -1,5 +1,5 @@
 import { createWalletClient, custom, decodeFunctionData, encodeFunctionResult, erc20Abi } from "viem";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   INJECTED_WALLET_UUID,
   WalletError,
@@ -73,6 +73,14 @@ function sentTransfer(calls: Call[]) {
   const [tx] = send?.params as [{ from: string; to: string; data: `0x${string}` }];
   return { tx, decoded: decodeFunctionData({ abi: erc20Abi, data: tx.data }) };
 }
+
+// Within the fixture quote's window; only the date, so that timers and promises run as usual.
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"], now: (quote().expires_at - 60) * 1000 });
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 describe("payWithWallet", () => {
   it("sends the quote's exact ERC-20 transfer on the quote's chain", async () => {

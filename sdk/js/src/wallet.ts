@@ -118,14 +118,15 @@ export class WalletError extends Error {
  * account), switches to (or adds) the quote's chain, and sends the ERC-20 `transfer` that the quote's
  * `payment_uri` states. Before sending, it reads the account's token balance and, when it is below
  * the quote's amount, sends nothing and throws `WalletError` `insufficient_balance`: the transfer
- * would revert and still cost gas. Resolves with the transaction hash once the wallet has broadcast
+ * would revert and still cost gas. When the quote's `expires_at` passed meanwhile, it does not ask the
+ * wallet to pay and throws `WalletError` `failed`. Resolves with the transaction hash once the wallet has broadcast
  * it; the checkout's status follows the payment from there.
  */
 export async function payWithWallet(
   wallet: WalletClient | EthereumProvider,
   quote: ClientQuote,
 ): Promise<Hash> {
-  const hash = await sendTransfer(wallet, quoteTransfer(quote), quote.asset, quote.decimals);
+  const hash = await sendTransfer(wallet, quoteTransfer(quote), quote);
   submitWalletTransaction(quote, hash);
   return hash;
 }
@@ -194,8 +195,7 @@ export async function trackPayment(
 async function sendTransfer(
   wallet: WalletClient | EthereumProvider,
   transfer: TokenTransfer,
-  asset: string,
-  decimals: number,
+  { asset, decimals, expires_at }: ClientQuote,
 ): Promise<Hash> {
   const client = isWalletClient(wallet) ? wallet : createWalletClient({ transport: custom(wallet) });
   try {
@@ -213,6 +213,10 @@ async function sendTransfer(
         `Your wallet holds ${formatUnitsGrouped(balance, decimals)} ${symbol}, less than the ` +
           `${formatUnitsGrouped(transfer.amount, decimals)} ${symbol} to pay. Nothing was sent.`,
       );
+    }
+    // Connecting and switching wait for the payer, who may take longer than the quote.
+    if (Date.now() >= expires_at * 1000) {
+      throw new WalletError("failed", "The quote closed before the payment was requested. Nothing was sent.");
     }
     return await client.writeContract({
       account,

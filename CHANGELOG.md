@@ -48,6 +48,8 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
   longer told "Do not send funds" and offered another payment, which could pay twice.
 - `@phala/pay-react`: after a transaction that failed, or that the payer canceled or replaced, the
   checkout says that nothing was paid and lets them pay again, instead of waiting for it.
+- `@phala/pay`: `payWithWallet` no longer asks the wallet to pay a quote that closed while the payer
+  was connecting or switching networks: it throws `WalletError` `failed`, and nothing is sent.
 
 ## [0.13.19] - 2026-12-17
 

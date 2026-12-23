@@ -552,6 +552,28 @@ describe("Checkout whose quote closes on an unseen payment", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  it("never asks the wallet to pay a quote that closed while the payer was connecting", async () => {
+    const onExpire = vi.fn();
+    const onWalletError = vi.fn();
+    let connect: (accounts: string[]) => void = () => undefined;
+    const { provider, methods } = browserWallet(HASH, 10n ** 30n, (method) =>
+      method === "eth_requestAccounts" ? new Promise<string[]>((resolve) => { connect = resolve; }) : undefined);
+    vi.stubGlobal("ethereum", provider);
+    await renderCheckout({ onExpire, onWalletError });
+    await user().click(await screen.findByRole("button", { name: "Pay with Browser wallet" }));
+    await vi.waitFor(() => expect(methods).toContain("eth_requestAccounts"));
+    await reach(0);
+    expect(onExpire).not.toHaveBeenCalled();
+    await act(async () => { connect([ADDRESS]); await vi.advanceTimersByTimeAsync(100); });
+    expect(methods).not.toContain("eth_sendTransaction");
+    expect(onWalletError).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ code: "failed", message: "The quote closed before the payment was requested. Nothing was sent." }),
+      provider,
+    );
+    expect(statusText()).toBe("Quote expired. Do not send funds.");
+    expect(onExpire).toHaveBeenCalledTimes(1);
+  });
+
   describe("with a request open in the wallet", () => {
     let answer: { approve: (hash: string) => void; reject: (error: Error) => void };
 
