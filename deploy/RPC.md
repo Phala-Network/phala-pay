@@ -118,8 +118,11 @@ checks run every ten minutes and publish agreed advances for finality, reversal 
 Full dual log coverage runs hourly: at most 3,000 blocks normally and, whenever the
 stored cursor is more than 3,000 blocks behind the checkpoint, 19,200 on Ethereum chains and 57,600
 on Base and Base Sepolia. Those make 18,000 blocks an hour (200 ms blocks), so their ordinary round
-already uses the larger limit. Each round starts its log requests to one endpoint at least 550 ms
-apart, inside Infura's 500 credits/s and BlockPI's 400 RU/s; discovery is not paced. Lagging address history uses
+already uses the larger limit. Coverage log requests to one endpoint start at least 1.1 s
+apart, across the forward and lagging ranges of a round: Infura's 500 credits/s fit one 255-credit
+request in any second. BlockPI's 400 RU/s would fit eight. Chains sharing one key are not paced
+together, so overlapping rounds can still draw a 429, which is retried. Discovery is not paced.
+Lagging address history uses
 its own backlog to select the same catch-up bound, even with a caught-up cursor. Restarting
 preserves both choices. Address history is backfilled separately in chunks of at most 1,000 addresses.
 Observation-only price chains retain a separate 60-second contract-recovery loop; it skips
@@ -817,8 +820,8 @@ Net recovery per day:         453,600 blocks             950,400 blocks
 
 A 24-hour backlog needs one Ethereum round, or about eleven hourly Base rounds including the blocks
 arriving meanwhile (net 39,600 blocks a round). A full Base round sends 58 windows × (k+1) requests
-to BlockPI, about 64 s at k=1 with the 550 ms spacing, and 20 × (k+1) to Ankr or Infura, about
-22 s. The existing target of at most
+to BlockPI, at least 127 s at k=1 with the 1.1 s spacing, and 20 × (k+1) to Ankr or Infura, at least
+43 s. A round that also covers a full lagging range doubles both. The existing target of at most
 24 h of equivalent backlog within **12 h of continuous healthy operation** remains conditional
 on D/factory allowances and the extra-operation reserve. Log RPCs for B backlog blocks cost
 `ceil(B / max_log_blocks) × (recipient chunks + factory ranges)` per endpoint, with additional
