@@ -35,12 +35,13 @@ export interface CheckoutProps {
   /** The service origin, for example `https://topup.example.com`. */
   apiBase: string;
   /** Called once when the payment is credited, with the quote: its `amount_credited` is what was
-   * credited, which differs from `amount` for a payment of another amount or a late one. Fulfil
+   * credited, which differs from `amount` for a payment of another amount, for example. Fulfil
    * from the `deposit.credited` webhook, not here. */
   onSuccess?: ((quote: ClientQuote) => void) | undefined;
   /** Called once when the quote expires or is canceled without a payment. When the payer sent a
-   * payment or said "I've paid", which may still be credited, it is called only when they press
-   * "Start a new payment", which the checkout then offers with a warning ten minutes later. */
+   * payment, said "I've paid", or has a request open in their wallet, any of which may still pay, it
+   * is called only when they press "Start a new payment", which the checkout then offers with a
+   * warning ten minutes later; or as soon as the wallet rejects that request. */
   onExpire?: ((quote: ClientQuote) => void) | undefined;
   /** Called whenever the checkout's status, `txHash`, or `inFlight` changes, like Stripe Elements'
    * `onChange`: for example, to hide your own "new payment" control while `inFlight`, and to keep
@@ -76,10 +77,13 @@ export interface CheckoutChange extends CheckoutState {
   /** The transaction the wallet sent for this quote, or `txHash` on resume; `null` before then, and
    * again once it is known to have paid nothing (it failed, or was replaced or canceled). */
   txHash: string | null;
-  /** Whether a payment may be on its way: do not let the payer pay again. True from when one is sent
-   * or seen until it is final. It stays true for ten minutes after the quote closed (`status` is
-   * then `expired` or `canceled`) on a payment sent, or reported with "I've paid", but not seen. */
+  /** Whether a payment may be on its way: do not let the payer pay again. True from when one is sent,
+   * reported with "I've paid", or seen, until it is final. When the quote closes (`status` is then
+   * `expired` or `canceled`) on one not seen, or on a request the wallet has not answered, it is true
+   * for ten more minutes, or until the wallet rejects that request. */
   inFlight?: boolean;
+  /** Whether the payer pressed "I've paid" on this checkout; it is not remembered across a reload. */
+  claimed?: boolean;
 }
 
 type Method = "wallet" | "qr" | "manual";
@@ -112,10 +116,14 @@ export function CheckoutContent(props: ContentProps) {
 }
 
 /**
- * How long after the quote closed a payment sent or reported, but not seen, is waited for before a
- * new one is offered: two of the service's five-minute discovery passes.
+ * How long after the quote closed a payment not seen (see `Unseen`) is waited for before a new one is
+ * offered: two of the service's five-minute discovery passes.
  */
 const SETTLE_MS = 10 * 60_000;
+
+/** What may still pay a closed quote: a transaction sent, a request open in the wallet, or a payment
+ * the payer reported. */
+type Unseen = "sent" | "requested" | "claimed";
 
 function QuoteCheckout({
   clientSecret,
@@ -143,33 +151,45 @@ function QuoteCheckout({
   const [sent, setSent] = useState<{ hash: Hash; wallet: WalletClient | EthereumProvider } | null>(null);
   // A transaction that paid nothing.
   const [failed, setFailed] = useState<{ hash: Hash; reason: "reverted" | "replaced" } | null>(null);
+  // Requests the wallet has not answered: approved after the quote closed, one still pays.
+  const [requests, setRequests] = useState(0);
   const check = usePaymentCheck(clientSecret, apiBase);
   const lastHash = sent?.hash ?? (resumed !== undefined && isHash(resumed) ? resumed : null);
   const failure = failed !== null && failed.hash === lastHash ? failed : null;
   const txHash = failure === null ? lastHash : null;
 
-  // The quote closed on a payment that may still arrive: one sent, or one the payer reported.
+  // The quote closed on a payment that may still arrive.
   const closed = status === "expired" || status === "canceled";
-  const unseen = closed && (txHash !== null || check.claimed);
+  const unseen: Unseen | null = !closed
+    ? null
+    : txHash !== null
+      ? "sent"
+      : requests > 0
+        ? "requested"
+        : check.claimed
+          ? "claimed"
+          : null;
   const settled = quote === null ? 0 : quote.expires_at * 1000 + SETTLE_MS;
-  const now = useNow(status === "waiting" ? Infinity : unseen ? settled : 0);
-  const settling = unseen && now < settled;
+  const now = useNow(status === "waiting" ? Infinity : unseen !== null ? settled : 0);
+  const settling = unseen !== null && now < settled;
+  const { claimed } = check;
   const inFlight =
     status === "seen" ||
     status === "confirming" ||
     (txHash !== null && (status === "loading" || status === "waiting")) ||
+    (claimed && status === "waiting") ||
     settling;
 
   const callbacks = useRef({ onSuccess, onExpire, onChange, onSent });
-  const state = useRef<CheckoutChange>({ status, quote, error, txHash, inFlight });
+  const state = useRef<CheckoutChange>({ status, quote, error, txHash, inFlight, claimed });
   useEffect(() => {
     callbacks.current = { onSuccess, onExpire, onChange, onSent };
-    state.current = { status, quote, error, txHash, inFlight };
+    state.current = { status, quote, error, txHash, inFlight, claimed };
   });
   // Once per status or payment change, not on every poll.
   useEffect(() => {
     callbacks.current.onChange?.(state.current);
-  }, [status, txHash, inFlight]);
+  }, [status, txHash, inFlight, claimed]);
   const notify = (kind: "success" | "expire", quote: ClientQuote) => {
     const key = `${quote.id}:${kind}`;
     if (!notified.current.has(key)) {
@@ -178,7 +198,7 @@ function QuoteCheckout({
     }
   };
   // Alone, the checkout asks the payer before it gives an unseen payment up.
-  const expired = closed && (embedded ? !settling : !unseen);
+  const expired = closed && (embedded ? !settling : unseen === null);
   useEffect(() => {
     if (quote !== null && status === "credited") {
       notify("success", quote);
@@ -262,6 +282,7 @@ function QuoteCheckout({
           quote={quote}
           buttonText={buttonText}
           walletClient={walletClient}
+          onRequest={(change) => setRequests((open) => open + change)}
           onSent={(hash, wallet) => {
             setSent({ hash, wallet });
             refresh();
@@ -277,10 +298,10 @@ function QuoteCheckout({
           <p className="pp-check__notice">{SENT_NOTICE}</p>
         </div>
       )}
-      {unseen && quote !== null && (
+      {closed && quote !== null && (
         <div className="pp-check">
-          <p className="pp-check__notice">{unseenNotice(txHash !== null, settling)}</p>
-          {!settling && !embedded && onExpire !== undefined && (
+          <p className="pp-check__notice">{unseen === null ? CLOSED_NOTICE : unseenNotice(unseen, settling)}</p>
+          {unseen !== null && !settling && !embedded && onExpire !== undefined && (
             <button type="button" className="pp-button pp-button--secondary" onClick={() => notify("expire", quote)}>
               <span>Start a new payment</span>
             </button>
@@ -293,20 +314,29 @@ function QuoteCheckout({
 
 const SENT_NOTICE = "A sent payment usually shows here within a minute. Do not pay again.";
 
+/** Beside any offer of a new payment: the page may not know of one, after a reload for example. */
+const CLOSED_NOTICE = "If you already paid, do not pay again: an eligible payment is still credited.";
+
 /**
- * What a payer whose payment has not shown when the quote closed must know. The service credits a
- * payment by its block's time: in the window at the quoted price, later at the market rate, and
- * only the first kind shows on the quote.
+ * What a payer whose payment has not shown when the quote closed must know. The service prices an
+ * eligible payment by its block's time, which the page does not know: in the window at the quoted
+ * price, later at the market rate, and only the first kind shows on the quote.
  */
-function unseenNotice(sent: boolean, settling: boolean): string {
-  if (sent) {
-    return settling
-      ? "Do not pay again. A payment confirmed after the quote closed does not show here: check your balance."
-      : "Before paying again, check your balance and the transaction: if it confirms, it is credited, and a new payment pays twice. If it is stuck, contact support with the transaction hash.";
+function unseenNotice(unseen: Unseen, settling: boolean): string {
+  switch (unseen) {
+    case "sent":
+      return settling
+        ? "Do not pay again. An eligible payment gets the quoted price if it was mined before the quote closed, else the market rate; then it does not show here, so check your balance."
+        : "Before paying again, check your balance and the transaction: if it confirms, it can still be credited, and a new payment pays twice. If it is stuck, contact support with the transaction hash.";
+    case "requested":
+      return settling
+        ? "Reject the request in your wallet, or finish it there. If you approve it now, it may miss the quoted price: an eligible payment is then credited at the market rate and does not show here."
+        : "Before paying again, reject the request in your wallet. If you already approved it, check your balance first: a new payment pays twice.";
+    case "claimed":
+      return settling
+        ? "If you paid, do not pay again: an eligible payment gets the quoted price if the exact amount was mined before the quote closed, else the market rate. If you have not paid, do not send funds."
+        : "If you paid, check your balance or contact support with your transaction before paying again: a new payment pays twice.";
   }
-  return settling
-    ? "If you paid, do not pay again: the exact amount sent in time is credited at the quoted price, anything else at the market rate. If you have not paid, do not send funds."
-    : "If you paid, check your balance or contact support with your transaction before paying again: a new payment pays twice.";
 }
 
 /** The service takes at most three checks per quote in 24 hours, 15 seconds apart, and ignores more. */
@@ -390,14 +420,14 @@ function StatusLine({
   error: CheckoutState["error"];
   reconnecting: boolean;
   sent: boolean;
-  /** The quote closed on a payment sent or reported that has not shown; `settling` while it still may. */
-  unseen: boolean;
+  /** What may still pay the closed quote; `settling` while it is waited for. */
+  unseen: Unseen | null;
   settling: boolean;
 }) {
   const tone: "neutral" | "success" | "danger" =
     status === "credited"
       ? "success"
-      : !unseen && ["rejected", "reversed", "expired", "canceled", "error"].includes(status)
+      : unseen === null && ["rejected", "reversed", "expired", "canceled", "error"].includes(status)
         ? "danger"
         : "neutral";
   return (
@@ -412,8 +442,8 @@ function StatusLine({
             </span>
           )}
           <span>
-            {unseen
-              ? unseenMessage(status, sent, settling)
+            {unseen !== null
+              ? unseenMessage(status, unseen, settling)
               : status === "waiting" && sent
                 ? "Sent, waiting for confirmation"
                 : statusMessage(status, quote, error?.code)}
@@ -430,13 +460,14 @@ function StatusLine({
   );
 }
 
-function unseenMessage(status: CheckoutStatus, sent: boolean, settling: boolean): string {
-  if (sent) {
-    return settling
-      ? "Payment sent. It will be credited once confirmed, at the market rate if that is after the quote closed."
-      : "Payment sent, but it has not shown here.";
+function unseenMessage(status: CheckoutStatus, unseen: Unseen, settling: boolean): string {
+  if (unseen === "sent") {
+    return settling ? "Payment sent, waiting for it to show." : "Payment sent, but it has not shown here.";
   }
   const closed = status === "canceled" ? "Quote canceled." : "Quote expired.";
+  if (unseen === "requested") {
+    return settling ? `${closed} A request is still open in your wallet.` : `${closed} Your wallet has not answered.`;
+  }
   return settling ? `${closed} Your payment has not shown here yet.` : `${closed} No payment has shown here.`;
 }
 
@@ -519,11 +550,13 @@ function PaymentOptions({
   walletClient,
   onSent,
   onWalletError,
+  onRequest,
   check,
 }: {
   quote: ClientQuote;
   buttonText: string | undefined;
   walletClient: WalletClient | undefined;
+  onRequest: (change: 1 | -1) => void;
   onSent: (hash: Hash, wallet: WalletClient | EthereumProvider) => void;
   onWalletError: CheckoutProps["onWalletError"];
   /** "I've paid", placed after what a payer needs to pay. */
@@ -562,8 +595,8 @@ function PaymentOptions({
   return (
     <>
       <p className="pp-notice">
-        Send <strong>exactly {amount}</strong> before {new Date(quote.expires_at * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} for this price; anything else
-        sent to this address is credited at the market rate.
+        Send <strong>exactly {amount}</strong>, on chain by {new Date(quote.expires_at * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}, for this price. Any other
+        eligible payment is credited at the market rate.
       </p>
       <div className="pp-tabs" role="tablist" aria-label="Payment method" onKeyDown={onKeyDown} onFocus={keep}>
         {METHODS.map((m, index) => (
@@ -601,6 +634,7 @@ function PaymentOptions({
             buttonText={buttonText}
             wallets={wallets}
             named={walletClient === undefined}
+            onRequest={onRequest}
             onSent={onSent}
             onWalletError={onWalletError}
           />
@@ -634,6 +668,7 @@ function WalletPanel({
   buttonText,
   wallets,
   named,
+  onRequest,
   onSent,
   onWalletError,
 }: {
@@ -642,6 +677,8 @@ function WalletPanel({
   buttonText: string | undefined;
   /** Whether each button names its wallet: not for the page's own wallet client. */
   named: boolean;
+  /** Called with 1 when the wallet is asked to pay, and with -1 when it answered. */
+  onRequest: (change: 1 | -1) => void;
   onSent: (hash: Hash, wallet: WalletClient | EthereumProvider) => void;
   onWalletError: CheckoutProps["onWalletError"];
 }) {
@@ -649,6 +686,7 @@ function WalletPanel({
 
   const pay = async ({ name, wallet }: WalletChoice) => {
     setStep({ kind: "pending", wallet: name });
+    onRequest(1);
     try {
       // The checkout then follows the payment in place of this panel.
       onSent(await payWithWallet(wallet, quote), wallet);
@@ -660,6 +698,8 @@ function WalletPanel({
       if (error instanceof WalletError) {
         onWalletError?.(error, wallet);
       }
+    } finally {
+      onRequest(-1);
     }
   };
 

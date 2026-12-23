@@ -454,8 +454,8 @@ the tab after paying then reopens the page on the same quote's progress instead 
 and does not pay twice.
 
 **Drive the page from the checkout.** `<Checkout onChange>` is called once per status change with
-`{ status, quote, error, txHash, inFlight }`, like Stripe Elements' `onChange`, and again when
-`txHash` or `inFlight` changes; `txHash` is the transaction the wallet tab sent, `null` before then.
+`{ status, quote, error, txHash, inFlight, claimed }`, like Stripe Elements' `onChange`, and again when
+`txHash`, `inFlight`, or `claimed` changes; `txHash` is the transaction the wallet tab sent, `null` before then.
 Hide your own "new payment" or amount controls while `inFlight`, so that a waiting payer does not
 start a second payment. The checkout and `<PaymentElement>` do the same for their own controls. While waiting, the checkout also says
 that a sent payment usually shows within a minute and not to pay again and, until its wallet tab
@@ -474,17 +474,25 @@ the payment). When the payer speeds the transaction up, `onChange` reports the n
 mounted checkout learns it from the wallet before the service sees the payment. That is not
 guaranteed, so match credits by the quote or the deposit in your webhook, not by this hash.
 
-**When the quote closes on a payment not yet seen.** A payment the wallet tab sent, or one the payer
-reported with "I've paid", may still arrive after `expires_at`, so the checkout never says "Do not
-send funds" about it or asks for another at once. For ten minutes (two of the service's five-minute
-discovery passes) `status` is `expired` or `canceled` with `inFlight` true: the checkout keeps
-following the quote and tells the payer not to pay again. Mined in the window, the payment shows and
-is credited at the quoted price; mined later, it is credited at the market rate and shows in the
-payer's balance, not on this quote. After the ten minutes the checkout tells the payer to check their
-balance or contact support, warns that a new payment could pay twice, and, when you pass `onExpire`,
-offers "Start a new payment", which calls it. `onExpire` is thus never called by itself for such a
-payment; `<PaymentElement>` keeps its own way back and calls it when `inFlight` ends. For an unpaid
-quote it is called at expiry, as before.
+**When the quote closes on a payment not yet seen.** A payment the wallet tab sent, a request the
+wallet has not answered, or a payment the payer reported with "I've paid", may still arrive after
+`expires_at`, so the checkout never says "Do not send funds" about it or asks for another at once.
+For ten minutes (two of the service's five-minute discovery passes) `status` is `expired` or
+`canceled` with `inFlight` true: the checkout keeps following the quote and tells the payer not to
+pay again. A request still open in the wallet ends it earlier when the wallet rejects it: the quote
+is then an unpaid one. An eligible payment (its minimum, token, and network) mined in the window
+shows and is credited at the quoted price; one mined later is credited at the market rate and shows
+in the payer's balance, not on this quote. After the ten minutes the checkout tells the payer to
+check their balance or contact support, warns that a new payment could pay twice, and, when you pass
+`onExpire`, offers "Start a new payment", which calls it. `onExpire` is thus never called by itself
+for such a payment; `<PaymentElement>` keeps its own way back and calls it when `inFlight` ends. For
+any other quote it is called at expiry, as before. Pressing "I've paid" sets `inFlight` (and
+`claimed`) already while the quote is open.
+
+The page cannot know of every payment: "I've paid" and an open wallet request are not remembered
+across a reload, and a payer may never press it. So an expired or canceled checkout always says not to
+pay again after paying; say the same beside your own "new payment" control. To do more, store
+`claimed` by `quote.id`.
 
 Until the service sees the payment, the checkout also follows its transaction through the wallet
 that sent it (or `walletClient` after a reload). A transaction that failed on chain, or that the

@@ -90,7 +90,7 @@ still stops immediately.
 | `credited` | What was credited, typically `typical_credit_seconds` after paying; `onSuccess(quote)` is called once |
 | `rejected` | Will not be credited; the payer contacts support |
 | `reversed` | A reorganization before finality replaced the credited payment |
-| `expired`, `canceled` | The address is hidden; `onExpire` is called once. After a payment sent or reported but not seen, see [below](#a-payment-not-seen-when-the-quote-closes) |
+| `expired`, `canceled` | The address is hidden; `onExpire` is called once. With a payment that may still arrive, see [below](#a-payment-not-seen-when-the-quote-closes) |
 | `error` | Invalid client secret, address mismatch, or three consecutive non-retryable 4xx; nothing to pay |
 
 A newer quote for the same customer and route closes the previous price window immediately:
@@ -98,11 +98,12 @@ A newer quote for the same customer and route closes the previous price window i
 checkout shows `expired` (or `canceled` once the service closes it), and `onExpire` fires once.
 An existing payment's status still takes precedence; there is no `replaced` status.
 
-`onChange(state)` is called once per status, `txHash`, or `inFlight` change with
-`{ status, quote, error, txHash, inFlight }`, like Stripe Elements' `onChange`, for example to hide
-your own "new payment" control while `inFlight`: a payment may be on its way. `txHash` is the transaction the wallet tab sent (`null` before
-then): from then until the status is final, the checkout shows it with "Sent, waiting for
-confirmation" instead of the payment methods, so the payer cannot pay twice.
+`onChange(state)` is called once per status, `txHash`, `inFlight`, or `claimed` change with `{
+status, quote, error, txHash, inFlight, claimed }`, like Stripe Elements' `onChange`, for example to
+hide your own "new payment" control while `inFlight`: a payment may be on its way. `txHash` is the
+transaction the wallet tab sent (`null` before then): from then until the status is final, the
+checkout shows it with "Sent, waiting for confirmation" instead of the payment methods, so the payer
+cannot pay twice.
 
 `CheckoutError` exposes `code`, `message`, and optional readonly fields `status` (the HTTP status
 when the error came from a response), `requestId` (the response's `Request-Id`), and `retryAfter`
@@ -133,8 +134,8 @@ and the operator is alerted. The checkout itself only reflects the quote.
 The payment options disappear once a payment is seen, and at `expires_at`. A payment of a different
 amount is still credited, at the market price instead of the quote's: the checkout then says so
 ("Payment credited: $10.00 of $25.00"), and `onSuccess` receives the quote with what was credited as
-`amount_credited`, beside the quoted `amount`. A payment mined after expiry is credited at the market
-price too, but does not show on the quote.
+`amount_credited`, beside the quoted `amount`. An eligible payment mined after expiry is credited at
+the market price too, but does not show on the quote.
 
 Checkout opens the Wallet tab when a browser wallet is discovered, else the QR code tab, or the
 Manual tab on a touch device (`(hover: none) and (pointer: coarse)`), which cannot scan its own
@@ -147,11 +148,17 @@ use a tab. The address and the exact amount are under the QR code too, with copy
 
 ### A payment not seen when the quote closes
 
-A payment the wallet tab sent, or one the payer reported with "I've paid", may still arrive after the
-quote closed. For ten minutes `inFlight` stays true: the checkout keeps following the quote, says not
-to pay again, and offers nothing to pay. Then it says to check the balance or contact support, warns
-that a new payment could pay twice, and offers "Start a new payment" when you pass `onExpire`, which
-that button calls (`<PaymentElement>` offers its own and calls `onExpire` when `inFlight` ends).
+A payment the wallet tab sent, a request the wallet has not answered, or a payment the payer
+reported with "I've paid", may still arrive after the quote closed. For ten minutes `inFlight` stays
+true: the checkout keeps following the quote, says not to pay again, and offers nothing to pay. Then
+it says to check the balance or contact support, warns that a new payment could pay twice, and
+offers "Start a new payment" when you pass `onExpire`, which that button calls (`<PaymentElement>`
+offers its own and calls `onExpire` when `inFlight` ends). When the wallet rejects the open request,
+the quote is an unpaid one, and `onExpire` is called at once.
+
+Neither the open request nor "I've paid" (`claimed` in `onChange`) is remembered across a reload, so an
+expired or canceled checkout always says not to pay again after paying. Say it beside your own "new
+payment" control too.
 
 Meanwhile the checkout follows the transaction through the wallet that sent it, or `walletClient`
 after a reload. When it failed on chain, or was canceled or replaced, the checkout says that no payment

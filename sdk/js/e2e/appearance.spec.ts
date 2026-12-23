@@ -69,7 +69,8 @@ async function installWallet(page: Page) {
           case "eth_call":
             return Promise.resolve(`0x${"f".repeat(64)}`);
           case "eth_sendTransaction":
-            return Promise.resolve(hash);
+            // A wallet that never answers, when the test asks for one.
+            return document.documentElement.dataset["silent"] === "true" ? new Promise(() => undefined) : Promise.resolve(hash);
           default:
             return Promise.reject(new Error(`unexpected ${method}`));
         }
@@ -335,25 +336,29 @@ async function bottomOf(locator: Locator): Promise<number> {
 }
 
 for (const theme of ["light", "dark"]) {
-  test(`a payment sent or reported outlives its quote without an offer to pay again, ${theme}`, async ({ page }) => {
+  test(`a payment sent, requested, or reported outlives its quote without an offer to pay again, ${theme}`, async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 900 });
     await page.clock.install();
     const served = waiting();
     await serve(page, () => served);
     await installWallet(page);
-    for (const reported of [false, true]) {
-      const name = reported ? "reported" : "sent";
+    for (const [name, closed] of [
+      ["sent", "Payment sent, waiting for it to show."],
+      ["requested", "Quote expired. A request is still open in your wallet."],
+      ["reported", "Quote expired. Your payment has not shown here yet."],
+    ] as const) {
       await page.goto(checkoutUrl(theme));
       await expect(page.getByRole("status")).toHaveText("Waiting for your payment");
-      if (reported) {
+      if (name === "reported") {
         await page.getByRole("button", { name: "I've paid — check now" }).click();
       } else {
+        if (name === "requested") await page.evaluate(() => (document.documentElement.dataset["silent"] = "true"));
         await page.getByRole("button", { name: "Pay with Test Wallet" }).click();
-        await expect(page.getByText(/^Transaction sent:/)).toBeVisible();
+        await expect(page.getByText(name === "sent" ? /^Transaction sent:/ : /^Confirm the payment in/)).toBeVisible();
       }
       await page.clock.setSystemTime(served.expires_at * 1000);
       await page.clock.runFor(5000);
-      await expect(page.getByRole("status")).toHaveText(reported ? /has not shown here yet/ : /^Payment sent. It will be credited once confirmed/);
+      await expect(page.getByRole("status")).toHaveText(closed);
       await expect(page.getByRole("button", { name: "Start a new payment" })).toHaveCount(0);
       expect(await axeViolations(page), `${name}, closed`).toEqual([]);
       await check(page, `closed-${name}-${theme}`);

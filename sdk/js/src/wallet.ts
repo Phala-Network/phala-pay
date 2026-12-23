@@ -14,7 +14,7 @@ import {
   type Hash,
   type WalletClient,
 } from "viem";
-import { readContract, waitForTransactionReceipt } from "viem/actions";
+import { getTransactionReceipt, readContract, waitForTransactionReceipt } from "viem/actions";
 import { knownChain, networkName } from "./chains.js";
 import { formatUnitsGrouped } from "./format.js";
 import {
@@ -145,7 +145,8 @@ const OUTCOME_RETRY_MS = 5000;
 /**
  * Follows a transaction `payWithWallet` sent, through the same wallet, until it is in a block, failed,
  * or was replaced (viem's `waitForTransactionReceipt`). It rejects when `signal` aborts or after 30
- * minutes. A transaction the wallet's node does not know stays unanswered, as it may still arrive.
+ * minutes. A transaction the wallet's node does not know stays unanswered, as it may still arrive, and
+ * so does one while the wallet is on another chain.
  * This is for the payer's page only: the service alone decides what is credited.
  */
 export async function trackPayment(
@@ -157,19 +158,17 @@ export async function trackPayment(
   const client = isWalletClient(wallet) ? wallet : createWalletClient({ transport: custom(wallet) });
   const { chainId, token, to } = quoteTransfer(quote);
   for (;;) {
-    // A wallet switched to another chain can hold the same sender and nonce there.
-    const replacement = { otherChain: false };
     try {
-      const receipt = await waitForTransactionReceipt(client, {
+      const { transactionHash } = await waitForTransactionReceipt(client, {
         hash,
         confirmations: OUTCOME_CONFIRMATIONS,
         timeout: OUTCOME_TIMEOUT_MS,
         ...(signal === undefined ? {} : { signal }),
-        onReplaced: ({ transaction }) => {
-          replacement.otherChain = transaction.chainId !== chainId;
-        },
       });
-      if (!replacement.otherChain) {
+      // A wallet switched to another chain can hold the same sender and nonce there: only a receipt
+      // that the quote's chain has too says what became of the payment.
+      const receipt = await getTransactionReceipt(client, { hash: transactionHash });
+      if ((await client.getChainId()) === chainId) {
         if (receipt.status === "reverted") {
           return { status: "failed", reason: "reverted" };
         }

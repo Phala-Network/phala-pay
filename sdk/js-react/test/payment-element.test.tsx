@@ -197,6 +197,8 @@ it("offers a new payment only ten minutes after the quote expired on a payment t
   render(<PaymentElement options={OPTIONS} createQuote={() => Promise.resolve(PARAMS)} onExpire={onExpire} pollInterval={20} />);
   fireEvent.click(screen.getByRole("button", { name: "Pay in PHA" }));
   fireEvent.click(await screen.findByRole("button", { name: "I've paid — check now" }));
+  // Reported, so there is no way back even before the quote closes.
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Back" })).toBeNull());
   const closedFor = (seconds: number) => {
     served = { ...served, expires_at: Math.floor(Date.now() / 1000) - seconds };
   };
@@ -209,6 +211,17 @@ it("offers a new payment only ten minutes after the quote expired on a payment t
   expect(await screen.findAllByRole("button", { name: "Start a new payment" })).toHaveLength(1);
   expect(screen.getByText(/a new payment pays twice/)).toBeDefined();
   await waitFor(() => expect(onExpire).toHaveBeenCalledTimes(1));
+});
+
+it("offers a new payment on an unpaid expired quote at once, with a caution", async () => {
+  const onExpire = vi.fn();
+  render(<PaymentElement options={OPTIONS} createQuote={() => Promise.resolve(PARAMS)} onExpire={onExpire} pollInterval={20} />);
+  fireEvent.click(screen.getByRole("button", { name: "Pay in PHA" }));
+  await screen.findByText("Waiting for your payment");
+  served = { ...served, expires_at: Math.floor(Date.now() / 1000) - 1 };
+  expect(await screen.findByRole("button", { name: "Start a new payment" })).toBeDefined();
+  expect(screen.getByText(/^If you already paid, do not pay again/)).toBeDefined();
+  expect(onExpire).toHaveBeenCalledTimes(1);
 });
 
 it.each(["after going back", "after unmounting"])("hands the host a hash the wallet returns %s, for the quote it pays", async (left) => {

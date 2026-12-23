@@ -224,6 +224,8 @@ describe("Checkout", () => {
     expect(screen.getByRole("status").textContent).toMatch(/expired. Do not send funds/);
     expect(screen.queryByText(shownValue(ADDRESS))).toBeNull();
     expect(onExpire).toHaveBeenCalledTimes(1);
+    // After a reload, or without "I've paid", the page does not know of a payment.
+    expect(screen.getByText(/^If you already paid, do not pay again/)).toBeDefined();
   });
 
   it("sets the theme without inline styles", async () => {
@@ -413,10 +415,10 @@ const TRANSFER = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523
  * The node behind a wallet that sent `HASH`: with `mined`, block 101 holds that transaction or the
  * one that took its place, two blocks deep; without, the node knows no such transaction.
  */
-function node(mined: { hash: string; reverted?: boolean; pays?: boolean; chainId?: number } | null) {
+function node(mined: { hash: string; reverted?: boolean; pays?: boolean } | null) {
   const transaction = (hash: string) => ({
     hash, from: ADDRESS, to: TOKEN, nonce: "0x7", value: "0x0", input: hash === HASH ? "0x01" : "0x02", type: "0x2",
-    chainId: `0x${(mined?.chainId ?? quote().chain_id).toString(16)}`, gas: "0x1", transactionIndex: "0x0",
+    chainId: `0x${quote().chain_id.toString(16)}`, gas: "0x1", transactionIndex: "0x0",
     ...(mined?.hash === hash ? { blockNumber: "0x65", blockHash: OTHER_HASH } : { blockNumber: null, blockHash: null }),
   });
   let blocks = 100;
@@ -446,7 +448,7 @@ function node(mined: { hash: string; reverted?: boolean; pays?: boolean; chainId
 
 describe("Checkout whose quote closes on an unseen payment", () => {
   const user = () => userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
-  const SENT = "Payment sent. It will be credited once confirmed, at the market rate if that is after the quote closed.";
+  const SENT = "Payment sent, waiting for it to show.";
   const statusText = () => screen.getByRole("status").textContent;
   const tone = () => document.querySelector(".pp-status")?.getAttribute("data-tone");
 
@@ -528,17 +530,89 @@ describe("Checkout whose quote closes on an unseen payment", () => {
     expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ txHash: OTHER_HASH, inFlight: true }));
   });
 
-  it("does not take another chain's transaction for a replacement", async () => {
-    await pay(node({ hash: OTHER_HASH, chainId: 1 }));
+  it.each(["stays there", "returns before the receipt is final"])("does not take another chain's transaction for a replacement when the wallet %s", async (then) => {
+    // The other chain holds a transaction of the same sender and nonce; the quote's knows neither.
+    const other = node({ hash: OTHER_HASH });
+    let away = false;
+    let read = 0;
+    await pay((method, params) => {
+      if (method === "eth_chainId") return away ? "0x1" : undefined;
+      if (method === "eth_getBlockByNumber") away = read === 0 || then === "stays there";
+      const receipt = method === "eth_getTransactionReceipt";
+      const answer = receipt && !away ? null : other(method, params);
+      if (receipt && answer !== null) {
+        read += 1;
+        away = then === "stays there";
+      }
+      return answer;
+    });
     await act(() => vi.advanceTimersByTimeAsync(20_000));
+    expect(read).toBeGreaterThan(0);
     expect(statusText()).toBe("Sent, waiting for confirmation");
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  describe("with a request open in the wallet", () => {
+    let answer: { approve: (hash: string) => void; reject: (error: Error) => void };
+
+    async function request(props: Partial<Parameters<typeof Checkout>[0]>) {
+      const asked = vi.fn();
+      const { provider } = browserWallet(HASH, 10n ** 30n, (method) =>
+        method === "eth_sendTransaction"
+          ? new Promise<string>((approve, reject) => { answer = { approve, reject }; asked(); })
+          : node(null)(method, undefined));
+      vi.stubGlobal("ethereum", provider);
+      await renderCheckout(props);
+      await user().click(await screen.findByRole("button", { name: "Pay with Browser wallet" }));
+      await vi.waitFor(() => expect(asked).toHaveBeenCalled());
+      await reach(0);
+      expect(statusText()).toBe("Quote expired. A request is still open in your wallet.");
+      expect(screen.getByText(/^Reject the request in your wallet, or finish it there\./)).toBeDefined();
+      expect(screen.queryByRole("button", { name: "Start a new payment" })).toBeNull();
+    }
+
+    it("follows the payment when the wallet approves after the quote closed", async () => {
+      const onExpire = vi.fn();
+      const onChange = vi.fn<(state: CheckoutChange) => void>();
+      await request({ onExpire, onChange });
+      expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ status: "expired", txHash: null, inFlight: true }));
+      await act(async () => { answer.approve(HASH); await vi.advanceTimersByTimeAsync(100); });
+      expect(statusText()).toBe(SENT);
+      expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ txHash: HASH, inFlight: true }));
+      expect(onExpire).not.toHaveBeenCalled();
+    });
+
+    it("expires as an unpaid quote once the wallet rejects", async () => {
+      const onExpire = vi.fn();
+      await request({ onExpire });
+      expect(onExpire).not.toHaveBeenCalled();
+      await act(async () => {
+        answer.reject(Object.assign(new Error("rejected"), { code: 4001 }));
+        await vi.advanceTimersByTimeAsync(100);
+      });
+      expect(statusText()).toMatch(/expired. Do not send funds/);
+      expect(onExpire).toHaveBeenCalledTimes(1);
+    });
+
+    it("offers a new payment with a warning when the wallet never answers", async () => {
+      const onExpire = vi.fn();
+      await request({ onExpire });
+      await reach(10 * 60);
+      expect(statusText()).toBe("Quote expired. Your wallet has not answered.");
+      expect(screen.getByText(/a new payment pays twice/)).toBeDefined();
+      expect(onExpire).not.toHaveBeenCalled();
+      await user().click(screen.getByRole("button", { name: "Start a new payment" }));
+      expect(onExpire).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it("does not claim a payment the payer only reported, nor ask for another right away", async () => {
     const onExpire = vi.fn();
-    await renderCheckout({ onExpire });
+    const onChange = vi.fn<(state: CheckoutChange) => void>();
+    await renderCheckout({ onExpire, onChange });
+    expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ inFlight: false, claimed: false }));
     await user().click(screen.getByRole("button", { name: "I've paid — check now" }));
+    expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ status: "waiting", inFlight: true, claimed: true }));
     await reach(0);
     expect(statusText()).toBe("Quote expired. Your payment has not shown here yet.");
     expect(screen.getByText(/^If you paid, do not pay again:.* If you have not paid, do not send funds\.$/)).toBeDefined();

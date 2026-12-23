@@ -19,7 +19,7 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
 #### Added
 
 - `@phala/pay-react`: `onChange` reports `inFlight`, whether a payment may be on its way: hide your
-  own "new payment" control while it is true.
+  own "new payment" control while it is true. `claimed` is whether the payer pressed "I've paid".
 - `@phala/pay-react`: `onSent(txHash, quote)` on `Checkout` and `PaymentElement` hands the host the
   hash as soon as the wallet returns it, also after the payer left the checkout.
 - `@phala/pay-react`: the QR code tab shows the address and the exact amount under the code, with
@@ -29,10 +29,14 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
 
 #### Changed
 
-- `@phala/pay-react`: when the quote closes on a payment the payer sent or reported with "I've paid",
-  the checkout calls `onExpire` only when the payer presses "Start a new payment", offered ten
-  minutes later with a warning (`<PaymentElement>` calls it when `inFlight` ends). An unpaid quote
-  still calls it at expiry.
+- **Breaking**: `@phala/pay-react` no longer calls `onExpire` at expiry when the payer sent a payment,
+  reported one with "I've paid", or has a request open in their wallet. `<Checkout>` then calls it only
+  when the payer presses "Start a new payment", offered ten minutes later with a warning, or once the
+  wallet rejects the request; `<PaymentElement>` calls it when `inFlight` ends. Any other quote still
+  calls it at expiry. To migrate, do not take `onExpire` as the moment the quote closes: read that from
+  `onChange` (`status` `expired` or `canceled`), and offer a new payment only while `inFlight` is false.
+- `@phala/pay-react`: the checkout states prices by when a payment is on chain, promises credit only to
+  an eligible payment, and once the quote closed tells a payer who already paid not to pay again.
 - `@phala/pay-react`: a touch device without a browser wallet starts on the manual transfer, not on a
   QR code it cannot scan. A wallet found late no longer moves a payer who is already using a tab.
 - `@phala/pay-react`: "I've paid — check now" is on a small phone's first screen: on the manual
