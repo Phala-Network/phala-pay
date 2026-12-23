@@ -78,11 +78,11 @@
        where the panels stack (a tablet), the customer's view, which the payment changes; from lg,
        where they sit side by side, their row. Each is measured at its layout's narrowest width
        (sm, lg, xl; 2xl is no taller than xl), with about 1rem to spare: the tallest is the
-       checkout's QR code tab, with the address and the amount under the code. On a phone the view is as tall as its content: a fixed height would leave the form a screen of empty card, and the view
+       checkout's QR code tab, once test tokens are minted. On a phone the view is as tall as its content: a fixed height would leave the form a screen of empty card, and the view
        changes there only on the payer's action. */
-    --spacing-demo-view-sm: 75.5rem;
-    --spacing-demo-lg: 81rem;
-    --spacing-demo-xl: 75.5rem;
+    --spacing-demo-view-sm: 76.25rem;
+    --spacing-demo-lg: 82.25rem;
+    --spacing-demo-xl: 76.25rem;
     /* Running text's measure: 36em, about 75 characters of Geist at any size (a lead's line is as
        long, in words, as a paragraph's), however wide its column. */
     --container-measure: 36em;
