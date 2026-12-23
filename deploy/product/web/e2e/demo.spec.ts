@@ -1779,9 +1779,11 @@ test("forced colors keep the chosen amount, the active tab, and keyboard focus v
   expect(await style(active, "backgroundColor")).not.toBe(await style(methods, "backgroundColor"));
 
   // Keyboard focus on the token field and a text field keeps an outline, which the system colours.
+  // The lazy payment element can still show its skeleton after the amount becomes interactive.
+  const token = product.getByRole("combobox", { name: "Token", exact: true });
+  await expect(token).toBeVisible();
   await chosen.focus();
   await page.keyboard.press("Tab");
-  const token = product.getByRole("combobox", { name: "Token", exact: true });
   await expect(token).toBeFocused();
   expect(await style(token, "outlineStyle")).not.toBe("none");
   await amounts.getByRole("radio", { name: "Custom", exact: true }).click();
