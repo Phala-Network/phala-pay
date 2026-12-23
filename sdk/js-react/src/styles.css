@@ -125,10 +125,15 @@ a.pp-tx__hash { color: inherit; text-decoration: underline; text-underline-offse
 .pp-button--secondary { border-color: var(--pp-color-input); background: none; color: var(--pp-color-text); }
 .pp-button--secondary:hover:not(:disabled) { border-color: var(--pp-color-text-muted); background: var(--pp-color-surface); }
 
-/* While waiting: not to pay again, and a way to have a payment sent elsewhere looked for now. */
+/* While waiting: a way to have a payment sent elsewhere looked for now, and not to pay again. Once
+   the quote closed on a payment sent or reported: what becomes of it. */
 .pp-check { margin-top: 1em; }
-.pp-check__notice { margin: 0 0 0.75em; color: var(--pp-color-text-muted); }
-.pp-check__notice:last-child { margin-bottom: 0; }
+.pp-check__notice { margin: 0.75em 0 0; color: var(--pp-color-text-muted); }
+.pp-check__notice:first-child { margin-top: 0; }
+.pp-check__notice + .pp-button { margin-top: 0.75em; }
+.pp-check + .pp-fields { margin-top: 1em; }
+/* A transaction that paid nothing, above what there is to pay with again. */
+.pp-failure { margin: 0 0 1em; color: var(--pp-color-danger); }
 
 .pp-message { margin: 0.5em 0 0; color: var(--pp-color-text-muted); }
 /* An empty live region stays in place, without space, so that what fills it is announced. */
@@ -141,6 +146,14 @@ a.pp-tx__hash { color: inherit; text-decoration: underline; text-underline-offse
   border-radius: var(--pp-radius); background: #ffffff; }
 .pp-qr__caption { margin: 0; color: var(--pp-color-text-muted); }
 .pp-qr + .pp-fields { margin-top: 1.25em; }
+/* On a small phone's screen, a smaller code (another device scans it, close up) with its caption
+   beside it keeps the address, the amount, and "I've paid" on the first screen. At one pixel per CSS
+   pixel, a small window on a desktop, the smaller code would not scan. */
+@media (max-width: 480px) and (max-height: 700px) and (min-resolution: 2dppx) {
+  .pp-qr { grid-template-columns: auto minmax(0, 1fr); align-items: center; justify-items: start; text-align: start; }
+  .pp-qr__code { width: 152px; height: 152px; }
+  .pp-qr + .pp-fields { margin-top: 1em; }
+}
 
 /* Payment details: labels at body size (hosts may hold text to a minimum size), in the muted
    color; a secondary field (the token contract, to check, never to send to) quiet throughout. */

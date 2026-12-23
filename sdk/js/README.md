@@ -90,7 +90,7 @@ still stops immediately.
 | `credited` | What was credited, typically `typical_credit_seconds` after paying; `onSuccess(quote)` is called once |
 | `rejected` | Will not be credited; the payer contacts support |
 | `reversed` | A reorganization before finality replaced the credited payment |
-| `expired`, `canceled` | The address is hidden; `onExpire` is called once |
+| `expired`, `canceled` | The address is hidden; `onExpire` is called once. With a payment that may still arrive, see [below](#a-payment-not-seen-when-the-quote-closes) |
 | `error` | Invalid client secret, address mismatch, or three consecutive non-retryable 4xx; nothing to pay |
 
 A newer quote for the same customer and route closes the previous price window immediately:
@@ -98,11 +98,12 @@ A newer quote for the same customer and route closes the previous price window i
 checkout shows `expired` (or `canceled` once the service closes it), and `onExpire` fires once.
 An existing payment's status still takes precedence; there is no `replaced` status.
 
-`onChange(state)` is called once per status change with `{ status, quote, error, txHash }`, like
-Stripe Elements' `onChange`, for example to hide your own "new payment" control while a payment is
-sent, `seen`, or `confirming`. `txHash` is the transaction the wallet tab sent (`null` before
-then): from then until the status is final, the checkout shows it with "Sent, waiting for
-confirmation" instead of the payment methods, so the payer cannot pay twice.
+`onChange(state)` is called once per status, `txHash`, `inFlight`, or `claimed` change with `{
+status, quote, error, txHash, inFlight, claimed }`, like Stripe Elements' `onChange`, for example to
+hide your own "new payment" control while `inFlight`: a payment may be on its way. `txHash` is the
+transaction the wallet tab sent (`null` before then): from then until the status is final, the
+checkout shows it with "Sent, waiting for confirmation" instead of the payment methods, so the payer
+cannot pay twice.
 
 `CheckoutError` exposes `code`, `message`, and optional readonly fields `status` (the HTTP status
 when the error came from a response), `requestId` (the response's `Request-Id`), and `retryAfter`
@@ -117,7 +118,8 @@ wallet tab could not send (`code` `insufficient_balance`, `rejected`, `wrong_cha
 to offer your own way to fund that wallet.
 
 To resume after a reload, keep the client secret in the browser (for example `localStorage`, per
-signed-in account) until the status is `credited`, `expired`, `canceled`, or `error`, with
+signed-in account) until the status is `credited` or `error`, or `expired` or `canceled` with
+`inFlight` false, with
 `onChange`'s `txHash` once there is one, and pass it back as `<Checkout txHash>`: the checkout then
 follows that payment instead of offering to pay again. Tell a
 payer who is waiting that the payment is credited in about the quote's `typical_credit_seconds`
@@ -130,12 +132,39 @@ the payment replaced, your backend receives `deposit.reversed` and claws the cre
 and the operator is alerted. The checkout itself only reflects the quote.
 
 The payment options disappear once a payment is seen, and at `expires_at`. A payment of a different
-amount, or after expiry, is still credited, at the market price instead of the quote's: the
-checkout then says so ("Payment credited: $10.00 of $25.00"), and `onSuccess` receives the quote
-with what was credited as `amount_credited`, beside the quoted `amount`.
+amount is still credited, at the market price instead of the quote's: the checkout then says so
+("Payment credited: $10.00 of $25.00"), and `onSuccess` receives the quote with what was credited as
+`amount_credited`, beside the quoted `amount`. An eligible payment mined after expiry is credited at
+the market price too, but does not show on the quote.
 
-Checkout opens the QR code tab when no browser wallet is discovered; the Wallet tab remains
-available.
+Checkout opens the Wallet tab when a browser wallet is discovered, else the QR code tab, or the
+Manual tab on a touch device (`(hover: none) and (pointer: coarse)`), which cannot scan its own
+screen. A wallet that announces itself late moves the payer to the Wallet tab only until they pick or
+use a tab. The address and the exact amount are under the QR code too, with copy buttons.
+
+`onSent(txHash, quote)` is called when the wallet returns the hash, even after the checkout unmounted
+(the page must still be open): store it by `quote.id`. A sped-up transaction's new hash comes from
+`onChange`, when the mounted checkout learns it before the service sees the payment.
+
+### A payment not seen when the quote closes
+
+A payment the wallet tab sent, a request the wallet has not answered, or a payment the payer
+reported with "I've paid", may still arrive after the quote closed. For ten minutes `inFlight` stays
+true: the checkout keeps following the quote, says not to pay again, and offers nothing to pay. Then
+it says to check the balance or contact support, warns that a new payment could pay twice, and
+offers "Start a new payment" when you pass `onExpire`, which that button calls (`<PaymentElement>`
+offers its own and calls `onExpire` when `inFlight` ends). When the wallet rejects the open request,
+the quote is an unpaid one, and `onExpire` is called at once.
+
+Neither the open request nor "I've paid" (`claimed` in `onChange`) is remembered across a reload, so an
+expired or canceled checkout always says not to pay again after paying. Say it beside your own "new
+payment" control too.
+
+Meanwhile the checkout follows the transaction through the wallet that sent it, or `walletClient`
+after a reload. When it failed on chain, or was canceled or replaced, the checkout says that no payment
+was made, reports `txHash: null`, and lets the payer pay an open quote again; one sped up is followed
+under its new hash. For your own page, `trackPayment(wallet, quote, hash, { signal })` resolves with
+`{ status: "confirmed", hash }` or `{ status: "failed", reason: "reverted" | "replaced" }`.
 
 While waiting, under the payment methods, the checkout says that a sent payment usually shows
 within a minute and not to pay again. Until the wallet tab sends a payment, it also offers "I've
@@ -213,7 +242,7 @@ import { PaymentElement } from "@phala/pay-react";
   of your own form, say), pass it as `amount` or give the element a new `key` when it changes, or
   a retry would reuse a key with another body.
 - After the quote: the checkout, and a way back to the options ("Back") until a payment is on its
-  way, then "Start a new payment" once it is credited or does not complete.
+  way, then "Start a new payment" once it is credited or does not complete (`inFlight` is false).
 - Your own content: `children` go inside the form, under the token and network and above the
   element's button, while the payer chooses. With `hideSubmit`, put your summary and your
   `type="submit"` button there, and the deposit-address line follows your button:

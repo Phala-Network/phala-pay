@@ -113,7 +113,7 @@ scripts/version.sh                              # Both: the SDKs name the Cargo 
 ```
 
 The JavaScript SDK's CI check also runs the full unit, type, build, and browser suite against the
-advertised React 18 floor (React and React DOM 18.2.0 with React types 18.3.31 and DOM types
+advertised React 18 floor (React and React DOM 18.2.0, with viem 2.21.0, React types 18.3.31 and DOM types
 18.3.7). Keep the default local check on the committed React 19 toolchain; use the pinned floor
 versions above when reproducing that compatibility job locally.
 

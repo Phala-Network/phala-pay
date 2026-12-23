@@ -5,13 +5,16 @@ import {
   createWalletClient,
   custom,
   erc20Abi,
+  isAddressEqual,
+  parseEventLogs,
   SwitchChainError,
   UserRejectedRequestError,
+  WaitForTransactionReceiptTimeoutError,
   type Address,
   type Hash,
   type WalletClient,
 } from "viem";
-import { readContract } from "viem/actions";
+import { getTransactionReceipt, readContract, waitForTransactionReceipt } from "viem/actions";
 import { knownChain, networkName } from "./chains.js";
 import { formatUnitsGrouped } from "./format.js";
 import {
@@ -115,23 +118,84 @@ export class WalletError extends Error {
  * account), switches to (or adds) the quote's chain, and sends the ERC-20 `transfer` that the quote's
  * `payment_uri` states. Before sending, it reads the account's token balance and, when it is below
  * the quote's amount, sends nothing and throws `WalletError` `insufficient_balance`: the transfer
- * would revert and still cost gas. Resolves with the transaction hash once the wallet has broadcast
+ * would revert and still cost gas. When the quote's `expires_at` passed meanwhile, it does not ask the
+ * wallet to pay and throws `WalletError` `failed`. Resolves with the transaction hash once the wallet has broadcast
  * it; the checkout's status follows the payment from there.
  */
 export async function payWithWallet(
   wallet: WalletClient | EthereumProvider,
   quote: ClientQuote,
 ): Promise<Hash> {
-  const hash = await sendTransfer(wallet, quoteTransfer(quote), quote.asset, quote.decimals);
+  const hash = await sendTransfer(wallet, quoteTransfer(quote), quote);
   submitWalletTransaction(quote, hash);
   return hash;
+}
+
+/** What became of a sent payment's transaction, as the wallet's node reports it. */
+export type PaymentOutcome =
+  /** In a block. `hash` differs from the one sent when the payer sped the transaction up. */
+  | { status: "confirmed"; hash: Hash }
+  /** It paid nothing: it failed on chain, or another transaction took its place (canceled in the wallet, for example). */
+  | { status: "failed"; reason: "reverted" | "replaced" };
+
+/** Two blocks, so that a one-block reorganization does not report a payment as failed. */
+const OUTCOME_CONFIRMATIONS = 2;
+const OUTCOME_TIMEOUT_MS = 30 * 60_000;
+const OUTCOME_RETRY_MS = 5000;
+
+/**
+ * Follows a transaction `payWithWallet` sent, through the same wallet, until it is in a block, failed,
+ * or was replaced (viem's `waitForTransactionReceipt`). It rejects when `signal` aborts or after 30
+ * minutes. A transaction the wallet's node does not know stays unanswered, as it may still arrive, and
+ * so does one while the wallet is on another chain.
+ * This is for the payer's page only: the service alone decides what is credited.
+ */
+export async function trackPayment(
+  wallet: WalletClient | EthereumProvider,
+  quote: ClientQuote,
+  hash: Hash,
+  { signal }: { signal?: AbortSignal } = {},
+): Promise<PaymentOutcome> {
+  const client = isWalletClient(wallet) ? wallet : createWalletClient({ transport: custom(wallet) });
+  const { chainId, token, to } = quoteTransfer(quote);
+  for (;;) {
+    try {
+      const { transactionHash } = await waitForTransactionReceipt(client, {
+        hash,
+        confirmations: OUTCOME_CONFIRMATIONS,
+        timeout: OUTCOME_TIMEOUT_MS,
+        ...(signal === undefined ? {} : { signal }),
+      });
+      // A wallet switched to another chain can hold the same sender and nonce there: only a receipt
+      // that the quote's chain has too says what became of the payment.
+      const receipt = await getTransactionReceipt(client, { hash: transactionHash });
+      if ((await client.getChainId()) === chainId) {
+        if (receipt.status === "reverted") {
+          return { status: "failed", reason: "reverted" };
+        }
+        const replaced = receipt.transactionHash.toLowerCase() !== hash.toLowerCase();
+        const paid = parseEventLogs({ abi: erc20Abi, eventName: "Transfer", logs: receipt.logs }).some(
+          (log) => isAddressEqual(log.address, token) && isAddressEqual(log.args.to, to),
+        );
+        return replaced && !paid
+          ? { status: "failed", reason: "replaced" }
+          : { status: "confirmed", hash: receipt.transactionHash };
+      }
+    } catch (error) {
+      if (signal?.aborted === true || error instanceof WaitForTransactionReceiptTimeoutError) {
+        throw error;
+      }
+      // The wallet's node failed a read: ask again.
+    }
+    await new Promise((resolve) => setTimeout(resolve, OUTCOME_RETRY_MS));
+    signal?.throwIfAborted();
+  }
 }
 
 async function sendTransfer(
   wallet: WalletClient | EthereumProvider,
   transfer: TokenTransfer,
-  asset: string,
-  decimals: number,
+  { asset, decimals, expires_at }: ClientQuote,
 ): Promise<Hash> {
   const client = isWalletClient(wallet) ? wallet : createWalletClient({ transport: custom(wallet) });
   try {
@@ -149,6 +213,10 @@ async function sendTransfer(
         `Your wallet holds ${formatUnitsGrouped(balance, decimals)} ${symbol}, less than the ` +
           `${formatUnitsGrouped(transfer.amount, decimals)} ${symbol} to pay. Nothing was sent.`,
       );
+    }
+    // Connecting and switching wait for the payer, who may take longer than the quote.
+    if (Date.now() >= expires_at * 1000) {
+      throw new WalletError("failed", "The quote closed before the payment was requested. Nothing was sent.");
     }
     return await client.writeContract({
       account,

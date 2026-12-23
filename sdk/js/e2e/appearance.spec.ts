@@ -69,7 +69,8 @@ async function installWallet(page: Page) {
           case "eth_call":
             return Promise.resolve(`0x${"f".repeat(64)}`);
           case "eth_sendTransaction":
-            return Promise.resolve(hash);
+            // A wallet that never answers, when the test asks for one.
+            return document.documentElement.dataset["silent"] === "true" ? new Promise(() => undefined) : Promise.resolve(hash);
           default:
             return Promise.reject(new Error(`unexpected ${method}`));
         }
@@ -325,6 +326,80 @@ for (const width of [390, 1280]) {
       expect(await decodeOnPage(page, `qr-decode-deposit-${suffix}`)).toBe(uri);
     });
   }
+}
+
+/** The bottom of `locator` on the unscrolled page. */
+async function bottomOf(locator: Locator): Promise<number> {
+  const box = await locator.boundingBox();
+  if (box === null) throw new Error("not shown");
+  return box.y + box.height;
+}
+
+for (const theme of ["light", "dark"]) {
+  test(`a payment sent, requested, or reported outlives its quote without an offer to pay again, ${theme}`, async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 900 });
+    await page.clock.install();
+    const served = waiting();
+    await serve(page, () => served);
+    await installWallet(page);
+    for (const [name, closed] of [
+      ["sent", "Payment sent, waiting for it to show."],
+      ["requested", "Quote expired. A request is still open in your wallet."],
+      ["reported", "Quote expired. Your payment has not shown here yet."],
+    ] as const) {
+      await page.goto(checkoutUrl(theme));
+      await expect(page.getByRole("status")).toHaveText("Waiting for your payment");
+      if (name === "reported") {
+        await page.getByRole("button", { name: "I've paid — check now" }).click();
+      } else {
+        if (name === "requested") await page.evaluate(() => (document.documentElement.dataset["silent"] = "true"));
+        await page.getByRole("button", { name: "Pay with Test Wallet" }).click();
+        await expect(page.getByText(name === "sent" ? /^Transaction sent:/ : /^Confirm the payment in/)).toBeVisible();
+      }
+      await page.clock.setSystemTime(served.expires_at * 1000);
+      await page.clock.runFor(5000);
+      await expect(page.getByRole("status")).toHaveText(closed);
+      await expect(page.getByRole("button", { name: "Start a new payment" })).toHaveCount(0);
+      expect(await axeViolations(page), `${name}, closed`).toEqual([]);
+      await check(page, `closed-${name}-${theme}`);
+      await page.clock.setSystemTime((served.expires_at + 600) * 1000);
+      await page.clock.runFor(5000);
+      const restart = page.getByRole("button", { name: "Start a new payment" });
+      await expect(restart).toBeVisible();
+      await expect(page.getByText(/a new payment pays twice/)).toBeVisible();
+      expect(await axeViolations(page), `${name}, overdue`).toEqual([]);
+      await check(page, `overdue-${name}-${theme}`);
+      await expect(page.getByTestId("events")).toBeEmpty();
+      await restart.press("Enter");
+      await expect(page.getByTestId("events")).toHaveText("expire");
+      await page.clock.setSystemTime(Date.now());
+    }
+  });
+
+  test(`a small phone starts on manual with "I've paid" on its first screen, ${theme}`, async ({ browser }) => {
+    const context = await browser.newContext({ viewport: { width: 375, height: 667 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true });
+    try {
+      const page = await context.newPage();
+      const served = waiting();
+      await serve(page, () => served);
+      await page.goto(`${test.info().project.use.baseURL ?? ""}${checkoutUrl(theme).replace("/?", "/?element&")}`);
+      await page.getByRole("button", { name: "Pay $25.00 in USDC" }).click();
+      const paid = page.getByRole("button", { name: "I've paid — check now" });
+      await expect(page.getByRole("tab", { name: "Manual transfer" })).toHaveAttribute("aria-selected", "true");
+      // Room for a host's own header of up to 80px over it.
+      expect(await bottomOf(paid), "manual").toBeLessThanOrEqual(667 - 80);
+      await expect(page.getByText("Exchange withdrawal fees must not reduce the amount received.")).toBeInViewport({ ratio: 1 });
+      await check(page, `phone-manual-${theme}`);
+      await page.getByRole("tab", { name: "QR code" }).tap();
+      expect(await bottomOf(paid), "QR code").toBeLessThanOrEqual(667);
+      await check(page, `phone-qr-${theme}`);
+      // Its smaller code still scans.
+      expect((await page.locator(".pp-qr__code").boundingBox())?.width).toBeLessThan(180);
+      expect(await decodeOnPage(page, `qr-decode-phone-${theme}`)).toBe(served.payment_uri);
+    } finally {
+      await context.close();
+    }
+  });
 }
 
 for (const theme of ["light", "dark"]) {

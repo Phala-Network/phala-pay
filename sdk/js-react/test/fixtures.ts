@@ -86,12 +86,16 @@ export function chosen(): string {
 }
 
 /** A browser wallet on the quote's chain whose account holds `balance` of the token; it records
- * the methods called. */
-export function browserWallet(hash: string, balance = 10n ** 30n) {
+ * the methods called. `chain` answers its node's other reads. */
+export function browserWallet(hash: string, balance = 10n ** 30n, chain: (method: string, params: unknown) => unknown = () => undefined) {
   const methods: string[] = [];
   const provider: EthereumProvider = {
-    request: ({ method }) => {
+    request: ({ method, params }) => {
       methods.push(method);
+      const answer = chain(method, params);
+      if (answer !== undefined) {
+        return Promise.resolve(answer);
+      }
       switch (method) {
         case "eth_requestAccounts":
           return Promise.resolve([ADDRESS]);

@@ -1,9 +1,10 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode, type SyntheticEvent } from "react";
-import type { WalletClient } from "viem";
+import type { Hash, WalletClient } from "viem";
 import {
   assetSymbol,
+  quoteIdFromClientSecret,
   samePaymentOption,
   type CheckoutParams,
   type ClientQuote,
@@ -82,7 +83,8 @@ export interface PaymentElementProps<T extends PaymentOption> {
   onChange?: ((state: PaymentElementState) => void) | undefined;
   /** Called once when the quote's payment is credited. Fulfil from the `deposit.credited` webhook. */
   onSuccess?: ((quote: ClientQuote) => void) | undefined;
-  /** Called once when the quote expires or is canceled without a payment. */
+  /** Called once when the quote expires or is canceled without a payment; when the payer sent one
+   * or said so, only once `checkout.inFlight` ends. */
   onExpire?: ((quote: ClientQuote) => void) | undefined;
   /** Called when `createQuote` rejects, with its error. */
   onError?: ((error: unknown) => void) | undefined;
@@ -92,6 +94,9 @@ export interface PaymentElementProps<T extends PaymentOption> {
    * such as "Could not start the payment. Try again."
    */
   errorMessage?: ((cause: unknown) => string | null | undefined) | undefined;
+  /** As `<Checkout onSent>`: also when the wallet approves after the payer went back, or after the
+   * element unmounted. */
+  onSent?: ((txHash: Hash, quote: ClientQuote) => void) | undefined;
   /** As `<Checkout onWalletError>`. */
   onWalletError?: ((error: WalletError, wallet: WalletClient | EthereumProvider) => void) | undefined;
   /** As `<Checkout walletClient>`. */
@@ -107,8 +112,6 @@ type Step =
   | { step: "creating" }
   | { step: "checkout"; params: CheckoutParams };
 
-// While a payment is on its way, the checkout stays: leaving it would hide the payment's progress.
-const UNDERWAY = new Set(["seen", "confirming"]);
 const FINISHED = new Set(["credited", "rejected", "reversed", "expired", "canceled", "error"]);
 
 /**
@@ -138,6 +141,7 @@ export function PaymentElement<T extends PaymentOption>({
   onExpire,
   onError,
   errorMessage,
+  onSent,
   onWalletError,
   walletClient,
   pollInterval,
@@ -147,9 +151,9 @@ export function PaymentElement<T extends PaymentOption>({
   const [current, setCurrent] = useState<Step>({ step: "options", failed: null });
   const [chosen, setChosen] = useState<PaymentOption | null>(defaultValue === undefined ? (options[0] ?? null) : defaultValue);
   const [checkout, setCheckout] = useState<CheckoutChange | null>(null);
-  // Whether the wallet sent this checkout's payment: set with the checkout's own "Sent" line, in
-  // the same update, so that "Back" is never shown beside it.
-  const [sent, setSent] = useState(false);
+  // Whether a payment may be on its way, as the checkout reports it. Set by `onSent` too, with the
+  // checkout's own "Sent" line, in the same update, so that "Back" is never shown beside it.
+  const [inFlight, setInFlight] = useState(false);
   const selected = value === undefined ? chosen : value;
   const option = options.find((each) => samePaymentOption(each, selected));
 
@@ -159,9 +163,12 @@ export function PaymentElement<T extends PaymentOption>({
   // The idempotency key of the quote being asked for: kept while `createQuote` fails for the same
   // option and amount, so that its retry is the same request; dropped once a quote is created.
   const attempt = useRef<{ option: PaymentOption; amount: number | undefined; currency: string; key: string } | null>(null);
-  const callbacks = useRef({ onChange, onError, errorMessage });
+  const callbacks = useRef({ onChange, onError, errorMessage, onSent });
+  // The quote on screen: a wallet can approve the payment of one the payer left.
+  const shownQuote = useRef<string | null>(null);
   useEffect(() => {
-    callbacks.current = { onChange, onError, errorMessage };
+    callbacks.current = { onChange, onError, errorMessage, onSent };
+    shownQuote.current = current.step === "checkout" ? quoteIdFromClientSecret(current.params.clientSecret) : null;
   });
   const step = current.step;
   useEffect(() => {
@@ -197,7 +204,7 @@ export function PaymentElement<T extends PaymentOption>({
         if (mine !== request.current) return;
         pending.current = false;
         setCheckout(null);
-        setSent(false);
+        setInFlight(false);
         setCurrent(done(result));
       },
       (error: unknown) => {
@@ -233,17 +240,14 @@ export function PaymentElement<T extends PaymentOption>({
     request.current += 1;
     pending.current = false;
     setCheckout(null);
-    setSent(false);
+    setInFlight(false);
     setCurrent({ step: "options", failed: null });
   };
 
   const status = checkout?.status ?? "loading";
-  // Once a payment is sent there is no way back until it is final: paying again would pay twice.
-  const backText = FINISHED.has(status)
-    ? "Start a new payment"
-    : UNDERWAY.has(status) || sent
-      ? null
-      : "Back";
+  // While a payment may be on its way there is no way back: leaving would hide its progress, and
+  // paying again would pay twice.
+  const backText = inFlight ? null : FINISHED.has(status) ? "Start a new payment" : "Back";
   const symbol = option === undefined ? null : assetSymbol(option.asset);
   const submitText =
     symbol === null ? "Pay" : amount === undefined ? `Pay in ${symbol}` : `Pay ${formatMoney(amount, currency)} in ${symbol}`;
@@ -298,8 +302,17 @@ export function PaymentElement<T extends PaymentOption>({
             )}
             <CheckoutContent
               {...current.params}
-              onChange={setCheckout}
-              onSent={() => setSent(true)}
+              embedded
+              onChange={(state) => {
+                setCheckout(state);
+                setInFlight(state.inFlight === true);
+              }}
+              onSent={(txHash, quote) => {
+                if (quote.id === shownQuote.current) {
+                  setInFlight(true);
+                }
+                callbacks.current.onSent?.(txHash, quote);
+              }}
               onSuccess={onSuccess}
               onExpire={onExpire}
               onWalletError={onWalletError}

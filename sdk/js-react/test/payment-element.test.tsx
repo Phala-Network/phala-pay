@@ -191,3 +191,66 @@ it("asks with a new idempotency key once the amount changed after a failure", as
   const [first, second] = createQuote.mock.calls.map((call) => call[1].idempotencyKey);
   expect(second).not.toBe(first);
 });
+
+it("offers a new payment only ten minutes after the quote expired on a payment the payer reported", async () => {
+  const onExpire = vi.fn();
+  render(<PaymentElement options={OPTIONS} createQuote={() => Promise.resolve(PARAMS)} onExpire={onExpire} pollInterval={20} />);
+  fireEvent.click(screen.getByRole("button", { name: "Pay in PHA" }));
+  fireEvent.click(await screen.findByRole("button", { name: "I've paid — check now" }));
+  // Reported, so there is no way back even before the quote closes.
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Back" })).toBeNull());
+  const closedFor = (seconds: number) => {
+    served = { ...served, expires_at: Math.floor(Date.now() / 1000) - seconds };
+  };
+  closedFor(1);
+  expect(await screen.findByText("Quote expired. Your payment has not shown here yet.")).toBeDefined();
+  await waitFor(() => expect(screen.queryByRole("button", { name: /^(Back|Start a new payment)$/ })).toBeNull());
+  expect(onExpire).not.toHaveBeenCalled();
+  closedFor(600);
+  // The element's own way to a new payment, once, beside the warning.
+  expect(await screen.findAllByRole("button", { name: "Start a new payment" })).toHaveLength(1);
+  expect(screen.getByText(/a new payment pays twice/)).toBeDefined();
+  await waitFor(() => expect(onExpire).toHaveBeenCalledTimes(1));
+});
+
+it("offers a new payment on an unpaid expired quote at once, with a caution", async () => {
+  const onExpire = vi.fn();
+  render(<PaymentElement options={OPTIONS} createQuote={() => Promise.resolve(PARAMS)} onExpire={onExpire} pollInterval={20} />);
+  fireEvent.click(screen.getByRole("button", { name: "Pay in PHA" }));
+  await screen.findByText("Waiting for your payment");
+  served = { ...served, expires_at: Math.floor(Date.now() / 1000) - 1 };
+  expect(await screen.findByRole("button", { name: "Start a new payment" })).toBeDefined();
+  expect(screen.getByText(/^If you already paid, do not pay again/)).toBeDefined();
+  expect(onExpire).toHaveBeenCalledTimes(1);
+});
+
+it.each(["after going back", "after unmounting"])("hands the host a hash the wallet returns %s, for the quote it pays", async (left) => {
+  const hash = `0x${"ab".repeat(32)}`;
+  let approve: (hash: string) => void = () => undefined;
+  const { provider } = browserWallet(hash, 10n ** 30n, (method) =>
+    method === "eth_sendTransaction" ? new Promise<string>((resolve) => { approve = resolve; }) : undefined);
+  const request = vi.spyOn(provider, "request");
+  vi.stubGlobal("ethereum", provider);
+  const onSent = vi.fn();
+  const view = render(<PaymentElement options={OPTIONS} createQuote={() => Promise.resolve(PARAMS)} onSent={onSent} pollInterval={20} />);
+  fireEvent.click(screen.getByRole("button", { name: "Pay in PHA" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Pay with Browser wallet" }));
+  await waitFor(() => expect(request.mock.calls.map(([call]) => call.method)).toContain("eth_sendTransaction"));
+  if (left === "after unmounting") {
+    view.unmount();
+  } else {
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    // Another quote, whose checkout the late hash must not touch.
+    const other = "qt_1111";
+    served = quote({ id: other, expires_at: served.expires_at });
+    view.rerender(<PaymentElement options={OPTIONS} createQuote={() => Promise.resolve({ ...PARAMS, clientSecret: `${other}_secret_ab` })} onSent={onSent} pollInterval={20} />);
+    fireEvent.click(screen.getByRole("button", { name: "Pay in PHA" }));
+    await screen.findByText("Waiting for your payment");
+  }
+  approve(hash);
+  await waitFor(() => expect(onSent).toHaveBeenCalledExactlyOnceWith(hash, expect.objectContaining({ id: quote().id })));
+  if (left === "after going back") {
+    expect(screen.getByRole("button", { name: "Back" })).toBeDefined();
+    expect(screen.queryByText("Sent, waiting for confirmation")).toBeNull();
+  }
+});

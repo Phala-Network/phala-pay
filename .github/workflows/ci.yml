@@ -198,7 +198,7 @@ jobs:
             sdk/js/test-results
           retention-days: 7
 
-  # Keep the advertised React 18 floor covered independently of the default React 19 toolchain.
+  # Keep the advertised React 18 and viem 2.21 floors covered independently of the default React 19 toolchain.
   # The exact versions are intentional: this job verifies the SDK's peer range at its lower bound.
   sdk-js-react18:
     runs-on: ubuntu-latest
@@ -210,13 +210,14 @@ jobs:
       - uses: ./.github/actions/sdk-js
         with:
           e2e: "true"
-      - name: Install the pinned React 18 floor
+      - name: Install the pinned React 18 and viem floors
         run: |
           node --input-type=module <<'NODE'
           import fs from 'node:fs';
           for (const path of ['package.json', '../js-react/package.json']) {
             const packageJson = JSON.parse(fs.readFileSync(path, 'utf8'));
             Object.assign(packageJson.devDependencies, {
+              viem: '2.21.0',
               react: '18.2.0',
               'react-dom': '18.2.0',
               '@types/react': '18.3.31',
