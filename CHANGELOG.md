@@ -36,6 +36,10 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
 - Coverage log requests to one endpoint start at least 1.1 s apart, across all ranges of a round:
   two in one second would exceed Infura's free tier. A full Base catch-up range takes at least 43 s
   on Ankr and Infura and 127 s on BlockPI.
+- Endpoints listed in a `quota_alerts.rpc` account share a per-second budget, retries included: 7
+  requests for `calls`, 200 RU for `blockpi_ru` and 255 credits for `infura_credits`. These are shares
+  of the free tiers' limits, so that production, staging and their preflights fit together
+  (deploy/RPC.md). A deployment on a paid plan that lists its accounts there is held to them too.
 
 ### Fixed
 

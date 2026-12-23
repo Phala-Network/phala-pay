@@ -432,7 +432,8 @@ replacement candidate consumes no additional quota. See the [refund rules](archi
 
 ### Operational quota alerts
 
-`quota_alerts` is optional monitoring configuration, included in `config show` and the attested
+`quota_alerts` optionally configures daily usage alerts and holds each listed account to its
+[per-second limit](../deploy/RPC.md#per-second-limits). It is included in `config show` and the attested
 configuration only when set. Omission keeps quota alerts disabled and preserves the previous
 configuration format. Older binaries reject this key: use the target release's retained
 configuration and kit for rollback. The rollback drill removes `quota_alerts` when absent from

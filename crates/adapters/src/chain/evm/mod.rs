@@ -3,6 +3,7 @@
 
 pub mod endpoint;
 pub mod metrics;
+pub mod rate_limit;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::fmt::{self, Formatter};
@@ -655,6 +656,21 @@ impl EvmClient {
             .recorder
             .set(recorder)
             .map_err(|_| metrics::RpcAccountingError)
+    }
+
+    /// Hold every request of all clones to the limit of the provider account it bills. The first
+    /// limiter installed stays.
+    pub fn limit_rate_with(&self, limiter: &Arc<rate_limit::RateLimiter>) {
+        self.state.limiter.get_or_init(|| Arc::clone(limiter));
+    }
+
+    /// Whether both endpoints wait for the same account limit.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn shares_rate_limit_with(&self, other: &Self) -> bool {
+        match (self.state.limiter.get(), other.state.limiter.get()) {
+            (Some(own), Some(other)) => Arc::ptr_eq(own, other),
+            _ => false,
+        }
     }
 
     /// Enforce the hint's 12 read / 8 verify calls over its entire future, retries included.

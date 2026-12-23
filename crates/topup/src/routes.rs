@@ -165,12 +165,25 @@ impl RouteSet {
     pub fn discovery(&self) -> crate::scanner::ScanConfig {
         self.discovery
     }
-    /// Attach validated monitoring-only quota allocations.
+    /// Attach validated quota allocations, and hold each account's endpoints to its per-second limit.
     pub fn with_quota_alerts(mut self, quotas: crate::observability::quota::QuotaAlerts) -> Self {
+        for quota in &quotas.rpc {
+            let limiter = Arc::new(quota.unit.rate_limiter());
+            for client in self
+                .rpc
+                .values()
+                .flat_map(|pair| [&pair.read, &pair.verify])
+            {
+                let id = client.endpoint().provider().unwrap_or_default();
+                if quota.providers.iter().any(|provider| provider == id) {
+                    client.limit_rate_with(&limiter);
+                }
+            }
+        }
         self.quota_alerts = quotas;
         self
     }
-    /// Monitoring-only account allocations and deposit stop line.
+    /// Account allocations and deposit stop line; both daily figures only alert.
     pub fn quota_alerts(&self) -> &crate::observability::quota::QuotaAlerts {
         &self.quota_alerts
     }
