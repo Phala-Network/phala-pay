@@ -35,6 +35,8 @@ struct Reader {
     head: u64,
     live_head: Option<Arc<AtomicU64>>,
     finalized_reads: Mutex<usize>,
+    /// Finalized reads still to be refused as a stale gateway node's.
+    regressions: Mutex<usize>,
     logs: Vec<TransferLog>,
     receipt: Option<TransferLog>,
     error: bool,
@@ -59,6 +61,7 @@ impl Reader {
             head,
             live_head: None,
             finalized_reads: Mutex::new(0),
+            regressions: Mutex::new(0),
             logs: Vec::new(),
             receipt: None,
             error: false,
@@ -82,6 +85,14 @@ impl Reader {
 impl ChainReader for Reader {
     async fn finalized_head(&self) -> Result<FinalizedHead, ChainError> {
         *self.finalized_reads.lock().unwrap() += 1;
+        let mut regressions = self.regressions.lock().unwrap();
+        if let Some(left) = regressions.checked_sub(1) {
+            *regressions = left;
+            return Err(ChainError::FinalizedHeadRegressed {
+                previous: self.head,
+                current: self.head - 1,
+            });
+        }
         let head = self
             .live_head
             .as_ref()
@@ -1049,7 +1060,7 @@ async fn checkpoint_loop_advances_independently_of_failed_hourly_coverage() -> R
                         1,
                         (&*read, &*verify),
                         &heads,
-                        || true,
+                        || (true, true),
                         &cancel,
                     )
                     .await;
@@ -2518,6 +2529,39 @@ async fn intermediate_coverage_header_disagreement_does_not_commit() -> Result<(
             );
             ensure!(marker(d, address.id).await?.is_none());
             ensure!(read.requests.lock().unwrap().is_empty());
+            Ok(())
+        })
+    })
+    .await
+}
+
+#[tokio::test]
+async fn a_regressed_finalized_head_is_read_once_more_and_never_freezes() -> Result<()> {
+    with_database(|d| {
+        Box::pin(async move {
+            let read = Reader::new(100);
+            topup::checkpoint::advance(&d.app_pool, 1, &read, &Reader::new(100)).await?;
+            let read = Reader::new(200);
+            let verify = Reader::new(200);
+            *verify.regressions.lock().unwrap() = 1;
+            let boundary = topup::checkpoint::advance(&d.app_pool, 1, &read, &verify).await?;
+            ensure!(boundary.number == 200 && *verify.finalized_reads.lock().unwrap() == 2);
+            ensure!(*read.finalized_reads.lock().unwrap() == 1);
+
+            let read = Reader::new(300);
+            let verify = Reader::new(300);
+            *verify.regressions.lock().unwrap() = 2;
+            ensure!(matches!(
+                topup::checkpoint::advance(&d.app_pool, 1, &read, &verify).await,
+                Err(scanner::ScannerError::Endpoint {
+                    endpoint: "verify",
+                    error: ChainError::FinalizedHeadRegressed { .. }
+                })
+            ));
+            ensure!(*verify.finalized_reads.lock().unwrap() == 2);
+            let stored = db::chain_reads::checkpoint(&d.app_pool, 1).await?;
+            ensure!(stored.context("checkpoint")?.number == 200);
+            ensure!(!topup::reconciler::chain_is_blocked(&d.app_pool, 1).await?);
             Ok(())
         })
     })

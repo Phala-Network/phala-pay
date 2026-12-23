@@ -161,6 +161,14 @@ pub enum ScannerError {
     /// One endpoint could not supply complete evidence.
     #[error("{0}")]
     Chain(#[from] ChainError),
+    /// One named endpoint failed a checkpoint read.
+    #[error("{endpoint} endpoint: {error}")]
+    Endpoint {
+        /// `read` or `verify`.
+        endpoint: &'static str,
+        /// The failed read.
+        error: ChainError,
+    },
     /// Persistence failed.
     #[error("{0}")]
     Database(#[from] sqlx::Error),
@@ -176,6 +184,25 @@ pub enum ScannerError {
     /// A supervised task stopped.
     #[error("scanner task failed: {0}")]
     Task(String),
+}
+impl ScannerError {
+    /// The failing endpoint and bounded reason of a checkpoint round, for logs and metrics.
+    fn checkpoint_failure(&self) -> (&'static str, &'static str) {
+        let (endpoint, error) = match self {
+            Self::Endpoint { endpoint, error } => (*endpoint, error),
+            Self::Disagreement => return ("both", "disagreement"),
+            Self::Database(_) => return ("none", "database"),
+            _ => return ("none", "other"),
+        };
+        let reason = match error {
+            ChainError::FinalizedHeadRegressed { .. } => "finalized_regressed",
+            ChainError::MissingField(_) => "missing_header",
+            ChainError::Transport(error) if error.is_timeout() => "timeout",
+            ChainError::Transport(_) | ChainError::Rpc(_) => "transport",
+            _ => "other",
+        };
+        (endpoint, reason)
+    }
 }
 /// Current token routing of a single payment chain.
 #[derive(Clone, Debug)]
@@ -1342,7 +1369,7 @@ pub async fn checkpoint_loop<R: ChainReader, V: ChainReader>(
     chain: u64,
     readers: (&R, &V),
     heads: &FinalizedHeads,
-    ready: impl Fn() -> bool,
+    ready: impl Fn() -> (bool, bool),
     cancellation: &CancellationToken,
 ) {
     let monitor = crate::observability::CronMonitor::checkpoint_scanner(chain);
@@ -1350,8 +1377,21 @@ pub async fn checkpoint_loop<R: ChainReader, V: ChainReader>(
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
         tokio::select! { _ = cancellation.cancelled() => break, _ = interval.tick() => {} }
-        if !ready() {
+        let not_ready = match ready() {
+            (true, true) => None,
+            (false, true) => Some("read"),
+            (true, false) => Some("verify"),
+            (false, false) => Some("both"),
+        };
+        if let Some(endpoint) = not_ready {
             monitor.check_in(false);
+            crate::observability::metrics::checkpoint_failure(chain, endpoint, "not_ready");
+            tracing::warn!(
+                chain_id = chain,
+                endpoint,
+                reason = "not_ready",
+                "checkpoint waits; no advance published"
+            );
             continue;
         }
         let result = tokio::select! {
@@ -1370,7 +1410,9 @@ pub async fn checkpoint_loop<R: ChainReader, V: ChainReader>(
                 );
             }
             Err(error) => {
-                tracing::warn!(chain_id=chain,%error,"checkpoint waits; no advance published")
+                let (endpoint, reason) = error.checkpoint_failure();
+                crate::observability::metrics::checkpoint_failure(chain, endpoint, reason);
+                tracing::warn!(chain_id=chain,endpoint,reason,%error,"checkpoint waits; no advance published")
             }
         }
     }
@@ -1532,8 +1574,10 @@ pub async fn run(
                 (&checkpoint_read, &checkpoint_verify),
                 &checkpoint_heads,
                 || {
-                    checkpoint_ready_read.contract_ready()
-                        && checkpoint_ready_verify.contract_ready()
+                    (
+                        checkpoint_ready_read.contract_ready(),
+                        checkpoint_ready_verify.contract_ready(),
+                    )
                 },
                 &checkpoint_token,
             )
@@ -1660,6 +1704,42 @@ mod tests {
             start + Duration::from_secs(1200),
             FAST_INTERVAL
         ));
+    }
+
+    #[tokio::test]
+    async fn checkpoint_failures_name_the_endpoint_and_a_bounded_reason() {
+        let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let read = |url: String| async move {
+            topup_adapters::chain::evm::EvmClient::with_timeout(&url, Duration::from_millis(50))
+                .unwrap()
+                .latest_head()
+                .await
+                .unwrap_err()
+        };
+        let timeout = read(format!("http://{}", silent.local_addr().unwrap())).await;
+        drop(silent);
+        for (error, reason) in [
+            (
+                ChainError::FinalizedHeadRegressed {
+                    previous: 2,
+                    current: 1,
+                },
+                "finalized_regressed",
+            ),
+            (ChainError::MissingField("price block"), "missing_header"),
+            (timeout, "timeout"),
+            (read("http://127.0.0.1:1".into()).await, "transport"),
+        ] {
+            let error = ScannerError::Endpoint {
+                endpoint: "read",
+                error,
+            };
+            assert_eq!(error.checkpoint_failure(), ("read", reason));
+        }
+        assert_eq!(
+            ScannerError::Disagreement.checkpoint_failure(),
+            ("both", "disagreement")
+        );
     }
 
     #[test]

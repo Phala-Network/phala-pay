@@ -606,6 +606,8 @@ at most four tasks in flight. See the operator [API admission limits](configurat
 **Agreed checkpoints** are checked and published independently every 600 seconds, only after
 both sources agree at the lower finalized height and retain the previous checkpoint's hash.
 Only the ahead endpoint needs a numbered pin read; equal-height finalized headers are reused.
+An endpoint whose finalized head is below its own highest answer is read once more after two seconds;
+a head still stale fails the round without freezing the chain.
 A conflict freezes the chain; finality, reversal and refunds consume these published advances.
 
 **Finalized dual coverage** runs every 3,600 seconds, staggered by chain, using the stored

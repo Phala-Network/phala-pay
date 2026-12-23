@@ -210,6 +210,12 @@ impl RedactedTransportError {
         }
     }
 
+    /// Returns whether the request outlasted its deadline.
+    #[must_use]
+    pub const fn is_timeout(&self) -> bool {
+        matches!(self.failure, Failure::Timeout)
+    }
+
     /// Returns whether the provider refused the request for now (a rate limit or overload such
     /// as HTTP 429 or JSON-RPC `-32005`), so the same request may succeed after a backoff.
     #[must_use]

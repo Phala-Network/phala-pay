@@ -45,6 +45,10 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
   open quote is found in about 8 seconds on average instead of 30. The daily budget is unchanged, so
   continuous quoting reaches the five-minute fallback after about 3 hours a day instead of 5.
   `topup_fresh_quote_rounds_total` gains the result `fast_budget_spent`.
+- A checkpoint round re-reads a finalized head once, after two seconds, when an endpoint answers
+  below its own earlier head, instead of failing on one stale gateway node. Hash conflicts still
+  freeze the chain at once. Failed rounds log `endpoint` and `reason` and count in the new metric
+  `topup_checkpoint_failures_total{chain_id,endpoint,reason}`.
 
 ### Fixed
 

@@ -42,6 +42,17 @@ alerting. Checkpoint checks expect a ten-minute interval; coverage expects one h
 a two-minute margin and alert on one failed round. All three monitors have per-chain
 slugs; success on another chain cannot hide this chain's failure. Check independent ten-minute
 checkpoint progress and finality/refund progress even while hourly coverage is waiting.
+
+A failed checkpoint round logs `checkpoint waits` with its `endpoint` (`read`, `verify`, `both`) and
+`reason`, also counted in `topup_checkpoint_failures_total{chain_id,endpoint,reason}`:
+
+- `finalized_regressed`: the gateway answered a head below its own earlier one twice, two seconds
+  apart. Occasional rounds recover alone; a persistent one is a provider fault to report.
+- `missing_header`: the endpoint did not have a block the other already finalized.
+- `timeout`, `transport`, `not_ready`: follow [RPC health](rpc-health.md).
+- `disagreement`: the hashes differ and the chain is frozen; follow [Chain frozen](chain-frozen.md).
+- `database`, `other`: read the logged error.
+
 Inspect `topup_confirmation_slow` and `topup_confirmation_slow_entries_24h` across all payment
 chains, summed separately per environment. L remaining non-empty for ten minutes raises the provider-lag
 alert. Current L stock or rolling-24-hour entries above one raises the independent capacity

@@ -252,6 +252,10 @@ restored/reissued address backfill and common-boundary timestamp fills use the r
 Equal finalized heads need only two checkpoint headers/endpoint; the table reserves the third
 on every round so sustained unequal heads do not spend the recovery allowance.
 
+A finalized head below one the same endpoint answered before is a stale gateway node. The checkpoint
+reads it once more after two seconds and otherwise fails the round; the extra read uses the recovery
+reserve.
+
 Not-ready endpoint recovery costs at most `86,400 / 300 = 288` head probes/day per endpoint.
 Its five-minute alert threshold is unchanged; recovery can take up to the next probe plus
 request time.
@@ -818,7 +822,7 @@ exceed the allocation, escalate for a reviewed quota/load plan instead of skippi
 Resume new work only when its next budget window and pending inventory fit. Extra reserve
 does not authorize raising D, factory or Safe caps.
 
-Observe `topup_rpc_calls_total`, `topup_rpc_endpoint_ready`, `topup_rpc_errors_total`,
+Observe `topup_checkpoint_failures_total`, `topup_rpc_calls_total`, `topup_rpc_endpoint_ready`, `topup_rpc_errors_total`,
 `topup_coverage_lag_seconds`, `topup_addresses_lagging`, `topup_daily_budget_used` and
 `topup_daily_budget_limit`. Exhaustion alerts compare usage with the configured H/Q limits,
 matching all deployment scrape labels as well as the budget name.
