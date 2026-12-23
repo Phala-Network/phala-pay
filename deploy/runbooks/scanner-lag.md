@@ -7,8 +7,10 @@
 **Impact:** fast discovery runs every 300 seconds on read over recent quote/deposit recipients
 (the configured hot set). Cold addresses remain in hourly dual coverage and may normally take
 about 70 minutes without hints; this alone is not fast-scanner lag. A separate dual checkpoint check
-runs every 600 seconds; full dual log coverage runs every 3,600 seconds, with 19,200-block
-catch-up whenever the persisted cursor is more than 3,000 blocks behind the checkpoint. Each lagging
+runs every 600 seconds; full dual log coverage runs every 3,600 seconds, with catch-up
+(19,200 blocks, or 57,600 on Base and Base Sepolia) whenever the persisted cursor is more than 3,000
+blocks behind the checkpoint. Base makes 18,000 blocks an hour, so its ordinary rounds are catch-up
+rounds of about 18,000 blocks, and it recovers 39,600 blocks (2.2 hours) of backlog per round. Each lagging
 address range selects the same bound from its own backlog, even when the global cursor is caught up. Admitted checkout hints use their independent instant
 processing path. Missing fast discovery delays unhinted credits until coverage discovers the
 payment. Failed coverage delays negative decisions: quote expiry/cancel completion and hourly
@@ -64,8 +66,8 @@ When lag is material, pause quotes:
   differences into a disagreement or restart windows to force faster probes.
 - Chain frozen: follow [Chain frozen](chain-frozen.md); a code, checkpoint or verified-evidence
   conflict requires cause repair and an audited lift. Repeated requests do not lift it.
-- Historical backfill: each successful round advances at most 3,000 blocks normally or 19,200
-  when that range’s own backlog exceeds 3,000 blocks, in provider-sized log windows, and processes at most 1,000 lagging addresses.
+- Historical backfill: each successful round advances at most 3,000 blocks normally or, when that
+  range’s own backlog exceeds 3,000 blocks, 19,200 (57,600 on Base and Base Sepolia), in provider-sized log windows, and processes at most 1,000 lagging addresses.
   New, reissued and restored addresses remain lagging until their own history catches up.
   Let the bounded rounds finish; never bulk-mark them. The target for at most 24 hours of
   equivalent backlog is recovery within 12 hours of continuous healthy operation, subject to

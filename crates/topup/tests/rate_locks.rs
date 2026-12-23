@@ -1846,7 +1846,7 @@ async fn the_client_view_reports_the_credit_of_a_spot_valued_underpayment() -> R
 
         let unpaid = read().await?;
         ensure!(unpaid["amount_credited"].is_null(), "{unpaid}");
-        ensure!(unpaid["typical_credit_seconds"] == 7, "{unpaid}");
+        ensure!(unpaid["typical_credit_seconds"] == 3, "{unpaid}");
         let set_confirmations = |confirmations: &'static str| {
             let app = app.clone();
             let product_key = &product_key;
@@ -1869,7 +1869,7 @@ async fn the_client_view_reports_the_credit_of_a_spot_valued_underpayment() -> R
         // payments, while this quote keeps the confirmation it was issued with.
         ensure!(set_confirmations("2").await? == StatusCode::BAD_REQUEST);
         ensure!(set_confirmations("finalized").await? == StatusCode::OK);
-        ensure!(read().await?["typical_credit_seconds"] == 7);
+        ensure!(read().await?["typical_credit_seconds"] == 3);
 
         // 40 of the quoted 100 atomic units, valued at spot: 40 cents, not the quote's 100.
         let address_id = quote_address_id(pool, quote_id).await?;

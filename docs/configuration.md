@@ -145,7 +145,7 @@ reservation. Idempotent attachment retries do not consume quota; attached refund
 verified. Lowering either refund cap does not cancel attached refunds or reset their timestamps.
 
 Every `rpc` entry requires `max_issued_addresses`, an integer from 1 to 1,000,000, counting all
-historical addresses on that chain across accounts and modes. Production uses 12,000; staging, example and template use 1,000. Retirement and expiry do not free capacity. Lowering the cap below historical usage blocks
+historical addresses on that chain across accounts and modes. Production uses 12,000 on Ethereum and 1,000 on Base; staging, example and template use 1,000. Retirement and expiry do not free capacity. Lowering the cap below historical usage blocks
 new issuance; existing networks remain watched and reusable. Warnings and critical alerts fire at
 70% and 90% of that chain's configured cap (rounded up). `topup config show` includes both new
 required limits. Missing, zero, negative, fractional or out-of-range values fail validation.

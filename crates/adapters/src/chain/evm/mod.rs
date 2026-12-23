@@ -36,6 +36,10 @@ use topup_core::route::{ChainHeads, Confirmations};
 pub const MAX_BLOCKS_PER_REQUEST: u64 = 2_000;
 /// Maximum recipient count in one `eth_getLogs` request.
 pub const MAX_ADDRESSES_PER_REQUEST: usize = 1_000;
+/// Least time between the starts of one coverage round's `eth_getLogs` requests to an endpoint.
+/// The verify providers bill logs per second, not only per day: Infura's free tier allows 500
+/// credits/s at 255 a request and BlockPI's 400 RU/s at 50, and a catch-up round sends over 100.
+const COVERAGE_LOG_SPACING: Duration = Duration::from_millis(550);
 /// Block timestamps kept per client; the head scan revisits the same recent blocks every poll.
 const BLOCK_TIME_CACHE_CAPACITY: usize = 1_024;
 
@@ -1654,6 +1658,7 @@ impl FinalizedReader {
         Ok(transfers)
     }
 
+    /// Discovery filters by token and sends at once; coverage reads every token, paced.
     async fn partitioned_transfers(
         &self,
         addresses: &[Address],
@@ -1661,8 +1666,9 @@ impl FinalizedReader {
         to: u64,
         rules: &TransferRules,
         proven: &BTreeSet<(B256, B256, u64)>,
-        discovery: bool,
+        mut coverage: Option<&mut LogPace>,
     ) -> Result<(Vec<TransferLog>, Vec<RawTransfer>), ChainError> {
+        let discovery = coverage.is_none();
         let tokens: Vec<_> = if discovery {
             rules.minimums.keys().copied().collect()
         } else {
@@ -1675,6 +1681,9 @@ impl FinalizedReader {
         let mut ignored = Vec::new();
         for (start, end) in log_windows(from, to, self.client.max_log_blocks)? {
             for batch in addresses.chunks(MAX_ADDRESSES_PER_REQUEST) {
+                if let Some(pace) = coverage.as_deref_mut() {
+                    pace.wait().await;
+                }
                 for log in self
                     .raw_transfer_logs(&tokens, Recipients::Topic(batch), start, end)
                     .await?
@@ -1702,6 +1711,37 @@ impl FinalizedReader {
             }
         }
         Ok((accepted, ignored))
+    }
+
+    async fn paced_factory_logs(
+        &self,
+        factory: Address,
+        forwarders: &[Address],
+        from_block: u64,
+        to_block: u64,
+        pace: &mut LogPace,
+    ) -> Result<Vec<FactoryLog>, ChainError> {
+        if from_block > to_block {
+            return Err(ChainError::InvalidRange {
+                from_block,
+                to_block,
+            });
+        }
+        let mut logs = Vec::new();
+        if forwarders.is_empty() {
+            return Ok(logs);
+        }
+        let forwarders = forwarders.iter().copied().collect::<BTreeSet<_>>();
+        for (window_from, window_to) in
+            log_windows(from_block, to_block, self.client.max_log_blocks)?
+        {
+            pace.wait().await;
+            logs.extend(
+                self.factory_logs_request(factory, &forwarders, window_from, window_to)
+                    .await?,
+            );
+        }
+        Ok(logs)
     }
 
     /// Every factory event in the range, one request whatever the forwarder count, kept when it
@@ -1994,7 +2034,7 @@ impl ChainReader for FinalizedReader {
         proven: &BTreeSet<(B256, B256, u64)>,
     ) -> Result<Vec<TransferLog>, ChainError> {
         Ok(self
-            .partitioned_transfers(addresses, from, to, rules, proven, true)
+            .partitioned_transfers(addresses, from, to, rules, proven, None)
             .await?
             .0)
     }
@@ -2008,13 +2048,16 @@ impl ChainReader for FinalizedReader {
         rules: &TransferRules,
         proven: &BTreeSet<(B256, B256, u64)>,
     ) -> Result<CoveragePartition, ChainError> {
+        let mut pace = LogPace::default();
         let (accepted, ignored) = self
-            .partitioned_transfers(addresses, from, to, rules, proven, false)
+            .partitioned_transfers(addresses, from, to, rules, proven, Some(&mut pace))
             .await?;
         Ok(CoveragePartition {
             transfers: accepted,
             ignored,
-            factory: self.factory_logs(factory, addresses, from, to).await?,
+            factory: self
+                .paced_factory_logs(factory, addresses, from, to, &mut pace)
+                .await?,
         })
     }
 
@@ -2059,26 +2102,14 @@ impl ChainReader for FinalizedReader {
         from_block: u64,
         to_block: u64,
     ) -> Result<Vec<FactoryLog>, ChainError> {
-        if from_block > to_block {
-            return Err(ChainError::InvalidRange {
-                from_block,
-                to_block,
-            });
-        }
-        let mut logs = Vec::new();
-        if forwarders.is_empty() {
-            return Ok(logs);
-        }
-        let forwarders = forwarders.iter().copied().collect::<BTreeSet<_>>();
-        for (window_from, window_to) in
-            log_windows(from_block, to_block, self.client.max_log_blocks)?
-        {
-            logs.extend(
-                self.factory_logs_request(factory, &forwarders, window_from, window_to)
-                    .await?,
-            );
-        }
-        Ok(logs)
+        self.paced_factory_logs(
+            factory,
+            forwarders,
+            from_block,
+            to_block,
+            &mut LogPace::default(),
+        )
+        .await
     }
 
     async fn receipt_transfer(
@@ -2264,6 +2295,19 @@ fn block_windows(from_block: u64, to_block: u64) -> Result<Vec<(u64, u64)>, Chai
             .map_err(|_| ChainError::MissingField("window limit"))?,
     )
 }
+/// Spaces one coverage round's log requests by [`COVERAGE_LOG_SPACING`]; the first is immediate.
+#[derive(Default)]
+struct LogPace(Option<tokio::time::Instant>);
+
+impl LogPace {
+    async fn wait(&mut self) {
+        if let Some(previous) = self.0 {
+            tokio::time::sleep(COVERAGE_LOG_SPACING.saturating_sub(previous.elapsed())).await;
+        }
+        self.0 = Some(tokio::time::Instant::now());
+    }
+}
+
 /// Split inclusive coverage ranges at the measured per-endpoint limit.
 pub fn log_windows(
     from_block: u64,
@@ -2757,6 +2801,58 @@ mod tests {
         );
         server.abort();
         let _ = server.await;
+    }
+
+    /// Infura's free tier bills 255 credits a log request against 500 a second.
+    #[tokio::test]
+    async fn coverage_spaces_its_log_requests_and_discovery_does_not() {
+        use axum::{Json, Router, routing::post};
+        use serde_json::json;
+
+        let arrivals = Arc::new(Mutex::new(Vec::new()));
+        let captured = arrivals.clone();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let node = Router::new().route(
+            "/",
+            post(move |Json(body): Json<Value>| {
+                let captured = captured.clone();
+                async move {
+                    captured.lock().unwrap().push(tokio::time::Instant::now());
+                    Json(json!({"jsonrpc": "2.0", "id": body["id"], "result": []}))
+                }
+            }),
+        );
+        let server = tokio::spawn(async move { axum::serve(listener, node).await.unwrap() });
+        let client = EvmClient::new(&url).unwrap().with_max_log_blocks(100);
+        let reader = FinalizedReader::new(Arc::new(client));
+        let token = Address::repeat_byte(0xcd);
+        let rules = TransferRules {
+            minimums: [(token, AtomicAmount::default())].into(),
+            ..TransferRules::default()
+        };
+        let recipients = [Address::repeat_byte(1)];
+        let proven = BTreeSet::new();
+
+        let started = tokio::time::Instant::now();
+        reader
+            .discovery_logs(&recipients, 1, 200, &rules, &proven)
+            .await
+            .unwrap();
+        assert!(started.elapsed() < COVERAGE_LOG_SPACING);
+        assert_eq!(std::mem::take(&mut *arrivals.lock().unwrap()).len(), 2);
+
+        reader
+            .coverage_partition(token, &recipients, 1, 200, &rules, &proven)
+            .await
+            .unwrap();
+        server.abort();
+        let arrivals = arrivals.lock().unwrap();
+        assert_eq!(arrivals.len(), 4, "two transfer and two factory windows");
+        // Any second holds at most two requests; the slack covers delivery jitter.
+        for pair in arrivals.windows(2) {
+            assert!(pair[1] - pair[0] >= COVERAGE_LOG_SPACING - Duration::from_millis(50));
+        }
     }
 
     #[tokio::test]

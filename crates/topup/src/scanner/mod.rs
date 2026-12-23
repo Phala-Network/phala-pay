@@ -27,8 +27,22 @@ pub const COVERAGE_INTERVAL: Duration = Duration::from_secs(3_600);
 pub const CONTRACT_RECOVERY_INTERVAL: Duration = Duration::from_secs(60);
 /// Inclusive normal round limit.
 pub const COVERAGE_LIMIT: u64 = 3_000;
-/// Backlogs above the normal limit catch up at this inclusive limit.
+/// Backlogs above the normal limit catch up at this inclusive limit, 64 hours of 12 s blocks.
 pub const CATCHUP_LIMIT: u64 = 19_200;
+/// Base's and Base Sepolia's catch-up limit, 3.2 hours of 200 ms blocks. They make 18,000 blocks
+/// an hour, so [`CATCHUP_LIMIT`] would only just keep up with the hourly rounds.
+pub const BASE_CATCHUP_LIMIT: u64 = 57_600;
+
+/// The inclusive bound of one coverage round over a `backlog` of blocks on `chain`.
+const fn round_limit(chain: u64, backlog: u64) -> u64 {
+    if backlog <= COVERAGE_LIMIT {
+        COVERAGE_LIMIT
+    } else if topup_core::route::block_millis(chain) == topup_core::route::BASE_BLOCK_MILLIS {
+        BASE_CATCHUP_LIMIT
+    } else {
+        CATCHUP_LIMIT
+    }
+}
 /// Activity windows for single-provider discovery; dual coverage always includes every address.
 #[derive(Clone, Copy, Debug, serde::Deserialize, serde::Serialize)]
 #[serde(default, deny_unknown_fields)]
@@ -657,11 +671,7 @@ pub async fn coverage_once<R: ChainReader, V: ChainReader>(
     let checkpoint = chain_reads::checkpoint(pool, chain)
         .await?
         .ok_or(ScannerError::Disagreement)?;
-    let limit = if checkpoint.number.saturating_sub(cursor.number) > COVERAGE_LIMIT {
-        CATCHUP_LIMIT
-    } else {
-        COVERAGE_LIMIT
-    };
+    let limit = round_limit(chain, checkpoint.number.saturating_sub(cursor.number));
     let end = checkpoint.number.min(cursor.number.saturating_add(limit));
     if end < cursor.number {
         return Err(ScannerError::Disagreement);
@@ -718,11 +728,7 @@ pub async fn coverage_once<R: ChainReader, V: ChainReader>(
         .min()
     {
         // Address history can lag even while the global cursor is caught up.
-        let limit = if end.saturating_sub(start) > COVERAGE_LIMIT {
-            CATCHUP_LIMIT
-        } else {
-            COVERAGE_LIMIT
-        };
+        let limit = round_limit(chain, end.saturating_sub(start));
         ranges.push(Range {
             addresses: lagging,
             from: start,
