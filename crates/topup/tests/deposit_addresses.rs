@@ -614,7 +614,7 @@ async fn the_public_view_states_each_networks_credit_time() -> Result<()> {
                     })
                     .collect::<Result<Vec<_>>>()
             };
-            ensure!(credit_times().await? == vec![(1, 30), (BASE, 7)]);
+            ensure!(credit_times().await? == vec![(1, 30), (BASE, 3)]);
 
             let (status, updated) = fixture
                 .request(

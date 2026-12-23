@@ -139,15 +139,17 @@ impl ChainFamily {
             Self::OpStack => Confirmations::Depth(DEFAULT_OP_STACK_CONFIRMATION_DEPTH),
         }
     }
+}
 
-    /// The family's block time in seconds: Ethereum's 12-second slot, an OP-stack chain's
-    /// 2-second L2 block.
-    #[must_use]
-    pub const fn block_seconds(self) -> u64 {
-        match self {
-            Self::EthereumL1 => ETHEREUM_BLOCK_SECONDS,
-            Self::OpStack => OP_STACK_BLOCK_SECONDS,
-        }
+/// The block time of `chain_id` in milliseconds. It is per chain, not per family: Base's Denim
+/// upgrade moved Base and Base Sepolia from 2 s to 200 ms blocks, while OP Mainnet kept 2 s. A
+/// chain outside every reviewed family counts as Ethereum's 12-second slot.
+#[must_use]
+pub const fn block_millis(chain_id: u64) -> u64 {
+    match chain_id {
+        8_453 | 84_532 => BASE_BLOCK_MILLIS,
+        10 | 11_155_420 => OP_BLOCK_MILLIS,
+        _ => ETHEREUM_BLOCK_MILLIS,
     }
 }
 
@@ -254,18 +256,26 @@ impl Confirmations {
         }
     }
 
-    /// Typical seconds from paying to the `deposit.credited` event on chain `chain_id`: at a
-    /// depth, half a block waiting for inclusion, the remaining blocks, then a block of polling
-    /// and delivery (`depth` blocks and a half: 30 s at depth 2 on Ethereum, 7 s at depth 3 on
-    /// an OP-stack chain); for `safe` and `finalized`, the typical delay of those tags.
+    /// Typical seconds from paying to the `deposit.credited` event on chain `chain_id`, rounded
+    /// up: at a depth, half a block waiting for inclusion, the remaining blocks, then polling and
+    /// delivery, a block but at least [`MIN_CREDIT_PROCESSING_MILLIS`] (30 s at depth 2 on
+    /// Ethereum, 7 s at depth 3 on OP Mainnet, 3 s at depth 3 on Base); for `safe` and
+    /// `finalized`, the typical delay of those tags.
     #[must_use]
     pub const fn typical_credit_seconds(self, chain_id: u64) -> u64 {
-        let block = match ChainFamily::of(chain_id) {
-            Some(family) => family.block_seconds(),
-            None => ETHEREUM_BLOCK_SECONDS,
+        let block = block_millis(chain_id);
+        let processing = if block > MIN_CREDIT_PROCESSING_MILLIS {
+            block
+        } else {
+            MIN_CREDIT_PROCESSING_MILLIS
         };
         match self {
-            Self::Depth(depth) => depth.saturating_mul(block).saturating_add(block / 2),
+            Self::Depth(depth) => depth
+                .saturating_sub(1)
+                .saturating_mul(block)
+                .saturating_add(block / 2)
+                .saturating_add(processing)
+                .div_ceil(1_000),
             Self::Safe => TYPICAL_SAFE_SECONDS,
             Self::Finalized => TYPICAL_FINALIZED_SECONDS,
         }
@@ -698,14 +708,19 @@ pub const UNIT_DECIMALS: u8 = 2;
 /// Two blocks on Ethereum L1: depth-1 reorgs are routine, deeper ones were not observed (design
 /// D1), and a reversal is recoverable.
 pub const DEFAULT_ETHEREUM_CONFIRMATION_DEPTH: u64 = 2;
-/// Three blocks on an OP-stack chain's unsafe head, 4 s after inclusion: a product-risk choice
+/// Three blocks on an OP-stack chain's unsafe head: a product-risk choice
 /// (design D1, owner decision of 2026-10-02). Base reports a single reorged L2 block ever and none
 /// after batching to L1; the account cap bounds what a deeper reorganization exposes.
 pub const DEFAULT_OP_STACK_CONFIRMATION_DEPTH: u64 = 3;
 /// Ethereum L1's slot time.
-pub const ETHEREUM_BLOCK_SECONDS: u64 = 12;
-/// An OP-stack chain's L2 block time (OP Mainnet, Base, and their testnets).
-pub const OP_STACK_BLOCK_SECONDS: u64 = 2;
+pub const ETHEREUM_BLOCK_MILLIS: u64 = 12_000;
+/// OP Mainnet's and OP Sepolia's L2 block time.
+pub const OP_BLOCK_MILLIS: u64 = 2_000;
+/// Base's and Base Sepolia's L2 block time since the Denim upgrade (mainnet 2026-11-05).
+pub const BASE_BLOCK_MILLIS: u64 = 200;
+/// Least time polling, valuation and delivery typically take after the confirmation, however
+/// short the chain's blocks.
+pub const MIN_CREDIT_PROCESSING_MILLIS: u64 = 2_000;
 /// Typical delay of an OP-stack `safe` head behind the sequencer: a few L1 batch intervals (Base
 /// documents about 2 minutes to batch inclusion; chains that batch less often take longer).
 pub const TYPICAL_SAFE_SECONDS: u64 = 300;
@@ -1143,7 +1158,19 @@ mod tests {
         }
         assert_eq!(Confirmations::Depth(12).policy_value(), "12");
         assert_eq!(Confirmations::Depth(2).typical_credit_seconds(1), 30);
-        assert_eq!(Confirmations::Depth(3).typical_credit_seconds(8_453), 7);
+        for (chain_id, depth, seconds) in [
+            (10, 3, 7),
+            (11_155_420, 3, 7),
+            (8_453, 3, 3),
+            (84_532, 21, 7),
+            (137, 2, 30),
+        ] {
+            assert_eq!(
+                Confirmations::Depth(depth).typical_credit_seconds(chain_id),
+                seconds,
+                "chain {chain_id} at depth {depth}"
+            );
+        }
         assert_eq!(Confirmations::Safe.typical_credit_seconds(8_453), 300);
         assert_eq!(Confirmations::Finalized.typical_credit_seconds(8_453), 900);
     }

@@ -257,7 +257,7 @@ coverage meet the same key (`ON CONFLICT DO NOTHING`; marked rows are skipped by
 #### Confirmation waits and slow lane L
 
 Normal head probes are bounded and persisted independently of the one full evidence read.
-For Depth, with block time T=12 s on Ethereum and 2 s on Base:
+For Depth, with the chain's block time T (12 s on Ethereum, 2 s on OP Mainnet, 200 ms on Base):
 
 ```text
 B = deposit.block_number + required_depth − 1
@@ -497,13 +497,15 @@ measurement record, separate from pricing-page claims.
 
 [RPC operations](../../deploy/RPC.md#worst-case-pilot-budget) is the authoritative budget:
 five-minute read discovery, ten-minute dual checkpoints, hourly dual coverage, adaptive
-19,200-block recovery, seven six-hour custody routes, opening captures, prices, deposits,
+19,200-block recovery (57,600 on Base), seven six-hour custody routes, opening captures, prices, deposits,
 hints, factory receipt fallbacks, Safe proofs, refunds and S/L stock/turnover. Steady-state
-coverage is `24·(k+1)` per chain/endpoint, with BlockPI splitting Base's hourly range into two.
+coverage is `24·(k+1)` per Ethereum chain/endpoint; Base's hourly 18,000 blocks need seven times
+that on Ankr/Infura and nineteen times on BlockPI.
 New addresses start caught up; no daily lagging chunk or four daily catch-up rounds are billed.
 An explicit 9,000-method/account/month recovery reserve replaces those terms.
 
-Production uses 12,000 historical addresses but budgets at most 2,000 hot recipients/chain;
+Production uses 12,000 historical addresses on Ethereum but budgets at most 2,000 hot recipients,
+and 1,000 on Base;
 staging's historical cap is 1,000. The hot set counts addresses quoted in the last 24 hours or
 with a deposit in the last seven days, across all states. Quotes can share snapshots, so Q does not
 bound hot recipients. Per-chain DB gauges/alerts detect hot-set growth above 2,000 and rolling
@@ -521,8 +523,8 @@ L retains 86 head methods/environment/day and its independent stock/entry limits
 Hints are charged separately in full despite their confirmation-only handoff savings; hint
 proof never establishes final_at and Finalized policy keeps the normal full path.
 
-Production D152/H300/Q600/F240/refunds10/10 and staging D10/H20/Q30/F30/refunds1/1 leave modeled
-headroom of 10.01% Ankr, 71.61% Infura and 59.49% BlockPI, including monthly recovery.
+Production D132/H300/Q600/F240/refunds10/10 and staging D10/H20/Q30/F30/refunds1/1 leave modeled
+headroom of 11.21% Ankr, 66.22% Infura and 57.95% BlockPI, including monthly recovery.
 D, issuance, factory and Safe limits remain operational; H/Q and historical address/refund caps
 are atomic admission limits. Non-refund work uses ×1.1, refunds reserve all three transport
 attempts; this is not headroom when every non-refund method exhausts retries. Keep provider

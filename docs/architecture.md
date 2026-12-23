@@ -610,7 +610,8 @@ A conflict freezes the chain; finality, reversal and refunds consume these publi
 
 **Finalized dual coverage** runs every 3,600 seconds, staggered by chain, using the stored
 checkpoint without repeating its advance. Coverage ends at `e = min(checkpoint, cursor + L)`,
-with `L = 19,200` when persisted cursor lag exceeds 3,000 blocks, otherwise `L = 3,000`. Lagging address history selects its bound from its own backlog to `e`,
+with `L = 19,200` (57,600 on Base and Base Sepolia, whose 200 ms blocks make 18,000 an hour) when
+persisted cursor lag exceeds 3,000 blocks, otherwise `L = 3,000`. Lagging address history selects its bound from its own backlog to `e`,
 independently of the global cursor.
 The stored checkpoint supplies `e`'s hash/time when equal; intermediate boundaries require fresh
 agreement on both endpoints. The coverage-lag warning is two hours.
@@ -647,7 +648,7 @@ caught-up addresses become `backfilled`. New issuance starts at agreed checkpoin
 `dual_covered_through=c`, `backfilled=true` and `backfilled_through=c`; funding at or before `c`
 is outside discovery and crediting and becomes the immutable custody opening below. Historical
 restore/reissue preserves its earlier inclusive boundary. Issuance requires initialized dual coverage and respects
-the configured `rpc[].max_issued_addresses` cap (12,000 production, 1,000 staging). Empty chains start at the agreed checkpoint; an upgraded or restored
+the configured `rpc[].max_issued_addresses` cap (production 12,000 on Ethereum and 1,000 on Base, staging 1,000). Empty chains start at the agreed checkpoint; an upgraded or restored
 chain starts at `min(min(created_block).saturating_sub(1), checkpoint)`, with its header read on
 both endpoints. Startup rebases an old cursor above dual coverage. Lowering `created_block`
 atomically clears its dual marker, lowers the compatibility cursor as needed and clears its time.

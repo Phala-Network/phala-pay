@@ -4,7 +4,7 @@
 `RpcAddressCapacityWarning` / `RpcAddressCapacityCritical`, or `422 address_capacity_reached`.
 
 **Impact:** `rpc[].max_issued_addresses` limits historical issued addresses per chain across all accounts
-and modes (12,000 in production, 1,000 in staging). Every historical address counts, including closed quotes and retired deposit addresses.
+and modes (production: 12,000 on Ethereum and 1,000 on Base; staging: 1,000). Every historical address counts, including closed quotes and retired deposit addresses.
 At the cap, issuing a missing network returns this non-retryable error. Quotes reuse an existing
 customer network without consuming capacity. Existing addresses remain watched. Closing,
 cancelling, or retiring an address does not release capacity.

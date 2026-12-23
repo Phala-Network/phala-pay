@@ -30,7 +30,7 @@ quota_alerts:
     - name: ankr
       providers: [ankr-sepolia, ankr-base-sepolia, ankr-mainnet, ankr-base-mainnet]
       unit: calls
-      stop_line: 4734
+      stop_line: 5050
     - name: infura
       providers: [infura-sepolia, infura-base-sepolia, infura-mainnet, infura-base-mainnet]
       unit: infura_credits

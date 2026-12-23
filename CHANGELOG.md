@@ -14,6 +14,24 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
 
 ## [Unreleased]
 
+### Changed
+
+- Production's `max_issued_addresses` on Base is 1,000, down from 12,000, so that the shared Ankr
+  budget keeps ten-percent headroom with Base's 200 ms blocks (deploy/RPC.md). Ethereum keeps
+  12,000. Before upgrading, run the address capacity check: a deployment with more issued
+  addresses than its cap is refused. Ankr's daily alert allocations move to 19,950 calls for
+  production and 5,050 for staging.
+- Log requests of one coverage round start at least 550 ms apart per endpoint, within the
+  per-second limits of Infura's and BlockPI's free tiers.
+
+### Fixed
+
+- Base and Base Sepolia make a block every 200 ms since the Denim upgrade, not every 2 s. Dual
+  coverage now catches up 57,600 blocks a round there instead of 19,200, which only just kept up
+  with the 18,000 blocks made each hour, so backlogs drain and `TopupRpcCoverageLag` clears.
+  `typical_credit_seconds` and the confirmation wait use each chain's own block time; OP Mainnet
+  and OP Sepolia keep 2 s.
+
 ## [0.13.19] - 2026-12-17
 
 ### Changed

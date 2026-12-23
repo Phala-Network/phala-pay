@@ -46,7 +46,7 @@ means stop, fix the cause, and repeat the step. Never work around it.
 | Extra RPC calls per endpoint per day | 150 (150) | Operational reserve |
 | New issuances per chain per rolling 24 h | 50 (10) | Operational opening-capture allowance; alert above it |
 | Hot recipients per chain | 2,000 (≤1,000) | Operational; alert above 2,000 |
-| Historical issued addresses per payment chain | `rpc[].max_issued_addresses` (12,000 production; 1,000 staging) | Service: `422 address_capacity_reached` |
+| Historical issued addresses per payment chain | `rpc[].max_issued_addresses` (production: 12,000 Ethereum, 1,000 Base; staging: 1,000) | Service: `422 address_capacity_reached` |
 | Ankr calls/day (shared seven-day run rate), Infura credits/day (staging), BlockPI RU/day (production seven-day run rate) | 25,000; 1,500,000; 1,250,000 | Stop lines: add no load at or above them |
 
 D, the factory and Safe caps, the reserve, S and L have no code enforcement. Count recovery work and
@@ -389,8 +389,8 @@ Never register extra free accounts to stack quotas. The two BlockPI chain keys s
    Store these values in the owner's secret store. §4 seals them with the complete production
    secret set. Production-attested comments are updated before first provisioning; later
    configuration changes require a reviewed upgrade.
-3. Accept the [provider-account budget](../RPC.md#worst-case-pilot-budget): 22,484 shared Ankr
-   calls/day, 425,857 staging-only Infura credits/day and 510,695 production-only BlockPI RU/day.
+3. Accept the [provider-account budget](../RPC.md#worst-case-pilot-budget): 22,198 shared Ankr
+   calls/day, 506,641 staging-only Infura credits/day and 525,567 production-only BlockPI RU/day.
    Compare both environments' counters with the dashboards. Coordinate any Ankr key rotation
    across both environments. No staging re-seal or upgrade is required by this allocation.
 

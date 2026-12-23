@@ -186,9 +186,7 @@ impl TwapConfig {
         }
         // The only TWAP observation chain is Ethereum mainnet. Leave sixteen blocks of margin
         // so the window's oldest canonical sample stays inside Multicall3's BLOCKHASH reach.
-        let reach = crate::route::ChainFamily::EthereumL1
-            .block_seconds()
-            .saturating_mul(240);
+        let reach = crate::route::ETHEREUM_BLOCK_MILLIS / 1_000 * 240;
         if self
             .window_s
             .checked_add(self.max_sample_age_s)
@@ -562,7 +560,7 @@ mod tests {
     }
     #[test]
     fn twap_history_stays_within_blockhash_reach_and_wider_age_is_test_only() {
-        let reach = 240 * crate::route::ChainFamily::EthereumL1.block_seconds();
+        let reach = crate::route::ETHEREUM_BLOCK_MILLIS / 1_000 * 240;
         let mut policy = TwapConfig::default();
         policy.window_s = reach - policy.max_sample_age_s;
         assert!(policy.validate().is_ok());

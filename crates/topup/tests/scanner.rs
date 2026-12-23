@@ -2355,6 +2355,38 @@ async fn coverage_uses_durable_lag_after_restart_and_reuses_the_checkpoint_heade
     .await
 }
 
+/// Base makes 18,000 blocks an hour, so an hourly round of Ethereum's 19,200 could not catch up.
+#[tokio::test]
+async fn base_catches_up_three_hours_of_blocks_a_round() -> Result<()> {
+    with_database(|d| {
+        Box::pin(async move {
+            const BASE: u64 = 8_453;
+            seed::initialize_dual_chain(&d.app_pool, BASE).await?;
+            let read = Reader::new(75_000);
+            let verify = Reader::new(75_000);
+            db::chain_reads::advance_checkpoint(
+                &d.app_pool,
+                BASE,
+                db::chain_reads::Boundary {
+                    number: 75_000,
+                    hash: hash(75_000),
+                    time: time(75_000),
+                },
+            )
+            .await?;
+            let mut routes = chain();
+            routes.chain.chain_id = BASE;
+            let first = scanner::coverage_once(&d.app_pool, &read, &verify, &routes).await?;
+            ensure!(first.cursor == 57_600 && first.work_remaining);
+            // One ordinary hour is above the normal limit and still completes in one round.
+            let second = scanner::coverage_once(&d.app_pool, &read, &verify, &routes).await?;
+            ensure!(second.cursor == 75_000 && !second.work_remaining);
+            Ok(())
+        })
+    })
+    .await
+}
+
 #[tokio::test]
 async fn caught_up_cursor_does_not_throttle_reissued_address_catch_up() -> Result<()> {
     with_database(|d| {
