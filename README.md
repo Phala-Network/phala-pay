@@ -10,7 +10,7 @@
 Self-hosted, non-custodial crypto payments API for merchants: quotes, deposit addresses, signed
 webhooks, and refunds, running in an attested confidential VM.
 
-[![CI](https://github.com/Phala-Network/phala-pay/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Phala-Network/phala-pay/actions/workflows/ci.yml)
+[![CI](https://github.com/Phala-Network/phala-pay/actions/workflows/ci.yml/badge.svg?event=merge_group)](https://github.com/Phala-Network/phala-pay/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/Phala-Network/phala-pay?filter=v*)](https://github.com/Phala-Network/phala-pay/releases)
 [![License](https://img.shields.io/github/license/Phala-Network/phala-pay)](LICENSE)
 [![npm](https://img.shields.io/npm/v/@phala/pay?label=%40phala%2Fpay)](https://www.npmjs.com/package/@phala/pay)
