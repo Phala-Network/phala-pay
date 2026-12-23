@@ -210,12 +210,12 @@ contract ForwarderFactory {                            // no roles, no admin, no
 ## 5. Stack
 
 Rust stable, `#![forbid(unsafe_code)]`, release `overflow-checks = true`. `tokio`, `axum` +
-`utoipa`, `sqlx`, `alloy`, `dstack-sdk = "=0.6.0"` for the compatible dstack v0 guest API, whose
-guest agent the approved OS image `dstack-0.6.7` runs (§14), `secrecy` + `zeroize`. That
-crates.io release is the `rust-sdk-v0.5.9` source (commit
-`282eeb27d22d8f091ad0fa5a90e638f85cf68751`) with only `hickory-dns` dropped from its `reqwest`
-features (commit `f67b4f67ebabef0a27795705121698280a1038dc`); changing the SDK or the OS image
-requires a spec change. An in-place upgrade to 0.6.7 on the same TDX CVM retains v0 key derivation,
+`utoipa`, `sqlx`, `alloy`, `dstack-sdk = "=0.6.0"`, `secrecy` + `zeroize`. The crates.io release of
+`dstack-sdk` 0.6.0 comes from [the upstream Rust SDK at `c8730381`](https://github.com/Dstack-TEE/dstack/tree/c87303818753e7abb3233bd1f5a4b611cb981154/sdk/rust).
+The service uses the closed v0 guest protocol through `DstackClientV0` on the approved OS image
+`dstack-0.6.7` (§14). Every OS upgrade must recheck v0 support, key derivation and attestation
+against the target guest agent. Changing the SDK or the OS image requires a spec change.
+An in-place upgrade to 0.6.7 on the same TDX CVM retains v0 key derivation,
 app and instance identity and the encrypted data disk. The simulator pins the 0.6.7 guest source
 ([upstream upgrade guide](https://github.com/Dstack-TEE/dstack/blob/cff41d01d247e0815e1bb81d591cd942e1150d78/docs/upgrading-to-0.6.md)).
 The dstack 0.6 `/v1` guest API derives different keys for the same domain, so it is out of scope
