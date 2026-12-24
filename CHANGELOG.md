@@ -14,6 +14,30 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-23
+
+### Breaking (operators)
+
+- Phala production lowers Base's `max_issued_addresses` from 12,000 to 1,000 to keep 10% headroom
+  on the shared Ankr budget. Ethereum stays at 12,000. Staging keeps 1,000 per chain, including
+  Base and Base Sepolia. Before upgrading, run `deploy/check-address-capacity.sql` on a restored
+  copy with the target configuration. Above the cap, stop and revise capacity and the RPC budget.
+  At the cap, existing addresses still work but new issuance returns `422 address_capacity_reached`.
+  Ankr's daily alert allocations move to 19,950 calls in production and 5,050 in staging.
+- Base and Base Sepolia credit at depth 21 by default and in Phala's staging and production, up
+  from 3: with 200 ms blocks that is again 4 s after inclusion, about 7 s after paying. Open quotes
+  and deposits still `detected` at the upgrade wait for the new depth; a deposit already `confirmed`
+  at depth 3 is credited without waiting again. No route version changes. A deployment
+  whose routes write `confirmations: 3` on Base keeps it, but every route of a chain must agree, so
+  set `confirmations: 21` on all of them or omit it on all to adopt the new default.
+
+### Upgrading from v0.13.19
+
+- Update the `postgres-walg` image with the service so WAL progress samples continue after a
+  base backup. Check `topup-backup` after the next base backup.
+- Binary rollback to v0.13.19 with its original images and configuration restores Phala's Base
+  depth of 3, the production Base cap of 12,000 and the previous WAL gap check.
+
 ### Added
 
 - `TopupBackupUnhealthy` alerts once backup evidence has been unhealthy for two minutes. Its
@@ -22,17 +46,6 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
 
 ### Changed
 
-- Base and Base Sepolia credit at depth 21 by default and in Phala's staging and production, up
-  from 3: with 200 ms blocks that is again 4 s after inclusion, about 7 s after paying. Open quotes
-  and deposits still `detected` at the upgrade wait for the new depth; a deposit already `confirmed`
-  at depth 3 is credited without waiting again. No route version changes. A deployment
-  whose routes write `confirmations: 3` on Base keeps it, but every route of a chain must agree, so
-  write the value on all of them or none.
-- Production's `max_issued_addresses` on Base is 1,000, down from 12,000, so that the shared Ankr
-  budget keeps ten-percent headroom with Base's 200 ms blocks (deploy/RPC.md). Ethereum keeps
-  12,000. Before upgrading, run the address capacity check: a deployment with more issued
-  addresses than its cap is refused. Ankr's daily alert allocations move to 19,950 calls for
-  production and 5,050 for staging.
 - Coverage log requests to one endpoint start at least 1.1 s apart, across all ranges of a round:
   two in one second would exceed Infura's free tier. A full Base catch-up range takes at least 43 s
   on Ankr and Infura and 127 s on BlockPI.
@@ -69,6 +82,15 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
 
 ### JS SDK (`@phala/pay`, `@phala/pay-react`, `@phala/pay-server`)
 
+#### Breaking
+
+- `@phala/pay-react` no longer calls `onExpire` at expiry when the payer sent a payment,
+  reported one with "I've paid", or has a request open in their wallet. `<Checkout>` then calls it only
+  when the payer presses "Start a new payment", offered ten minutes after expiry with a warning, or once the
+  wallet rejects the request; `<PaymentElement>` calls it when `inFlight` ends. Any other quote still
+  calls it at expiry. To migrate, do not take `onExpire` as the moment the quote closes: read that from
+  `onChange` (`status` `expired` or `canceled`), and offer a new payment only while `inFlight` is false.
+
 #### Added
 
 - `@phala/pay-react`: `onChange` reports `inFlight`, whether a payment may be on its way: hide your
@@ -82,12 +104,6 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
 
 #### Changed
 
-- **Breaking**: `@phala/pay-react` no longer calls `onExpire` at expiry when the payer sent a payment,
-  reported one with "I've paid", or has a request open in their wallet. `<Checkout>` then calls it only
-  when the payer presses "Start a new payment", offered ten minutes later with a warning, or once the
-  wallet rejects the request; `<PaymentElement>` calls it when `inFlight` ends. Any other quote still
-  calls it at expiry. To migrate, do not take `onExpire` as the moment the quote closes: read that from
-  `onChange` (`status` `expired` or `canceled`), and offer a new payment only while `inFlight` is false.
 - `@phala/pay-react`: the checkout states prices by when a payment is on chain, promises credit only to
   an eligible payment, and once the quote closed tells a payer who already paid not to pay again.
 - `@phala/pay-react`: a touch device without a browser wallet starts on the manual transfer, not on a
@@ -97,6 +113,7 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
 
 #### Fixed
 
+- `@phala/pay-react` ends the wait even when the checkout first checks the deadline after it passed.
 - `@phala/pay-react`: a payer whose payment was sent but not yet seen when the quote expired is no
   longer told "Do not send funds" and offered another payment, which could pay twice.
 - `@phala/pay-react`: after a transaction that failed, or that the payer canceled or replaced, the
@@ -3021,7 +3038,8 @@ happens only from two-provider finalized data.
   events were held for up to an hour at a time. A notice's outcome now neither cools nor clears
   the endpoint.
 
-[unreleased]: https://github.com/Phala-Network/phala-pay/compare/v0.13.19...HEAD
+[unreleased]: https://github.com/Phala-Network/phala-pay/compare/v0.14.0...HEAD
+[0.14.0]: https://github.com/Phala-Network/phala-pay/releases/tag/v0.14.0
 [0.13.19]: https://github.com/Phala-Network/phala-pay/releases/tag/v0.13.19
 [0.13.18]: https://github.com/Phala-Network/phala-pay/releases/tag/v0.13.18
 [0.13.17]: https://github.com/Phala-Network/phala-pay/releases/tag/v0.13.17

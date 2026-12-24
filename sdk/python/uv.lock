@@ -1651,7 +1651,7 @@ wheels = [
 
 [[package]]
 name = "phala-pay"
-version = "0.13.19"
+version = "0.14.0"
 source = { editable = "." }
 default-groups = ["dev", "examples", "product"]
 dependencies = [
