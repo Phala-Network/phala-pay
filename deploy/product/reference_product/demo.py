@@ -245,6 +245,7 @@ class DemoConsole:
         self._clock = clock
         self._monotonic = monotonic
         self._client: TopupClient | None = None
+        self._quotes_client: TopupClient | None = None
         self._sweeps_client: TopupClient | None = None
         self._lock = threading.Lock()
         self._new_accounts = RateLimiter(30, 60, clock)
@@ -541,7 +542,7 @@ class DemoConsole:
         # The console's order id travels in `metadata`, to the deposit and its webhooks.
         order_id = f"order_{attempt.hex[:12]}"
         with self.recorder.capture() as calls:
-            quote = self._service().create_quote(
+            quote = self._quotes_service().create_quote(
                 account,
                 amount,
                 chain_id=chain_id,
@@ -1206,6 +1207,26 @@ class DemoConsole:
                 )
             return self._client
 
+    def _quotes_service(self) -> TopupClient:
+        with self._lock:
+            if self._quotes_client is None:
+                self._quotes_client = TopupClient(
+                    self.config.service_url,
+                    self.config.api_key(),
+                    account=self.config.account,
+                    forwarder=(self.config.factory, self.config.implementation),
+                    treasuries=self.config.treasuries(),
+                    transport=self.recorder,
+                    # Creating a quote waits for its price, up to 15 seconds in the service. An
+                    # attempt abandoned while it runs holds its idempotency key for a minute, so
+                    # one attempt may take the whole deadline; retries follow only a quick failure.
+                    # With an uncached network list (5 s) this fits OPERATION_TIMEOUT_SECONDS, and
+                    # the page waits longer than that (web/src/api.ts, `createQuote`).
+                    timeout=20,
+                    request_deadline=20,
+                )
+            return self._quotes_client
+
     def _sweeps_service(self) -> TopupClient:
         with self._lock:
             if self._sweeps_client is None:
@@ -1231,6 +1252,8 @@ class DemoConsole:
             try:
                 if self._client is not None:
                     self._client.close()
+                if self._quotes_client is not None:
+                    self._quotes_client.close()
                 if self._sweeps_client is not None:
                     self._sweeps_client.close()
             finally:

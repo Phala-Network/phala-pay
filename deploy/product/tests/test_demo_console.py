@@ -565,6 +565,40 @@ def test_quote_attempts_are_stable_and_scoped(demo: tuple[DemoConsole, Service])
     assert service.requests[-1].headers["idempotency-key"] != key
 
 
+def test_a_quote_survives_a_dropped_attempt_and_a_slow_service(
+    demo_factory: DemoFactory, service: Service
+) -> None:
+    calls: list[httpx.Request] = []
+    slow = False
+
+    def flaky(request: httpx.Request) -> httpx.Response:
+        if not slow:
+            return service(request)
+        calls.append(request)
+        if request.method == "POST" and len(calls) == 1:
+            raise httpx.ConnectError("connection refused", request=request)
+        # The service answers after 16 seconds: its 15-second pricing budget, then the database.
+        if request.extensions["timeout"]["read"] < 16:
+            raise httpx.ReadTimeout("service timeout", request=request)
+        return service(request)
+
+    console = demo_factory(transport=httpx.MockTransport(flaky))
+    cookie = _account(console)
+    assert _get(console, cookie, "assets")[0] == HTTPStatus.OK
+    slow = True
+    _create_quote(console, cookie)
+    assert [call.url.path for call in calls] == ["/v1/quotes"] * 2
+    assert calls[0].headers["idempotency-key"] == calls[1].headers["idempotency-key"]
+    assert calls[0].content == calls[1].content
+    # Reads keep their short timeout and single attempt.
+    calls.clear()
+    assert _get(console, cookie, "account") == (
+        HTTPStatus.SERVICE_UNAVAILABLE,
+        {"code": "unavailable"},
+    )
+    assert len(calls) == 1
+
+
 def test_a_replayed_quote_spends_no_quote_budget(demo: tuple[DemoConsole, Service]) -> None:
     console, service = demo
     cookie = _account(console)

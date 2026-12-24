@@ -19,6 +19,13 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
 - Update the demo to React 19.3.1 and the reference product to uv 0.14.0 and Starlette 1.11.1.
   Rebuild and release the reference product image to adopt the new pins.
 
+### Fixed
+
+- The demo creates a quote while the service is slow to price it: the reference product waits up to 20
+  seconds, instead of 5, and retries a quick failure with the same `Idempotency-Key`; the page waits
+  30 seconds, instead of 10. Its other requests keep their timeouts.
+- The demo page works in browsers without `AbortSignal.any` (Safari before 17.4, Chrome before 116).
+
 ### JS SDK (`@phala/pay`, `@phala/pay-react`, `@phala/pay-server`)
 
 #### Fixed
