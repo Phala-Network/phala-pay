@@ -70,7 +70,7 @@
     "eslint-plugin-react-hooks": "^7.1.1",
     "jsdom": "^31.3.0",
     "jsqr": "^1.4.0",
-    "typescript": "~6.0.3",
+    "typescript": "~7.1.2",
     "typescript-eslint": "^8.70.1",
     "viem": "^2.57.2",
     "vite": "^8.3.2",
