@@ -1,5 +1,5 @@
 import axe from "axe-core";
-import { Profiler, StrictMode } from "react";
+import { Profiler, StrictMode, useState } from "react";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { PaymentElement, type PaymentElementState } from "../src/index.js";
@@ -81,6 +81,34 @@ it("has no way back from a sent payment until it is final, and reports its hash"
 
   served = { ...served, payment_status: "credited", amount_credited: 2500 };
   expect(await screen.findByRole("button", { name: "Start a new payment" })).toBeDefined();
+});
+
+it("reports a credit before the browser can paint it, so a host's own view replaces the checkout at once", async () => {
+  function Host() {
+    const [credited, setCredited] = useState(false);
+    return credited ? (
+      <p>Receipt</p>
+    ) : (
+      <PaymentElement
+        options={OPTIONS}
+        createQuote={() => Promise.resolve(PARAMS)}
+        onChange={({ checkout }) => setCredited(checkout?.status === "credited")}
+        pollInterval={20}
+      />
+    );
+  }
+  render(<Host />);
+  fireEvent.click(screen.getByRole("button", { name: "Pay in PHA" }));
+  expect(await screen.findByText("Waiting for your payment")).toBeDefined();
+  // What each task leaves in the DOM, as the browser may paint it: an observer runs once a task's
+  // synchronous renders are done.
+  const left: string[] = [];
+  const observer = new MutationObserver(() => left.push(document.body.textContent));
+  observer.observe(document.body, { childList: true, characterData: true, subtree: true });
+  served = { ...served, payment_status: "credited", amount_credited: 2500 };
+  expect(await screen.findByText("Receipt")).toBeDefined();
+  observer.disconnect();
+  expect(left).toEqual(["Receipt"]);
 });
 
 it("shows a failed quote and lets the payer try again", async () => {
