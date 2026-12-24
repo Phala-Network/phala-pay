@@ -21,6 +21,7 @@ import { CopyButton, Field } from "./Field.js";
 import { ExternalGlyph, ToneGlyph } from "./Glyphs.js";
 import { QrCode } from "./QrCode.js";
 import { useCheckout } from "./useCheckout.js";
+import { useIsomorphicLayoutEffect } from "./useIsomorphicLayoutEffect.js";
 import { isTouchDevice, useWallets, type WalletChoice } from "./wallets.js";
 
 export interface CheckoutProps {
@@ -182,12 +183,13 @@ function QuoteCheckout({
 
   const callbacks = useRef({ onSuccess, onExpire, onChange, onSent });
   const state = useRef<CheckoutChange>({ status, quote, error, txHash, inFlight, claimed });
-  useEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     callbacks.current = { onSuccess, onExpire, onChange, onSent };
     state.current = { status, quote, error, txHash, inFlight, claimed };
   });
-  // Once per status or payment change, not on every poll.
-  useEffect(() => {
+  // Once per status or payment change, not on every poll; before the browser paints it, so that a
+  // host that changes with it does so in the same frame.
+  useIsomorphicLayoutEffect(() => {
     callbacks.current.onChange?.(state.current);
   }, [status, txHash, inFlight, claimed]);
   const notify = (kind: "success" | "expire", quote: ClientQuote) => {

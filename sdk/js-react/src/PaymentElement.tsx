@@ -15,6 +15,7 @@ import {
 import { rootProps, type Appearance } from "./appearance.js";
 import { CheckoutContent, type CheckoutChange } from "./Checkout.js";
 import { PaymentOptionFields } from "./PaymentOptionPicker.js";
+import { useIsomorphicLayoutEffect } from "./useIsomorphicLayoutEffect.js";
 
 /** What `createQuote` resolves to: your backend's `pay.checkoutParams(quote)`. */
 export type PaymentElementQuote = Omit<CheckoutParams, "apiBase"> & { apiBase?: string };
@@ -166,12 +167,13 @@ export function PaymentElement<T extends PaymentOption>({
   const callbacks = useRef({ onChange, onError, errorMessage, onSent });
   // The quote on screen: a wallet can approve the payment of one the payer left.
   const shownQuote = useRef<string | null>(null);
-  useEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     callbacks.current = { onChange, onError, errorMessage, onSent };
     shownQuote.current = current.step === "checkout" ? quoteIdFromClientSecret(current.params.clientSecret) : null;
   });
   const step = current.step;
-  useEffect(() => {
+  // Before the browser paints the step, so that a host that changes with it does so in the same frame.
+  useIsomorphicLayoutEffect(() => {
     callbacks.current.onChange?.({
       step,
       checkout: step === "checkout" ? checkout : null,

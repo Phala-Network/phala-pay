@@ -31,6 +31,9 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
   after the checkout closed. With older viem versions it also no longer gives up after a few blocks.
 - `@phala/pay-react`: in browsers without CSS `color-mix()` (Safari before 16.2, Chrome before 111), a
   hovered or tapped pay button keeps its background and the active item of an open list is marked.
+- `@phala/pay-react`: `<Checkout onChange>` and `<PaymentElement onChange>` are called before the browser
+  paints the new state, so a page that replaces the checkout, for example once the payment is credited, no
+  longer shows the checkout's own final state for a moment first.
 
 ## [0.14.0] - 2026-12-23
 
