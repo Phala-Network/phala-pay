@@ -16,6 +16,8 @@ itself has no React peer dependency.
 `@phala/pay` shares the service's version: pin the one equal to your operator's service version
 ([compatibility](../../docs/integration.md#compatibility)).
 
+Browser support: Safari and iOS 15.4, Chrome and Edge 101, Firefox 97, and later.
+
 Peer dependency: `viem` 2. Browser wallets are
 found with EIP-6963 through [mipd](https://github.com/wevm/mipd), wagmi's discovery store (with a
 `window.ethereum` fallback for wallets that do not announce themselves). If your page already
@@ -444,10 +446,8 @@ token and network logos and browser wallet icons, which are `data:` images. Conf
 font sources for your application's own bundles.
 
 Public SDK reads accept `signal` and `requestTimeout` (milliseconds, default 10000). Each request
-combines caller cancellation with `AbortSignal.timeout` through `AbortSignal.any`, including the
-response body. Use Node.js 20.3 or later, or a browser supporting these standard APIs.
-`destroy()` and React unmount
-abort active status reads; a request timeout permits polling to retry with the usual backoff.
+combines caller cancellation with its deadline, including the response body. `destroy()` and React
+unmount abort active status reads; a request timeout permits polling to retry with the usual backoff.
 
 ## Without React
 

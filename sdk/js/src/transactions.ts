@@ -1,6 +1,6 @@
 import type { Hash } from "viem";
 import { quoteIdFromClientSecret, type ClientQuote } from "./quote.js";
-import { requestSignal, trimTrailingSlashes } from "./request.js";
+import { trimTrailingSlashes, withRequestSignal } from "./request.js";
 
 export interface SubmitTransactionOptions {
   apiBase: string;
@@ -26,14 +26,14 @@ export async function submitTransaction(options: SubmitTransactionOptions): Prom
   const resource = addressId === undefined ? "quotes" : "deposit_addresses";
   const url = new URL(`${trimTrailingSlashes(options.apiBase)}/v1/${resource}/${encodeURIComponent(id)}/transactions`);
   url.searchParams.set("client_secret", options.clientSecret);
-  const response = await (options.fetch ?? globalThis.fetch)(url, {
+  const response = await withRequestSignal(options, (signal) => (options.fetch ?? globalThis.fetch)(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ transaction_hash: options.transactionHash, ...(addressId === undefined ? {} : { chain_id: options.chainId }) }),
-    signal: requestSignal(options),
+    signal,
     credentials: "omit",
     redirect: "error",
-  });
+  }));
   if (response.status !== 202) throw new Error("Transaction hint was not received");
 }
 
@@ -44,12 +44,12 @@ export async function checkQuote(options: CheckQuoteOptions): Promise<void> {
   const id = quoteIdFromClientSecret(options.clientSecret);
   const url = new URL(`${trimTrailingSlashes(options.apiBase)}/v1/quotes/${encodeURIComponent(id)}/check`);
   url.searchParams.set("client_secret", options.clientSecret);
-  const response = await (options.fetch ?? globalThis.fetch)(url, {
+  const response = await withRequestSignal(options, (signal) => (options.fetch ?? globalThis.fetch)(url, {
     method: "POST",
-    signal: requestSignal(options),
+    signal,
     credentials: "omit",
     redirect: "error",
-  });
+  }));
   if (response.status !== 202) throw new Error("Quote check was not received");
 }
 

@@ -2,6 +2,7 @@ import { submitWalletTransaction } from "./transactions.js";
 import { createStore } from "mipd";
 import {
   BaseError,
+  createClient,
   createWalletClient,
   custom,
   erc20Abi,
@@ -14,7 +15,7 @@ import {
   type Hash,
   type WalletClient,
 } from "viem";
-import { getTransactionReceipt, readContract, waitForTransactionReceipt } from "viem/actions";
+import { getChainId, getTransactionReceipt, readContract, waitForTransactionReceipt } from "viem/actions";
 import { knownChain, networkName } from "./chains.js";
 import { formatUnitsGrouped } from "./format.js";
 import {
@@ -22,6 +23,7 @@ import {
   type TokenTransfer,
 } from "./payment.js";
 import type { ClientQuote } from "./quote.js";
+import { followSignal } from "./request.js";
 
 /** EIP-6963 provider info. */
 export interface WalletInfo {
@@ -146,8 +148,8 @@ const OUTCOME_RETRY_MS = 5000;
 /**
  * Follows a transaction `payWithWallet` sent, through the same wallet, until it is in a block, failed,
  * or was replaced (viem's `waitForTransactionReceipt`). It rejects when `signal` aborts or after 30
- * minutes. A transaction the wallet's node does not know stays unanswered, as it may still arrive, and
- * so does one while the wallet is on another chain.
+ * minutes, and asks the wallet nothing more. A transaction the wallet's node does not know stays
+ * unanswered, as it may still arrive, and so does one while the wallet is on another chain.
  * This is for the payer's page only: the service alone decides what is credited.
  */
 export async function trackPayment(
@@ -156,20 +158,60 @@ export async function trackPayment(
   hash: Hash,
   { signal }: { signal?: AbortSignal } = {},
 ): Promise<PaymentOutcome> {
-  const client = isWalletClient(wallet) ? wallet : createWalletClient({ transport: custom(wallet) });
-  const { chainId, token, to } = quoteTransfer(quote);
+  const transfer = quoteTransfer(quote);
+  const controller = new AbortController();
+  const stopped = new Promise<never>((_, reject) => {
+    controller.signal.addEventListener("abort", () => reject(controller.signal.reason as Error), { once: true });
+  });
+  const unfollow = followSignal(controller, signal);
+  const timer = setTimeout(
+    () => controller.abort(new WaitForTransactionReceiptTimeoutError({ hash })),
+    OUTCOME_TIMEOUT_MS,
+  );
+  try {
+    return await Promise.race([stopped, paymentOutcome(wallet, transfer, hash, controller.signal)]);
+  } finally {
+    clearTimeout(timer);
+    unfollow();
+  }
+}
+
+/** `trackPayment` without its end: once `signal` aborts, it may never settle. */
+async function paymentOutcome(
+  wallet: WalletClient | EthereumProvider,
+  { chainId, token, to }: TokenTransfer,
+  hash: Hash,
+  signal: AbortSignal,
+): Promise<PaymentOutcome> {
+  const provider: EthereumProvider = wallet;
+  // Most supported viem versions ignore a signal given to `waitForTransactionReceipt`, and the oldest
+  // keep polling after its timeout too. viem polls again only once a request settles, even one that
+  // failed, so a request left unanswered ends the polling. The client is not the caller's, as viem
+  // shares polling between calls on one client.
+  const client = createClient({
+    chain: isWalletClient(wallet) ? wallet.chain : undefined,
+    transport: custom(
+      {
+        request: (args: { method: string; params?: unknown }): Promise<unknown> =>
+          signal.aborted ? new Promise(() => undefined) : provider.request(args),
+      },
+      // A WalletClient retries on its own.
+      isWalletClient(wallet) ? { retryCount: 0 } : {},
+    ),
+    ...(isWalletClient(wallet) ? { pollingInterval: wallet.pollingInterval } : {}),
+  });
   for (;;) {
     try {
       const { transactionHash } = await waitForTransactionReceipt(client, {
         hash,
         confirmations: OUTCOME_CONFIRMATIONS,
-        timeout: OUTCOME_TIMEOUT_MS,
-        ...(signal === undefined ? {} : { signal }),
+        // None of viem's own: `trackPayment` keeps the time.
+        timeout: 0,
       });
       // A wallet switched to another chain can hold the same sender and nonce there: only a receipt
       // that the quote's chain has too says what became of the payment.
       const receipt = await getTransactionReceipt(client, { hash: transactionHash });
-      if ((await client.getChainId()) === chainId) {
+      if ((await getChainId(client)) === chainId) {
         if (receipt.status === "reverted") {
           return { status: "failed", reason: "reverted" };
         }
@@ -181,14 +223,10 @@ export async function trackPayment(
           ? { status: "failed", reason: "replaced" }
           : { status: "confirmed", hash: receipt.transactionHash };
       }
-    } catch (error) {
-      if (signal?.aborted === true || error instanceof WaitForTransactionReceiptTimeoutError) {
-        throw error;
-      }
-      // The wallet's node failed a read: ask again.
+    } catch {
+      // The wallet's node failed a read, or viem gave up: ask again.
     }
     await new Promise((resolve) => setTimeout(resolve, OUTCOME_RETRY_MS));
-    signal?.throwIfAborted();
   }
 }
 

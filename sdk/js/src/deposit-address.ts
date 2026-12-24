@@ -1,4 +1,4 @@
-import { requestSignal, trimTrailingSlashes } from "./request.js";
+import { trimTrailingSlashes, withRequestSignal } from "./request.js";
 import { CheckoutError, responseError } from "./checkout.js";
 import type { DepositAddressAsset } from "./payment.js";
 
@@ -83,23 +83,21 @@ export async function retrieveDepositAddress(
   const base = trimTrailingSlashes(options.apiBase);
   const url = `${base}/v1/deposit_addresses/${id}?client_secret=${encodeURIComponent(options.clientSecret)}`;
   const fetchImpl = options.fetch ?? globalThis.fetch.bind(globalThis);
-  // A simple GET with no custom headers, so the browser sends no CORS preflight.
-  const response = await fetchImpl(url, {
-    cache: "no-store",
-    credentials: "omit",
-    signal: requestSignal(options),
+  return withRequestSignal(options, async (signal) => {
+    // A simple GET with no custom headers, so the browser sends no CORS preflight.
+    const response = await fetchImpl(url, { cache: "no-store", credentials: "omit", signal });
+    if (!response.ok) {
+      throw responseError(response, "the address or its client secret is unknown");
+    }
+    try {
+      return parseClientDepositAddress(await response.json());
+    } catch (cause) {
+      throw new CheckoutError("invalid_response", "unexpected response from the payment service", {
+        cause,
+        status: response.status,
+      });
+    }
   });
-  if (!response.ok) {
-    throw responseError(response, "the address or its client secret is unknown");
-  }
-  try {
-    return parseClientDepositAddress(await response.json());
-  } catch (cause) {
-    throw new CheckoutError("invalid_response", "unexpected response from the payment service", {
-      cause,
-      status: response.status,
-    });
-  }
 }
 
 /** Validates a response body against the public deposit address view; throws on anything else. */

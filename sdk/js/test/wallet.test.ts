@@ -5,6 +5,7 @@ import {
   WalletError,
   payWithWallet,
   retrieveQuote,
+  trackPayment,
   watchWallets,
   type EthereumProvider,
   type Wallet,
@@ -12,7 +13,7 @@ import {
 import { ADDRESS, TOKEN, quote, API_BASE, CLIENT_SECRET } from "./fixtures.js";
 
 const ACCOUNT = "0x3333333333333333333333333333333333333333";
-const HASH = `0x${"ab".repeat(32)}`;
+const HASH = `0x${"ab".repeat(32)}` as const;
 
 interface Call {
   method: string;
@@ -194,6 +195,90 @@ describe("payWithWallet", () => {
   });
 });
 
+// CI also runs these with viem 2.21.0, the oldest supported, which ignores the signal and never stops
+// polling by itself.
+describe("trackPayment", () => {
+  /** A wallet whose chain makes a block a second, and has the transaction pending until `mined`. */
+  function pendingWallet() {
+    const state = { requests: 0, mined: false };
+    const provider: EthereumProvider = {
+      request: ({ method }) => {
+        state.requests += 1;
+        const block = Math.floor(Date.now() / 1000);
+        const mined = { blockHash: HASH, blockNumber: `0x${(block - 5).toString(16)}`, transactionIndex: "0x0" };
+        const transaction = { hash: HASH, from: ACCOUNT, to: TOKEN, nonce: "0x1", value: "0x0", input: "0x", type: "0x2" };
+        switch (method) {
+          case "eth_chainId":
+            return Promise.resolve("0xaa36a7");
+          case "eth_blockNumber":
+            return Promise.resolve(`0x${block.toString(16)}`);
+          case "eth_getTransactionByHash":
+            return Promise.resolve({ ...transaction, ...(state.mined ? mined : { blockNumber: null }) });
+          case "eth_getTransactionReceipt":
+            return Promise.resolve(
+              state.mined ? { ...mined, transactionHash: HASH, from: ACCOUNT, to: TOKEN, status: "0x1", logs: [] } : null,
+            );
+          case "eth_getBlockByNumber":
+            return Promise.resolve({ number: `0x${block.toString(16)}`, transactions: [] });
+          default:
+            return Promise.reject(new Error(`unexpected ${method}`));
+        }
+      },
+    };
+    return { provider, state };
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers({ now: (quote().expires_at - 60) * 1000 });
+  });
+
+  it.each(["provider", "WalletClient"])("asks a %s nothing more once its signal aborts", async (kind) => {
+    const { provider, state } = pendingWallet();
+    const wallet = kind === "provider" ? provider : createWalletClient({ transport: custom(provider) });
+    const controller = new AbortController();
+    const reason = new Error("the checkout closed");
+    const tracked = trackPayment(wallet, quote(), HASH, { signal: controller.signal });
+    const rejected = expect(tracked).rejects.toBe(reason);
+    await vi.advanceTimersByTimeAsync(10_000);
+    const before = state.requests;
+    expect(before).toBeGreaterThan(3);
+    controller.abort(reason);
+    await rejected;
+    await vi.advanceTimersByTimeAsync(60 * 60_000);
+    expect(state.requests).toBe(before);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("asks nothing for a signal that is already aborted", async () => {
+    const { provider, state } = pendingWallet();
+    const signal = AbortSignal.abort(new Error("closed"));
+    await expect(trackPayment(provider, quote(), HASH, { signal })).rejects.toThrow("closed");
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(state.requests).toBe(0);
+  });
+
+  it("follows a payment that is mined only after many blocks", async () => {
+    const { provider, state } = pendingWallet();
+    const tracked = trackPayment(provider, quote(), HASH);
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    state.mined = true;
+    await vi.advanceTimersByTimeAsync(60_000);
+    await expect(tracked).resolves.toEqual({ status: "confirmed", hash: HASH });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("gives up after 30 minutes and stops asking", async () => {
+    const { provider, state } = pendingWallet();
+    const rejected = expect(trackPayment(provider, quote(), HASH)).rejects.toMatchObject({
+      name: "WaitForTransactionReceiptTimeoutError",
+    });
+    await vi.advanceTimersByTimeAsync(30 * 60_000);
+    await rejected;
+    const before = state.requests;
+    await vi.advanceTimersByTimeAsync(60 * 60_000);
+    expect(state.requests).toBe(before);
+  });
+});
 
 describe("watchWallets", () => {
   afterEach(() => {

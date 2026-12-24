@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createCheckout, retrieveDepositAddress, retrieveQuote } from "../src/index.js";
 import { ADDRESS, API_BASE, CLIENT_SECRET, quote } from "./fixtures.js";
 
@@ -6,20 +6,9 @@ import { ADDRESS, API_BASE, CLIENT_SECRET, quote } from "./fixtures.js";
 function stalled(signal: AbortSignal | null | undefined): Promise<Response> {
   if (signal == null) throw new Error("missing request signal");
   return new Promise((_, reject) => {
-    signal.addEventListener(
-      "abort",
-      () =>
-        reject(
-          signal.reason instanceof Error
-            ? signal.reason
-            : new DOMException("aborted", "AbortError"),
-        ),
-      { once: true },
-    );
-    if (signal.aborted)
-      reject(
-        signal.reason instanceof Error ? signal.reason : new DOMException("aborted", "AbortError"),
-      );
+    const abort = () => reject(signal.reason as Error);
+    signal.addEventListener("abort", abort, { once: true });
+    if (signal.aborted) abort();
   });
 }
 
@@ -118,5 +107,66 @@ describe("request cancellation", () => {
     await session.refresh();
     expect(calls).toBe(1);
     expect(notifications).toBe(0);
+  });
+});
+
+// Safari before 17.4 and Chrome before 116 have no `AbortSignal.any`.
+describe("without AbortSignal.any", () => {
+  beforeEach(() => {
+    vi.stubGlobal("AbortSignal", {});
+    vi.useFakeTimers({ now: (quote().expires_at - 600) * 1000 });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it("follows a checkout to its credit, leaving no timer or listener behind", async () => {
+    const caller = new AbortController();
+    const add = vi.spyOn(caller.signal, "addEventListener");
+    const remove = vi.spyOn(caller.signal, "removeEventListener");
+    const answers = [quote(), quote({ payment_status: "seen" }), quote({ status: "complete", payment_status: "credited" })];
+    const signals: (AbortSignal | null | undefined)[] = [];
+    const fetch: typeof globalThis.fetch = (_, init) => {
+      signals.push(init?.signal);
+      return Promise.resolve(Response.json(answers[signals.length - 1]));
+    };
+    const session = createCheckout({ ...options, fetch, pollInterval: 1000, signal: caller.signal });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(session.getState()).toMatchObject({ status: "waiting", error: null });
+    // Between two reads only the next poll is scheduled, not the last read's deadline.
+    expect(vi.getTimerCount()).toBe(1);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(session.getState().status).toBe("credited");
+    expect(signals).toHaveLength(3);
+    expect(vi.getTimerCount()).toBe(0);
+    session.destroy();
+    // However many reads it made, the checkout listens to the caller's signal once.
+    expect(add).toHaveBeenCalledTimes(1);
+    expect(remove).toHaveBeenCalledWith("abort", add.mock.calls[0]?.[1]);
+  });
+
+  it("aborts a read with the caller's reason, at once for an aborted signal", async () => {
+    const reason = new Error("left the page");
+    const fetch: typeof globalThis.fetch = (_, init) => stalled(init?.signal);
+    const caller = new AbortController();
+    const remove = vi.spyOn(caller.signal, "removeEventListener");
+    const read = retrieveQuote({ ...options, fetch, signal: caller.signal });
+    caller.abort(reason);
+    await expect(read).rejects.toBe(reason);
+    expect(remove).toHaveBeenCalledTimes(1);
+    await expect(retrieveQuote({ ...options, fetch, signal: caller.signal })).rejects.toBe(reason);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("starts nothing for a checkout whose signal is already aborted", async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>();
+    const caller = new AbortController();
+    caller.abort();
+    createCheckout({ ...options, fetch, signal: caller.signal });
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
   });
 });
