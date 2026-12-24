@@ -1,5 +1,5 @@
 import { bindQuoteSubmission } from "./transactions.js";
-import { requestSignal, trimTrailingSlashes } from "./request.js";
+import { followSignal, trimTrailingSlashes, withRequestSignal } from "./request.js";
 import { getAddress, isAddress, isAddressEqual } from "viem";
 import { parseClientQuote, quoteIdFromClientSecret, type ClientQuote } from "./quote.js";
 
@@ -184,31 +184,30 @@ export async function retrieveQuote(options: RetrieveQuoteOptions): Promise<Clie
   const base = trimTrailingSlashes(options.apiBase);
   const url = `${base}/v1/quotes/${quoteId}?client_secret=${encodeURIComponent(options.clientSecret)}`;
   const fetchImpl = options.fetch ?? globalThis.fetch.bind(globalThis);
-  // A simple GET with no custom headers, so the browser sends no CORS preflight.
-  const response = await fetchImpl(url, {
-    cache: "no-store",
-    credentials: "omit",
-    signal: requestSignal(options),
+  const quote = await withRequestSignal(options, async (signal) => {
+    // A simple GET with no custom headers, so the browser sends no CORS preflight.
+    const response = await fetchImpl(url, { cache: "no-store", credentials: "omit", signal });
+    if (!response.ok) {
+      throw responseError(response, "the quote or its client secret is unknown");
+    }
+    let quote: ClientQuote;
+    try {
+      quote = parseClientQuote(await response.json());
+    } catch (cause) {
+      throw new CheckoutError("invalid_response", "unexpected response from the payment service", {
+        cause,
+        status: response.status,
+      });
+    }
+    if (!isAddressEqual(getAddress(quote.address), expected)) {
+      throw new CheckoutError(
+        "address_mismatch",
+        "the quote's address is not the one the merchant expects",
+        { status: response.status },
+      );
+    }
+    return quote;
   });
-  if (!response.ok) {
-    throw responseError(response, "the quote or its client secret is unknown");
-  }
-  let quote: ClientQuote;
-  try {
-    quote = parseClientQuote(await response.json());
-  } catch (cause) {
-    throw new CheckoutError("invalid_response", "unexpected response from the payment service", {
-      cause,
-      status: response.status,
-    });
-  }
-  if (!isAddressEqual(getAddress(quote.address), expected)) {
-    throw new CheckoutError(
-      "address_mismatch",
-      "the quote's address is not the one the merchant expects",
-      { status: response.status },
-    );
-  }
   bindQuoteSubmission(quote, {
     apiBase: options.apiBase, clientSecret: options.clientSecret,
     ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
@@ -248,10 +247,7 @@ export function createCheckout(options: CheckoutOptions): CheckoutSession {
   quoteIdFromClientSecret(options.clientSecret);
   expectedAddress(options.expectedAddress);
   const controller = new AbortController();
-  const signal =
-    options.signal === undefined
-      ? controller.signal
-      : AbortSignal.any([controller.signal, options.signal]);
+  const { signal } = controller;
   const now = options.now ?? Date.now;
   const interval = options.pollInterval ?? DEFAULT_POLL_INTERVAL;
   const listeners = new Set<(state: CheckoutState) => void>();
@@ -375,11 +371,17 @@ export function createCheckout(options: CheckoutOptions): CheckoutSession {
 
   function stopPolling(): void {
     clearTimeout(timer);
+    unfollow();
     visibilityDocument?.removeEventListener("visibilitychange", visibilityChanged);
   }
 
   visibilityDocument?.addEventListener("visibilitychange", visibilityChanged);
-  signal.addEventListener("abort", stopPolling, { once: true });
+  const unfollow = followSignal(controller, options.signal);
+  if (signal.aborted) {
+    stopPolling();
+  } else {
+    signal.addEventListener("abort", stopPolling, { once: true });
+  }
   if (visibilityDocument?.visibilityState !== "hidden") {
     void refresh().then(schedule);
   }

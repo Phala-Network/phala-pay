@@ -14,6 +14,19 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
 
 ## [Unreleased]
 
+### JS SDK (`@phala/pay`, `@phala/pay-react`, `@phala/pay-server`)
+
+#### Fixed
+
+- `@phala/pay` and `@phala/pay-react` work in browsers without `AbortSignal.any` (Safari before 17.4,
+  Chrome before 116), where the checkout sent no request and stayed on "reconnecting". The oldest
+  supported browsers are now stated: Safari and iOS 15.4, Chrome and Edge 101, Firefox 97.
+- `@phala/pay`: `trackPayment` stops asking the wallet as soon as its `signal` aborts, with every
+  supported viem version. Most ignored the signal, so the payer's wallet was polled for up to 30 minutes
+  after the checkout closed. With older viem versions it also no longer gives up after a few blocks.
+- `@phala/pay-react`: in browsers without CSS `color-mix()` (Safari before 16.2, Chrome before 111), a
+  hovered or tapped pay button keeps its background and the active item of an open list is marked.
+
 ## [0.14.0] - 2026-12-23
 
 ### Breaking (operators)
