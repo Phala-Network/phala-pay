@@ -14,6 +14,8 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-24
+
 ### Breaking (operators)
 
 - **Breaking**: serde-saphyr 3.1.0 can reject YAML configurations that previously started.
@@ -21,6 +23,12 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
   Local tags such as `!safe` now select enum variants. Check that each tag selects the intended
   variant. Before deploying, run `topup config check FILE` with the new binary on each
   [configuration file](docs/configuration.md#the-configuration-file).
+
+### Upgrading from v0.14.0
+
+- Update the `postgres-walg` image with the service: PostgreSQL moves from 18.6 to 18.7 on the same
+  data directory. There is no migration. Check `topup-backup` after the next base backup.
+- Binary rollback to v0.14.0 with its original images and configuration is supported.
 
 ### Changed
 
@@ -3078,6 +3086,7 @@ happens only from two-provider finalized data.
   the endpoint.
 
 [unreleased]: https://github.com/Phala-Network/phala-pay/compare/v0.14.0...HEAD
+[0.15.0]: https://github.com/Phala-Network/phala-pay/releases/tag/v0.15.0
 [0.14.0]: https://github.com/Phala-Network/phala-pay/releases/tag/v0.14.0
 [0.13.19]: https://github.com/Phala-Network/phala-pay/releases/tag/v0.13.19
 [0.13.18]: https://github.com/Phala-Network/phala-pay/releases/tag/v0.13.18
