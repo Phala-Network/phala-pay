@@ -780,9 +780,11 @@ mod tests {
             "app_name": "test", "device_id": "device", "key_provider_info": "public provider",
             "compose_hash": "compose", "os_image_hash": "os", "mr_aggregated": "mr",
             "vm_config": "{\"cpu_count\":2}", "env": {"SECRET": "must not escape"},
-            "private_key": "must not escape",
+            "private_key": "must not escape", "cloud_product": "new SDK field",
             "tcb_info": {"mrtd":"", "rtmr0":"", "rtmr1":"", "rtmr2":"", "rtmr3":"",
-                "compose_hash":"compose", "device_id":"device", "event_log":[], "app_compose":"{}"}
+                "compose_hash":"compose", "device_id":"device", "app_compose":"{}",
+                "event_log":[{"imr":3, "event_type":1, "digest":"ab", "event":"test",
+                    "event_payload":"cd", "preimage":"ef", "version":1}]}
         });
         let guest = axum::Router::new().route(
             "/Info",
@@ -821,6 +823,13 @@ mod tests {
             assert_eq!(value["vm_config"], "{\"cpu_count\":2}");
             assert_eq!(value["tcb_info"]["app_compose"], "{}");
             assert_eq!(value.as_object().unwrap().len(), 11);
+            assert!(value.get("cloud_product").is_none());
+            assert_eq!(
+                value["tcb_info"]["event_log"][0],
+                serde_json::json!({
+                    "imr":3, "event_type":1, "digest":"ab", "event":"test", "event_payload":"cd"
+                })
+            );
             assert!(value.get("env").is_none());
             assert!(value.get("private_key").is_none());
         }

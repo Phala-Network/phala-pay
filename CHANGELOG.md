@@ -14,10 +14,21 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
 
 ## [Unreleased]
 
+### Breaking (operators)
+
+- **Breaking**: serde-saphyr 3.1.0 can reject YAML configurations that previously started.
+  Remove quotes around integers, booleans and floats, and remove custom tags from field names.
+  Local tags such as `!safe` now select enum variants. Check that each tag selects the intended
+  variant. Before deploying, run `topup config check FILE` with the new binary on each
+  [configuration file](docs/configuration.md#the-configuration-file).
+
 ### Changed
 
-- Update the demo to React 19.3.1 and the reference product to uv 0.14.0 and Starlette 1.11.1.
+- Update the demo to React 19.3.1 and the reference product to uv 0.14.0 and Starlette 1.11.2.
   Rebuild and release the reference product image to adopt the new pins.
+- Rebuild the service with dstack-sdk 0.6.0 using the v0 guest API for existing keys and
+  attestation. The public guest info response keeps its existing fields.
+- Rebuild the WAL-G database image with PostgreSQL 18.7.
 
 ### Fixed
 

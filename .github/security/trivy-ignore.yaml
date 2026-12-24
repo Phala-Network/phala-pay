@@ -1,6 +1,12 @@
 {
   "vulnerabilities": [
     {
+      "id": "RUSTSEC-2026-0620",
+      "purls": ["pkg:cargo/curve25519-dalek@4.1.3"],
+      "statement": "Reviewed 2026-12-23. dstack-sdk 0.6.0 requires ed25519-dalek 2.2.0 via ^2.1.1 and resolves curve25519-dalek 4.1.3. Its affected AVX-512 backend requires nightly. The service and CI pin stable Rust 1.98.1. Direct ed25519-dalek 3.0.0 uses patched curve25519-dalek 5.1.0. Reassess before changing compiler channel or dependency path and remove when the SDK drops 4.x or resolves a patched version. Tracking: https://github.com/Phala-Network/phala-pay/issues/788.",
+      "expired_at": "2027-01-16T20:47:50Z"
+    },
+    {
       "id": "RUSTSEC-2026-0387",
       "purls": ["pkg:cargo/crypto-bigint@0.5.5"],
       "statement": "Re-reviewed 2026-12-17. Alloy signer-local 2.9.0 requires k256 ^0.13, and dstack-sdk 0.6.0 requires ^0.13.4. Locked k256 0.13.4 requires elliptic-curve ^0.13.8, which requires crypto-bigint ^0.5 (latest 0.5.5). Secret-dependent timing remains possible when DstackSigner validates a scalar via PrivateKeySigner::from_slice inside the TEE. Callers provision backup and database keys, initialize client secrets at startup, or initialize operator-run migration import (including verification). No request handler invokes this validation. Webhooks use Ed25519 and treasury proof recovery uses public inputs. Reassess if requests can trigger secret operations or startup, or if TEE isolation changes. Remove when the graph resolves crypto-bigint >=0.7.6 (RustSec recommends >=0.7.9 after yanks). Tracking and required re-review: https://github.com/Phala-Network/phala-pay/issues/536.",

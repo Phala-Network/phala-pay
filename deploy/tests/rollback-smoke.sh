@@ -7,7 +7,7 @@ previous=${2:?previous release image digest required}
 previous_config=${3:?previous release config from its verified deploy kit required}
 [[ -s "$previous_config" ]] || { echo 'previous release config is missing' >&2; exit 64; }
 [[ "$previous" =~ @sha256:[0-9a-f]{64}$ ]] || { echo 'previous image must be immutable' >&2; exit 64; }
-pg=postgres:18.6-trixie@sha256:86c951e05bf56c93d95d397747fb8820ac76cc3bedb78f43abd83eedbe3666ae
+pg=postgres:18.7-trixie@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
 python=python:3.14-slim-trixie@sha256:caaf356f40667c496d405780745b9ac25771c189a51dfcc42430d531ea09f8a2
 name=rollback-smoke-$$
 tmp=$(mktemp -d "$root/.rollback-smoke.XXXXXX")

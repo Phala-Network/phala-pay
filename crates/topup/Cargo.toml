@@ -17,7 +17,7 @@ dev-signer = ["topup-adapters/dev-signer"]
 
 [dependencies]
 age = { version = "=0.13.0", features = ["cli-common"] }
-bech32 = "=0.11.1"
+bech32 = "=0.12.0"
 object_store = { version = "=0.14.3", default-features = false, features = ["aws"] }
 alloy.workspace = true
 alloy-consensus.workspace = true
@@ -63,7 +63,7 @@ url.workspace = true
 uuid.workspace = true
 zeroize.workspace = true
 x509-parser = "=0.18.1"
-quick-xml = { version = "=0.42.0", features = ["serialize"] }
+quick-xml = { version = "=0.43.0", features = ["serialize"] }
 
 [dev-dependencies]
 topup-adapters = { path = "../adapters", features = ["test-support"] }
