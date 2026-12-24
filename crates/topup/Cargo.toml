@@ -63,7 +63,7 @@ url.workspace = true
 uuid.workspace = true
 zeroize.workspace = true
 x509-parser = "=0.18.1"
-quick-xml = { version = "=0.42.0", features = ["serialize"] }
+quick-xml = { version = "=0.43.0", features = ["serialize"] }
 
 [dev-dependencies]
 topup-adapters = { path = "../adapters", features = ["test-support"] }
