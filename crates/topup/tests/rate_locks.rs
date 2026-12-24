@@ -1790,7 +1790,7 @@ async fn the_client_view_reports_the_credit_of_a_spot_valued_underpayment() -> R
             feed: "BASE_SEQUENCER_UPTIME".into(),
             grace_s: 3600,
         });
-        route.chain.confirmations = topup_core::route::ChainFamily::OpStack.default_confirmations();
+        route.chain.confirmations = topup_core::route::default_confirmations(BASE);
         seed::accept_routes(pool, product.id, true, &[&route]).await?;
         let admin_key = SigningKey::from_bytes(&[44; 32]);
         let app = topup::api::router(AppState {

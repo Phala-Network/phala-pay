@@ -17,8 +17,12 @@ use topup_core::route::{ChainConfig, Confirmations};
 
 /// Read discovery cadence; coverage is independent of fast cursor advances.
 pub const FAST_INTERVAL: Duration = Duration::from_secs(300);
-/// Additional read-only rounds for fresh open quotes, sharing every fifth tick with fast discovery.
-pub const FRESH_QUOTE_INTERVAL: Duration = Duration::from_secs(60);
+/// Additional read-only rounds for fresh open quotes, sharing every twentieth tick with fast
+/// discovery. Ticks between minute scans stop at half the daily budget, so a busy day keeps
+/// one-minute rounds for its later quotes.
+pub const FRESH_QUOTE_INTERVAL: Duration = Duration::from_secs(15);
+/// Cadence that may spend the whole daily fresh-quote budget.
+const FRESH_MINUTE_INTERVAL: Duration = Duration::from_secs(60);
 /// Validate and publish finalized checkpoints independently of log coverage.
 pub const CHECKPOINT_INTERVAL: Duration = Duration::from_secs(600);
 /// Complete negative evidence cadence, staggered across configured chains.
@@ -27,8 +31,22 @@ pub const COVERAGE_INTERVAL: Duration = Duration::from_secs(3_600);
 pub const CONTRACT_RECOVERY_INTERVAL: Duration = Duration::from_secs(60);
 /// Inclusive normal round limit.
 pub const COVERAGE_LIMIT: u64 = 3_000;
-/// Backlogs above the normal limit catch up at this inclusive limit.
+/// Backlogs above the normal limit catch up at this inclusive limit, 64 hours of 12 s blocks.
 pub const CATCHUP_LIMIT: u64 = 19_200;
+/// Base's and Base Sepolia's catch-up limit, 3.2 hours of 200 ms blocks. They make 18,000 blocks
+/// an hour, so [`CATCHUP_LIMIT`] would only just keep up with the hourly rounds.
+pub const BASE_CATCHUP_LIMIT: u64 = 57_600;
+
+/// The inclusive bound of one coverage round over a `backlog` of blocks on `chain`.
+const fn round_limit(chain: u64, backlog: u64) -> u64 {
+    if backlog <= COVERAGE_LIMIT {
+        COVERAGE_LIMIT
+    } else if topup_core::route::block_millis(chain) == topup_core::route::BASE_BLOCK_MILLIS {
+        BASE_CATCHUP_LIMIT
+    } else {
+        CATCHUP_LIMIT
+    }
+}
 /// Activity windows for single-provider discovery; dual coverage always includes every address.
 #[derive(Clone, Copy, Debug, serde::Deserialize, serde::Serialize)]
 #[serde(default, deny_unknown_fields)]
@@ -76,19 +94,32 @@ impl ScanConfig {
         Ok(())
     }
 }
-// Preserve the five-minute deadline even if a minute tick was skipped during a slow RPC round.
-fn regular_round_due(next: &mut tokio::time::Instant, now: tokio::time::Instant) -> bool {
+// Preserve a deadline's phase even if its tick was skipped during a slow RPC round.
+fn round_due(
+    next: &mut tokio::time::Instant,
+    now: tokio::time::Instant,
+    interval: Duration,
+) -> bool {
     if now < *next {
         return false;
     }
     let periods = now
         .duration_since(*next)
         .as_secs()
-        .checked_div(FAST_INTERVAL.as_secs())
+        .checked_div(interval.as_secs())
         .unwrap_or(0)
         .saturating_add(1);
-    *next += FAST_INTERVAL.saturating_mul(u32::try_from(periods).unwrap_or(u32::MAX));
+    *next += interval.saturating_mul(u32::try_from(periods).unwrap_or(u32::MAX));
     true
+}
+/// Which share of the daily budget a fresh-quote round may claim: a minute scan once one is due,
+/// however late its tick, and otherwise a fast one.
+pub fn fresh_pace(next_minute: &mut tokio::time::Instant, now: tokio::time::Instant) -> FreshPace {
+    if round_due(next_minute, now, FRESH_MINUTE_INTERVAL) {
+        FreshPace::Minute
+    } else {
+        FreshPace::Fast
+    }
 }
 /// Per-chain checkpoint announcements used by finality and reconciliation.
 #[derive(Clone, Debug)]
@@ -130,6 +161,14 @@ pub enum ScannerError {
     /// One endpoint could not supply complete evidence.
     #[error("{0}")]
     Chain(#[from] ChainError),
+    /// One named endpoint failed a checkpoint read.
+    #[error("{endpoint} endpoint: {error}")]
+    Endpoint {
+        /// `read` or `verify`.
+        endpoint: &'static str,
+        /// The failed read.
+        error: ChainError,
+    },
     /// Persistence failed.
     #[error("{0}")]
     Database(#[from] sqlx::Error),
@@ -145,6 +184,25 @@ pub enum ScannerError {
     /// A supervised task stopped.
     #[error("scanner task failed: {0}")]
     Task(String),
+}
+impl ScannerError {
+    /// The failing endpoint and bounded reason of a checkpoint round, for logs and metrics.
+    fn checkpoint_failure(&self) -> (&'static str, &'static str) {
+        let (endpoint, error) = match self {
+            Self::Endpoint { endpoint, error } => (*endpoint, error),
+            Self::Disagreement => return ("both", "disagreement"),
+            Self::Database(_) => return ("none", "database"),
+            _ => return ("none", "other"),
+        };
+        let reason = match error {
+            ChainError::FinalizedHeadRegressed { .. } => "finalized_regressed",
+            ChainError::MissingField(_) => "missing_header",
+            ChainError::Transport(error) if error.is_timeout() => "timeout",
+            ChainError::Transport(_) | ChainError::Rpc(_) => "transport",
+            _ => "other",
+        };
+        (endpoint, reason)
+    }
 }
 /// Current token routing of a single payment chain.
 #[derive(Clone, Debug)]
@@ -339,6 +397,15 @@ pub async fn fast_once<R: ChainReader>(
     discover_once(pool, read, routes, Discovery::Hot(config), Utc::now()).await
 }
 
+/// The budget share of a fresh-quote tick.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FreshPace {
+    /// A minute scan is due, which may claim the entire daily budget.
+    Minute,
+    /// A tick between minute scans, which claims only while under half of it.
+    Fast,
+}
+
 /// Result of an optional fresh-quote discovery tick; exhaustion leaves normal discovery running.
 #[derive(Debug)]
 pub enum FreshQuoteRound {
@@ -346,6 +413,8 @@ pub enum FreshQuoteRound {
     Empty,
     /// Disabled or today's persisted budget is exhausted; no RPC call was made.
     BudgetExhausted,
+    /// Half of today's budget is spent, so only minute scans still run; no RPC call was made.
+    FastBudgetSpent,
     /// Candidates went through the same provisional ingestion as normal fast discovery.
     Scanned(db::ScanCommit),
 }
@@ -358,6 +427,7 @@ pub async fn fresh_quote_once_at<R: ChainReader>(
     read: &R,
     routes: &ChainRoutes,
     config: ScanConfig,
+    pace: FreshPace,
     now: DateTime<Utc>,
 ) -> Result<FreshQuoteRound, ScannerError> {
     config.validate().map_err(ScannerError::Configuration)?;
@@ -367,17 +437,26 @@ pub async fn fresh_quote_once_at<R: ChainReader>(
         if first.0.is_empty() {
             return Ok(FreshQuoteRound::Empty);
         }
-        if config.fresh_quote_rounds_per_day == 0
+        let (limit, refused) = match pace {
+            FreshPace::Minute => (
+                config.fresh_quote_rounds_per_day,
+                FreshQuoteRound::BudgetExhausted,
+            ),
+            FreshPace::Fast => (
+                config.fresh_quote_rounds_per_day / 2,
+                FreshQuoteRound::FastBudgetSpent,
+            ),
+        };
+        if limit == 0
             || !db::daily_budgets::claim_on(
                 pool,
                 now.date_naive(),
                 &format!("fresh_quote:{chain}"),
-                i32::try_from(config.fresh_quote_rounds_per_day)
-                    .map_err(|_| ScannerError::SnapshotChanged)?,
+                i32::try_from(limit).map_err(|_| ScannerError::SnapshotChanged)?,
             )
             .await?
         {
-            return Ok(FreshQuoteRound::BudgetExhausted);
+            return Ok(refused);
         }
         // Claim before the first network call; failures/cancellation also spend this round.
         topup_adapters::chain::evm::metrics::fresh_quote_workload(discover_pages(
@@ -397,6 +476,7 @@ pub async fn fresh_quote_once_at<R: ChainReader>(
         match &outcome {
             Ok(FreshQuoteRound::Empty) => "empty",
             Ok(FreshQuoteRound::BudgetExhausted) => "budget_exhausted",
+            Ok(FreshQuoteRound::FastBudgetSpent) => "fast_budget_spent",
             Ok(FreshQuoteRound::Scanned(_)) => "scanned",
             Err(_) => "failed",
         },
@@ -657,11 +737,7 @@ pub async fn coverage_once<R: ChainReader, V: ChainReader>(
     let checkpoint = chain_reads::checkpoint(pool, chain)
         .await?
         .ok_or(ScannerError::Disagreement)?;
-    let limit = if checkpoint.number.saturating_sub(cursor.number) > COVERAGE_LIMIT {
-        CATCHUP_LIMIT
-    } else {
-        COVERAGE_LIMIT
-    };
+    let limit = round_limit(chain, checkpoint.number.saturating_sub(cursor.number));
     let end = checkpoint.number.min(cursor.number.saturating_add(limit));
     if end < cursor.number {
         return Err(ScannerError::Disagreement);
@@ -718,11 +794,7 @@ pub async fn coverage_once<R: ChainReader, V: ChainReader>(
         .min()
     {
         // Address history can lag even while the global cursor is caught up.
-        let limit = if end.saturating_sub(start) > COVERAGE_LIMIT {
-            CATCHUP_LIMIT
-        } else {
-            COVERAGE_LIMIT
-        };
+        let limit = round_limit(chain, end.saturating_sub(start));
         ranges.push(Range {
             addresses: lagging,
             from: start,
@@ -1297,7 +1369,7 @@ pub async fn checkpoint_loop<R: ChainReader, V: ChainReader>(
     chain: u64,
     readers: (&R, &V),
     heads: &FinalizedHeads,
-    ready: impl Fn() -> bool,
+    ready: impl Fn() -> (bool, bool),
     cancellation: &CancellationToken,
 ) {
     let monitor = crate::observability::CronMonitor::checkpoint_scanner(chain);
@@ -1305,8 +1377,21 @@ pub async fn checkpoint_loop<R: ChainReader, V: ChainReader>(
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
         tokio::select! { _ = cancellation.cancelled() => break, _ = interval.tick() => {} }
-        if !ready() {
+        let not_ready = match ready() {
+            (true, true) => None,
+            (false, true) => Some("read"),
+            (true, false) => Some("verify"),
+            (false, false) => Some("both"),
+        };
+        if let Some(endpoint) = not_ready {
             monitor.check_in(false);
+            crate::observability::metrics::checkpoint_failure(chain, endpoint, "not_ready");
+            tracing::warn!(
+                chain_id = chain,
+                endpoint,
+                reason = "not_ready",
+                "checkpoint waits; no advance published"
+            );
             continue;
         }
         let result = tokio::select! {
@@ -1325,7 +1410,9 @@ pub async fn checkpoint_loop<R: ChainReader, V: ChainReader>(
                 );
             }
             Err(error) => {
-                tracing::warn!(chain_id=chain,%error,"checkpoint waits; no advance published")
+                let (endpoint, reason) = error.checkpoint_failure();
+                crate::observability::metrics::checkpoint_failure(chain, endpoint, reason);
+                tracing::warn!(chain_id=chain,endpoint,reason,%error,"checkpoint waits; no advance published")
             }
         }
     }
@@ -1425,24 +1512,29 @@ pub async fn run(
             let monitor = crate::observability::CronMonitor::fast_scanner(fast_chain.chain.chain_id);
             let start = tokio::time::Instant::now();
             let mut next_regular = start;
+            let mut next_minute = start;
             let mut interval = tokio::time::interval_at(start, FRESH_QUOTE_INTERVAL);
             interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             loop {
                 tokio::select! { _ = fast_token.cancelled() => break, _ = interval.tick() => {} }
-                let regular = regular_round_due(&mut next_regular, tokio::time::Instant::now());
+                let now = tokio::time::Instant::now();
+                let regular = round_due(&mut next_regular, now, FAST_INTERVAL);
                 if !regular {
                     if config.fresh_quote_rounds_per_day == 0
                         || !contract_read.contract_ready() || !contract_verify.contract_ready()
                         || crate::reconciler::chain_is_blocked(&fast_pool,fast_chain.chain.chain_id).await.unwrap_or(true) {
                         continue;
                     }
+                    let pace = fresh_pace(&mut next_minute, now);
                     let result = tokio::select! {
                         _ = fast_token.cancelled() => break,
-                        result = fresh_quote_once_at(&fast_pool,&fast_read,&fast_chain,config,Utc::now()) => result,
+                        result = fresh_quote_once_at(&fast_pool,&fast_read,&fast_chain,config,pace,Utc::now()) => result,
                     };
                     if let Err(error) = result { tracing::warn!(chain_id=fast_chain.chain.chain_id,%error,"fresh quote discovery waits"); }
                     continue;
                 }
+                // The regular round scans every open quote, so it also serves the minute scan.
+                fresh_pace(&mut next_minute, now);
                 if crate::reconciler::chain_is_blocked(&fast_pool,fast_chain.chain.chain_id).await.unwrap_or(true) {monitor.check_in(false); continue;}
                 if !contract_read.contract_ready() || !contract_verify.contract_ready() {
                     let checked=tokio::select! {
@@ -1482,8 +1574,10 @@ pub async fn run(
                 (&checkpoint_read, &checkpoint_verify),
                 &checkpoint_heads,
                 || {
-                    checkpoint_ready_read.contract_ready()
-                        && checkpoint_ready_verify.contract_ready()
+                    (
+                        checkpoint_ready_read.contract_ready(),
+                        checkpoint_ready_verify.contract_ready(),
+                    )
                 },
                 &checkpoint_token,
             )
@@ -1582,30 +1676,70 @@ mod tests {
     async fn fresh_ticks_share_regular_deadlines_and_slow_rounds_do_not_skip_regular_work() {
         let start = tokio::time::Instant::now();
         let mut next = start;
-        assert!(regular_round_due(&mut next, start));
-        for minute in 1..5 {
-            assert!(!regular_round_due(
+        assert!(round_due(&mut next, start, FAST_INTERVAL));
+        for tick in 1..20 {
+            assert!(!round_due(
                 &mut next,
-                start + Duration::from_secs(minute * 60)
+                start + FRESH_QUOTE_INTERVAL * tick,
+                FAST_INTERVAL
             ));
         }
-        assert!(regular_round_due(&mut next, start + FAST_INTERVAL));
-        assert!(!regular_round_due(&mut next, start + FAST_INTERVAL));
+        assert!(round_due(&mut next, start + FAST_INTERVAL, FAST_INTERVAL));
+        assert!(!round_due(&mut next, start + FAST_INTERVAL, FAST_INTERVAL));
         // Simulate a slow round crossing more than one normal deadline. It runs normal work
         // once on return and retains the original phase; no catch-up fresh burst is required.
-        assert!(regular_round_due(
+        assert!(round_due(
             &mut next,
-            start + Duration::from_secs(950)
+            start + Duration::from_secs(950),
+            FAST_INTERVAL
         ));
         assert_eq!(next, start + Duration::from_secs(1200));
-        assert!(!regular_round_due(
+        assert!(!round_due(
             &mut next,
-            start + Duration::from_secs(960)
+            start + Duration::from_secs(960),
+            FAST_INTERVAL
         ));
-        assert!(regular_round_due(
+        assert!(round_due(
             &mut next,
-            start + Duration::from_secs(1200)
+            start + Duration::from_secs(1200),
+            FAST_INTERVAL
         ));
+    }
+
+    #[tokio::test]
+    async fn checkpoint_failures_name_the_endpoint_and_a_bounded_reason() {
+        let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let read = |url: String| async move {
+            topup_adapters::chain::evm::EvmClient::with_timeout(&url, Duration::from_millis(50))
+                .unwrap()
+                .latest_head()
+                .await
+                .unwrap_err()
+        };
+        let timeout = read(format!("http://{}", silent.local_addr().unwrap())).await;
+        drop(silent);
+        for (error, reason) in [
+            (
+                ChainError::FinalizedHeadRegressed {
+                    previous: 2,
+                    current: 1,
+                },
+                "finalized_regressed",
+            ),
+            (ChainError::MissingField("price block"), "missing_header"),
+            (timeout, "timeout"),
+            (read("http://127.0.0.1:1".into()).await, "transport"),
+        ] {
+            let error = ScannerError::Endpoint {
+                endpoint: "read",
+                error,
+            };
+            assert_eq!(error.checkpoint_failure(), ("read", reason));
+        }
+        assert_eq!(
+            ScannerError::Disagreement.checkpoint_failure(),
+            ("both", "disagreement")
+        );
     }
 
     #[test]

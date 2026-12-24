@@ -608,22 +608,22 @@ mod tests {
                     "../../../deploy/environments/phala-network/production/topup/topup.yaml"
                 ),
                 10,
-                12_000,
+                [12_000, 1_000].as_slice(),
             ),
             (
                 include_str!("../../../deploy/environments/phala-network/staging/topup/topup.yaml"),
                 1,
-                1_000,
+                &[1_000; 4],
             ),
         ] {
             let parsed = Config::parse(yaml).unwrap();
             assert_eq!(parsed.max_refund_attachments_per_day, refunds);
-            assert!(
-                parsed
-                    .rpc
-                    .iter()
-                    .all(|rpc| rpc.max_issued_addresses == addresses)
-            );
+            let caps: Vec<_> = parsed
+                .rpc
+                .iter()
+                .map(|rpc| rpc.max_issued_addresses)
+                .collect();
+            assert_eq!(caps, addresses);
         }
     }
 

@@ -20,12 +20,52 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
   `cause` field is `invalid_marker`, `progress_stale`, `base_backup`, `archive_backlog` or
   `wal_age`; one continuous failure stays one alert when its cause changes.
 
+### Changed
+
+- Base and Base Sepolia credit at depth 21 by default and in Phala's staging and production, up
+  from 3: with 200 ms blocks that is again 4 s after inclusion, about 7 s after paying. Open quotes
+  and deposits still `detected` at the upgrade wait for the new depth; a deposit already `confirmed`
+  at depth 3 is credited without waiting again. No route version changes. A deployment
+  whose routes write `confirmations: 3` on Base keeps it, but every route of a chain must agree, so
+  write the value on all of them or none.
+- Production's `max_issued_addresses` on Base is 1,000, down from 12,000, so that the shared Ankr
+  budget keeps ten-percent headroom with Base's 200 ms blocks (deploy/RPC.md). Ethereum keeps
+  12,000. Before upgrading, run the address capacity check: a deployment with more issued
+  addresses than its cap is refused. Ankr's daily alert allocations move to 19,950 calls for
+  production and 5,050 for staging.
+- Coverage log requests to one endpoint start at least 1.1 s apart, across all ranges of a round:
+  two in one second would exceed Infura's free tier. A full Base catch-up range takes at least 43 s
+  on Ankr and Infura and 127 s on BlockPI.
+- Endpoints listed in a `quota_alerts.rpc` account share a per-second budget, retries included: 7
+  requests for `calls`, 200 RU for `blockpi_ru` and 255 credits for `infura_credits`. These are shares
+  of the free tiers' limits, so that production, staging and their preflights fit together
+  (deploy/RPC.md). A deployment on a paid plan that lists its accounts there is held to them too.
+- Open quotes are scanned every 15 seconds instead of every minute while under half of
+  `discovery.fresh_quote_rounds_per_day`, then every minute as before. An unhinted payment to an
+  open quote is found in about 8 seconds on average instead of 30. The daily budget is unchanged, so
+  continuous quoting reaches the five-minute fallback after about 3 hours a day instead of 5.
+  `topup_fresh_quote_rounds_total` gains the result `fast_budget_spent`.
+- A checkpoint round re-reads a finalized head once, after two seconds, when an endpoint answers
+  below its own earlier head, instead of failing on one stale gateway node. Hash conflicts still
+  freeze the chain at once. Failed rounds log `endpoint` and `reason` and count in the new metric
+  `topup_checkpoint_failures_total{chain_id,endpoint,reason}`.
+- `TopupRpcAccountingFailed` fires after four consecutive failed usage flushes (two minutes), not
+  one: a failed flush keeps its counts and the next one writes them. Each failure logs whether it
+  was a timeout or a database error, and `topup_rpc_accounting_failures_total` still counts all. A
+  failed final flush at shutdown has no next one, so it alerts at once with the number of `unsaved`
+  calls.
+
 ### Fixed
 
 - The `topup-backup` monitor no longer fails for minutes at a time because a WAL progress sample
   was taken while a segment was uploading. The WAL gap in bytes is now a diagnostic; every age
   limit, including the 60-second limit on the newest archived WAL, is unchanged.
 - The backup job keeps sampling WAL progress right after a base backup.
+- Base and Base Sepolia make a block every 200 ms since the Denim upgrade, not every 2 s. Dual
+  coverage now catches up 57,600 blocks a round there instead of 19,200, which only just kept up
+  with the 18,000 blocks made each hour, so backlogs drain and `TopupRpcCoverageLag` clears.
+  `typical_credit_seconds` and the confirmation wait use each chain's own block time; OP Mainnet
+  and OP Sepolia keep 2 s.
 
 ### JS SDK (`@phala/pay`, `@phala/pay-react`, `@phala/pay-server`)
 

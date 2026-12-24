@@ -41,7 +41,7 @@ The **hot set** is addresses with any quote created in the last 24 hours (all st
 deposit whose chain `block_time` is within the last seven days (all states). The optional attested
 `discovery.quote_window_hours` and `discovery.deposit_window_days` configure those windows.
 Activity is queried afresh each round, so creating a quote makes its address eligible immediately. An extra
-60-second pass covers only open, unexpired quotes during their validity, subject to a
+15-second pass covers only open, unexpired quotes during their validity, subject to a
 persisted per-chain UTC-day round budget (F). Regular ticks replace coincident extra ticks;
 empty sets cost zero RPC and no claim. The extra pass never advances the global fast cursor,
 so other hot recipients retain full discovery. See the [fresh-quote allocation](#53-latency-and-recovery-targets).
@@ -257,7 +257,7 @@ coverage meet the same key (`ON CONFLICT DO NOTHING`; marked rows are skipped by
 #### Confirmation waits and slow lane L
 
 Normal head probes are bounded and persisted independently of the one full evidence read.
-For Depth, with block time T=12 s on Ethereum and 2 s on Base:
+For Depth, with the chain's block time T (12 s on Ethereum, 2 s on OP Mainnet, 200 ms on Base):
 
 ```text
 B = deposit.block_number + required_depth − 1
@@ -497,13 +497,15 @@ measurement record, separate from pricing-page claims.
 
 [RPC operations](../../deploy/RPC.md#worst-case-pilot-budget) is the authoritative budget:
 five-minute read discovery, ten-minute dual checkpoints, hourly dual coverage, adaptive
-19,200-block recovery, seven six-hour custody routes, opening captures, prices, deposits,
+19,200-block recovery (57,600 on Base), seven six-hour custody routes, opening captures, prices, deposits,
 hints, factory receipt fallbacks, Safe proofs, refunds and S/L stock/turnover. Steady-state
-coverage is `24·(k+1)` per chain/endpoint, with BlockPI splitting Base's hourly range into two.
+coverage is `24·(k+1)` per Ethereum chain/endpoint; Base's hourly 18,000 blocks need seven times
+that on Ankr/Infura and nineteen times on BlockPI.
 New addresses start caught up; no daily lagging chunk or four daily catch-up rounds are billed.
 An explicit 9,000-method/account/month recovery reserve replaces those terms.
 
-Production uses 12,000 historical addresses but budgets at most 2,000 hot recipients/chain;
+Production uses 12,000 historical addresses on Ethereum but budgets at most 2,000 hot recipients,
+and 1,000 on Base;
 staging's historical cap is 1,000. The hot set counts addresses quoted in the last 24 hours or
 with a deposit in the last seven days, across all states. Quotes can share snapshots, so Q does not
 bound hot recipients. Per-chain DB gauges/alerts detect hot-set growth above 2,000 and rolling
@@ -521,8 +523,8 @@ L retains 86 head methods/environment/day and its independent stock/entry limits
 Hints are charged separately in full despite their confirmation-only handoff savings; hint
 proof never establishes final_at and Finalized policy keeps the normal full path.
 
-Production D152/H300/Q600/F240/refunds10/10 and staging D10/H20/Q30/F30/refunds1/1 leave modeled
-headroom of 10.01% Ankr, 71.61% Infura and 59.49% BlockPI, including monthly recovery.
+Production D132/H300/Q600/F240/refunds10/10 and staging D10/H20/Q30/F30/refunds1/1 leave modeled
+headroom of 11.21% Ankr, 66.22% Infura and 57.95% BlockPI, including monthly recovery.
 D, issuance, factory and Safe limits remain operational; H/Q and historical address/refund caps
 are atomic admission limits. Non-refund work uses ×1.1, refunds reserve all three transport
 attempts; this is not headroom when every non-refund method exhausts retries. Keep provider
@@ -536,7 +538,7 @@ healthy-operation SLOs and backlog exceptions:
 
 | Path | Scheduling target |
 |---|---|
-| Manual transfer | Discovery in 0–60 s for a fresh open quote while F remains; otherwise 0–5 min, then confirmation and processing |
+| Manual transfer | Discovery in 0–15 s for a fresh open quote in the first half of F, 0–60 s in the second; otherwise 0–5 min, then confirmation and processing |
 | Admitted checkout hint | Instant processing path; seconds at route confirmation |
 | Depth confirmation | About 4 s after expected depth when healthy; lag waits up to the current normal probe interval, at most 64 s, then L |
 | Safe / Finalized confirmation | One 384 s epoch interval after the corresponding head meets the requirement, within the normal window |
@@ -546,11 +548,13 @@ healthy-operation SLOs and backlog exceptions:
 | Custody discrepancy | ≤ about 430 min (7 h 10 min) after finality, plus sweep runtime at the default six-hour cadence; settled, caught-up forwarders |
 | Recovery from ≤24 h equivalent backlog | ≤12 h continuous healthy operation, within work allowances |
 
-Fresh open quotes get an extra read-only discovery tick every 60 s while still before expiry. The regular five-minute tick replaces the coincident fresh tick. An empty per-chain
+Fresh open quotes get an extra read-only discovery tick every 15 s while still before expiry.
+Ticks between minute scans may only claim while under F/2, so a busy day keeps one-minute rounds for
+its later quotes. The regular five-minute tick replaces the coincident fresh tick. An empty per-chain
 set makes no RPC calls or budget claim. Persisted `daily_budgets` claims (`fresh_quote:<chain>`)
 limit extra rounds to F=240/production chain/UTC day and 30/staging chain; failure consumes a
 claim, restart does not reset it, and exhaustion silently falls back to normal discovery. F240
-covers about five hours of active quotes after coincident ticks are skipped. Fresh rounds use
+covers about 32 minutes of active quotes at 15 s, then two and a half hours at 60 s. Fresh rounds use
 the same token/topic filtering, provisional insert and pending-view path. They re-read from the
 normal fast cursor and never advance it, preserving five-minute discovery of all other hot
 recipients. Only the existing dual-confirmation/coverage pipeline can publish dual evidence.

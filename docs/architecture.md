@@ -562,7 +562,7 @@ credit not yet final (§7) bounds what is exposed meanwhile.
 | Chain family | Values | Default |
 |---|---|---|
 | Ethereum L1 (mainnet 1, Sepolia, Holesky, Hoodi, Anvil 31337) | a depth ≥ 1, or `finalized` | 2 (credited about 30 s after paying): depth-1 reorgs are routine, deeper ones were not observed |
-| OP-stack L2 (OP 10, Base 8453, Base Sepolia, OP Sepolia) | a depth ≥ 1 on the sequencer's unsafe head, `safe` (derived from data posted to L1), or `finalized` | 3 (credited about 7 s after paying): Base reports one reorged L2 block ever and none after batching to L1 (design D1, owner decision of 2026-10-02) |
+| OP-stack L2 (OP 10, Base 8453, Base Sepolia, OP Sepolia) | a depth ≥ 1 on the sequencer's unsafe head, `safe` (derived from data posted to L1), or `finalized` | 21 on Base and Base Sepolia, 3 on OP Mainnet and OP Sepolia (4 s after inclusion, credited about 7 s after paying): Base reports one reorged L2 block ever and none after batching to L1 (design D1, owner decision of 2026-10-02) |
 | Any other chain | `finalized` | `finalized` |
 
 **Endpoints and evidence.** Each payment or price chain has one Ankr `read` and one independent
@@ -606,11 +606,14 @@ at most four tasks in flight. See the operator [API admission limits](configurat
 **Agreed checkpoints** are checked and published independently every 600 seconds, only after
 both sources agree at the lower finalized height and retain the previous checkpoint's hash.
 Only the ahead endpoint needs a numbered pin read; equal-height finalized headers are reused.
+An endpoint whose finalized head is below its own highest answer is read once more after two seconds;
+a head still stale fails the round without freezing the chain.
 A conflict freezes the chain; finality, reversal and refunds consume these published advances.
 
 **Finalized dual coverage** runs every 3,600 seconds, staggered by chain, using the stored
 checkpoint without repeating its advance. Coverage ends at `e = min(checkpoint, cursor + L)`,
-with `L = 19,200` when persisted cursor lag exceeds 3,000 blocks, otherwise `L = 3,000`. Lagging address history selects its bound from its own backlog to `e`,
+with `L = 19,200` (57,600 on Base and Base Sepolia, whose 200 ms blocks make 18,000 an hour) when
+persisted cursor lag exceeds 3,000 blocks, otherwise `L = 3,000`. Lagging address history selects its bound from its own backlog to `e`,
 independently of the global cursor.
 The stored checkpoint supplies `e`'s hash/time when equal; intermediate boundaries require fresh
 agreement on both endpoints. The coverage-lag warning is two hours.
@@ -647,7 +650,7 @@ caught-up addresses become `backfilled`. New issuance starts at agreed checkpoin
 `dual_covered_through=c`, `backfilled=true` and `backfilled_through=c`; funding at or before `c`
 is outside discovery and crediting and becomes the immutable custody opening below. Historical
 restore/reissue preserves its earlier inclusive boundary. Issuance requires initialized dual coverage and respects
-the configured `rpc[].max_issued_addresses` cap (12,000 production, 1,000 staging). Empty chains start at the agreed checkpoint; an upgraded or restored
+the configured `rpc[].max_issued_addresses` cap (production 12,000 on Ethereum and 1,000 on Base, staging 1,000). Empty chains start at the agreed checkpoint; an upgraded or restored
 chain starts at `min(min(created_block).saturating_sub(1), checkpoint)`, with its header read on
 both endpoints. Startup rebases an old cursor above dual coverage. Lowering `created_block`
 atomically clears its dual marker, lowers the compatibility cursor as needed and clears its time.
@@ -1659,7 +1662,7 @@ defaulted addresses from it. The defaults and why:
 
 | Value | Default |
 |---|---|
-| `chain.confirmations` | per chain family (§8): 2 on Ethereum L1, 3 on OP-stack, `finalized` elsewhere; a route may require more (for example `finalized`), and a family accepts only its values |
+| `chain.confirmations` | per chain (§8): 2 on Ethereum L1, 21 on Base, 3 on OP Mainnet, `finalized` elsewhere; a route may require more (for example `finalized`), and a family accepts only its values |
 | `chain.implementation` | the factory's first `CREATE` (nonce 1), which its constructor deploys; startup verifies `implementation()` on chain (§4) |
 | `chain.sanctions_oracle` | Deprecated: parsed for N-1 rollback, unused by N; removed in N+1. |
 | `sanctions.max_staleness` | Service configuration, default `24h`; maximum successful verification age for a clear verdict. |

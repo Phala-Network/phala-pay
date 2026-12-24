@@ -214,7 +214,7 @@ finance. Mainnet is not deployed; Phala Cloud's integration is a draft PR and is
 
 | # | Topic | Decision | Standard followed |
 |---|---|---|---|
-| D1 | Credit timing | Credit at the stricter of the route floor and the account's payment settings (Ethereum depth 2, about 30 s after paying; OP-stack depth 3 on the unsafe head, about 7 s); identity by receipt log position; follow re-inclusion; `reversed` + `deposit.reversed` only for a proven-dropped transaction | Exchange confirmations (Kraken, Binance); BTCPay confirmation setting; Etherscan "Dropped & Replaced"; Stripe post-success ACH failure → dispute |
+| D1 | Credit timing | Credit at the stricter of the route floor and the account's payment settings (Ethereum depth 2, about 30 s after paying; OP-stack 4 s of blocks on the unsafe head, depth 21 on Base, about 7 s); identity by receipt log position; follow re-inclusion; `reversed` + `deposit.reversed` only for a proven-dropped transaction | Exchange confirmations (Kraken, Binance); BTCPay confirmation setting; Etherscan "Dropped & Replaced"; Stripe post-success ACH failure → dispute |
 | D2 | Custody | Non-custodial: forwarders pay only the merchant's treasury | BTCPay Server; FinCEN FIN-2019-G001 §1.1, §4.2 |
 | D3 | Contracts | One permissionless factory per chain; clones carry `treasury` as the only immutable arg; public `flush` with per-target failure isolation | OZ `Clones.cloneDeterministicWithImmutableArgs` (pinned 5.7.0); BitGo public `flush()`; Multicall3 `allowFailure` |
 | D4 | Sweeping | The merchant sweeps with its own wallet or Safe and pays gas; the SDK builds the call or a Safe Transaction Builder batch | BTCPay (merchant wallet); Safe Transaction Builder JSON |
@@ -240,7 +240,7 @@ block hash and the same log and the block has reached the **required confirmatio
 | Chain family | Confirmation values | Default |
 |---|---|---|
 | Ethereum L1 (mainnet, Sepolia) | a depth `head − block + 1 ≥ n`, or `finalized` | 2 |
-| OP-stack L2 (Base, when enabled) | a depth on the sequencer's unsafe head, `safe` (derived from data posted to L1), or `finalized`; any depth < `safe` < `finalized` | 3 |
+| OP-stack L2 (Base, when enabled) | a depth on the sequencer's unsafe head, `safe` (derived from data posted to L1), or `finalized`; any depth < `safe` < `finalized` | 4 s after inclusion: 21 on Base, 3 on OP Mainnet |
 
 The required confirmation is the **stricter of the route's value and the account's policy**. The
 route value is the floor and default; an account may require more for a chain (for example
@@ -260,12 +260,12 @@ finalized block costs at least one third of staked ETH
 ([ethereum.org, proof-of-stake](https://ethereum.org/developers/docs/consensus-mechanisms/pos/)).
 The owner accepts the residual risk because a reversal is recoverable (below).
 
-**Why 3 on OP-stack (owner decision, 2026-10-02).** This replaces the earlier rule of crediting
+**Why 4 seconds on OP-stack (owner decision, 2026-10-02).** This replaces the earlier rule of crediting
 an OP-stack chain only at `safe`, about 5 minutes, and never on the sequencer's unsafe head. The
 owner asked for credit as fast as is reasonable, under the protections Ethereum's depth 2 already
 has: the finality watch below and the per-account cap on credit that is not final yet
-(`max_unfinalized_credit`; a deposit past it is credited at finality). Depth 3 is a product-risk
-choice, not a proof that the unsafe head is as safe as Ethereum at depth 2. Base, sampled on
+(`max_unfinalized_credit`; a deposit past it is credited at finality). That depth
+is a product-risk choice, not a proof that the unsafe head is as safe as Ethereum at depth 2. Base, sampled on
 2026-10-02, reports that "Only a single Base L2 block has ever reorged" at L2 inclusion, about 2 s
 after sending, and that "There has never been a reorg of L2 blocks that were batched to Ethereum
 L1"; its sequencer keeps a lag from the L1 tip, "so typical L1 reorgs have no effect"
@@ -278,9 +278,19 @@ reorganization risks"
 ([Circle, required block confirmations](https://developers.circle.com/cctp/required-block-confirmations));
 Coinbase's default x402 facilitator settles a payment once it has the transaction's first receipt
 ([coinbase/x402, `exact` EVM facilitator](https://github.com/coinbase/x402/blob/main/typescript/packages/mechanisms/evm/src/exact/facilitator/eip3009.ts)).
-Depth 3 is the block and two more, 4 s after inclusion, typically credited about 7 s after paying
-(`typical_credit_seconds`), twice the depth of the one reorg Base reports; the account cap plays
-the role of Circle's allowance, per account.
+The decision was depth 3 with 2 s blocks: the block and two more, 4 s after inclusion, typically
+credited about 7 s after paying (`typical_credit_seconds`). The account cap plays the role of
+Circle's allowance, per account.
+
+*Base since Denim.* Base's Denim upgrade shortened its blocks from 2 s to 200 ms (Base Sepolia on
+2026-10-21, mainnet on 2026-11-05;
+[Base, 200ms native blocks](https://docs.base.org/upgrades/denim/200ms-blocks)), which cut depth 3
+to 0.4 s after inclusion. What the wait buys is time for the sequencer to replace a block or for the
+two providers to diverge, not a number of blocks, so Base's depth is 21: 20 blocks of 200 ms on top
+of the payment's restore the 4 s. The new depth applies from the upgrade to every deposit still
+`detected`; one already `confirmed` at depth 3 is credited without waiting again. Each environment
+runs one instance, which an upgrade stops first, so the two depths never run side by
+side. OP Mainnet and OP Sepolia keep 2 s blocks and depth 3. A chain that changes its block time needs its depth reviewed again.
 
 *Residual risk.* A sequencer outage that loses unsafe blocks, or a batcher that lets the
 sequencing window lapse so that derivation replaces the unsafe chain with blocks without the

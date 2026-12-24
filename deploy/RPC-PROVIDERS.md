@@ -21,8 +21,8 @@ volumes. Use it to choose a `read` and `verify` pair for each environment.
   and Base. Staging keeps Ankr + Infura on its two payment chains and two mainnet price chains.
   One account per company: Ankr is shared, Infura is staging-only, and the two BlockPI keys share
   one account quota. Under the [total budget](RPC.md#worst-case-pilot-budget), shared Ankr
-  uses 89.99% of its stop line at D152/H300/Q600/F240/checks100/refunds10/10, with 12,000 historical addresses
-  and at most 2,000 hot recipients per production chain. Staging uses D10/H20/Q30/F30/checks10/refunds1/1
+  uses 88.79% of its stop line at D132/H300/Q600/F240/checks100/refunds10/10, with 12,000 historical
+  addresses and at most 2,000 hot recipients on Ethereum, and 1,000 addresses on Base. Staging uses D10/H20/Q30/F30/checks10/refunds1/1
   at 1,000 addresses/chain. The budget includes unbatched openings and monthly recovery; see
   the authoritative formulas before changing load.
 - **Allocation C (next candidate, untested):** replace staging read with Chainstack free on
@@ -86,9 +86,9 @@ Transfer `eth_getLogs` with 1,000 distinct synthetic recipient topics. No tokens
 | BlockPI | Base | 53,302,445 | 677 ms / 1,000 successes | 1,000 | 2,369 ms / empty success |
 
 The log ranges contain exactly the configured per-request maximum: 3,000 Ankr/1,000 BlockPI,
-ending at the recorded pin. A normal hourly Base range is about 1,800 blocks, so the production
-adapter issues two BlockPI requests. This check exercises a full supported slice rather than
-sending an unsupported 1,800-block BlockPI request. Transfer signature is topic0; topic1 is
+ending at the recorded pin. A normal hourly Base range is about 18,000 blocks since the 200 ms Denim
+upgrade (about 1,800 when this was measured), so the production adapter issues eighteen or nineteen
+BlockPI requests. This check exercises one full supported slice. Transfer signature is topic0; topic1 is
 unrestricted; topic2 is the 1,000-recipient OR list, without a token-address filter.
 Synthetic recipients are the last 20 bytes of SHA-256 of `phala-pay-capacity-2026-10-30:<i>`
 for i=0..999. Multicall3 is `0xcA11bde05977b3631167028862bE2a173976CA11`, with

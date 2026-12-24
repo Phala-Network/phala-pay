@@ -3,6 +3,7 @@
 
 pub mod endpoint;
 pub mod metrics;
+pub mod rate_limit;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::fmt::{self, Formatter};
@@ -36,6 +37,10 @@ use topup_core::route::{ChainHeads, Confirmations};
 pub const MAX_BLOCKS_PER_REQUEST: u64 = 2_000;
 /// Maximum recipient count in one `eth_getLogs` request.
 pub const MAX_ADDRESSES_PER_REQUEST: usize = 1_000;
+/// Least time between the starts of an endpoint's coverage `eth_getLogs` requests, for the
+/// strictest provider: Infura's free tier allows 500 credits/s at 255 a request, so any second may
+/// hold only one. The extra 100 ms absorbs delivery jitter. BlockPI's 400 RU/s at 50 allows eight.
+const COVERAGE_LOG_SPACING: Duration = Duration::from_millis(1_100);
 /// Block timestamps kept per client; the head scan revisits the same recent blocks every poll.
 const BLOCK_TIME_CACHE_CAPACITY: usize = 1_024;
 
@@ -603,6 +608,8 @@ pub struct EvmClient {
     http: reqwest::Client,
     state: Arc<endpoint::EndpointState>,
     max_log_blocks: u32,
+    /// Start of the last coverage log request, across partitions, rounds and clones.
+    last_coverage_log: Arc<tokio::sync::Mutex<Option<tokio::time::Instant>>>,
     facts: Arc<ImmutableFacts>,
 }
 
@@ -651,9 +658,33 @@ impl EvmClient {
             .map_err(|_| metrics::RpcAccountingError)
     }
 
+    /// Hold every request of all clones to the limit of the provider account it bills. The first
+    /// limiter installed stays.
+    pub fn limit_rate_with(&self, limiter: &Arc<rate_limit::RateLimiter>) {
+        self.state.limiter.get_or_init(|| Arc::clone(limiter));
+    }
+
+    /// Whether both endpoints wait for the same account limit.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn shares_rate_limit_with(&self, other: &Self) -> bool {
+        match (self.state.limiter.get(), other.state.limiter.get()) {
+            (Some(own), Some(other)) => Arc::ptr_eq(own, other),
+            _ => false,
+        }
+    }
+
     /// Enforce the hint's 12 read / 8 verify calls over its entire future, retries included.
     pub async fn hint_call_limits<T>(&self, verify: &Self, work: impl Future<Output = T>) -> T {
         metrics::task_call_limits(self.labels.clone(), verify.labels.clone(), work).await
+    }
+
+    /// Waits until [`COVERAGE_LOG_SPACING`] has passed since the endpoint's last coverage log request.
+    async fn pace_coverage_log(&self) {
+        let mut last = self.last_coverage_log.lock().await;
+        if let Some(previous) = *last {
+            tokio::time::sleep(COVERAGE_LOG_SPACING.saturating_sub(previous.elapsed())).await;
+        }
+        *last = Some(tokio::time::Instant::now());
     }
 
     /// Creates a client with the production request timeout.
@@ -699,6 +730,7 @@ impl EvmClient {
             http,
             state,
             max_log_blocks: 3_000,
+            last_coverage_log: Arc::default(),
             facts: Arc::new(ImmutableFacts::default()),
         })
     }
@@ -1654,6 +1686,7 @@ impl FinalizedReader {
         Ok(transfers)
     }
 
+    /// Discovery filters by token and sends at once; coverage reads every token, paced.
     async fn partitioned_transfers(
         &self,
         addresses: &[Address],
@@ -1675,6 +1708,9 @@ impl FinalizedReader {
         let mut ignored = Vec::new();
         for (start, end) in log_windows(from, to, self.client.max_log_blocks)? {
             for batch in addresses.chunks(MAX_ADDRESSES_PER_REQUEST) {
+                if !discovery {
+                    self.client.pace_coverage_log().await;
+                }
                 for log in self
                     .raw_transfer_logs(&tokens, Recipients::Topic(batch), start, end)
                     .await?
@@ -2073,6 +2109,7 @@ impl ChainReader for FinalizedReader {
         for (window_from, window_to) in
             log_windows(from_block, to_block, self.client.max_log_blocks)?
         {
+            self.client.pace_coverage_log().await;
             logs.extend(
                 self.factory_logs_request(factory, &forwarders, window_from, window_to)
                     .await?,
@@ -2757,6 +2794,60 @@ mod tests {
         );
         server.abort();
         let _ = server.await;
+    }
+
+    /// Infura's free tier bills 255 credits a log request against 500 a second.
+    #[tokio::test]
+    async fn coverage_spaces_its_log_requests_and_discovery_does_not() {
+        use axum::{Json, Router, routing::post};
+        use serde_json::json;
+
+        let arrivals = Arc::new(Mutex::new(Vec::new()));
+        let captured = arrivals.clone();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let node = Router::new().route(
+            "/",
+            post(move |Json(body): Json<Value>| {
+                let captured = captured.clone();
+                async move {
+                    captured.lock().unwrap().push(tokio::time::Instant::now());
+                    Json(json!({"jsonrpc": "2.0", "id": body["id"], "result": []}))
+                }
+            }),
+        );
+        let server = tokio::spawn(async move { axum::serve(listener, node).await.unwrap() });
+        let client = EvmClient::new(&url).unwrap().with_max_log_blocks(100);
+        let reader = FinalizedReader::new(Arc::new(client));
+        let token = Address::repeat_byte(0xcd);
+        let rules = TransferRules {
+            minimums: [(token, AtomicAmount::default())].into(),
+            ..TransferRules::default()
+        };
+        let recipients = [Address::repeat_byte(1)];
+        let proven = BTreeSet::new();
+
+        let started = tokio::time::Instant::now();
+        reader
+            .discovery_logs(&recipients, 1, 200, &rules, &proven)
+            .await
+            .unwrap();
+        assert!(started.elapsed() < COVERAGE_LOG_SPACING);
+        assert_eq!(std::mem::take(&mut *arrivals.lock().unwrap()).len(), 2);
+
+        // A round covers its forward and lagging ranges as two partitions.
+        for (from, to) in [(101, 200), (1, 100)] {
+            reader
+                .coverage_partition(token, &recipients, from, to, &rules, &proven)
+                .await
+                .unwrap();
+        }
+        server.abort();
+        let arrivals = arrivals.lock().unwrap();
+        assert_eq!(arrivals.len(), 4, "a transfer and a factory window each");
+        for pair in arrivals.windows(2) {
+            assert!(pair[1] - pair[0] >= Duration::from_secs(1));
+        }
     }
 
     #[tokio::test]

@@ -3,11 +3,12 @@
 use chrono::{NaiveDate, Utc};
 use sqlx::PgPool;
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 use topup_adapters::chain::evm::metrics::{
-    RpcAccountingError, RpcCallRecorder, rpc_accounting_failed,
+    RpcAccountingError, RpcCallRecorder, rpc_accounting_failed, rpc_accounting_outage,
 };
 use uuid::Uuid;
 
@@ -22,6 +23,10 @@ pub struct Usage {
     pub calls: i64,
 }
 
+/// Consecutive failed flushes, two minutes of them, before the accounting alert. Counts are kept
+/// and the next flush writes them, so an isolated failure loses nothing.
+const OUTAGE_FLUSHES: u32 = 4;
+
 type Key = (String, i64, &'static str);
 #[derive(Clone, Debug, PartialEq)]
 struct Day {
@@ -34,6 +39,8 @@ struct Day {
 #[derive(Debug, Default)]
 pub struct Recorder {
     days: Mutex<BTreeMap<NaiveDate, Day>>,
+    /// Calls no flush has written yet; changed only under the `days` lock or by the flush itself.
+    unsaved: AtomicU64,
 }
 
 impl Recorder {
@@ -50,16 +57,16 @@ impl Recorder {
                 .entry((provider.to_owned(), chain, method))
                 .or_default();
             *count = count.saturating_add(1);
+            self.unsaved.fetch_add(1, Ordering::Relaxed);
         }
     }
 
     /// Flush a cumulative snapshot with one upsert. Failed writes leave every count in memory.
     pub async fn flush(&self, pool: &PgPool) -> Result<(), sqlx::Error> {
-        let snapshot = self
-            .days
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
+        let (snapshot, unsaved) = {
+            let days = self.days.lock().unwrap_or_else(PoisonError::into_inner);
+            (days.clone(), self.unsaved.load(Ordering::Relaxed))
+        };
         let mut dates = Vec::new();
         let mut epochs = Vec::new();
         let mut providers = Vec::new();
@@ -85,6 +92,7 @@ impl Recorder {
             DO UPDATE SET calls=GREATEST(rpc_daily_usage.calls,EXCLUDED.calls)")
             .bind(dates).bind(epochs).bind(providers).bind(chains).bind(methods).bind(counts)
             .execute(pool).await?;
+        self.unsaved.fetch_sub(unsaved, Ordering::Relaxed);
         // Keep today's cumulative epoch; drop old epochs only when no calls arrived during I/O.
         // A late/backwards-clock old-day call then gets a fresh epoch, preserving its count too.
         let today = Utc::now().date_naive();
@@ -93,21 +101,53 @@ impl Recorder {
         Ok(())
     }
 
-    /// Flush every 30 seconds and once at shutdown. Failure retains pending counters for retry.
+    /// Flush every 30 seconds and once at shutdown. Failure retains pending counters for retry,
+    /// except the last one's, which nothing retries: it alerts at once with the calls at stake.
     /// Crash loss is at most one interval with a healthy DB; outages can extend that window.
     pub async fn run(&self, pool: PgPool, cancellation: CancellationToken) {
         let mut interval = tokio::time::interval(Duration::from_secs(30));
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut consecutive = 0_u32;
         loop {
             let stopping = tokio::select! {
                 () = cancellation.cancelled() => true,
                 _ = interval.tick() => false,
             };
-            if !matches!(
-                tokio::time::timeout(Duration::from_secs(1), self.flush(&pool)).await,
-                Ok(Ok(()))
-            ) {
+            let failure =
+                match tokio::time::timeout(Duration::from_secs(1), self.flush(&pool)).await {
+                    Ok(Ok(())) => None,
+                    Ok(Err(error)) => Some(("database", error.to_string())),
+                    Err(elapsed) => Some(("timeout", elapsed.to_string())),
+                };
+            if let Some((reason, error)) = failure {
+                consecutive = consecutive.saturating_add(1);
                 rpc_accounting_failed();
+                if consecutive >= OUTAGE_FLUSHES {
+                    rpc_accounting_outage();
+                }
+                let unsaved = self.unsaved.load(Ordering::Relaxed);
+                if stopping && unsaved > 0 {
+                    // Straight to Sentry, which flushes at exit: the health monitor that raises
+                    // this alert is stopping too, and the database may be what failed.
+                    tracing::error!(
+                        tags.alert = "TopupRpcAccountingFailed",
+                        tags.component = "rpc-accounting",
+                        tags.severity = "warning",
+                        reason,
+                        error,
+                        unsaved,
+                        "final RPC usage flush failed; these calls may be missing from the daily total"
+                    );
+                } else {
+                    tracing::warn!(
+                        reason,
+                        error,
+                        consecutive,
+                        "RPC usage flush failed; counts are kept for the next flush"
+                    );
+                }
+            } else {
+                consecutive = 0;
             }
             if stopping {
                 return;
@@ -156,4 +196,43 @@ pub async fn deposits_on<'e>(
     .bind(day)
     .fetch_one(executor)
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Nothing retries the last flush, so its failure alerts at once, without the threshold.
+    #[test]
+    fn a_failed_final_flush_reports_the_lost_calls() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        for calls in [0_u64, 3] {
+            let events = sentry::test::with_captured_events(|| {
+                tracing::subscriber::with_default(
+                    crate::observability::log_subscriber(std::io::sink),
+                    || {
+                        runtime.block_on(async {
+                            let pool = PgPool::connect_lazy("postgres://localhost/closed").unwrap();
+                            pool.close().await;
+                            let recorder = Recorder::default();
+                            for _ in 0..calls {
+                                recorder.record_on(Utc::now().date_naive(), "a", 1, &["eth_call"]);
+                            }
+                            let cancellation = CancellationToken::new();
+                            cancellation.cancel();
+                            recorder.run(pool, cancellation).await;
+                        });
+                    },
+                );
+            });
+            // One pending select branch may run a first ordinary flush, which only warns.
+            assert_eq!(events.len(), usize::from(calls > 0));
+            if let Some(event) = events.first() {
+                assert_eq!(event.tags["alert"], "TopupRpcAccountingFailed");
+            }
+        }
+    }
 }

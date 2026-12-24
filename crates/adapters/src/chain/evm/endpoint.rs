@@ -10,6 +10,7 @@ use chrono::Utc;
 #[derive(Debug, Default)]
 pub struct EndpointState {
     pub(super) recorder: std::sync::OnceLock<Arc<dyn super::metrics::RpcCallRecorder>>,
+    pub(super) limiter: std::sync::OnceLock<Arc<super::rate_limit::RateLimiter>>,
     ready: AtomicBool,
     consecutive_failures: AtomicU32,
     contract_pending: AtomicBool,

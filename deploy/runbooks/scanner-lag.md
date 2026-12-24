@@ -7,8 +7,10 @@
 **Impact:** fast discovery runs every 300 seconds on read over recent quote/deposit recipients
 (the configured hot set). Cold addresses remain in hourly dual coverage and may normally take
 about 70 minutes without hints; this alone is not fast-scanner lag. A separate dual checkpoint check
-runs every 600 seconds; full dual log coverage runs every 3,600 seconds, with 19,200-block
-catch-up whenever the persisted cursor is more than 3,000 blocks behind the checkpoint. Each lagging
+runs every 600 seconds; full dual log coverage runs every 3,600 seconds, with catch-up
+(19,200 blocks, or 57,600 on Base and Base Sepolia) whenever the persisted cursor is more than 3,000
+blocks behind the checkpoint. Base makes 18,000 blocks an hour, so its ordinary rounds are catch-up
+rounds of about 18,000 blocks, and it recovers 39,600 blocks (2.2 hours) of backlog per round. Each lagging
 address range selects the same bound from its own backlog, even when the global cursor is caught up. Admitted checkout hints use their independent instant
 processing path. Missing fast discovery delays unhinted credits until coverage discovers the
 payment. Failed coverage delays negative decisions: quote expiry/cancel completion and hourly
@@ -40,6 +42,17 @@ alerting. Checkpoint checks expect a ten-minute interval; coverage expects one h
 a two-minute margin and alert on one failed round. All three monitors have per-chain
 slugs; success on another chain cannot hide this chain's failure. Check independent ten-minute
 checkpoint progress and finality/refund progress even while hourly coverage is waiting.
+
+A failed checkpoint round logs `checkpoint waits` with its `endpoint` (`read`, `verify`, `both`) and
+`reason`, also counted in `topup_checkpoint_failures_total{chain_id,endpoint,reason}`:
+
+- `finalized_regressed`: the gateway answered a head below its own earlier one twice, two seconds
+  apart. Occasional rounds recover alone; a persistent one is a provider fault to report.
+- `missing_header`: the endpoint did not have a block the other already finalized.
+- `timeout`, `transport`, `not_ready`: follow [RPC health](rpc-health.md).
+- `disagreement`: the hashes differ and the chain is frozen; follow [Chain frozen](chain-frozen.md).
+- `database`, `other`: read the logged error.
+
 Inspect `topup_confirmation_slow` and `topup_confirmation_slow_entries_24h` across all payment
 chains, summed separately per environment. L remaining non-empty for ten minutes raises the provider-lag
 alert. Current L stock or rolling-24-hour entries above one raises the independent capacity
@@ -64,8 +77,8 @@ When lag is material, pause quotes:
   differences into a disagreement or restart windows to force faster probes.
 - Chain frozen: follow [Chain frozen](chain-frozen.md); a code, checkpoint or verified-evidence
   conflict requires cause repair and an audited lift. Repeated requests do not lift it.
-- Historical backfill: each successful round advances at most 3,000 blocks normally or 19,200
-  when that range’s own backlog exceeds 3,000 blocks, in provider-sized log windows, and processes at most 1,000 lagging addresses.
+- Historical backfill: each successful round advances at most 3,000 blocks normally or, when that
+  range’s own backlog exceeds 3,000 blocks, 19,200 (57,600 on Base and Base Sepolia), in provider-sized log windows, and processes at most 1,000 lagging addresses.
   New, reissued and restored addresses remain lagging until their own history catches up.
   Let the bounded rounds finish; never bulk-mark them. The target for at most 24 hours of
   equivalent backlog is recovery within 12 hours of continuous healthy operation, subject to

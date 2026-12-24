@@ -130,24 +130,33 @@ impl ChainFamily {
             _ => None,
         }
     }
+}
 
-    /// The family's default confirmation.
-    #[must_use]
-    pub const fn default_confirmations(self) -> Confirmations {
-        match self {
-            Self::EthereumL1 => Confirmations::Depth(DEFAULT_ETHEREUM_CONFIRMATION_DEPTH),
-            Self::OpStack => Confirmations::Depth(DEFAULT_OP_STACK_CONFIRMATION_DEPTH),
+/// The default confirmation of `chain_id`: `finalized` outside every reviewed family. OP-stack
+/// chains share a wait, not a depth, because their block times differ.
+#[must_use]
+pub const fn default_confirmations(chain_id: u64) -> Confirmations {
+    match (ChainFamily::of(chain_id), chain_id) {
+        (None, _) => Confirmations::Finalized,
+        (Some(ChainFamily::EthereumL1), _) => {
+            Confirmations::Depth(DEFAULT_ETHEREUM_CONFIRMATION_DEPTH)
         }
+        (Some(ChainFamily::OpStack), 8_453 | 84_532) => {
+            Confirmations::Depth(DEFAULT_BASE_CONFIRMATION_DEPTH)
+        }
+        (Some(ChainFamily::OpStack), _) => Confirmations::Depth(DEFAULT_OP_CONFIRMATION_DEPTH),
     }
+}
 
-    /// The family's block time in seconds: Ethereum's 12-second slot, an OP-stack chain's
-    /// 2-second L2 block.
-    #[must_use]
-    pub const fn block_seconds(self) -> u64 {
-        match self {
-            Self::EthereumL1 => ETHEREUM_BLOCK_SECONDS,
-            Self::OpStack => OP_STACK_BLOCK_SECONDS,
-        }
+/// The block time of `chain_id` in milliseconds. It is per chain, not per family: Base's Denim
+/// upgrade moved Base and Base Sepolia from 2 s to 200 ms blocks, while OP Mainnet kept 2 s. A
+/// chain outside every reviewed family counts as Ethereum's 12-second slot.
+#[must_use]
+pub const fn block_millis(chain_id: u64) -> u64 {
+    match chain_id {
+        8_453 | 84_532 => BASE_BLOCK_MILLIS,
+        10 | 11_155_420 => OP_BLOCK_MILLIS,
+        _ => ETHEREUM_BLOCK_MILLIS,
     }
 }
 
@@ -254,18 +263,26 @@ impl Confirmations {
         }
     }
 
-    /// Typical seconds from paying to the `deposit.credited` event on chain `chain_id`: at a
-    /// depth, half a block waiting for inclusion, the remaining blocks, then a block of polling
-    /// and delivery (`depth` blocks and a half: 30 s at depth 2 on Ethereum, 7 s at depth 3 on
-    /// an OP-stack chain); for `safe` and `finalized`, the typical delay of those tags.
+    /// Typical seconds from paying to the `deposit.credited` event on chain `chain_id`, rounded
+    /// up: at a depth, half a block waiting for inclusion, the remaining blocks, then polling and
+    /// delivery, a block but at least [`MIN_CREDIT_PROCESSING_MILLIS`] (30 s at depth 2 on
+    /// Ethereum, 7 s at depth 3 on OP Mainnet and at depth 21 on Base); for `safe` and
+    /// `finalized`, the typical delay of those tags.
     #[must_use]
     pub const fn typical_credit_seconds(self, chain_id: u64) -> u64 {
-        let block = match ChainFamily::of(chain_id) {
-            Some(family) => family.block_seconds(),
-            None => ETHEREUM_BLOCK_SECONDS,
+        let block = block_millis(chain_id);
+        let processing = if block > MIN_CREDIT_PROCESSING_MILLIS {
+            block
+        } else {
+            MIN_CREDIT_PROCESSING_MILLIS
         };
         match self {
-            Self::Depth(depth) => depth.saturating_mul(block).saturating_add(block / 2),
+            Self::Depth(depth) => depth
+                .saturating_sub(1)
+                .saturating_mul(block)
+                .saturating_add(block / 2)
+                .saturating_add(processing)
+                .div_ceil(1_000),
             Self::Safe => TYPICAL_SAFE_SECONDS,
             Self::Finalized => TYPICAL_FINALIZED_SECONDS,
         }
@@ -559,7 +576,7 @@ pub struct ChainSpec {
     pub chain_id: u64,
     /// Forwarder factory address.
     pub forwarder_factory: Address,
-    /// Confirmation required before crediting; default [`ChainFamily::default_confirmations`], or
+    /// Confirmation required before crediting; default [`default_confirmations`], or
     /// `finalized` for a chain outside every family.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub confirmations: Option<Confirmations>,
@@ -698,14 +715,22 @@ pub const UNIT_DECIMALS: u8 = 2;
 /// Two blocks on Ethereum L1: depth-1 reorgs are routine, deeper ones were not observed (design
 /// D1), and a reversal is recoverable.
 pub const DEFAULT_ETHEREUM_CONFIRMATION_DEPTH: u64 = 2;
-/// Three blocks on an OP-stack chain's unsafe head, 4 s after inclusion: a product-risk choice
+/// Three 2 s blocks on OP Mainnet's unsafe head, 4 s after inclusion: a product-risk choice
 /// (design D1, owner decision of 2026-10-02). Base reports a single reorged L2 block ever and none
 /// after batching to L1; the account cap bounds what a deeper reorganization exposes.
-pub const DEFAULT_OP_STACK_CONFIRMATION_DEPTH: u64 = 3;
+pub const DEFAULT_OP_CONFIRMATION_DEPTH: u64 = 3;
+/// The same 4 s after inclusion on Base: 20 blocks of 200 ms on top of the payment's.
+pub const DEFAULT_BASE_CONFIRMATION_DEPTH: u64 = 21;
+
 /// Ethereum L1's slot time.
-pub const ETHEREUM_BLOCK_SECONDS: u64 = 12;
-/// An OP-stack chain's L2 block time (OP Mainnet, Base, and their testnets).
-pub const OP_STACK_BLOCK_SECONDS: u64 = 2;
+pub const ETHEREUM_BLOCK_MILLIS: u64 = 12_000;
+/// OP Mainnet's and OP Sepolia's L2 block time.
+pub const OP_BLOCK_MILLIS: u64 = 2_000;
+/// Base's and Base Sepolia's L2 block time since the Denim upgrade (mainnet 2026-11-05).
+pub const BASE_BLOCK_MILLIS: u64 = 200;
+/// Least time polling, valuation and delivery typically take after the confirmation, however
+/// short the chain's blocks.
+pub const MIN_CREDIT_PROCESSING_MILLIS: u64 = 2_000;
 /// Typical delay of an OP-stack `safe` head behind the sequencer: a few L1 batch intervals (Base
 /// documents about 2 minutes to batch inclusion; chains that batch less often take longer).
 pub const TYPICAL_SAFE_SECONDS: u64 = 300;
@@ -784,11 +809,11 @@ impl TryFrom<RouteSpec> for RouteFile {
                 )
             })?;
         let stuck = spec.alerts.stuck_after_s;
-        let confirmations = spec.chain.confirmations.unwrap_or_else(|| {
-            ChainFamily::of(chain_id).map_or(Confirmations::Finalized, |family| {
-                family.default_confirmations()
-            })
-        });
+        let confirmations = spec
+            .chain
+            .confirmations
+            .unwrap_or_else(|| default_confirmations(chain_id));
+
         Ok(Self {
             chain: ChainConfig {
                 chain_id,
@@ -1113,14 +1138,12 @@ mod tests {
         assert!(serde_json::from_str::<Confirmations>("0").is_err());
         assert!(serde_json::from_str::<Confirmations>("\"latest\"").is_err());
 
-        assert_eq!(
-            ChainFamily::of(1).map(ChainFamily::default_confirmations),
-            Some(Confirmations::Depth(2))
-        );
-        assert_eq!(
-            ChainFamily::of(8_453).map(ChainFamily::default_confirmations),
-            Some(Confirmations::Depth(3))
-        );
+        assert_eq!(default_confirmations(1), Confirmations::Depth(2));
+        assert_eq!(default_confirmations(10), Confirmations::Depth(3));
+        assert_eq!(default_confirmations(8_453), Confirmations::Depth(21));
+        assert_eq!(default_confirmations(84_532), Confirmations::Depth(21));
+        assert_eq!(default_confirmations(137), Confirmations::Finalized);
+
         assert!(Confirmations::Depth(2).validate_for_chain(1).is_ok());
         assert!(Confirmations::Finalized.validate_for_chain(1).is_ok());
         assert!(Confirmations::Safe.validate_for_chain(1).is_err());
@@ -1143,7 +1166,19 @@ mod tests {
         }
         assert_eq!(Confirmations::Depth(12).policy_value(), "12");
         assert_eq!(Confirmations::Depth(2).typical_credit_seconds(1), 30);
-        assert_eq!(Confirmations::Depth(3).typical_credit_seconds(8_453), 7);
+        for (chain_id, depth, seconds) in [
+            (10, 3, 7),
+            (11_155_420, 3, 7),
+            (8_453, 3, 3),
+            (84_532, 21, 7),
+            (137, 2, 30),
+        ] {
+            assert_eq!(
+                Confirmations::Depth(depth).typical_credit_seconds(chain_id),
+                seconds,
+                "chain {chain_id} at depth {depth}"
+            );
+        }
         assert_eq!(Confirmations::Safe.typical_credit_seconds(8_453), 300);
         assert_eq!(Confirmations::Finalized.typical_credit_seconds(8_453), 900);
     }

@@ -30,7 +30,7 @@ quota_alerts:
     - name: ankr
       providers: [ankr-sepolia, ankr-base-sepolia, ankr-mainnet, ankr-base-mainnet]
       unit: calls
-      stop_line: 4734
+      stop_line: 5050
     - name: infura
       providers: [infura-sepolia, infura-base-sepolia, infura-mainnet, infura-base-mainnet]
       unit: infura_credits
@@ -99,11 +99,11 @@ routes:
     chain:
       chain_id: 84532
       forwarder_factory: "0x45466D37587E6E46DC35eB96b74ba3D3b1E5b747"
-      # Base Sepolia is an OP-stack chain (design D1, architecture §8): credited at depth 3 on the
-      # sequencer's unsafe head, 4 s after inclusion (about 7 s after paying), and watched to
-      # finality like Sepolia's depth 2. `3` is the family default, written out here; an account
-      # may require more, `safe`, or `finalized`, never less.
-      confirmations: 3
+      # Base Sepolia is an OP-stack chain (design D1, architecture §8): credited at depth 21 on the
+      # sequencer's unsafe head, 4 s of 200 ms blocks after inclusion (about 7 s after paying),
+      # and watched to finality like Sepolia's depth 2. `21` is the chain's default, written out
+      # here; an account may require more, `safe`, or `finalized`, never less.
+      confirmations: 21
       sanctions_oracle: "0x8A0C93d85a05aD30741C193068abF2e5E16e7b35" # no Chainalysis oracle on Base Sepolia
 
     asset:

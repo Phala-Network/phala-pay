@@ -82,14 +82,14 @@ See the [RPC budget](RPC.md#worst-case-pilot-budget) for reserve and stop lines.
 | F: extra fresh-quote rounds per payment chain per UTC day | 240 | Service; exhaustion falls back to five-minute scanning |
 | H: hint tasks per UTC day | 300 | Service; excess hints fall back to scanning |
 | Q: fresh quote snapshots per price chain per UTC day | 600 | Service; `503 price_unavailable`, with 12-second snapshot reuse |
-| Issued addresses per chain, all accounts and modes | 12,000 historical | Service; `422 address_capacity_reached` for a missing network or rotation |
+| Issued addresses per chain, all accounts and modes | 12,000 historical on Ethereum, 1,000 on Base | Service; `422 address_capacity_reached` for a missing network or rotation |
 | N: new refund attachments per rolling 24 hours | 10 per environment | Service |
 | R: pending refund attachments | 10 per environment, 3 per account across modes | Service |
 
 Staging retains D10/H20/Q30/F30 and 1,000 historical addresses per chain. The `quota_alerts`
 configuration on `main` adds service-generated daily RPC/D monitoring for the next upgrade;
-it is not part of deployed v0.13.4. Ankr's monitoring allocations are 20,266 calls/day for
-production and 4,734 for staging, including staging's recovery reserve, totaling the shared
+it is not part of deployed v0.13.4. Ankr's monitoring allocations are 19,950 calls/day for
+production and 5,050 for staging, including staging's recovery reserve, totaling the shared
 25,000 stop line. Each environment warns at 80% of its allocation. D remains an operational
 stop without a deposit admission gate; before upgrading, keep the manual RPC/D checks.
 See [service quota monitoring](RPC.md#monitoring-and-stop-actions) for persistence and accounting gaps.
@@ -132,7 +132,7 @@ deterministic factory ([Contracts](README.md#contracts)); any test key quotes on
 | Chain | `confirmations` | RPC providers | Legacy oracle (unused by screening) |
 |---|---|---|---|
 | Sepolia (11155111) | `2`, Ethereum L1's default | `ankr-sepolia`, `infura-sepolia` | `0x28A73f8235d966244210D9c49E34EDdA4fF9e1f6` |
-| Base Sepolia (84532) | `3`, the OP-stack default: the payment's block and two more on the sequencer's unsafe head, credited about 7 s after paying (architecture §8) | `ankr-base-sepolia`, `infura-base-sepolia` | `0x8A0C93d85a05aD30741C193068abF2e5E16e7b35` |
+| Base Sepolia (84532) | `21`, Base's default: the payment's 200 ms block and 20 more on the sequencer's unsafe head, credited about 7 s after paying (architecture §8) | `ankr-base-sepolia`, `infura-base-sepolia` | `0x8A0C93d85a05aD30741C193068abF2e5E16e7b35` |
 
 Tether publishes no testnet USDT, so the Sepolia USDT route takes Aave's testnet USDT.
 Aave's app no longer lists its Sepolia market, but its faucet contract

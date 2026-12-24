@@ -25,7 +25,7 @@ use topup_core::address::{deposit_address_salt, forwarder_address};
 use topup_core::deposit::{DepositState, RejectReason};
 use topup_core::identity::deposit_id;
 use topup_core::money::AtomicAmount;
-use topup_core::route::{ChainFamily, Confirmations, RouteFile};
+use topup_core::route::{Confirmations, RouteFile};
 use tower::ServiceExt;
 use uuid::Uuid;
 
@@ -593,7 +593,7 @@ async fn the_public_view_states_each_networks_credit_time() -> Result<()> {
             base.route = "phala-cloud-base-pha-usd".to_owned();
             base.chain.chain_id = BASE;
             base.pricing.sequencer_uptime = Some(topup_core::price::Sequencer {feed:"BASE_SEQUENCER_UPTIME".into(),grace_s:3600});
-            base.chain.confirmations = ChainFamily::OpStack.default_confirmations();
+            base.chain.confirmations = topup_core::route::default_confirmations(BASE);
             let fixture = fixture.with_routes(vec![ethereum, base, fixture.test_route.clone()])?;
             let (object, secret) = fixture
                 .create_with_secret(&fixture.live_key, "team-42")

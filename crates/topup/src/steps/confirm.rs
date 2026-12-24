@@ -334,16 +334,16 @@ impl ConfirmStep {
                 else {
                     return unresolved("invalid_depth_height");
                 };
-                let seconds = topup_core::route::ChainFamily::of(deposit.chain_id)
-                    .map_or(12, |family| family.block_seconds());
+                let block = topup_core::route::block_millis(deposit.chain_id);
                 let estimate = |head: FinalizedHead| -> Option<DateTime<Utc>> {
                     if head.number >= required {
                         return Some(now);
                     }
-                    let delay = required.checked_sub(head.number)?.checked_mul(seconds)?;
-                    head.time.checked_add_signed(chrono::Duration::try_seconds(
-                        i64::try_from(delay).ok()?,
-                    )?)
+                    let delay = required.checked_sub(head.number)?.checked_mul(block)?;
+                    head.time
+                        .checked_add_signed(chrono::Duration::try_milliseconds(
+                            i64::try_from(delay).ok()?,
+                        )?)
                 };
                 let (Some(ea), Some(eb)) = (estimate(a), estimate(b)) else {
                     return unresolved("invalid_depth_time");

@@ -40,7 +40,8 @@ services:
     ports: !override
       - "127.0.0.1::8545"
 
-  # Base Sepolia's chain id, an OP-stack one: its routes credit at depth 3 on Anvil's head.
+  # Base Sepolia's chain id, an OP-stack one: its routes credit at depth 21 on Anvil's head,
+  # 20 s of these 1 s blocks.
   anvil-base-sepolia:
     networks: !override
       default: { aliases: [anvil-base-sepolia-b, base-sepolia-a.tenderly.test, sentio-base-sepolia-a.sentio.test, base-sepolia-b.publicnode.test] }

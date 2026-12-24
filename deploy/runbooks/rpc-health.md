@@ -222,8 +222,8 @@ At warning, reconcile both environments with the provider dashboard and stop add
 tests, factory/Safe proofs or recovery load until the remaining allocation is understood. At
 the stop line, pause new quotes on affected chains using the existing route-pause procedure;
 continue handling received funds. Do not reset tallies, add accounts, or speed up polling.
-Ankr's production/staging allocations are 20,266/4,734 calls; the combined account has 25,000.
-The local warning boundaries are 16,213/3,788. The dashboard remains authoritative for combined
+Ankr's production/staging allocations are 19,950/5,050 calls; the combined account has 25,000.
+The local warning boundaries are 15,960/4,040. The dashboard remains authoritative for combined
 monthly billing and surcharges. See the [budget model](../RPC.md#worst-case-pilot-budget).
 
 `TopupDepositDailyLimit` warns at D (production 152, staging 10). Count newly observed deposit
@@ -231,9 +231,12 @@ rows across all chains and modes, including rejected rows; worker retries do not
 Pause intake and reconcile the remaining RPC budget before resuming. Factory/Safe attempts and
 recovery still require manual tallies; D is an alert, not an automatic rejection gate.
 
-`TopupRpcAccountingFailed` and `topup_rpc_accounting_failures_total` indicate failed/timed-out
-background flushes. RPC calls update only in-memory counters; one batched upsert runs every
-30 seconds with a one-second deadline on a dedicated two-connection pool. Failed flushes retain
+`topup_rpc_accounting_failures_total` counts every failed or timed-out background flush; each logs
+`RPC usage flush failed` with `reason` `timeout` or `database`. `TopupRpcAccountingFailed` means four
+in a row failed (two minutes), or a call could not be counted. One failed flush loses nothing,
+except the final one at shutdown: it alerts at once as `final RPC usage flush failed`, and its
+`unsaved` calls may be missing from that day's total, so add them when reconciling.
+RPC calls update only in-memory counters; one batched upsert runs every 30 seconds with a one-second deadline on a dedicated two-connection pool. Failed flushes retain
 counts for retry, and monotonic epoch snapshots prevent duplicate counting on retries. The
 persisted daily total may lag; this process keeps the alert active for the observed UTC day even
 if accounting recovers. A process restart resets failure tracking; reconcile any accounting
@@ -246,9 +249,10 @@ calls, read-only restore processes and standalone CLI calls are outside the tall
 
 ## Fresh quote discovery budget
 
-`discovery.fresh_quote_rounds_per_day` adds 60-second read-only passes for open quotes
-throughout their validity, before expiry. Production F=240 and staging F=30 per payment chain
-and UTC day. Regular five-minute ticks replace coincident extra ticks. Empty chains make no
+`discovery.fresh_quote_rounds_per_day` adds 15-second read-only passes for open quotes
+throughout their validity, before expiry. Passes between minute scans stop at half the allowance
+(`result="fast_budget_spent"`, normal on a busy day), leaving the rest to one-minute passes.
+Production F=240 and staging F=30 per payment chain and UTC day. Regular five-minute ticks replace coincident extra ticks. Empty chains make no
 RPC calls or claim; failed nonempty rounds spend one claim. Overlapping quotes share rounds.
 `TopupRpcFreshQuoteBudgetExhausted` and `topup_fresh_quote_rounds_total{result="budget_exhausted"}`
 mean normal five-minute discovery is still running. Customers may paste a transaction hash for

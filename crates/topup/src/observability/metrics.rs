@@ -161,6 +161,33 @@ pub(crate) fn replacement_ambiguous(chain_id: u64) {
         .capture();
 }
 
+static CHECKPOINT_FAILURES: OnceLock<Result<IntCounterVec, prometheus::Error>> = OnceLock::new();
+fn checkpoint_failures() -> &'static Result<IntCounterVec, prometheus::Error> {
+    CHECKPOINT_FAILURES.get_or_init(|| {
+        IntCounterVec::new(
+            Opts::new(
+                "topup_checkpoint_failures_total",
+                "Checkpoint rounds that published no advance, by endpoint role and reason.",
+            ),
+            &["chain_id", "endpoint", "reason"],
+        )
+    })
+}
+
+/// Records a failed checkpoint round with bounded labels.
+pub(crate) fn checkpoint_failure(chain_id: u64, endpoint: &'static str, reason: &'static str) {
+    let chain = chain_id.to_string();
+    match checkpoint_failures() {
+        Ok(counter) => counter.with_label_values(&[&chain, endpoint, reason]).inc(),
+        Err(_) => tracing::error!("checkpoint metrics initialization failed"),
+    }
+    sentry::metrics::counter("topup_checkpoint_failures_total", 1)
+        .attribute("chain_id", chain)
+        .attribute("endpoint", endpoint)
+        .attribute("reason", reason)
+        .capture();
+}
+
 static FRESH_ROUNDS: OnceLock<Result<IntCounterVec, prometheus::Error>> = OnceLock::new();
 fn fresh_rounds() -> &'static Result<IntCounterVec, prometheus::Error> {
     FRESH_ROUNDS.get_or_init(|| {
@@ -274,6 +301,9 @@ pub fn render(pool: &PgPool) -> Result<String, prometheus::Error> {
     families.extend(super::price_metrics::collect()?);
     families.extend(super::sanctions_metrics::collect()?);
     if let Ok(counter) = fresh_rounds() {
+        families.extend(counter.collect());
+    }
+    if let Ok(counter) = checkpoint_failures() {
         families.extend(counter.collect());
     }
     families.extend(replacement_ambiguities()?.collect());

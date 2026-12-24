@@ -1,16 +1,19 @@
-//! Configured operational stop lines and provider billing units from deploy/RPC.md.
+//! Configured operational stop lines, provider billing units and per-second limits from
+//! deploy/RPC.md.
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::num::NonZeroU32;
+use topup_adapters::chain::evm::rate_limit::RateLimiter;
 
-/// Optional monitoring configuration. Omitted deployments keep their existing behavior.
+/// Optional monitoring and per-second limits. Omitted deployments have neither.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct QuotaAlerts {
     /// Environment-wide newly observed deposits per UTC day (D); monitoring, not admission.
     pub deposits_per_day: Option<NonZeroU32>,
-    /// Account allocations, aggregating the listed endpoint ids within this deployment.
+    /// Account allocations, aggregating the listed endpoint ids within this deployment. Those
+    /// endpoints also share the account's per-second limit; the daily stop line only alerts.
     #[serde(default)]
     pub rpc: Vec<RpcQuota>,
 }
@@ -42,6 +45,24 @@ pub enum RpcUnit {
 }
 
 impl RpcUnit {
+    /// This process's share of the account's published free-tier limit, leaving room for every
+    /// process that sends on the same key at once (deploy/RPC.md, "Per-second limits").
+    pub fn rate_limiter(self) -> RateLimiter {
+        match self {
+            // Ankr, 30 requests/s: production, staging and a deploy preflight of each.
+            Self::Calls => RateLimiter::new(7, |_| 1),
+            // BlockPI, 400 RU/s and 20 requests/s: the service and its preflight. At least 20 RU a
+            // request keeps 200 RU within 10 requests.
+            Self::BlockpiRu => RateLimiter::new(200, |method| {
+                Self::BlockpiRu.weight(method).unsigned_abs().max(20)
+            }),
+            // Infura, 500 credits/s: the least that fits a log request.
+            Self::InfuraCredits => RateLimiter::new(255, |method| {
+                Self::InfuraCredits.weight(method).unsigned_abs()
+            }),
+        }
+    }
+
     pub(super) fn weight(self, method: &str) -> i64 {
         match self {
             Self::Calls => 1,
@@ -107,15 +128,46 @@ impl QuotaAlerts {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn endpoints_of_an_account_share_one_rate_limit() {
+        for config in [
+            include_str!(
+                "../../../../deploy/environments/phala-network/production/topup-okms/topup.yaml"
+            ),
+            include_str!(
+                "../../../../deploy/environments/phala-network/staging/topup-okms/topup.yaml"
+            ),
+        ] {
+            let config = crate::config::Config::parse(config).unwrap();
+            let clients = config
+                .rpc
+                .iter()
+                .map(|rpc| {
+                    let pair = rpc.clients(|_| Some("fixture-key".to_owned())).unwrap();
+                    (rpc.chain_id, pair)
+                })
+                .collect();
+            let routes = crate::routes::RouteSet::with_rpc(config.routes.clone(), clients)
+                .unwrap()
+                .with_quota_alerts(config.quota_alerts.clone());
+            let first = routes.rpc().values().next().unwrap();
+            for pair in routes.rpc().values() {
+                assert!(pair.read.shares_rate_limit_with(&first.read));
+                assert!(pair.verify.shares_rate_limit_with(&first.verify));
+                assert!(!pair.read.shares_rate_limit_with(&pair.verify));
+            }
+        }
+    }
+
+    #[test]
     fn allocations_round_trip_and_reject_unknown_duplicate_or_unbounded_dimensions() {
         let configured = include_str!(
             "../../../../deploy/environments/phala-network/production/topup/topup.yaml"
         );
         let config = crate::config::Config::parse(configured).unwrap();
         let again = crate::config::Config::parse(&config.resolved_json().unwrap()).unwrap();
-        assert_eq!(again.quota_alerts.rpc[0].stop_line.get(), 20_266);
+        assert_eq!(again.quota_alerts.rpc[0].stop_line.get(), 19_950);
         assert!(
-            crate::config::Config::parse(&configured.replace("stop_line: 20266", "stop_line: 0"))
+            crate::config::Config::parse(&configured.replace("stop_line: 19950", "stop_line: 0"))
                 .is_err()
         );
         assert!(

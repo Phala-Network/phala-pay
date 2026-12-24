@@ -564,6 +564,29 @@ async fn normal_modes_and_slow_lane_have_hard_method_bounds() -> Result<()> {
     Ok(())
 }
 
+/// The fixture's better head is block 99, 24 s old: block 300 is due 201 blocks of 200 ms after it.
+#[tokio::test]
+async fn base_depth_wait_is_estimated_in_200_ms_blocks() -> Result<()> {
+    with_database(|ctx| {
+        Box::pin(async move {
+            let p = &ctx.app_pool;
+            let f = fixture(p, Confirmations::Depth(201), 8453).await?;
+            run_fixture(p, &f, async |pump, _, r, _| {
+                set_clock(&r, f.due);
+                pump.run_once_at(f.due).await?;
+                let wait = due(p, f.id).await? - f.due;
+                ensure!(
+                    wait == Duration::milliseconds(16_200 + 4_000),
+                    "waits {wait}"
+                );
+                Ok(())
+            })
+            .await
+        })
+    })
+    .await
+}
+
 #[tokio::test]
 async fn base_lag_recovers_in_normal_window_without_s_and_normal_method_bounds() -> Result<()> {
     for (policy, probes, limit) in [

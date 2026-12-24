@@ -145,7 +145,7 @@ reservation. Idempotent attachment retries do not consume quota; attached refund
 verified. Lowering either refund cap does not cancel attached refunds or reset their timestamps.
 
 Every `rpc` entry requires `max_issued_addresses`, an integer from 1 to 1,000,000, counting all
-historical addresses on that chain across accounts and modes. Production uses 12,000; staging, example and template use 1,000. Retirement and expiry do not free capacity. Lowering the cap below historical usage blocks
+historical addresses on that chain across accounts and modes. Production uses 12,000 on Ethereum and 1,000 on Base; staging, example and template use 1,000. Retirement and expiry do not free capacity. Lowering the cap below historical usage blocks
 new issuance; existing networks remain watched and reusable. Warnings and critical alerts fire at
 70% and 90% of that chain's configured cap (rounded up). `topup config show` includes both new
 required limits. Missing, zero, negative, fractional or out-of-range values fail validation.
@@ -195,11 +195,13 @@ release's budget; a rollback never clears rolling attachment history.
   by chain `block_time`, including the exact cutoff. No activity cache needs refreshing.
   `fresh_quote_rounds_per_day` accepts integers 0–1,440 (default 0, disabled; omitted from resolved
   output when zero). Production sets 240 and staging 30, independently per payment chain and UTC
-  day. Every 60 s, excluding regular five-minute ticks, a nonempty set of open quotes created
-  and still before expiry gets the same read-only discovery pass. It claims
+  day. Every 15 s (every 60 s once half the allowance is spent), excluding regular five-minute
+  ticks, a nonempty set of open quotes created and still before expiry gets the same read-only
+  discovery pass. It claims
   one durable `fresh_quote:<chain>` unit before RPC; failed rounds count, empty sets cost zero,
   and restart does not reset claims. Exhaustion silently falls back to five-minute discovery.
-  Overlapping quotes share rounds; F240 buys about five active hours/day, not an all-day guarantee.
+  Overlapping quotes share rounds; F240 buys about 32 active minutes a day at 15 s and
+  two and a half hours more at 60 s, not an all-day guarantee.
   Candidates still require dual-provider confirmation. Actual calls retain provider quota
   accounting and add `workload="fresh_quote"`; daily usage/limits and the business exhaustion
   alert expose the cap. The funded allocation lowers production D to 132 while preserving H/Q
@@ -432,7 +434,8 @@ replacement candidate consumes no additional quota. See the [refund rules](archi
 
 ### Operational quota alerts
 
-`quota_alerts` is optional monitoring configuration, included in `config show` and the attested
+`quota_alerts` optionally configures daily usage alerts and holds each listed account to its
+[per-second limit](../deploy/RPC.md#per-second-limits). It is included in `config show` and the attested
 configuration only when set. Omission keeps quota alerts disabled and preserves the previous
 configuration format. Older binaries reject this key: use the target release's retained
 configuration and kit for rollback. The rollback drill removes `quota_alerts` when absent from
@@ -447,9 +450,9 @@ member; costs use the [RPC budget](../deploy/RPC.md#worst-case-pilot-budget) wei
 RPC calls only update in-memory counters. A background worker persists one batched snapshot
 every 30 seconds on a separate pool, with a one-second deadline and one final shutdown flush.
 Monotonic per-process epoch counters make retries idempotent; failed flushes retain pending
-counts and raise `TopupRpcAccountingFailed`. With a healthy database, a crash can lose the last
-flush interval; an outage extends that window. Committed totals survive restarts. Accounting
-never waits for the database on the RPC path.
+counts, and four in a row raise `TopupRpcAccountingFailed`. A failed final flush loses them, so it
+raises the alert at once. With a healthy database, a crash can lose the last flush interval; an
+outage extends that window. Committed totals survive restarts. Accounting never waits for the database on the RPC path.
 
 RPC warnings start at ceil(80% of the allocation), become critical at the stop line, and deposit
 warnings start at D. Alerts use the existing admin API. These stop lines trigger monitoring;

@@ -34,6 +34,7 @@ pub trait RpcCallRecorder: std::fmt::Debug + Send + Sync {
 pub struct RpcAccountingError;
 
 static ACCOUNTING_FAILURES: AtomicU64 = AtomicU64::new(0);
+static ACCOUNTING_OUTAGES: AtomicU64 = AtomicU64::new(0);
 
 /// Failed usage flushes since process start. Calls still proceed on failure.
 pub fn rpc_accounting_failures() -> u64 {
@@ -43,6 +44,17 @@ pub fn rpc_accounting_failures() -> u64 {
 /// Record a failed background usage flush without exposing internal errors.
 pub fn rpc_accounting_failed() {
     ACCOUNTING_FAILURES.fetch_add(1, Ordering::Relaxed);
+}
+
+/// Accounting failures an operator must act on, since process start: calls never counted, and
+/// flushes failing repeatedly. A single failed flush keeps its counts for the next one.
+pub fn rpc_accounting_outages() -> u64 {
+    ACCOUNTING_OUTAGES.load(Ordering::Relaxed)
+}
+
+/// Record an accounting failure that warrants an alert.
+pub fn rpc_accounting_outage() {
+    ACCOUNTING_OUTAGES.fetch_add(1, Ordering::Relaxed);
 }
 
 tokio::task_local! {
@@ -336,7 +348,9 @@ where
             Response = ResponsePacket,
             Error = TransportError,
             Future = TransportFut<'static>,
-        >,
+        > + Clone
+        + Send
+        + 'static,
 {
     type Response = ResponsePacket;
     type Error = TransportError;
@@ -362,20 +376,27 @@ where
                 ))
             });
         }
-        for method in &methods {
-            record(&self.labels, method);
-        }
         let labels = self.labels.clone();
-        if let Some(recorder) = self.state.recorder.get()
-            && recorder
-                .record(&labels.provider, labels.chain_id, &methods)
-                .is_err()
-        {
-            rpc_accounting_failed();
-        }
-        let future = self.inner.call(request);
+        let state = self.state.clone();
+        // The service that was polled ready sends; its clone replaces it.
+        let clone = self.inner.clone();
+        let mut inner = std::mem::replace(&mut self.inner, clone);
         Box::pin(HTTP_STATUS.scope(std::cell::Cell::new(None), async move {
-            let response = future.await;
+            if let Some(limiter) = state.limiter.get() {
+                limiter.acquire(&methods).await;
+            }
+            for method in &methods {
+                record(&labels, method);
+            }
+            if let Some(recorder) = state.recorder.get()
+                && recorder
+                    .record(&labels.provider, labels.chain_id, &methods)
+                    .is_err()
+            {
+                rpc_accounting_failed();
+                rpc_accounting_outage();
+            }
+            let response = inner.call(request).await;
             // Alloy prefers a decoded JSON-RPC error over an HTTP error. Retain the status
             // for the one standard retry layer, even when the error body is valid JSON-RPC.
             let result = match HTTP_STATUS.with(std::cell::Cell::get) {
