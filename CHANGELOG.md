@@ -14,6 +14,11 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
 
 ## [Unreleased]
 
+### Changed
+
+- Update the demo to React 19.3.1 and the reference product to uv 0.14.0 and Starlette 1.11.1.
+  Rebuild and release the reference product image to adopt the new pins.
+
 ### JS SDK (`@phala/pay`, `@phala/pay-react`, `@phala/pay-server`)
 
 #### Fixed

@@ -112,18 +112,23 @@ def test_stalled_body_times_out(product: ProductServer, monkeypatch: pytest.Monk
 def test_timed_out_workers_remain_bounded(
     product: ProductServer, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(transport, "REQUEST_TIMEOUT_SECONDS", 0.02)
+    # The deadline also covers admission. Confirm all four workers started before counting
+    # timed-out requests as occupied slots, even on a busy runner.
+    monkeypatch.setattr(transport, "REQUEST_TIMEOUT_SECONDS", 1)
+    started = threading.Barrier(5)
     done = threading.Event()
 
     def handle(*_: object) -> Answer:
+        started.wait(timeout=5)
         assert done.wait(5)
         return Answer(200)
 
     cast(Mock, product.fulfillment.handle).side_effect = handle
-    with TestClient(product.app) as client:
+    with TestClient(product.app) as client, ThreadPoolExecutor(max_workers=4) as workers:
+        futures = [workers.submit(client.post, "/topup/webhooks", content=b"{}") for _ in range(4)]
         try:
-            for _ in range(4):
-                assert client.post("/topup/webhooks", content=b"{}").status_code == 408
+            started.wait(timeout=5)
+            assert [future.result(timeout=5).status_code for future in futures] == [408] * 4
             assert client.post("/topup/webhooks", content=b"{}").status_code == 503
             assert cast(Mock, product.fulfillment.handle).call_count == 4
         finally:

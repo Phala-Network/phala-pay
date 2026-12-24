@@ -14,7 +14,7 @@ a secret are marked **HUMAN-ONLY**. Backup and restore: [RESTORE.md](RESTORE.md)
 [runbooks](runbooks/README.md). Contracts: [CONTRACTS.md](CONTRACTS.md).
 
 `deploy/phala` runs the locked Phala Cloud CLI **1.3.1**, with `@phala/cloud` **0.8.0** and
-viem **2.58.13**. Install it with `npm ci --prefix deploy/tools`. The
+the [locked version of viem](tools/package-lock.json). Install it with `npm ci --prefix deploy/tools`. The
 [CLI compatibility record](runbooks/phala-cli-compatibility.md) cites the tagged upstream
 sources and records the Base environment-encryption fix, response contracts and hash behavior.
 

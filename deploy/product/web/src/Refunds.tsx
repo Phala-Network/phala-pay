@@ -1,6 +1,6 @@
 import { useMutation } from "@tanstack/react-query";
 import { ChevronDown, CircleAlert, CircleCheck } from "lucide-react";
-import { useId, useState, type FormEvent } from "react";
+import { useId, useState, type SubmitEvent } from "react";
 import { isAddress, isHash, parseUnits } from "viem";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -91,7 +91,7 @@ function RefundForm({ deposit, token }: { deposit: Deposit; token: RefundToken }
   const create = useCreateRefund();
   const amountId = useId();
   const destinationId = useId();
-  const submit = (event: FormEvent) => {
+  const submit = (event: SubmitEvent) => {
     event.preventDefault();
     let atomic: bigint;
     try {
@@ -180,7 +180,7 @@ function RefundItem({ refund, token }: { refund: Refund; token: RefundToken }) {
   });
   const hashId = useId();
   const indexId = useId();
-  const markPaid = (event: FormEvent) => {
+  const markPaid = (event: SubmitEvent) => {
     event.preventDefault();
     const trimmed = hash.trim();
     if (!isHash(trimmed)) {

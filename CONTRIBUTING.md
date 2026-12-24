@@ -136,8 +136,10 @@ cargo test -p topup --lib api::auth
 
 ### Supply-chain checks
 
-Dependabot checks Cargo, npm, uv, Actions, and Docker weekly. Minor and patch updates are grouped
-per ecosystem and project; major updates stay separate. Review lockfile and digest changes.
+Dependabot checks Cargo, npm, uv, Actions, and Docker monthly. Each ecosystem gets one routine
+pull request when updates are available, including majors. Security updates run as alerts arrive
+and group compatible fixes across directories in the same ecosystem. Review lockfile and digest
+changes. CI finishes every directory scan even when another fails.
 CI scans the JavaScript and Python lockfiles, including development dependencies, and all three
 final images with Trivy. Lockfiles fail on every fixable vulnerability; images fail on fixable
 HIGH/CRITICAL vulnerabilities. Unfixed findings are reported for review. Release repeats the scans against the published final digests after the
