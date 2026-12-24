@@ -57,9 +57,12 @@ export MIGRATION_SOURCE_URL="postgres://postgres@127.0.0.1:$source_port/topup"
 export MIGRATION_DESTINATION_URL="postgres://postgres@127.0.0.1:$destination_port/topup"
 cd "$root"
 if ((workspace)); then
+    # One build for both: the whole workspace with every feature.
     DSTACK_SIMULATOR_ENDPOINT="$MIGRATION_DSTACK_ENDPOINT" SQLX_OFFLINE=true CARGO_BUILD_JOBS=4 \
-        timeout 1200 cargo test -p topup-adapters --test dstack_simulator --locked -- --nocapture
-    SQLX_OFFLINE=true CARGO_BUILD_JOBS=4 timeout 1200 cargo test --workspace --locked --all-features -- --nocapture
+        timeout 1200 cargo test --workspace --locked --all-features --test dstack_simulator -- --nocapture
+    # Without --nocapture: cargo prints a failed test's output, and the whole suite's trace logs
+    # (over 100 MB) slow the tests down.
+    SQLX_OFFLINE=true CARGO_BUILD_JOBS=4 timeout 1200 cargo test --workspace --locked --all-features
 else
     SQLX_OFFLINE=true CARGO_BUILD_JOBS=4 timeout 1200 cargo test -p topup --lib --locked \
         migration::tests::simulator_two_postgres_roundtrip_and_row_count_mismatch -- --nocapture

@@ -47,7 +47,13 @@ dependencies as a side effect of unrelated work.
 ## Running the checks
 
 CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs every check below on each pull
-request. Run the ones for the parts you change.
+request, and again in the merge queue on the commit that becomes `main`. Run the ones for the parts
+you change.
+
+CI's compiled dependencies and images come from caches that only
+[ci-cache.yml](.github/workflows/ci-cache.yml) writes, after a merge to `main`. Give a job that
+compiles Rust the `.github/actions/rust` action, with its build command in `ci-cache.yml`, instead
+of a cache of its own: the repository's 10 GB hold one such cache, not one per job and branch.
 
 ### Rust service
 

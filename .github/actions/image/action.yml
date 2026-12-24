@@ -1,0 +1,74 @@
+name: CI image
+description: >-
+  Loads one image for CI's own checks: the one the CI cache workflow (.github/workflows/ci-cache.yml)
+  built on main from exactly the same inputs (inputs.py), or a new build. Both build from the
+  repository's root, as Release does; Release never uses them.
+inputs:
+  tag:
+    description: The image's tag in the runner's Docker
+    required: true
+  dockerfile:
+    description: The Dockerfile, relative to the repository's root
+    required: true
+  cache-save:
+    description: >-
+      Look the image up without loading it, and save it when it is missing. Only the CI cache
+      workflow sets it.
+    required: false
+    default: "false"
+runs:
+  using: composite
+  steps:
+    - id: inputs
+      shell: bash
+      env:
+        DOCKERFILE: ${{ inputs.dockerfile }}
+      run: |
+        set -euo pipefail
+        files=$(python3 "$GITHUB_ACTION_PATH/inputs.py" "$DOCKERFILE")
+        echo "hash=$(sha256sum <<<"$files" | cut -d ' ' -f 1)" >>"$GITHUB_OUTPUT"
+        echo "name=$(basename "$DOCKERFILE")" >>"$GITHUB_OUTPUT"
+    # A run on a tag (Release) builds everything itself.
+    - id: cache
+      if: github.ref_type != 'tag'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/ci-image/${{ steps.inputs.outputs.name }}.tar
+        key: ci-image-${{ steps.inputs.outputs.name }}-${{ steps.inputs.outputs.hash }}
+        lookup-only: ${{ inputs.cache-save }}
+    - if: steps.cache.outputs.cache-hit != 'true'
+      uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      with:
+        version: v0.37.1
+        driver-opts: image=moby/buildkit:v0.33.0@sha256:6c2fa84a6b61ccd72899dde4239f8d5717f05f9a8ca6f3cad185fb1a95a94de3
+    # A fixed epoch: Release's clean rebuild comparison uses the commit's time.
+    - name: Build or load ${{ inputs.tag }}
+      if: inputs.cache-save != 'true' || steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        TAG: ${{ inputs.tag }}
+        DOCKERFILE: ${{ inputs.dockerfile }}
+        CACHE_HIT: ${{ steps.cache.outputs.cache-hit }}
+        CACHE_SAVE: ${{ inputs.cache-save }}
+        ARCHIVE: ${{ runner.temp }}/ci-image/${{ steps.inputs.outputs.name }}.tar
+        # The name inside the archive, whichever tag the job asks for.
+        CACHED_TAG: ci-image:${{ steps.inputs.outputs.hash }}
+      run: |
+        set -euo pipefail
+        if [[ "$CACHE_HIT" == true ]]; then
+          docker load --input "$ARCHIVE"
+          rm "$ARCHIVE"
+        else
+          docker buildx build --progress=plain --load --provenance=false \
+            --build-arg SOURCE_DATE_EPOCH=0 --file "$DOCKERFILE" --tag "$CACHED_TAG" .
+        fi
+        if [[ "$CACHE_SAVE" == true ]]; then
+          mkdir -p "$(dirname "$ARCHIVE")"
+          docker save --output "$ARCHIVE" "$CACHED_TAG"
+        fi
+        docker tag "$CACHED_TAG" "$TAG"
+    - if: inputs.cache-save == 'true' && steps.cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/ci-image/${{ steps.inputs.outputs.name }}.tar
+        key: ci-image-${{ steps.inputs.outputs.name }}-${{ steps.inputs.outputs.hash }}

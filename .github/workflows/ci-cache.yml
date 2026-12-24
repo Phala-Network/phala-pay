@@ -1,0 +1,70 @@
+name: CI cache
+
+# Builds what CI reuses, on main only, whose caches every pull request and merge queue run can read
+# (a cache saved by either of those is invisible to all others, and evicts these from the
+# repository's 10 GB). A job whose cache already exists ends after looking it up. Nothing here is a
+# check: CI builds whatever it does not find, and Release uses no cache.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-cache-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_BUILD_JOBS: 4
+  CARGO_TERM_COLOR: always
+  SQLX_OFFLINE: true
+
+jobs:
+  # The dependencies as CI's jobs build them, in one target directory: each command below is the
+  # build of a CI job (named on its right), without running its checks.
+  rust:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/rust
+        id: rust
+        with:
+          cache-save: "true"
+      - if: steps.rust.outputs.cache-hit != 'true'
+        run: |
+          cargo install cargo-deny --version 0.20.2 --locked # lint
+          cargo install sqlx-cli --version 0.9.0 --no-default-features --features rustls,postgres --locked # test-rules
+          cargo clippy --workspace --all-targets --locked --all-features # lint, and test-rules' metadata check
+          cargo clippy --workspace --all-targets --locked # lint
+          cargo build --locked -p topup # deployment, test-rules, Deploy rollback, Verify contracts
+          cargo test --locked -p topup --lib --no-run # test-rules
+          cargo test --locked -p topup-core --lib --no-run # test-rules
+          cargo test --workspace --locked --all-features --no-run # test-workspace
+
+  images:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/image
+        with:
+          cache-save: "true"
+          tag: phala-pay-dstack-simulator:cache
+          dockerfile: deploy/local/Dockerfile.dstack-simulator
+      - uses: ./.github/actions/image
+        with:
+          cache-save: "true"
+          tag: postgres-walg:cache
+          dockerfile: deploy/Dockerfile.postgres-walg
+      - uses: ./.github/actions/image
+        with:
+          cache-save: "true"
+          tag: phala-pay:cache
+          dockerfile: Dockerfile

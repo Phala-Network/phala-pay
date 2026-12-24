@@ -1,10 +1,10 @@
 name: CI
 
-# The merge queue runs it on each queued merge (merge_group); Release calls it too (workflow_call),
-# on the tagged commit, before it builds anything.
+# The merge queue runs it on each queued merge (merge_group), the very commit that becomes main's
+# head, so a push to main runs nothing again; Release calls it too (workflow_call), on the tagged
+# commit, before it builds anything. Compiled dependencies and the images whose inputs did not
+# change come from caches that only ci-cache.yml writes, on main; a run on a tag uses none.
 on:
-  push:
-    branches: [main]
   pull_request:
   merge_group:
   workflow_call:
@@ -13,7 +13,6 @@ permissions:
   contents: read
 
 # Jobs run in parallel on GitHub-hosted runners; a new push to a PR supersedes its previous run.
-# Pushes to main queue instead, so every merge keeps a complete CI result.
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -29,13 +28,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/rust
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ${{ runner.os }}-cargo-lint-${{ hashFiles('**/Cargo.lock') }}
       - run: cargo install cargo-deny --version 0.20.2 --locked
       - name: Format, clippy with all and with default features, and cargo-deny
         run: make lint
@@ -71,14 +63,14 @@ jobs:
   # The whole workspace once, with PostgreSQL and Foundry. The database and Anvil test helpers fail
   # instead of skipping when CI=true (set by Actions). A pinned simulator and two additional
   # isolated PostgreSQL clusters exercise attested logical migration and replay rejection.
-  test:
+  test-workspace:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
       # The test harness's database owner and application login (crates/topup/tests/support).
       OWNER_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
       DATABASE_URL: postgres://topup_ci:topup_ci@localhost:5432/postgres
-    services:
+    services: &postgres
       postgres:
         image: postgres:18.6-trixie@sha256:86c951e05bf56c93d95d397747fb8820ac76cc3bedb78f43abd83eedbe3666ae
         env:
@@ -99,13 +91,37 @@ jobs:
         uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1.9.2
         with:
           version: v1.8.3
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ${{ runner.os }}-cargo-test-${{ hashFiles('**/Cargo.lock') }}
+      # Missing simulator setup is fatal in CI; the default workspace suite exercises the real
+      # migration protocol.
+      - uses: ./.github/actions/image
+        with: &simulator
+          tag: phala-pay-dstack-simulator:rehearsal
+          dockerfile: deploy/local/Dockerfile.dstack-simulator
+      - name: Build the workspace and its tests
+        run: cargo test --workspace --locked --all-features --no-run
+      # Some unit tests log in as topup_ci (DATABASE_URL). The build above made this topup.
+      - name: Run migrations and create the application login role
+        run: |
+          DATABASE_URL="$OWNER_DATABASE_URL" target/debug/topup migrate
+          psql "$OWNER_DATABASE_URL" -v ON_ERROR_STOP=1 -c \
+            "CREATE ROLE topup_ci LOGIN PASSWORD 'topup_ci' IN ROLE topup_app"
+      - name: Test the workspace on Anvil and PostgreSQL, including migration
+        timeout-minutes: 35
+        env:
+          TOPUP_MIGRATION_SIMULATOR_IMAGE: phala-pay-dstack-simulator:rehearsal
+        run: deploy/tests/migration-roundtrip.sh --workspace
+
+  # The checks of the workspace's queries and tests that need builds of their own.
+  test-rules:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      OWNER_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+      DATABASE_URL: postgres://topup_ci:topup_ci@localhost:5432/postgres
+    services: *postgres
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/rust
       - name: Install SQLx CLI
         run: cargo install sqlx-cli --version 0.9.0 --no-default-features --features rustls,postgres --locked
       - name: Run migrations
@@ -118,27 +134,24 @@ jobs:
         env:
           SQLX_OFFLINE: false
         run: cargo sqlx prepare --workspace --check -- --all-targets --all-features
-      # Reuse the simulator cache that the CVM rehearsal already maintains. Missing simulator
-      # setup is fatal in CI; the default workspace suite exercises the real migration protocol.
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-        with:
-          version: v0.37.1
-          driver-opts: image=moby/buildkit:v0.33.0@sha256:6c2fa84a6b61ccd72899dde4239f8d5717f05f9a8ca6f3cad185fb1a95a94de3
-      - name: Load the cached dstack simulator
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
-        with:
-          context: .
-          file: deploy/local/Dockerfile.dstack-simulator
-          load: true
-          tags: phala-pay-dstack-simulator:migration-ci
-          cache-from: type=gha,scope=ci-phala-pay-dstack-simulator
-      - name: Test the workspace on Anvil and PostgreSQL, including migration
-        timeout-minutes: 35
-        env:
-          TOPUP_MIGRATION_SIMULATOR_IMAGE: phala-pay-dstack-simulator:migration-ci
-        run: deploy/tests/migration-roundtrip.sh --workspace
+      # The Rust cache turns incremental builds off; each mutant changes one file of the same crate.
       - name: Prove sanctions verdict and action rules
+        env:
+          CARGO_INCREMENTAL: 1
         run: python3 scripts/tests/sanctions-mutations.py
+
+  # The required check: a skipped job would count as passed, so it always runs and reads the results.
+  test:
+    needs: [test-workspace, test-rules]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require both test jobs to pass
+        env:
+          RESULTS: ${{ needs.test-workspace.result }} ${{ needs.test-rules.result }}
+        run: |
+          echo "test-workspace, test-rules: $RESULTS"
+          [[ "$RESULTS" == "success success" ]]
 
   sdk:
     runs-on: ubuntu-latest
@@ -330,112 +343,42 @@ jobs:
         working-directory: contracts
         run: uvx --from slither-analyzer==0.11.6 slither . --filter-paths 'lib/|test/|script/' --exclude-dependencies --fail-pedantic
 
+  # On the images the image job built and scanned.
   cvm-rehearsal:
+    needs: image
+    if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
+      - name: Require the image job to pass
+        env:
+          IMAGE_RESULT: ${{ needs.image.result }}
+        run: |
+          if [[ "$IMAGE_RESULT" != "success" ]]; then
+            echo "image finished with '$IMAGE_RESULT'; there is nothing to rehearse" >&2
+            exit 1
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: recursive
       - uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1.9.2
         with:
           version: v1.8.3
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          version: v0.37.1
-          driver-opts: image=moby/buildkit:v0.33.0@sha256:6c2fa84a6b61ccd72899dde4239f8d5717f05f9a8ca6f3cad185fb1a95a94de3
-      # These disposable rehearsal images use a fixed epoch so documentation-only commits can
-      # reuse compiled layers. Release's clean rebuild comparison uses the commit timestamp.
-      - name: Build phala-pay with cached layers
-        id: cached-build-1
-        continue-on-error: true
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+          name: ci-images
+          path: ${{ runner.temp }}
+      - name: Load phala-pay and phala-pay-reference-product
+        run: |
+          docker load --input "$RUNNER_TEMP/ci-images.tar"
+          docker tag phala-pay:ci phala-pay:rehearsal
+          docker tag phala-pay-reference-product:ci phala-pay-reference-product:rehearsal
+      - uses: ./.github/actions/image
         with:
-          context: .
-          file: Dockerfile
-          load: true
-          tags: phala-pay:rehearsal
-          build-args: SOURCE_DATE_EPOCH=0
-          cache-from: type=gha,scope=ci-phala-pay
-          cache-to: type=gha,scope=ci-phala-pay,mode=max,ignore-error=true
-      - name: Cold build only after cache transport failure
-        if: steps.cached-build-1.outcome == 'failure'
-        env:
-          BUILD_FILE: Dockerfile
-          BUILD_TAG: phala-pay:rehearsal
-        run: &cold-cache-fallback |
-          set -euo pipefail
-          record=$(mktemp)
-          trap 'unlink "$record"' EXIT
-          # Inspect the terminal error, not unrelated cache warnings in compiler logs.
-          docker buildx history inspect --format json > "$record"
-          python3 - "$record" "$BUILD_FILE" <<'PYCODE'
-          import json, re, sys
-          record = json.load(open(sys.argv[1]))
-          error = (record.get("Error") or {}).get("Message", "")
-          cache = re.search(r"actions-cache/|results-receiver\.actions\.githubusercontent\.com|artifactcache\.actions\.githubusercontent\.com", error, re.I)
-          transport = re.search(r"BlobNotFound|\b(?:404|408|429|5[0-9]{2})\b|timeout|timed out|unexpected EOF|connection (?:reset|refused)|TLS handshake", error, re.I)
-          if record.get("Status") != "failed" or not record.get("Dockerfile", "").endswith(sys.argv[2]) or not (cache and transport):
-              print("::error::Build failure is not a recognized cache transport failure; no retry")
-              sys.exit(1)
-          print("::warning::Cache transport failed; retrying once without cached layers or cache import/export")
-          PYCODE
-          docker buildx build --progress=plain --no-cache --load \
-            --file "$BUILD_FILE" --tag "$BUILD_TAG" --build-arg SOURCE_DATE_EPOCH=0 .
-      - name: Build postgres-walg with cached layers
-        id: cached-build-2
-        continue-on-error: true
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
-        with:
-          context: .
-          file: deploy/Dockerfile.postgres-walg
-          load: true
-          tags: postgres-walg:rehearsal
-          build-args: SOURCE_DATE_EPOCH=0
-          cache-from: type=gha,scope=ci-postgres-walg
-          cache-to: type=gha,scope=ci-postgres-walg,mode=max,ignore-error=true
-      - name: Cold build only after cache transport failure
-        if: steps.cached-build-2.outcome == 'failure'
-        env:
-          BUILD_FILE: deploy/Dockerfile.postgres-walg
-          BUILD_TAG: postgres-walg:rehearsal
-        run: *cold-cache-fallback
-      - name: Build phala-pay-reference-product with cached layers
-        id: cached-build-3
-        continue-on-error: true
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
-        with:
-          context: .
-          file: deploy/Dockerfile.reference-product
-          load: true
-          tags: phala-pay-reference-product:rehearsal
-          build-args: SOURCE_DATE_EPOCH=0
-          cache-from: type=gha,scope=ci-phala-pay-reference-product
-          cache-to: type=gha,scope=ci-phala-pay-reference-product,mode=max,ignore-error=true
-      - name: Cold build only after cache transport failure
-        if: steps.cached-build-3.outcome == 'failure'
-        env:
-          BUILD_FILE: deploy/Dockerfile.reference-product
-          BUILD_TAG: phala-pay-reference-product:rehearsal
-        run: *cold-cache-fallback
-      - name: Build phala-pay-dstack-simulator with cached layers
-        id: cached-build-4
-        continue-on-error: true
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
-        with:
-          context: .
-          file: deploy/local/Dockerfile.dstack-simulator
-          load: true
-          tags: phala-pay-dstack-simulator:rehearsal
-          build-args: SOURCE_DATE_EPOCH=0
-          cache-from: type=gha,scope=ci-phala-pay-dstack-simulator
-          cache-to: type=gha,scope=ci-phala-pay-dstack-simulator,mode=max,ignore-error=true
-      - name: Cold build only after cache transport failure
-        if: steps.cached-build-4.outcome == 'failure'
-        env:
-          BUILD_FILE: deploy/local/Dockerfile.dstack-simulator
-          BUILD_TAG: phala-pay-dstack-simulator:rehearsal
-        run: *cold-cache-fallback
+          tag: postgres-walg:rehearsal
+          dockerfile: deploy/Dockerfile.postgres-walg
+      - uses: ./.github/actions/image
+        with: *simulator
       - name: Rehearse a payment and signed webhook redelivery
         env:
           REHEARSAL_PREBUILT: "1"
@@ -449,46 +392,18 @@ jobs:
         with:
           version: v0.37.1
           driver-opts: image=moby/buildkit:v0.33.0@sha256:6c2fa84a6b61ccd72899dde4239f8d5717f05f9a8ca6f3cad185fb1a95a94de3
-      - name: Build phala-pay
-        id: cached-build-5
-        continue-on-error: true
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+      - uses: ./.github/actions/image
         with:
-          context: .
-          file: Dockerfile
-          load: true
-          tags: phala-pay:ci
-          build-args: SOURCE_DATE_EPOCH=0
-          cache-from: type=gha,scope=ci-phala-pay
-          cache-to: type=gha,scope=ci-phala-pay,mode=max,ignore-error=true
-      - name: Cold build only after cache transport failure
-        if: steps.cached-build-5.outcome == 'failure'
-        env:
-          BUILD_FILE: Dockerfile
-          BUILD_TAG: phala-pay:ci
-        run: *cold-cache-fallback
+          tag: phala-pay:ci
+          dockerfile: Dockerfile
       - name: Smoke test runtime image
         run: docker run --rm phala-pay:ci topup --help
       - name: The webhook egress proxy refuses private, CGNAT, and IPv4-mapped targets
         run: deploy/tests/smokescreen.sh phala-pay:ci
       - name: Build phala-pay-reference-product
-        id: cached-build-6
-        continue-on-error: true
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
-        with:
-          context: .
-          file: deploy/Dockerfile.reference-product
-          load: true
-          tags: phala-pay-reference-product:ci
-          build-args: SOURCE_DATE_EPOCH=0
-          cache-from: type=gha,scope=ci-phala-pay-reference-product
-          cache-to: type=gha,scope=ci-phala-pay-reference-product,mode=max,ignore-error=true
-      - name: Cold build only after cache transport failure
-        if: steps.cached-build-6.outcome == 'failure'
-        env:
-          BUILD_FILE: deploy/Dockerfile.reference-product
-          BUILD_TAG: phala-pay-reference-product:ci
-        run: *cold-cache-fallback
+        run: >-
+          docker buildx build --progress=plain --load --build-arg SOURCE_DATE_EPOCH=0
+          --file deploy/Dockerfile.reference-product --tag phala-pay-reference-product:ci .
       - name: Smoke test the reference-product image
         run: docker run --rm phala-pay-reference-product:ci --help
       - uses: ./.github/actions/security
@@ -518,6 +433,16 @@ jobs:
             deploy/sandbox/render-route.sh >"$route"
           docker run --rm -i phala-pay:ci \
             topup route validate --template /dev/stdin <"$route"
+      - name: Save the images for the CVM rehearsal
+        run: docker save --output "$RUNNER_TEMP/ci-images.tar" phala-pay:ci phala-pay-reference-product:ci
+      # Not named image-*, which Release collects.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-images
+          path: ${{ runner.temp }}/ci-images.tar
+          retention-days: 1
+          compression-level: 1
+          if-no-files-found: error
 
   deployment:
     runs-on: ubuntu-latest
@@ -584,13 +509,6 @@ jobs:
       - name: Check the env file round trip
         run: deploy/tests/env-file.sh
       - uses: ./.github/actions/rust
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ${{ runner.os }}-cargo-runbooks-${{ hashFiles('**/Cargo.lock') }}
       # Preflight and the route-mode check read the configuration with topup; in CI, this build's.
       # The deploy kit is built from this commit and used outside the checkout, as an operator does,
       # and so is the one-command deploy, against stub GitHub, Phala Cloud, and registry tools.
@@ -607,28 +525,10 @@ jobs:
         run: TOPUP="$PWD/target/debug/topup" deploy/tests/guest-info-real.sh
       - name: Check runbook commands against the CLI and OpenAPI
         run: make runbook-check
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: ./.github/actions/image
         with:
-          version: v0.37.1
-          driver-opts: image=moby/buildkit:v0.33.0@sha256:6c2fa84a6b61ccd72899dde4239f8d5717f05f9a8ca6f3cad185fb1a95a94de3
-      - name: Build postgres-walg
-        id: cached-build-7
-        continue-on-error: true
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
-        with:
-          context: .
-          file: deploy/Dockerfile.postgres-walg
-          load: true
-          tags: postgres-walg:ci
-          build-args: SOURCE_DATE_EPOCH=0
-          cache-from: type=gha,scope=ci-postgres-walg
-          cache-to: type=gha,scope=ci-postgres-walg,mode=max,ignore-error=true
-      - name: Cold build only after cache transport failure
-        if: steps.cached-build-7.outcome == 'failure'
-        env:
-          BUILD_FILE: deploy/Dockerfile.postgres-walg
-          BUILD_TAG: postgres-walg:ci
-        run: *cold-cache-fallback
+          tag: postgres-walg:ci
+          dockerfile: deploy/Dockerfile.postgres-walg
       - uses: ./.github/actions/security
         with:
           scan-type: image

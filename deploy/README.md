@@ -203,7 +203,7 @@ which the SDKs share ([CONTRIBUTING.md, "Releasing"](../CONTRIBUTING.md#releasin
 ruleset restricting creation, update, and deletion to admins, and immutable releases, so a
 published `v<version>` always names the same commit and assets.
 
-CI runs the real-service `make cvm-rehearsal` on every pull request and push to main, and again
+CI runs the real-service `make cvm-rehearsal` on every pull request and queued merge, and again
 before Release builds anything. The payer submits a tx-hash hint through the reference product
 after broadcasting; hint failure retains scanner discovery. It asserts a credited payment and
 an acknowledged, signed event redelivery with the receiver's credit unchanged. Prices use local

@@ -1,7 +1,19 @@
 name: Rust toolchain
 description: >-
   Installs rustup when the runner lacks it (self-hosted runners may) and the toolchain and
-  components pinned in rust-toolchain.toml.
+  components pinned in rust-toolchain.toml, and restores the compiled dependencies and Cargo tools
+  that the CI cache workflow (.github/workflows/ci-cache.yml) keeps on main.
+inputs:
+  cache-save:
+    description: >-
+      Look the cache up without restoring it, and save it after the job when it is missing. Only
+      the CI cache workflow sets it.
+    required: false
+    default: "false"
+outputs:
+  cache-hit:
+    description: Whether the cache for exactly these dependencies exists
+    value: ${{ steps.cache.outputs.cache-hit }}
 runs:
   using: composite
   steps:
@@ -15,3 +27,19 @@ runs:
         # Without arguments, rustup 1.28+ installs the toolchain named by rust-toolchain.toml.
         "$HOME/.cargo/bin/rustup" toolchain install
         "$HOME/.cargo/bin/rustup" show active-toolchain
+        # Backtraces keep their files and lines; the variables' debug info, most of the size of a
+        # target directory, is not built or cached.
+        echo "CARGO_PROFILE_DEV_DEBUG=line-tables-only" >> "$GITHUB_ENV"
+    # One cache for every job, without the workspace's own crates. A run on a tag (Release) builds
+    # everything itself. The action hashes every CARGO* variable into the key, so the ones the
+    # workflows set differently are fixed here.
+    - id: cache
+      if: github.ref_type != 'tag'
+      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      env:
+        CARGO_BUILD_JOBS: 4
+        CARGO_TERM_COLOR: always
+      with:
+        shared-key: ci
+        save-if: ${{ inputs.cache-save }}
+        lookup-only: ${{ inputs.cache-save }}
