@@ -52,7 +52,7 @@ siwe = { version = "=0.6.1", default-features = false }
 sqlx = { version = "=0.9.1", default-features = false, features = ["chrono", "json", "macros", "migrate", "postgres", "runtime-tokio", "uuid"] }
 static_assertions = "=1.1.0"
 thiserror = "=2.0.21"
-tokio = { version = "=1.54.2", features = ["macros", "net", "rt", "rt-multi-thread", "signal", "sync", "time"] }
+tokio = { version = "=1.55.0", features = ["macros", "net", "rt", "rt-multi-thread", "signal", "sync", "time"] }
 tower = { version = "=0.5.3", features = ["util", "timeout", "retry", "limit", "load-shed"] }
 tokio-util = { version = "=0.7.20", features = ["rt"] }
 tracing = "0.1.44"
