@@ -14,7 +14,7 @@ mkdir -p "$root/.task-tmp"
 tmp=$(mktemp -d "$root/.task-tmp/rollback-drill.XXXXXX")
 export TMPDIR="$tmp"
 name=topup-rollback-drill-$$
-image=postgres:18.6-trixie@sha256:86c951e05bf56c93d95d397747fb8820ac76cc3bedb78f43abd83eedbe3666ae
+image=postgres:18.7-trixie@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
 cleanup() {
     local status=$?
     docker rm -fv "$name" >/dev/null 2>&1 || true

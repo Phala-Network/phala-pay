@@ -68,7 +68,7 @@ them as CI does, start PostgreSQL 18 and point the tests at it. Each test create
 and login role, so any host and port will do:
 
 ```sh
-docker run -d --name phala-pay-test-postgres -e POSTGRES_PASSWORD=postgres -p 5432:5432 postgres:18.6-trixie
+docker run -d --name phala-pay-test-postgres -e POSTGRES_PASSWORD=postgres -p 5432:5432 postgres:18.7-trixie@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
 export SQLX_OFFLINE=true   # compile against the committed .sqlx metadata, as CI does
 # The harness's database owner and application login (crates/topup/tests/support).
 export OWNER_DATABASE_URL=postgres://postgres:postgres@localhost:5432/postgres

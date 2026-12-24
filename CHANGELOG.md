@@ -28,6 +28,7 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
   Rebuild and release the reference product image to adopt the new pins.
 - Rebuild the service with dstack-sdk 0.6.0 using the v0 guest API for existing keys and
   attestation. The public guest info response keeps its existing fields.
+- Rebuild the WAL-G database image with PostgreSQL 18.7.
 
 ### JS SDK (`@phala/pay`, `@phala/pay-react`, `@phala/pay-server`)
 

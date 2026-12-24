@@ -13,7 +13,7 @@ if [[ "${1:-}" == --workspace ]]; then workspace=1; shift; fi
 root="$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)"
 project="topup-migration-$(date +%s)-$$"
 image=${TOPUP_MIGRATION_SIMULATOR_IMAGE:-phala-pay-migration-simulator:local}
-postgres=postgres:18.6-trixie@sha256:5a5a84b19854a9ffaa54082c166ff4ec27473a361e496e5ea167f298f2da9722
+postgres=postgres:18.7-trixie@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
 cleanup() {
     docker rm -fv "$project-source" "$project-destination" "$project-simulator" >/dev/null 2>&1 || true
 }
