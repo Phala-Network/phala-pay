@@ -781,7 +781,9 @@ function useNow(until: number): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (Date.now() >= until) {
-      return;
+      // Already past: `now` may still be older than `until`.
+      const timer = setTimeout(() => setNow(Date.now()), 0);
+      return () => clearTimeout(timer);
     }
     const timer = setInterval(() => {
       const time = Date.now();

@@ -506,6 +506,35 @@ describe("Checkout whose quote closes on an unseen payment", () => {
     expect(await screen.findByText(SENT)).toBeDefined();
   });
 
+  it("offers a new payment when the quote closes between the clock's last tick and the end of the wait", async () => {
+    // Without `shouldAdvanceTime`: the clock ticks at NOW + 500 and + 1500, and the wait ends at NOW + 1000.
+    vi.useFakeTimers({ now: NOW - 500 });
+    render(<Checkout clientSecret={CLIENT_SECRET} expectedAddress={ADDRESS} apiBase={API_BASE} pollInterval={100} txHash={HASH} onExpire={vi.fn()} />);
+    // Each `act` renders only as it ends: this one starts the clock, at NOW - 500.
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(statusText()).toBe("Sent, waiting for confirmation");
+    await act(() => vi.advanceTimersByTimeAsync(1550));
+    served = quote({ expires_at: NOW / 1000 + 1 - 10 * 60 });
+    await act(() => vi.advanceTimersByTimeAsync(400));
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(statusText()).toBe("Payment sent, but it has not shown here.");
+    expect(screen.getByRole("button", { name: "Start a new payment" })).toBeDefined();
+  });
+
+  it("offers a new payment when the page passes txHash only after the wait ended", async () => {
+    const checkout = (txHash?: string) => (
+      <Checkout clientSecret={CLIENT_SECRET} expectedAddress={ADDRESS} apiBase={API_BASE} onExpire={vi.fn()} {...(txHash === undefined ? {} : { txHash })} />
+    );
+    vi.setSystemTime((quote().expires_at + 60) * 1000);
+    const { rerender } = render(checkout());
+    await screen.findByText(/expired. Do not send funds/);
+    await reach(10 * 60);
+    rerender(checkout(HASH));
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(statusText()).toBe("Payment sent, but it has not shown here.");
+    expect(screen.getByRole("button", { name: "Start a new payment" })).toBeDefined();
+  });
+
   it.each([
     ["reverted", { hash: HASH, reverted: true }, "Your transaction failed on chain, so no payment was made."],
     ["replaced", { hash: OTHER_HASH }, "Your transaction was replaced or canceled, so no payment was made."],
