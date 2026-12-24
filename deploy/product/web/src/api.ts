@@ -5,6 +5,7 @@
 // client secret.
 
 import type { DepositAddressDetails } from "@phala/pay";
+import { withDeadline } from "./lib/deadline.ts";
 
 export interface Account {
   account_id: string;
@@ -339,27 +340,27 @@ export function isTerminalApiError(error: unknown): boolean {
 const API = `${import.meta.env.VITE_DEMO_API_ORIGIN}/api/`;
 
 // Cross-origin with the visitor's demo account cookie, which the API allows only for the website.
-async function request(path: string, init?: RequestInit): Promise<unknown> {
-  const deadline = AbortSignal.timeout(10_000);
-  const signal = init?.signal == null ? deadline : AbortSignal.any([init.signal, deadline]);
-  const response = await fetch(`${API}${path}`, { credentials: "include", ...init, signal });
-  const body: unknown = await response.json().catch(() => null);
-  if (!response.ok) {
-    const code = isRecord(body) && typeof body["code"] === "string" ? body["code"] : "error";
-    throw new ApiError(response.status, code);
-  }
-  if (!isRecord(body)) {
-    throw new ApiError(response.status, "invalid_response");
-  }
-  return body;
+async function request(path: string, init?: RequestInit, timeoutMs = 10_000): Promise<unknown> {
+  return withDeadline(init?.signal, timeoutMs, async (signal) => {
+    const response = await fetch(`${API}${path}`, { credentials: "include", ...init, signal });
+    const body: unknown = await response.json().catch(() => null);
+    if (!response.ok) {
+      const code = isRecord(body) && typeof body["code"] === "string" ? body["code"] : "error";
+      throw new ApiError(response.status, code);
+    }
+    if (!isRecord(body)) {
+      throw new ApiError(response.status, "invalid_response");
+    }
+    return body;
+  });
 }
 
-function post(path: string, body: unknown): Promise<unknown> {
+function post(path: string, body: unknown, timeoutMs?: number): Promise<unknown> {
   return request(path, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
-  });
+  }, timeoutMs);
 }
 
 export async function getAccount(signal?: AbortSignal): Promise<Account> {
@@ -383,7 +384,8 @@ export async function createQuote({
   chainId: number;
   asset: string;
 }): Promise<CreatedQuote> {
-  const body = await post("quotes", { amount, chain_id: chainId, asset, idempotency_key: idempotencyKey });
+  // Longer than the product's own 25 seconds (reference_product/transport.py), so its answer arrives.
+  const body = await post("quotes", { amount, chain_id: chainId, asset, idempotency_key: idempotencyKey }, 30_000);
   return expect<CreatedQuote>(body, ["quote", "client_secret", "expected_address", "exchange_rate", "expires_at"]);
 }
 
