@@ -46,7 +46,6 @@ jobs:
           cargo test --locked -p topup-core --lib --no-run # test-rules
           cargo test --workspace --locked --all-features --no-run # test-workspace
 
-  # The inputs are those of the same images in ci.yml.
   images:
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -59,18 +58,13 @@ jobs:
           cache-save: "true"
           tag: phala-pay-dstack-simulator:cache
           dockerfile: deploy/local/Dockerfile.dstack-simulator
-          context: deploy/local/dstack.toml
       - uses: ./.github/actions/image
         with:
           cache-save: "true"
           tag: postgres-walg:cache
           dockerfile: deploy/Dockerfile.postgres-walg
-          context: >-
-            deploy/scripts/postgres-walg-entrypoint.sh deploy/scripts/walg-cron
-            deploy/scripts/walg-timeline-backup deploy/scripts/walg-restore-command
       - uses: ./.github/actions/image
         with:
           cache-save: "true"
           tag: phala-pay:cache
           dockerfile: Dockerfile
-          context: Cargo.toml Cargo.lock rust-toolchain.toml .sqlx crates

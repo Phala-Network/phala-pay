@@ -97,7 +97,6 @@ jobs:
         with: &simulator
           tag: phala-pay-dstack-simulator:rehearsal
           dockerfile: deploy/local/Dockerfile.dstack-simulator
-          context: deploy/local/dstack.toml
       - name: Build the workspace and its tests
         run: cargo test --workspace --locked --all-features --no-run
       # Some unit tests log in as topup_ci (DATABASE_URL). The build above made this topup.
@@ -378,9 +377,6 @@ jobs:
         with:
           tag: postgres-walg:rehearsal
           dockerfile: deploy/Dockerfile.postgres-walg
-          context: >-
-            deploy/scripts/postgres-walg-entrypoint.sh deploy/scripts/walg-cron
-            deploy/scripts/walg-timeline-backup deploy/scripts/walg-restore-command
       - uses: ./.github/actions/image
         with: *simulator
       - name: Rehearse a payment and signed webhook redelivery
@@ -400,7 +396,6 @@ jobs:
         with:
           tag: phala-pay:ci
           dockerfile: Dockerfile
-          context: Cargo.toml Cargo.lock rust-toolchain.toml .sqlx crates
       - name: Smoke test runtime image
         run: docker run --rm phala-pay:ci topup --help
       - name: The webhook egress proxy refuses private, CGNAT, and IPv4-mapped targets
@@ -534,9 +529,6 @@ jobs:
         with:
           tag: postgres-walg:ci
           dockerfile: deploy/Dockerfile.postgres-walg
-          context: >-
-            deploy/scripts/postgres-walg-entrypoint.sh deploy/scripts/walg-cron
-            deploy/scripts/walg-timeline-backup deploy/scripts/walg-restore-command
       - uses: ./.github/actions/security
         with:
           scan-type: image

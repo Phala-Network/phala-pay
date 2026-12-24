@@ -1,18 +1,14 @@
 name: CI image
 description: >-
   Loads one image for CI's own checks: the one the CI cache workflow (.github/workflows/ci-cache.yml)
-  built on main from exactly these inputs, or a new build. Release never uses it.
+  built on main from exactly the same inputs (inputs.py), or a new build. Both build from the
+  repository's root, as Release does; Release never uses them.
 inputs:
   tag:
     description: The image's tag in the runner's Docker
     required: true
   dockerfile:
     description: The Dockerfile, relative to the repository's root
-    required: true
-  context:
-    description: >-
-      The other tracked files and directories the build copies, separated by spaces. The build gets
-      nothing else, so a file missing here fails it instead of leaving a stale image in the cache.
     required: true
   cache-save:
     description: >-
@@ -27,12 +23,9 @@ runs:
       shell: bash
       env:
         DOCKERFILE: ${{ inputs.dockerfile }}
-        CONTEXT: ${{ inputs.context }}
       run: |
         set -euo pipefail
-        read -ra paths <<<"$DOCKERFILE $CONTEXT"
-        # The mode, content hash, and path of every input; an unknown path fails.
-        files=$(git ls-files --stage --error-unmatch -- "${paths[@]}")
+        files=$(python3 "$GITHUB_ACTION_PATH/inputs.py" "$DOCKERFILE")
         echo "hash=$(sha256sum <<<"$files" | cut -d ' ' -f 1)" >>"$GITHUB_OUTPUT"
         echo "name=$(basename "$DOCKERFILE")" >>"$GITHUB_OUTPUT"
     # A run on a tag (Release) builds everything itself.
@@ -55,7 +48,6 @@ runs:
       env:
         TAG: ${{ inputs.tag }}
         DOCKERFILE: ${{ inputs.dockerfile }}
-        CONTEXT: ${{ inputs.context }}
         CACHE_HIT: ${{ steps.cache.outputs.cache-hit }}
         CACHE_SAVE: ${{ inputs.cache-save }}
         ARCHIVE: ${{ runner.temp }}/ci-image/${{ steps.inputs.outputs.name }}.tar
@@ -67,10 +59,8 @@ runs:
           docker load --input "$ARCHIVE"
           rm "$ARCHIVE"
         else
-          read -ra paths <<<"$DOCKERFILE $CONTEXT"
-          git ls-files -z -- "${paths[@]}" | tar --create --null --files-from=- |
-            docker buildx build --progress=plain --load --provenance=false \
-              --build-arg SOURCE_DATE_EPOCH=0 --file "$DOCKERFILE" --tag "$CACHED_TAG" -
+          docker buildx build --progress=plain --load --provenance=false \
+            --build-arg SOURCE_DATE_EPOCH=0 --file "$DOCKERFILE" --tag "$CACHED_TAG" .
         fi
         if [[ "$CACHE_SAVE" == true ]]; then
           mkdir -p "$(dirname "$ARCHIVE")"
