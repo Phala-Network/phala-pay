@@ -70,7 +70,8 @@ STUB_HTTP=429 STUB_RETRY_AFTER=08 run api repos/example/repo || fail 'did not re
 [[ $(cat "$tmp/sleep") == 8 ]] || fail 'ignored Retry-After'
 ! STUB_HTTP=429 run api repos/example/repo || fail 'retried 429 without Retry-After'
 [[ $(cat "$tmp/count") == 1 ]] || fail 'retried 429 without a delay'
-! STUB_HTTP=429 STUB_RETRY_AFTER=2 STUB_BUDGET=1 run api repos/example/repo || fail 'exceeded retry budget'
+# The delay exceeds the whole budget by itself, so a clock tick before the call changes nothing.
+! STUB_HTTP=429 STUB_RETRY_AFTER=61 STUB_BUDGET=60 run api repos/example/repo || fail 'exceeded retry budget'
 [[ $(cat "$tmp/count") == 1 && ! -s "$tmp/sleep" ]] || fail 'slept beyond the deadline'
 grep -q 'remaining stage budget' "$tmp/err" || fail 'budget failure has no diagnostic'
 

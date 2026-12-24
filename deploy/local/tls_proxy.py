@@ -23,24 +23,27 @@ async def forward(
     *,
     upstream_host: str = "topup",
     upstream_port: int = 8080,
+    connect_timeout: float = 30,
 ) -> None:
     upstream: asyncio.StreamWriter | None = None
     try:
-        async with asyncio.timeout(30):
+        # Only the connect is bounded. Clients keep connections alive and reuse them, so a limit
+        # on a connection's age would cut whichever request is in flight when it runs out.
+        async with asyncio.timeout(connect_timeout):
             source, upstream = await asyncio.open_connection(upstream_host, upstream_port)
-            tasks = [
-                asyncio.create_task(_copy(reader, upstream)),
-                asyncio.create_task(_copy(source, writer)),
-            ]
-            try:
-                # EOF in either direction ends this exchange, without an idle relay task.
-                done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
-                for task in done:
-                    task.result()
-            finally:
-                for task in tasks:
-                    task.cancel()
-                await asyncio.gather(*tasks, return_exceptions=True)
+        tasks = [
+            asyncio.create_task(_copy(reader, upstream)),
+            asyncio.create_task(_copy(source, writer)),
+        ]
+        try:
+            # EOF in either direction ends the connection, without an idle relay task.
+            done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            for task in done:
+                task.result()
+        finally:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
     except (OSError, TimeoutError):
         pass
     finally:
