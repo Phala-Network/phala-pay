@@ -57,6 +57,12 @@ it("shows neutral reconnecting while preserving checkout details for a three-min
   expect(screen.getByRole("status").textContent).not.toContain("reconnecting");
 });
 
+/** Runs the effects of the render a `findBy` query just found: outside `act`, React shows a render
+ * before it runs its effects, such as the one that calls `onChange`. */
+async function flushEffects() {
+  await act(() => Promise.resolve());
+}
+
 async function poll() {
   await act(() => vi.advanceTimersByTimeAsync(1000));
 }
@@ -261,6 +267,7 @@ describe("Checkout", () => {
     await user.click(await screen.findByRole("button", { name: "Pay with Browser wallet" }));
     const link = await screen.findByRole("link", { name: hash });
     expect(link.getAttribute("href")).toBe(`https://sepolia.etherscan.io/tx/${hash}`);
+    await flushEffects();
     expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ status: "waiting", txHash: hash }));
 
     // Still `waiting` until the service sees the transaction: nothing to pay with any more.
@@ -284,6 +291,7 @@ describe("Checkout", () => {
     expect(await screen.findByText("Sent, waiting for confirmation")).toBeDefined();
     expect(screen.getByRole("link", { name: hash })).toBeDefined();
     expect(screen.queryByRole("tablist")).toBeNull();
+    await flushEffects();
     expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ status: "waiting", txHash: hash }));
   });
 

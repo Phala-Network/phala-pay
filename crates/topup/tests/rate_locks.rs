@@ -2052,13 +2052,85 @@ async fn expiring_two_accounts_does_not_deadlock_with_a_concurrent_creation() ->
             locks::expire_once(&database.app_pool, &routes),
             create_lock(&database, &quotes, &product, &second, &route),
         );
-        ensure!(expired? == 2);
+        let raced = expired?;
         created?;
+        // The expiry skips the second quote while the creation holds its address, and the next
+        // pass closes it; nothing ever holds the first.
+        ensure!(raced >= 1);
+        ensure!(raced + locks::expire_once(&database.app_pool, &routes).await? == 2);
 
         ensure!(exposure(&database.app_pool, &format!("account:{}", first.id)).await? == 0);
         ensure!(exposure(&database.app_pool, &format!("account:{}", second.id)).await? == 100);
         ensure!(exposure(&database.app_pool, &format!("product:{}", product.id)).await? == 100);
         ensure!(exposure(&database.app_pool, "global").await? == 100);
+        Ok(())
+    }
+    .await;
+    let cleanup = database.cleanup().await;
+    result.and(cleanup)
+}
+
+#[tokio::test]
+async fn expiry_skips_a_quote_whose_address_a_creation_holds_and_closes_it_next_pass() -> Result<()>
+{
+    let Some(database) = TestDatabase::create().await? else {
+        return Ok(());
+    };
+    let result = async {
+        let product = seed_product_without_key(&database.app_pool, "phala-cloud").await?;
+        let first = seed_account(&database.app_pool, product.id, "expiring-a").await?;
+        let second = seed_account(&database.app_pool, product.id, "expiring-b").await?;
+        let route = test_route();
+        let routes = test_routes();
+        let quotes: Arc<dyn QuoteProvider> = Arc::new(FixedQuote);
+        let first_lock = create_lock(&database, &quotes, &product, &first, &route).await?;
+        let second_lock = create_lock(&database, &quotes, &product, &second, &route).await?;
+        sqlx::query(
+            "UPDATE quotes SET expires_at = now() - interval '1 second' WHERE id = ANY($1)",
+        )
+        .bind([first_lock.id, second_lock.id])
+        .execute(&database.app_pool)
+        .await?;
+        finalize_chain_past_now(&database.app_pool).await?;
+
+        let priced = locks::price(
+            &database.app_pool,
+            &quotes,
+            &product,
+            &second,
+            &route,
+            MinorAmount::new(100),
+            tokio::time::Instant::now() + std::time::Duration::from_secs(60),
+        )
+        .await?;
+        let mut creation = database.app_pool.begin().await?;
+        locks::create_in(
+            &mut creation,
+            &client_secret_key(),
+            &product,
+            &second,
+            locks::Creation {
+                route: &route,
+                max_issued_addresses: 1000,
+                priced: &priced,
+                metadata: &Default::default(),
+            },
+        )
+        .await?;
+        // The creation is uncommitted: an expiry that waited for it would never return.
+        let expired = tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            locks::expire_once(&database.app_pool, &routes),
+        )
+        .await??;
+        ensure!(expired == 1);
+        ensure!(lock_status(&database.app_pool, first_lock.id).await? == "expired");
+        ensure!(lock_status(&database.app_pool, second_lock.id).await? == "open");
+        creation.commit().await?;
+
+        ensure!(locks::expire_once(&database.app_pool, &routes).await? == 1);
+        ensure!(lock_status(&database.app_pool, second_lock.id).await? == "expired");
+        ensure!(exposure(&database.app_pool, &format!("account:{}", second.id)).await? == 100);
         Ok(())
     }
     .await;

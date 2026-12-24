@@ -99,3 +99,33 @@ def test_local_tls_ingress_verifies_certificate_and_preserves_wire_bytes(tmp_pat
         assert received == [request]
 
     asyncio.run(run())
+
+
+def test_local_tls_ingress_keeps_a_reused_connection_open() -> None:
+    connect_timeout = 0.2
+
+    async def upstream(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        while line := await reader.readline():
+            writer.write(line)
+            await writer.drain()
+        writer.close()
+
+    async def run() -> None:
+        async with await asyncio.start_server(upstream, "127.0.0.1", 0) as backend:
+            port = backend.sockets[0].getsockname()[1]
+            handler = partial(
+                forward,
+                upstream_host="127.0.0.1",
+                upstream_port=port,
+                connect_timeout=connect_timeout,
+            )
+            async with await asyncio.start_server(handler, "127.0.0.1", 0) as proxy:
+                reader, writer = await asyncio.open_connection(*proxy.sockets[0].getsockname())
+                for request in (b"first\n", b"second\n"):
+                    writer.write(request)
+                    assert await asyncio.wait_for(reader.readline(), timeout=2) == request
+                    await asyncio.sleep(2 * connect_timeout)
+                writer.close()
+                await writer.wait_closed()
+
+    asyncio.run(run())

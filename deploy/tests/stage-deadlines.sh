@@ -21,7 +21,8 @@ mkdir "$tmp/bin"
 printf '#!/bin/sh\nexec /bin/sleep 20\n' >"$tmp/bin/docker"
 chmod +x "$tmp/bin/docker"
 printf '%s\n' example-image >"$tmp/images"
-export PATH="$tmp/bin:$PATH" DOCKER_HOST=unix:///stub PULL_STAGE_SECONDS=1
+# Two seconds: the clock can tick once before the pull starts, and the pull must still start.
+export PATH="$tmp/bin:$PATH" DOCKER_HOST=unix:///stub PULL_STAGE_SECONDS=2
 # shellcheck disable=SC2329 # Called by the sourced preflight helpers.
 fail() { echo "FAIL: $*"; }
 # shellcheck disable=SC2329 # Called by the sourced preflight helpers.
@@ -38,7 +39,8 @@ printf '#!/bin/sh\nexec %q "$@"\n' "$(command -v timeout)" >"$tmp/only-gtimeout/
 chmod +x "$tmp/only-gtimeout/gtimeout"
 (
     export PATH="$tmp/only-gtimeout"
-    stage_start macos-timeout 1
+    # Only the lookup matters here: a one-second budget can expire before the call starts.
+    stage_start macos-timeout 60
     stage_call 1 /usr/bin/true
 )
 echo 'gtimeout fallback passed'
