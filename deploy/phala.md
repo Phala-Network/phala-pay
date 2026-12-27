@@ -37,8 +37,9 @@ instance, is responsible for its compliance, as every operator is for its own (a
 
 The active production and staging services run on Base onchain KMS (`kms` says `base`) from
 [production/topup-okms](environments/phala-network/production/topup-okms/README.md) and
-[staging/topup-okms](environments/phala-network/staging/topup-okms/README.md); dispatch Deploy with
-that `environment_dir`. The staging reference product stays on Phala KMS. Both environments use the 1/1 code-approval Safe
+[staging/topup-okms](environments/phala-network/staging/topup-okms/README.md), the default
+`environment_dir` of target `topup`. The staging reference product stays on Phala KMS. Both
+environments use the 1/1 code-approval Safe
 `0x604384C9053437ebcf8A74EAD80774D5c6653097` as DstackApp owner, with a separate app per
 environment. Follow the [upgrade runbook](runbooks/onchain-kms-upgrade.md) for prepare/sign/commit.
 

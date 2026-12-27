@@ -188,7 +188,7 @@ pub async fn render(
     scope: Scope,
     object: EventObject,
 ) -> Result<Value, sqlx::Error> {
-    match crate::api::render_object(connection, routes, scope, object).await {
+    match crate::objects::render(connection, routes, scope, object).await {
         Ok(Some(value)) => Ok(value),
         Ok(None) => Err(sqlx::Error::Protocol(format!(
             "the {} of an event does not exist in its scope",

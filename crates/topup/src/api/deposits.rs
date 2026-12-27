@@ -4,19 +4,21 @@ use std::str::FromStr;
 
 use alloy_consensus::{Transaction, TxEnvelope, transaction::SignerRecoverable};
 use alloy_eips::eip2718::Decodable2718;
-use alloy_primitives::{Address as EvmAddress, B256, U256};
+use alloy_primitives::{Address as EvmAddress, B256};
 use axum::Json;
 use axum::extract::{Extension, RawQuery, State};
 use axum::response::Response;
 use chrono::{DateTime, Utc};
-use sqlx::types::Json as JsonColumn;
-use sqlx::{FromRow, PgExecutor, Postgres, QueryBuilder};
+use sqlx::{Postgres, QueryBuilder};
 use topup_core::money::AtomicAmount;
 use uuid::Uuid;
 
 use crate::ids;
+use crate::objects::{
+    DEPOSIT_STATUSES, DepositRow, RefundRow, decimal_u256, deposit_object, find_deposit,
+    find_refund, refund_object, scoped_deposit_query, select_refund,
+};
 use crate::refunds::DestinationScreening;
-use crate::routes::RouteSet;
 use crate::tenancy::Scope;
 
 use super::AppState;
@@ -24,48 +26,17 @@ use super::auth::Merchant;
 use super::error::{ApiError, ErrorResponse};
 use super::extract::{ApiJson, ApiPath, expansions, query_pairs};
 use super::idempotency::Idempotent;
-use super::metadata::{self, Metadata, Object};
+use super::metadata::{self, Object};
 use super::models::{
     CreateRefundRequest, Deposit, DepositList, ExpandableDeposit, ExpandableQuote,
     MarkRefundPaidRequest, Refund, RefundList, UpdateMetadataRequest,
 };
 use super::repository::{self, NewRefund};
 
-/// The joined columns used by both refund reads and list pages.
-macro_rules! select_refund {
-    () => {
-        r#"
-        SELECT refund.id, refund.livemode, refund.deposit_id, refund.amount_atomic::text AS amount_atomic,
-               refund.destination_address, address.treasury, refund.status,
-               refund.failure_reason, refund.tx_hash, refund.receipt_log_index,
-               refund.created_at,
-               refund.metadata
-        FROM refunds AS refund
-        JOIN deposits AS deposit ON deposit.id = refund.deposit_id
-        JOIN addresses AS address ON address.id = deposit.address_id
-        "#
-    };
-}
-
 type ApiResult<T> = Result<T, ApiError>;
 
 const DEFAULT_LIMIT: i64 = 10;
 const MAX_LIMIT: i64 = 100;
-/// A deposit's merchant-visible `status` and the processing states it covers.
-const DEPOSIT_STATUSES: [(&str, &[&str]); 4] = [
-    ("pending", &["detected", "confirmed"]),
-    ("credited", &["credited", "swept"]),
-    ("rejected", &["rejected"]),
-    ("reversed", &["reversed"]),
-];
-
-/// The merchant-visible `status` of a processing state.
-pub(crate) fn deposit_status(state: &str) -> &'static str {
-    DEPOSIT_STATUSES
-        .iter()
-        .find(|(_, states)| states.contains(&state))
-        .map_or("pending", |(status, _)| status)
-}
 
 #[utoipa::path(
     get,
@@ -506,7 +477,7 @@ pub(crate) async fn list_refunds(
     let data = rows
         .into_iter()
         .map(refund_object)
-        .collect::<ApiResult<Vec<_>>>()?;
+        .collect::<Result<Vec<_>, _>>()?;
     Ok(Json(RefundList {
         object: "list".to_owned(),
         url: "/v1/refunds".to_owned(),
@@ -793,23 +764,6 @@ pub(crate) async fn cancel_refund(
     idempotent.commit(transaction, Json(refund)).await
 }
 
-/// The scope's deposit `id`, if it exists.
-pub(crate) async fn find_deposit<'e>(
-    executor: impl PgExecutor<'e>,
-    routes: &RouteSet,
-    scope: Scope,
-    id: Uuid,
-) -> ApiResult<Option<Deposit>> {
-    let mut builder = scoped_deposit_query(scope);
-    builder.push(" AND deposit.id = ").push_bind(id);
-    builder
-        .build_query_as::<DepositRow>()
-        .fetch_optional(executor)
-        .await?
-        .map(|row| deposit_object(routes, row))
-        .transpose()
-}
-
 async fn expanded_quote(
     state: &AppState,
     scope: Scope,
@@ -824,230 +778,9 @@ async fn expanded_quote(
         .map_err(|_| ApiError::internal())?
         .ok_or_else(ApiError::internal)?;
     let quote =
-        super::quotes::quote_object(&mut *state.pool.acquire().await?, &state.routes, lock).await?;
+        crate::objects::quote_object(&mut *state.pool.acquire().await?, &state.routes, lock)
+            .await?;
     Ok(Some(ExpandableQuote::Object(Box::new(quote))))
-}
-
-/// The scope's refund `id`, if it exists.
-pub(crate) async fn find_refund<'e>(
-    executor: impl PgExecutor<'e>,
-    scope: Scope,
-    id: Uuid,
-) -> ApiResult<Option<Refund>> {
-    let row = sqlx::query_as::<_, RefundRow>(concat!(
-        select_refund!(),
-        " WHERE refund.id = $1 AND refund.account_id = $2 AND refund.livemode = $3"
-    ))
-    .bind(id)
-    .bind(scope.account_id())
-    .bind(scope.livemode())
-    .fetch_optional(executor)
-    .await?;
-    row.map(refund_object).transpose()
-}
-
-fn refund_object(row: RefundRow) -> ApiResult<Refund> {
-    Ok(Refund {
-        id: ids::format(ids::REFUND, row.id),
-        object: "refund".to_owned(),
-        livemode: row.livemode,
-        deposit: ExpandableDeposit::Id(ids::format(ids::DEPOSIT, row.deposit_id)),
-        amount_atomic: row.amount_atomic,
-        destination_address: row.destination_address,
-        treasury: row.treasury,
-        status: row.status,
-        failure_reason: row.failure_reason,
-        transaction_hash: row.tx_hash,
-        receipt_log_index: row
-            .receipt_log_index
-            .map(u64::try_from)
-            .transpose()
-            .map_err(|_| ApiError::internal())?,
-        created: row.created_at.timestamp(),
-        metadata: row.metadata.0,
-    })
-}
-
-#[derive(FromRow)]
-struct RefundRow {
-    id: Uuid,
-    livemode: bool,
-    deposit_id: Uuid,
-    amount_atomic: String,
-    destination_address: String,
-    treasury: String,
-    status: String,
-    failure_reason: Option<String>,
-    tx_hash: Option<String>,
-    receipt_log_index: Option<i64>,
-    created_at: DateTime<Utc>,
-    metadata: JsonColumn<Metadata>,
-}
-
-#[derive(FromRow)]
-struct DepositRow {
-    id: Uuid,
-    livemode: bool,
-    client_reference_id: String,
-    quote_id: Option<Uuid>,
-    deposit_address_id: Option<Uuid>,
-    state: String,
-    is_final: bool,
-    final_at: Option<DateTime<Utc>>,
-    swept: bool,
-    reason: Option<String>,
-    chain_id: i64,
-    route: Option<String>,
-    asset_contract: String,
-    amount_atomic: String,
-    credit_minor: Option<String>,
-    price_scaled: Option<String>,
-    price_source: Option<String>,
-    valuation_at: Option<DateTime<Utc>>,
-    address: String,
-    from_address: String,
-    tx_hash: String,
-    receipt_log_index: i64,
-    revision: i64,
-    log_index: i64,
-    block_number: i64,
-    block_hash: String,
-    block_time: DateTime<Utc>,
-    amount_refunded_atomic: String,
-    replaces: Option<Uuid>,
-    replaced_by: Option<Uuid>,
-    created_at: DateTime<Utc>,
-    metadata: JsonColumn<Metadata>,
-}
-
-/// Deposits of `scope`; callers append further `AND` conditions.
-fn scoped_deposit_query(scope: Scope) -> QueryBuilder<Postgres> {
-    let mut builder = QueryBuilder::new(
-        r#"
-        SELECT deposit.id, deposit.livemode, customer.client_reference_id,
-               deposit.quote_id,
-               address.deposit_address_id,
-               deposit.state, deposit.final_at IS NOT NULL AS is_final, deposit.final_at,
-               deposit.state = 'swept' OR EXISTS (
-                   SELECT 1 FROM flushed
-                   WHERE flushed.address_id = deposit.address_id
-                     AND flushed.token = deposit.asset_contract
-                     AND (flushed.block_number, flushed.log_index)
-                         > (deposit.block_number, deposit.log_index)
-               ) AS swept,
-               deposit.reason, deposit.chain_id, deposit.route,
-               deposit.asset_contract, deposit.amount_atomic::text AS amount_atomic,
-               deposit.credit_minor::text AS credit_minor,
-               deposit.price_scaled::text AS price_scaled, deposit.price_source,
-               deposit.valuation_at, address.address, deposit.from_address, deposit.tx_hash,
-               deposit.receipt_log_index, deposit.revision, deposit.log_index,
-               deposit.block_number, deposit.block_hash, deposit.block_time,
-               COALESCE((
-                   SELECT sum(refund.amount_atomic)
-                   FROM refunds AS refund
-                   WHERE refund.deposit_id = deposit.id AND refund.status = 'succeeded'
-               ), 0)::text AS amount_refunded_atomic,
-               deposit.replaces,
-               (
-                   SELECT successor.id FROM deposits AS successor
-                   WHERE successor.replaces = deposit.id
-               ) AS replaced_by,
-               deposit.created_at, deposit.metadata
-        FROM deposits AS deposit
-        JOIN customers AS customer ON customer.id = deposit.customer_id
-        JOIN addresses AS address ON address.id = deposit.address_id
-        WHERE deposit.account_id = "#,
-    );
-    builder
-        .push_bind(scope.account_id())
-        .push(" AND deposit.livemode = ")
-        .push_bind(scope.livemode());
-    builder
-}
-
-fn deposit_object(routes: &RouteSet, row: DepositRow) -> ApiResult<Deposit> {
-    let asset = row.route.as_deref().and_then(|name| {
-        routes
-            .routes()
-            .iter()
-            .find(|route| route.route == name)
-            .map(|route| route.asset.symbol.clone())
-    });
-    let refunded = row.amount_refunded_atomic == row.amount_atomic;
-    let amount = row
-        .credit_minor
-        .map(|credit| credit.parse::<u64>())
-        .transpose()
-        .map_err(|_| ApiError::internal())?;
-    let status = deposit_status(&row.state);
-    let amount_refunded = match amount {
-        Some(credit) => topup_core::refund::refunded_credit(
-            credit,
-            decimal_u256(&row.amount_atomic).ok_or_else(ApiError::internal)?,
-            decimal_u256(&row.amount_refunded_atomic).ok_or_else(ApiError::internal)?,
-        ),
-        None => 0,
-    };
-    let amount_reversed = if status == "reversed" {
-        amount.unwrap_or(0)
-    } else {
-        0
-    };
-    Ok(Deposit {
-        id: ids::format(ids::DEPOSIT, row.id),
-        object: "deposit".to_owned(),
-        livemode: row.livemode,
-        client_reference_id: row.client_reference_id,
-        quote: row
-            .quote_id
-            .map(|quote| ExpandableQuote::Id(ids::format(ids::QUOTE, quote))),
-        deposit_address: row
-            .deposit_address_id
-            .map(crate::deposit_addresses::public_id),
-        status: status.to_owned(),
-        is_final: row.is_final,
-        final_at: row.final_at.map(|at| at.timestamp()),
-        swept: row.swept,
-        rejection_reason: row.reason,
-        chain_id: u64::try_from(row.chain_id).map_err(|_| ApiError::internal())?,
-        asset,
-        asset_contract: row.asset_contract,
-        amount_atomic: row.amount_atomic,
-        amount,
-        currency: "usd".to_owned(),
-        exchange_rate: row
-            .price_scaled
-            .map(|price| price.parse::<u64>().map(super::quotes::decimal))
-            .transpose()
-            .map_err(|_| ApiError::internal())?,
-        price_source: row.price_source.map(|source| {
-            if source == "lock" {
-                "quote".to_owned()
-            } else {
-                source
-            }
-        }),
-        valued_at: row.valuation_at.map(|at| at.timestamp()),
-        address: row.address,
-        from_address: row.from_address,
-        tx_hash: row.tx_hash,
-        receipt_log_index: u64::try_from(row.receipt_log_index)
-            .map_err(|_| ApiError::internal())?,
-        revision: u64::try_from(row.revision).map_err(|_| ApiError::internal())?,
-        log_index: u64::try_from(row.log_index).map_err(|_| ApiError::internal())?,
-        block_number: u64::try_from(row.block_number).map_err(|_| ApiError::internal())?,
-        block_hash: row.block_hash,
-        block_time: row.block_time.timestamp(),
-        amount_refunded_atomic: row.amount_refunded_atomic,
-        refunded,
-        amount_refunded,
-        amount_reversed,
-        replaces: row.replaces.map(|id| ids::format(ids::DEPOSIT, id)),
-        replaced_by: row.replaced_by.map(|id| ids::format(ids::DEPOSIT, id)),
-        created: row.created_at.timestamp(),
-        metadata: row.metadata.0,
-        admin: None,
-    })
 }
 
 struct ListFilters {
@@ -1140,13 +873,6 @@ impl ListFilters {
     }
 }
 
-fn decimal_u256(value: &str) -> Option<U256> {
-    if value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_digit()) {
-        return None;
-    }
-    U256::from_str(value).ok()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1154,7 +880,7 @@ mod tests {
         SignableTransaction, TxEip1559, TxEip2930, TxEip4844, TxEip7702, TxLegacy, TypedTransaction,
     };
     use alloy_eips::eip2718::Encodable2718;
-    use alloy_primitives::Signature;
+    use alloy_primitives::{Signature, U256};
     use alloy_signer::SignerSync;
     use alloy_signer_local::PrivateKeySigner;
 

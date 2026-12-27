@@ -1,4 +1,4 @@
-import { SiteHeader, type Section } from "./Site.js";
+import { SiteHeader, type Section } from "./SiteHeader.js";
 import { useTheme } from "./theme.js";
 
 /**

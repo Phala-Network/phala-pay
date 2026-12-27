@@ -288,13 +288,13 @@ jq -nc '["health"] + $ARGS.positional' --args -- "$@" >>"$STUB_LOG"
                 self.assertIn("does not include enabled production image", result.stderr)
 
 
-class ExportRollbackWorkflowTests(unittest.TestCase):
+class AttestationReadbackWorkflowTests(unittest.TestCase):
     setUp = DeployWorkflowTests.setUp
     run_step = DeployWorkflowTests.run_step
     calls = DeployWorkflowTests.calls
     set_current_image = DeployWorkflowTests.set_current_image
 
-    def prepare_rollback(self):
+    def prepare_readback(self):
         """Real renders, compose binding and policy; only the external quote verifier is stubbed."""
         deploy = self.kit / "deploy"
         for script in ("verify-attestation.sh", "attested-compose.sh", "pinned-compose.sh"):
@@ -314,30 +314,25 @@ else echo '["full-mode"]' >>"$STUB_LOG"; fi
 cat "$STUB_RESULTS/$quote.json"
 ''')
         verifier.chmod(0o755)
-        # The exporter is a Phala KMS app: its environment commits no DstackApp.
+        # `upgrade` serves Phala KMS apps, whose environment commits no DstackApp.
         environment = self.tmp / "environment"
         environment.mkdir()
         for name in ("compose.yaml", "topup.yaml", "os-image-hash"):
             shutil.copy2(ROOT / "deploy/environments/phala-network/staging/topup-okms" / name, environment)
         (environment / "kms").write_text("phala\n")
         self.env.update(MODE="upgrade", VARIANT="service", REAL_RENDER=str(ROOT / "deploy/render.sh"),
-                        ENVIRONMENT_DIR=str(environment),
-                        MIGRATION_PLAN=str(self.tmp / "export.json"), STUB_RESULTS=str(self.tmp),
+                        ENVIRONMENT_DIR=str(environment), STUB_RESULTS=str(self.tmp),
                         CVM_ID="cvm-1", APP_ID="app-1", DOMAIN="example.invalid")
         images = {"phala-pay": "ghcr.io/phala-network/phala-pay@sha256:" + "1" * 64,
                   "postgres-walg": "ghcr.io/phala-network/postgres-walg@sha256:" + "2" * 64}
         (self.work / "release/images.json").write_text(json.dumps(images))
-        pins = json.loads((ROOT / "deploy/tests/migration-pins.json").read_text())
-        (self.tmp / "export.json").write_text(json.dumps({"migration_export": {
-            "recipient": pins["recipient"], "object": "s3://migration-test/rollback"}}))
-        for name, args in (("source", ["--export", "--migration-export", self.env["MIGRATION_PLAN"]]),
-                           ("target", ["--gateway-domain", "gateway.example.net"])):
-            result = subprocess.run([str(render), "--images", str(self.work / "release/images.json"),
-                                     *args, self.env["ENVIRONMENT_DIR"]],
-                                    env=self.env, capture_output=True, text=True, timeout=30)
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            (self.tmp / f"{name}.yml").write_text(result.stdout)
-        (self.work / "rollback-export-info.json").write_text('{"vm_config":"fixture-vm-config"}')
+        result = subprocess.run([str(render), "--images", str(self.work / "release/images.json"),
+                                 "--gateway-domain", "gateway.example.net", self.env["ENVIRONMENT_DIR"]],
+                                env=self.env, capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        (self.tmp / "target.yml").write_text(result.stdout)
+        # The CVM still runs another compose before the upgrade.
+        (self.tmp / "source.yml").write_text(result.stdout + "# previous release\n")
         self.write_attestation("source", self.tmp / "source.yml")
         self.write_attestation("target", self.tmp / "target.yml")
         shutil.copy2(self.tmp / "target.yml", self.env["COMPOSE"])
@@ -369,25 +364,16 @@ cat "$STUB_RESULTS/$quote.json"
                 "os": {"name": "dstack-0.6.7"}, "app_id": "app-1", "compose_hash": digest,
                 "gateway": {"base_domain": "example.net"}}))
 
-    def assert_no_mutation(self):
-        self.assertFalse((self.tmp / "compose-committed").exists())
-        self.assertFalse(any(call[0] in ("maintenance", "health", "api", "deploy") for call in self.calls()))
-        self.assertFalse((self.tmp / "output").exists())
-
-    def test_export_to_service_skips_maintenance_and_verifies_both_composes(self):
-        self.prepare_rollback()
+    def test_upgrade_verifies_the_attested_compose_and_certificate(self):
+        self.prepare_readback()
         result = self.run_step("Pause new mutations before upgrading")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertFalse((self.tmp / "output").exists())  # Neither resume condition is enabled.
-        self.assertIn("Routes remain paused", (self.tmp / "summary").read_text())
         for step in ("Deploy (${{ inputs.mode }}) and wait for the CVM",
                      "Read back and verify the attested compose", "Wait for the service"):
             result = self.run_step(step)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         calls = self.calls()
-        self.assertFalse(any(call[0] == "maintenance" for call in calls))
-        self.assertEqual([call for call in calls if call[0] == "verify-quote"],
-                         [["verify-quote", "source"], ["verify-quote", "target"]])
+        self.assertEqual([call for call in calls if call[0] == "verify-quote"], [["verify-quote", "target"]])
         self.assertTrue(any(call[0:2] == ["api", "/cvms/cvm-1/compose_file/provision"] for call in calls))
         self.assertEqual(len([call for call in calls if call[0] == "health"]), 2)
         self.assertEqual(json.loads((self.work / "cvm.json").read_text())["compose_hash"],
@@ -408,34 +394,8 @@ echo 'certificate evidence verified'
             block = workflow.split(f"      - name: {step}\n", 1)[1].split("        env:", 1)[0]
             self.assertIn("steps.maintenance.outputs.enabled == 'true'", block)
 
-    def test_export_captures_service_info_and_reuses_it_after_fencing(self):
-        self.prepare_rollback()
-        self.env["VARIANT"] = "export"
-        # Before the export upgrade the CVM must still serve the verified service compose.
-        self.write_attestation("source", self.tmp / "target.yml")
-        shutil.copy2(self.tmp / "target.yml", self.work / "service-domain.yml")
-        result = self.run_step("Capture verified service Info before export")
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(len([call for call in self.calls() if call[0] == "info"]), 1)
-        # The export quote has the export compose; there is no ingress left to fetch Info.
-        self.write_attestation("target", self.tmp / "source.yml")
-        shutil.copy2(self.tmp / "source.yml", self.env["COMPOSE"])
-        (self.work / "cvm.json").write_text(json.dumps({"compose_hash": self.env["STUB_TARGET_HASH"]}))
-        (self.tmp / "compose-committed").touch()
-        self.env["STUB_INFO_STATUS"] = "42"
-        result = self.run_step("Read back and verify the attested compose")
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(len([call for call in self.calls() if call[0] == "info"]), 1)
-
-    def test_pre_export_info_failure_stops_before_mutation(self):
-        self.prepare_rollback()
-        self.env.update(VARIANT="export", STUB_INFO_STATUS="42")
-        result = self.run_step("Capture verified service Info before export")
-        self.assertEqual(result.returncode, 42, result.stdout + result.stderr)
-        self.assert_no_mutation()
-
     def test_unsealed_provision_partially_verifies_before_sealing(self):
-        self.prepare_rollback()
+        self.prepare_readback()
         self.env.update(MODE="provision", STUB_INFO_STATUS="42",
                         STUB_SOURCE_ATTESTATION=self.env["STUB_TARGET_ATTESTATION"])
         partial = json.loads((self.tmp / "target.json").read_text())
@@ -453,7 +413,7 @@ echo 'certificate evidence verified'
         self.assertFalse(any(call[0] == "info" for call in self.calls()))
 
     def test_partial_only_result_cannot_pass_upgrade_acceptance(self):
-        self.prepare_rollback()
+        self.prepare_readback()
         self.env["STUB_SOURCE_ATTESTATION"] = self.env["STUB_TARGET_ATTESTATION"]
         (self.work / "cvm.json").write_text(json.dumps({"compose_hash": self.env["STUB_TARGET_HASH"]}))
         partial = json.loads((self.tmp / "target.json").read_text())
@@ -466,27 +426,8 @@ echo 'certificate evidence verified'
         self.assertNotIn(["partial-mode"], self.calls())
         self.assertFalse((self.work / "acceptance-pending.txt").exists())
 
-    def test_rollback_downloads_info_and_checks_cvm_identity(self):
-        import zipfile
-        self.prepare_rollback()
-        self.env.update(SOURCE_INFO_ARTIFACT="123", GITHUB_REPOSITORY="owner/repo")
-        cvm = json.loads((self.work / "cvm-before.json").read_text())
-        cvm["vm_uuid"] = "cvm-1"
-        (self.work / "cvm-before.json").write_text(json.dumps(cvm))
-        archive = self.tmp / "artifact.zip"
-        gh = self.tmp / "bin/gh"
-        gh.write_text("#!/bin/sh\ncase \"$2\" in */zip) cat \"$RUNNER_TEMP/artifact.zip\" ;; *) printf '%s' '{\"expired\":false,\"name\":\"production-topup-deploy-99-1\"}' ;; esac\n")
-        gh.chmod(0o755)
-        for uuid, expected in (("cvm-1", 0), ("other", 1)):
-            cvm["vm_uuid"] = uuid
-            with zipfile.ZipFile(archive, "w") as output:
-                output.writestr("info.json", '{"vm_config":"fixture-vm-config"}')
-                output.writestr("cvm.json", json.dumps(cvm))
-            result = self.run_step("Download the export guest Info for rollback")
-            self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
-
-    def test_rollback_rejects_an_unexpected_target_compose_after_deployment(self):
-        self.prepare_rollback()
+    def test_upgrade_rejects_an_unexpected_compose_after_deployment(self):
+        self.prepare_readback()
         self.write_attestation("target", self.tmp / "source.yml")
         for step in ("Pause new mutations before upgrading", "Deploy (${{ inputs.mode }}) and wait for the CVM"):
             result = self.run_step(step)
@@ -494,99 +435,16 @@ echo 'certificate evidence verified'
         result = self.run_step("Read back and verify the attested compose")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("attested docker_compose_file differs", result.stdout)
-        self.assertFalse((self.tmp / "output").exists())
-        self.assertFalse(any(call[0] == "maintenance" for call in self.calls()))
 
-    def test_other_upgrades_still_require_a_successful_pause(self):
-        for mode, variant in (("upgrade", "service"), ("upgrade", "export"), ("commit", "service")):
-            with self.subTest(mode=mode, variant=variant):
+    def test_upgrades_require_a_successful_pause(self):
+        for mode in ("upgrade", "commit"):
+            with self.subTest(mode=mode):
                 (self.tmp / "cli.jsonl").unlink(missing_ok=True)
-                self.env.update(MODE=mode, VARIANT=variant, STUB_PAUSE_STATUS="42")
-                # Migration plans for export/import never select the service rollback path.
-                self.env["MIGRATION_PLAN"] = "" if variant == "service" else "migration.json"
+                self.env.update(MODE=mode, STUB_PAUSE_STATUS="42")
                 result = self.run_step("Pause new mutations before upgrading")
                 self.assertEqual(result.returncode, 42, result.stdout + result.stderr)
                 self.assertEqual([call[0] for call in self.calls()], ["maintenance"])
                 self.assertFalse((self.tmp / "output").exists())
-
-    def test_import_render_does_not_extract_a_domain_from_an_ingressless_compose(self):
-        render = self.kit / "deploy/render.sh"
-        render.write_text('#!/bin/sh\nprintf "services: {}\\n"\n')
-        render.chmod(0o755)
-        self.env.update(VARIANT="migration-import", MIGRATION_PLAN="migration.json", GATEWAY="gateway.example.invalid")
-        result = self.run_step("Render the environment with the release's kit and images")
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("PUBLIC_URL=\n", (self.tmp / "env").read_text())
-        self.assertIn("DOMAIN=\n", (self.tmp / "env").read_text())
-        self.assertIn("Before DNS switch the origin is the old service", (self.tmp / "summary").read_text())
-
-    def test_service_source_cannot_claim_to_be_the_reviewed_export(self):
-        self.prepare_rollback()
-        self.write_attestation("source", self.tmp / "target.yml")
-        result = self.run_step("Pause new mutations before upgrading")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("attested docker_compose_file differs", result.stdout)
-        self.assert_no_mutation()
-
-    def test_export_render_mismatch_fails_before_mutation(self):
-        self.prepare_rollback()
-        plan = json.loads((self.tmp / "export.json").read_text())
-        plan["migration_export"]["object"] = "s3://migration-test/different-run"
-        (self.tmp / "export.json").write_text(json.dumps(plan))
-        result = self.run_step("Pause new mutations before upgrading")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("attested docker_compose_file differs", result.stdout)
-        self.assert_no_mutation()
-
-    def test_unverified_source_quote_identity_or_os_fails_before_mutation(self):
-        self.prepare_rollback()
-        verified_path = self.tmp / "source.json"
-        original = verified_path.read_text()
-        for field, value in (("is_valid", False), ("tcb_status", "OutOfDate"),
-                             ("app_id", "wrong-app"), ("os_image_hash", "0" * 64),
-                             ("compose_hash", "0" * 64)):
-            with self.subTest(field=field):
-                verified = json.loads(original)
-                if field == "is_valid":
-                    verified[field] = value
-                elif field == "tcb_status":
-                    verified["details"][field] = value
-                else:
-                    verified["details"]["app_info"][field] = value
-                verified_path.write_text(json.dumps(verified))
-                result = self.run_step("Pause new mutations before upgrading")
-                self.assertNotEqual(result.returncode, 0)
-                self.assertIn("verified attestation does not match", result.stdout)
-                self.assert_no_mutation()
-
-    def test_os_upgrade_and_info_failure_cannot_bypass_maintenance(self):
-        self.prepare_rollback()
-        self.set_current_image("dstack-0.5.12")
-        result = self.run_step("Pause new mutations before upgrading")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("Export rollback cannot change the OS", result.stdout)
-        self.assertFalse((self.tmp / "cli.jsonl").exists())
-        self.write_attestation("source", self.tmp / "source.yml")
-        (self.work / "rollback-export-info.json").unlink()
-        result = self.run_step("Pause new mutations before upgrading")
-        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assert_no_mutation()
-
-    def test_rollback_input_guards(self):
-        self.env["SOURCE_INFO_ARTIFACT"] = "123"
-        self.env.update(REQUESTED_VARIANT="service", TOPUP_CVM_ID="cvm-1", MODE="upgrade",
-                        MIGRATION_PLAN="migration/export.json")
-        result = self.run_step("Check inputs and Environment settings")
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        for mode in ("provision", "prepare", "commit"):
-            self.env["MODE"] = mode
-            self.assertNotEqual(self.run_step("Check inputs and Environment settings").returncode, 0)
-        self.env["MODE"] = "upgrade"
-        for plan in ("../export.json", "/export.json", "export.json\n", "$(echo unsafe)"):
-            self.env["MIGRATION_PLAN"] = plan
-            self.assertNotEqual(self.run_step("Check inputs and Environment settings").returncode, 0)
-        self.env.update(TARGET="product", DEPLOY_ENVIRONMENT="staging", MIGRATION_PLAN="export.json")
-        self.assertNotEqual(self.run_step("Check inputs and Environment settings").returncode, 0)
 
 
 if __name__ == "__main__":

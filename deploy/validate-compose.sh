@@ -45,60 +45,13 @@ render example-restore-check "$root/deploy/environments/example/topup" --restore
 render product "$staging/product"
 render template "$root/deploy/environments/phala-cloud-template/topup" --template
 
-# Migration transfer pins are attested JSON, supplied only to the explicit render modes.
-jq -n '{migration_export: {recipient: "age1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
-    object: "s3://migration-tests/unique-cutover"}}' >"$tmp/migration-export.json"
-jq -n '{migration_import: {source_app_id: ("a" * 40), export_public_key: ("b" * 64),
-    object: "s3://migration-tests/unique-cutover"}}' >"$tmp/migration-import.json"
-"$root/deploy/render.sh" --export --migration-export "$tmp/migration-export.json" \
-    --images "$tmp/images.json" "$staging/topup-okms" >"$tmp/export.yml"
-"$root/deploy/render.sh" --migration-import "$tmp/migration-import.json" \
-    --gateway-domain gateway.dstack-pha-prod5.phala.network --images "$tmp/images.json" \
-    "$staging/topup-okms" >"$tmp/migration-import.yml"
-for migration_variant in export migration-import; do
-    "$compose" -f "$tmp/$migration_variant.yml" config --no-interpolate --format json \
-        >"$tmp/$migration_variant.json"
-    jq -e '.services["migration-holder"].mem_limit == "64m"' "$tmp/$migration_variant.json" >/dev/null ||
-        fail "$migration_variant holder must allow 64 MiB for container initialization"
-done
 for environment in staging production; do
     env_dir="$root/deploy/environments/phala-network/$environment/topup-okms"
-    jq '.migration_import.export_public_key = ("b" * 64) |
-         .migration_import.object = "s3://migration-tests/unique-cutover"' \
-        "$env_dir/migration-import.json" >"$tmp/$environment-okms-import.json"
-    "$root/deploy/render.sh" --migration-import "$tmp/$environment-okms-import.json" \
-        --gateway-domain gateway.dstack-base-prod5.phala.network --images "$tmp/images.json" \
-        "$env_dir" >"$tmp/$environment-okms-import.yml"
     jq '.compose_file' "$env_dir/provision.json" >"$tmp/$environment-okms-baseline.json"
     jq -e -L "$root/deploy" 'include "compose-policy";
         (base_app_violations(.; .) + port_policy_violations("service"; .)) | length == 0' \
         "$tmp/$environment-okms-baseline.json" >/dev/null || fail "$environment Base baseline violates policy"
 done
-# Negative tests mutate the final attested document, exercising the same policy as verification.
-refuse_migration() {
-    local variant=$1 mutation=$2
-    jq "$mutation" "$tmp/$variant.json" >"$tmp/mutated.json"
-    jq -e -L "$root/deploy" --arg variant "$variant" \
-        'include "compose-policy"; violations($variant; "dstack") | length > 0' \
-        "$tmp/mutated.json" >/dev/null || fail "migration policy accepted $mutation"
-}
-refuse_migration export 'del(.services["migration-holder"])'
-refuse_migration export '.services["migration-holder"].network_mode = "host"'
-refuse_migration export '.services["migration-holder"].environment = {PGPASSWORD:"forbidden"}'
-refuse_migration export '.services.snapshot.command |= map(select(. != "--snapshot"))'
-refuse_migration export 'del(.services.dump.depends_on.snapshot)'
-refuse_migration migration-import 'del(.services["migration-holder"])'
-refuse_migration migration-import '.services.restore.command = ["pg_restore", "--verbose"]'
-refuse_migration migration-import 'del(.services.restore.environment.PGOPTIONS)'
-refuse_migration export '.services.topup = .services.export'
-refuse_migration export '.services.export.ports = [{target:8080,published:"80",protocol:"tcp",mode:"ingress"}]'
-refuse_migration export '.services.dump.command = ["pg_dump", "--no-acl"]'
-refuse_migration export '.volumes.migration.driver_opts.type = "disk"'
-refuse_migration migration-import 'del(.services.migrate.depends_on["import-verify"])'
-refuse_migration migration-import '.services.restore.command = ["pg_restore", "--dbname=topup"]'
-refuse_migration migration-import '.services.topup.volumes += [{source:"migration",target:"/leak",type:"volume"}]'
-refuse_migration migration-import '.services.backup.depends_on["import-verify"].condition = "service_started"'
-refuse_migration migration-import '.services["import-verify"].command |= map(select(. != "--verify"))'
 
 # Staging's sealed names are the ones sealed in its CVM: a change needs a re-seal
 # (deploy/README.md, "Sealing the secrets") before the upgrade that makes it.
@@ -109,8 +62,6 @@ refuse_migration migration-import '.services["import-verify"].command |= map(sel
 for environment in staging production; do
     service=service
     [[ "$environment" != production ]] || service=production
-    [[ "$(sealed "$environment-okms-import")" == "$(sealed "$service")" ]] ||
-        fail "$environment's migration import must use the service's sealed names"
     jq -e --slurpfile names <(
         "$compose" -f "$tmp/$service.yml" config --variables |
             awk 'NR > 1 && NF > 0 { print $1 }' | jq -R . | jq -s .

@@ -11,7 +11,7 @@ mod client_limit;
 mod deadlines;
 mod deposit_addresses;
 mod deposits;
-pub(crate) mod error;
+mod error;
 mod events;
 mod examples;
 mod extract;
@@ -20,17 +20,16 @@ mod idempotency;
 mod ignored_transfers;
 mod instance_pause;
 mod keys;
-pub(crate) mod metadata;
-mod migration;
+mod metadata;
 pub mod models;
 mod openapi;
 mod pagination;
 mod payment_settings;
-mod pending;
 mod proxy_protocol;
 mod quotes;
 mod rate_limit;
 mod repository;
+mod request;
 mod restore;
 mod sanctions;
 mod sweeps;
@@ -64,15 +63,12 @@ pub use attestation::{
     AttestationError, AttestationEvidence, AttestationFuture, AttestationRequest, Attestor,
     GuestInfoFuture, WebhookKeysFuture,
 };
-pub use auth::VerificationKey;
 pub use client_limit::ClientReadLimiter;
 pub use deadlines::DeadlineListener;
 pub use idempotency::IdempotencyKeyPruner;
-pub(crate) use keys::api_key_object;
 pub use proxy_protocol::ProxyProtocolListener;
 pub use rate_limit::{ApiRateLimiter, HintRateLimiter, RateLimits};
-pub use topup_adapters::http_signature::PublicOrigin;
-pub(crate) use treasuries::treasury_object;
+pub use topup_adapters::http_signature::{PublicOrigin, VerificationKey};
 
 /// Shared state for all API handlers.
 #[derive(Clone)]
@@ -144,73 +140,6 @@ impl AppState {
     }
 }
 
-/// The API representation of the object an event is about, as `GET /v1/deposits/{id}`,
-/// `GET /v1/quotes/{id}`, `GET /v1/refunds/{id}`, `GET /v1/api_keys/{id}`,
-/// `GET /v1/treasuries/{id}`, `GET /v1/webhook_endpoints/{id}`, or `GET /v1/account` returns it to
-/// `scope`, read on `connection` (the transaction recording the event). `Ok(None)` means the
-/// object does not exist in `scope`; `Err(())` means rendering failed and was logged.
-pub(crate) async fn render_object(
-    connection: &mut sqlx::PgConnection,
-    routes: &RouteSet,
-    scope: Scope,
-    object: crate::db::EventObject,
-) -> Result<Option<serde_json::Value>, ()> {
-    let rendered = match object {
-        crate::db::EventObject::Deposit(id) => {
-            deposits::find_deposit(&mut *connection, routes, scope, id)
-                .await
-                .map(|deposit| deposit.map(serde_json::to_value))
-        }
-        crate::db::EventObject::Quote(id) => quotes::find_quote(connection, routes, scope, id)
-            .await
-            .map(|quote| quote.map(serde_json::to_value)),
-        crate::db::EventObject::Refund(id) => deposits::find_refund(&mut *connection, scope, id)
-            .await
-            .map(|refund| refund.map(serde_json::to_value)),
-        crate::db::EventObject::ApiKey(id) => crate::api_keys::get(&mut *connection, scope, id)
-            .await
-            .map(|key| key.map(|key| serde_json::to_value(keys::api_key_object(&key, None))))
-            .map_err(error::ApiError::from),
-        crate::db::EventObject::Treasury(id) => crate::treasuries::get_in(connection, scope, id)
-            .await
-            .map(|treasury| {
-                treasury
-                    .map(|treasury| serde_json::to_value(treasuries::treasury_object(&treasury)))
-            })
-            .map_err(|_| error::ApiError::internal()),
-        crate::db::EventObject::Account(id) if id == scope.account_id() => {
-            account::find_account(connection, scope)
-                .await
-                .map(|account| account.map(serde_json::to_value))
-        }
-        crate::db::EventObject::Account(_) => Ok(None),
-        crate::db::EventObject::PaymentSettings(id) if id == scope.account_id() => {
-            payment_settings::payment_settings_object(connection, routes, scope)
-                .await
-                .map(|settings| Some(serde_json::to_value(settings)))
-        }
-        crate::db::EventObject::PaymentSettings(_) => Ok(None),
-        crate::db::EventObject::WebhookEndpoint(id) => {
-            crate::webhook_endpoints::find_any(connection, scope, id)
-                .await
-                .map(|endpoint| endpoint.map(serde_json::to_value))
-                .map_err(error::ApiError::from)
-        }
-    };
-    match rendered {
-        Ok(Some(Ok(value))) => Ok(Some(value)),
-        Ok(None) => Ok(None),
-        Ok(Some(Err(error))) => {
-            tracing::error!(%error, "event object serialization failed");
-            Err(())
-        }
-        Err(_) => {
-            tracing::error!(object = ?object, "event object rendering failed");
-            Err(())
-        }
-    }
-}
-
 /// Lets a payer's page on any origin read a `client_secret` view, with the `Request-Id` and
 /// `Retry-After` of its responses (CORS; the view carries no credentials).
 pub(crate) fn allow_cross_origin(response: &mut Response) {
@@ -223,11 +152,6 @@ pub(crate) fn allow_cross_origin(response: &mut Response) {
         axum::http::header::ACCESS_CONTROL_EXPOSE_HEADERS,
         axum::http::HeaderValue::from_static("Request-Id, Retry-After"),
     );
-}
-
-/// The `Idempotency-Key` of a request when it is valid, for the events the request causes.
-pub(crate) fn idempotency_key_of(headers: &axum::http::HeaderMap) -> Option<String> {
-    extract::idempotency_key(headers).ok().flatten()
 }
 
 /// The merchant routes authenticated by a secret key.
@@ -493,7 +417,6 @@ fn admin_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(sanctions::remove))
         .routes(routes!(handlers::metrics))
         .routes(routes!(account::admin_get_attestation))
-        .routes(routes!(migration::export_key))
         .routes(routes!(restore::get_restore))
         .routes(routes!(restore::revoke_api_key))
         .routes(routes!(restore::verify_treasuries))
@@ -544,7 +467,7 @@ fn router_with_pause(
     (
         router
             .layer(middleware::from_fn(cache::no_store))
-            .layer(middleware::from_fn(crate::observability::request_context)),
+            .layer(middleware::from_fn(request::request_context)),
         docs,
     )
 }
@@ -664,7 +587,7 @@ pub fn read_only_router(state: AppState, restore_report: Option<PathBuf>) -> Rou
         .layer(Extension(ReadOnly {
             restore_report: restore_report.map(Arc::from),
         }))
-        .layer(middleware::from_fn(crate::observability::request_context))
+        .layer(middleware::from_fn(request::request_context))
 }
 
 /// Marks a read-only router and locates its restore-check report.

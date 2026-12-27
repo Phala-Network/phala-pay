@@ -23,7 +23,8 @@ from topup_sdk import (
     load_webhook_public_key,
     verify_webhook,
 )
-from topup_sdk.client import TopupClient, _ErrorResponseError, _seconds
+from topup_sdk._core import _ErrorResponseError, _seconds
+from topup_sdk.client import TopupClient
 from topup_sdk.errors import ApiError, SignatureError
 
 from ._support import load

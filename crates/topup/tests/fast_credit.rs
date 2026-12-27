@@ -1,4 +1,4 @@
-//! Fast credit and reversal on Anvil and PostgreSQL (docs/design/multi-tenant.md §4, §16 PR 1):
+//! Fast credit and reversal on Anvil and PostgreSQL (docs/design/multi-tenant.md §4):
 //! a route crediting at depth 2, reorganized with `anvil_reorg`; and the same on an OP-stack chain
 //! id, crediting at the family's depth on the sequencer's unsafe head while `safe` and `finalized`
 //! lag behind.

@@ -8,9 +8,9 @@ use zeroize::Zeroizing;
 pub mod actor;
 pub mod dstack;
 
-#[cfg(any(test, feature = "dev-signer"))]
+#[cfg(test)]
 mod dev;
-#[cfg(any(test, feature = "dev-signer"))]
+#[cfg(test)]
 pub use dev::DevSigner;
 
 /// Checks that `secret` is a secp256k1 scalar: non-zero and below the curve order.

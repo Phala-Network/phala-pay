@@ -228,7 +228,7 @@ pub(crate) async fn admin_get_deposit(
     let (scope, admin) = repository::admin_deposit(&state.pool, id)
         .await?
         .ok_or_else(ApiError::not_found)?;
-    let mut deposit = super::deposits::find_deposit(&state.pool, &state.routes, scope, id)
+    let mut deposit = crate::objects::find_deposit(&state.pool, &state.routes, scope, id)
         .await?
         .ok_or_else(ApiError::internal)?;
     deposit.admin = Some(Box::new(admin));
@@ -414,7 +414,7 @@ async fn set_treasury_crediting_paused(
     )
     .await
     .map_err(super::treasuries::map_error)?;
-    Ok(Json(super::treasuries::treasury_object(&treasury)))
+    Ok(Json(crate::objects::treasury_object(&treasury)))
 }
 
 #[utoipa::path(
@@ -733,13 +733,13 @@ async fn account_response(state: &AppState, issued: IssuedAccount) -> ApiResult<
     let account = issued.account;
     let mut connection = state.pool.acquire().await?;
     let payment_settings = AccountPaymentSettings {
-        test: super::payment_settings::payment_settings_object(
+        test: crate::objects::payment_settings_object(
             &mut connection,
             &state.routes,
             Scope::new(account.id, false),
         )
         .await?,
-        live: super::payment_settings::payment_settings_object(
+        live: crate::objects::payment_settings_object(
             &mut connection,
             &state.routes,
             Scope::new(account.id, true),
@@ -766,7 +766,9 @@ async fn account_response(state: &AppState, issued: IssuedAccount) -> ApiResult<
         api_keys: issued
             .api_keys
             .iter()
-            .map(|key| super::keys::api_key_object(&key.key, Some(key.secret.as_str().to_owned())))
+            .map(|key| {
+                crate::objects::api_key_object(&key.key, Some(key.secret.as_str().to_owned()))
+            })
             .collect(),
     })
 }

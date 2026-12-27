@@ -9,6 +9,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlsplit
 
+import httpx
+
 from topup_sdk import TopupClient
 from topup_sdk.addresses import to_checksum_address
 
@@ -225,7 +227,14 @@ class ProductConfig:
         """The mode of the product's API key, and so of its webhooks."""
         return self.api_key().startswith(("ppay_sk_live_", "ppay_rk_live_"))
 
-    def client(self, *, transport: DeadlineTransport | None = None) -> TopupClient:
+    def client(
+        self,
+        *,
+        transport: httpx.BaseTransport | None = None,
+        timeout: float = 5,
+        max_attempts: int = 1,
+        request_deadline: float | None = None,
+    ) -> TopupClient:
         # Every open quote's and active deposit address's address is recomputed from the pins
         # before it is used; a mismatch raises, as does a chain without a treasury pin.
         return TopupClient(
@@ -234,7 +243,8 @@ class ProductConfig:
             account=self.account,
             forwarder=(self.factory, self.implementation),
             treasuries=self.treasuries(),
-            timeout=5,
-            max_attempts=1,
+            timeout=timeout,
+            max_attempts=max_attempts,
+            request_deadline=request_deadline,
             transport=transport if transport is not None else DeadlineTransport(),
         )

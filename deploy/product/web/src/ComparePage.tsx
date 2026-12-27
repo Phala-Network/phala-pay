@@ -3,7 +3,7 @@ import { ComparisonCell } from "./ComparisonCell.js";
 import { COMPARE_ACCESSED, competitors, dimensions, phalaPay, sources } from "./content/compare.js";
 import { ASIDE, GRID, LEFT, MAIN, RIGHT } from "./layout.js";
 import { unbroken } from "./text.js";
-import { CONTAINER, Eyebrow, H2, LEAD, LINKS, PHALA_CELL, PHALA_COLUMN, TABLE_FRAME, TEXT_LINK } from "./Site.js";
+import { CONTAINER, Eyebrow, H2, LEAD, LINKS, PHALA_CELL, PHALA_COLUMN, TABLE_FRAME, TEXT_LINK } from "./siteParts.js";
 import { Versus } from "./Versus.js";
 
 const vendors = [phalaPay, ...competitors];

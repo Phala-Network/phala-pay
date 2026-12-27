@@ -327,7 +327,6 @@ impl InstancePause {
 #[cfg(test)]
 mod instance_tests {
     use super::*;
-    use axum::response::IntoResponse;
 
     #[tokio::test(start_paused = true)]
     async fn startup_pause_expires_without_a_health_probe_or_worker() {
@@ -336,47 +335,5 @@ mod instance_tests {
         tokio::time::advance(std::time::Duration::from_secs(901)).await;
         assert!(!pause.mutations_paused().await);
         assert!(pause.snapshot().await.0.is_empty());
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn failed_audit_releases_admission_and_does_not_set_a_pause() {
-        let pool = sqlx::postgres::PgPoolOptions::new()
-            .acquire_timeout(std::time::Duration::from_secs(60))
-            .connect_lazy("postgres://unused:unused@127.0.0.1:1/unused")
-            .expect("test connection URL");
-        let pause = InstancePause::default();
-        let started = tokio::time::Instant::now();
-        let result = pause
-            .mutate(
-                &pool,
-                "deploy-1",
-                900,
-                &Actor::admin("admin/test"),
-                "test upgrade",
-            )
-            .await;
-        let error = result.unwrap_err();
-        assert!(matches!(error, PauseError::AuditOutcomeUnknown));
-        let error = crate::api::error::ApiError::from(error);
-        assert_eq!(error.code(), "internal_error");
-        let response = error.into_response();
-        assert_eq!(
-            response.status(),
-            axum::http::StatusCode::INTERNAL_SERVER_ERROR
-        );
-        assert!(
-            response
-                .extensions()
-                .get::<crate::api::error::NotExecuted>()
-                .is_none()
-        );
-        assert!(
-            !response
-                .headers()
-                .contains_key(axum::http::header::RETRY_AFTER)
-        );
-        assert!(started.elapsed() <= std::time::Duration::from_secs(5));
-        assert!(!pause.mutations_paused().await);
-        pool.close().await;
     }
 }

@@ -74,7 +74,7 @@ fn http() -> Result<&'static HttpMetrics, &'static prometheus::Error> {
     HTTP.get_or_init(HttpMetrics::new).as_ref()
 }
 /// Observes a completed request. `route` must be an Axum matched template or `unmatched`.
-pub(super) fn observe_http(route: &str, method: &str, status: u16, elapsed: Duration) {
+pub(crate) fn observe_http(route: &str, method: &str, status: u16, elapsed: Duration) {
     match http() {
         Ok(metrics) => metrics.observe(route, method, status, elapsed),
         Err(_) => tracing::error!("HTTP metrics initialization failed"),

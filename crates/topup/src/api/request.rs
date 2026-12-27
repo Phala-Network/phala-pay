@@ -6,6 +6,7 @@ use tracing::Instrument as _;
 use uuid::Uuid;
 
 use crate::audit::RequestRef;
+use crate::observability::metrics;
 
 /// Stripe's request id header (<https://docs.stripe.com/api/request_ids>).
 static REQUEST_ID: HeaderName = HeaderName::from_static("request-id");
@@ -16,7 +17,9 @@ static REQUEST_ID: HeaderName = HeaderName::from_static("request-id");
 pub async fn request_context(mut request: Request, next: Next) -> Response {
     let request_id = format!("req_{}", Uuid::new_v4().simple());
     // An invalid key is refused by the idempotency layer; it names no request here.
-    let idempotency_key = crate::api::idempotency_key_of(request.headers());
+    let idempotency_key = super::extract::idempotency_key(request.headers())
+        .ok()
+        .flatten();
     request.extensions_mut().insert(RequestRef {
         id: request_id.clone(),
         idempotency_key,
@@ -36,7 +39,7 @@ pub async fn request_context(mut request: Request, next: Next) -> Response {
     );
     let start = std::time::Instant::now();
     let mut response = next.run(request).instrument(span).await;
-    super::metrics::observe_http(
+    metrics::observe_http(
         &route,
         method.as_str(),
         response.status().as_u16(),
@@ -132,7 +135,7 @@ mod tests {
         let pool = sqlx::postgres::PgPoolOptions::new()
             .connect_lazy("postgres://unused:unused@127.0.0.1:1/unused")
             .unwrap();
-        let text = super::super::metrics::render(&pool).unwrap();
+        let text = metrics::render(&pool).unwrap();
         assert!(text.contains("route=\"/metrics-test/{id}\",status_class=\"5xx\""));
         assert!(text.contains("route=\"/metrics-auth/{id}\",status_class=\"4xx\""));
         assert!(text.contains("route=\"unmatched\""));

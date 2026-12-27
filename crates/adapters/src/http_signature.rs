@@ -75,6 +75,36 @@ impl std::fmt::Display for PublicOrigin {
     }
 }
 
+/// A configured RFC 9421 ed25519 verification key of the admin API.
+#[derive(Clone, Debug)]
+pub struct VerificationKey {
+    /// Key identifier required in `Signature-Input`.
+    pub kid: String,
+    /// The public key.
+    pub key: VerifyingKey,
+}
+
+impl VerificationKey {
+    /// Whether `other` has the same public key, whatever its identifier.
+    #[must_use]
+    pub fn same_public_key(&self, other: &Self) -> bool {
+        self.key == other.key
+    }
+
+    /// Parses a standard-base64 raw ed25519 public key.
+    pub fn from_base64(kid: String, encoded: &str) -> Result<Self, &'static str> {
+        let decoded = STANDARD
+            .decode(encoded)
+            .map_err(|_| "public key must be standard base64")?;
+        let bytes: [u8; 32] = decoded
+            .try_into()
+            .map_err(|_| "public key must contain 32 bytes")?;
+        let key = VerifyingKey::from_bytes(&bytes)
+            .map_err(|_| "public key is not a valid ed25519 key")?;
+        Ok(Self { kid, key })
+    }
+}
+
 /// The signed parts of one inbound HTTP request. `Content-Digest` stands for the body, which
 /// [`verify_content_digest`] checks.
 #[derive(Clone, Copy, Debug)]

@@ -4,9 +4,10 @@
 use axum::Json;
 use axum::extract::{Extension, State};
 use axum::response::Response;
-use chrono::{DateTime, Duration, Utc};
+use chrono::Duration;
 use sqlx::PgPool;
 
+use crate::objects::find_account;
 use crate::pause::PauseOwner;
 use crate::tenancy::Scope;
 use crate::webhook_keys::{self, WebhookKeyError, WebhookKeys};
@@ -19,7 +20,7 @@ use super::extract::{ApiJson, ApiQuery};
 use super::idempotency::Idempotent;
 use super::models::{
     AccountObject, AccountSelfPauseRequest, AdminAttestationQuery, AttestationQuery,
-    AttestationResponse, RollWebhookKeyRequest, WebhookKeyObject, WebhookKeyVersion,
+    AttestationResponse, RollWebhookKeyRequest, WebhookKeyObject,
 };
 
 #[utoipa::path(
@@ -331,47 +332,4 @@ async fn current_account(
         .await?
         .map(Json)
         .ok_or_else(ApiError::internal)
-}
-
-/// The API representation of the scope's account: its webhook keys, and the operator's and its
-/// own pauses.
-pub(crate) async fn find_account(
-    connection: &mut sqlx::PgConnection,
-    scope: Scope,
-) -> Result<Option<AccountObject>, ApiError> {
-    let row = sqlx::query_as::<_, (String, String, bool, Vec<String>, DateTime<Utc>)>(
-        "SELECT public_id, name, charges_enabled, \
-                ARRAY(SELECT DISTINCT scope FROM unnest(paused_scopes || self_paused_scopes) \
-                      AS scope ORDER BY scope), \
-                created_at \
-         FROM accounts WHERE id = $1",
-    )
-    .bind(scope.account_id())
-    .fetch_optional(&mut *connection)
-    .await?;
-    let Some((id, name, charges_enabled, paused_scopes, created)) = row else {
-        return Ok(None);
-    };
-    let webhook_keys = webhook_keys::active(&mut *connection, scope)
-        .await?
-        .map(|keys| {
-            keys.versions
-                .iter()
-                .map(|key| WebhookKeyVersion {
-                    version: key.version,
-                    expires_at: key.expires_at.map(|time| time.timestamp()),
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    Ok(Some(AccountObject {
-        id,
-        object: "account".to_owned(),
-        livemode: scope.livemode(),
-        name,
-        charges_enabled,
-        paused_scopes,
-        webhook_keys,
-        created: created.timestamp(),
-    }))
 }

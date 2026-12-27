@@ -6,10 +6,11 @@
 use axum::Json;
 use axum::extract::{Extension, RawQuery, State};
 use axum::response::{IntoResponse, Response};
-use chrono::{Duration, Utc};
+use chrono::Duration;
 
-use crate::api_keys::{self, ApiKey, ApiKeyError, IssuedKey, KeyKind};
+use crate::api_keys::{self, ApiKeyError, IssuedKey};
 use crate::ids;
+use crate::objects::api_key_object;
 use crate::tenancy::Permission;
 
 use super::AppState;
@@ -278,43 +279,6 @@ pub(crate) fn issued_response(issued: &IssuedKey) -> Response {
         )),
     )
         .into_response()
-}
-
-/// The API representation of `key`.
-pub(crate) fn api_key_object(key: &ApiKey, secret: Option<String>) -> ApiKeyObject {
-    let now = Utc::now();
-    let status = if key.revoked_at.is_some() {
-        "revoked"
-    } else {
-        match key.expires_at {
-            None => "active",
-            Some(expires_at) if expires_at > now => "expiring",
-            Some(_) => "expired",
-        }
-    };
-    ApiKeyObject {
-        id: key.public_id(),
-        object: "api_key".to_owned(),
-        livemode: key.livemode,
-        key_type: match key.kind {
-            KeyKind::Secret => "secret",
-            KeyKind::Restricted => "restricted",
-        }
-        .to_owned(),
-        name: key.name.clone(),
-        permissions: key.permissions.as_ref().map(|permissions| {
-            permissions
-                .iter()
-                .map(|permission| permission.code().to_owned())
-                .collect()
-        }),
-        secret,
-        redacted: format!("{}…{}", key.prefix, key.last4),
-        status: status.to_owned(),
-        created: key.created_at.timestamp(),
-        expires_at: key.expires_at.map(|time| time.timestamp()),
-        last_used: key.last_used_at.map(|time| time.timestamp()),
-    }
 }
 
 /// A restricted key's requested permission codes; at least one, each a known permission.

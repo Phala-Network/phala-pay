@@ -29,8 +29,8 @@ screening uses verified OFAC SDN snapshots with audited operator supplements.
 
 ## Phala Cloud and follow-ups
 
-Phala Cloud has its integration code, account and webhook endpoint. Its treasury proofs, payment
-settings, pinned webhook keys and live acceptance, with its first live payment, remain gates.
+Phala Cloud has its integration code, account, treasuries, payment settings and live webhook endpoint.
+Its pinned webhook keys and live acceptance, including its first live payment, remain gates.
 
 The production PHA route uses on-chain TWAP and an explicitly opted-in PermissionRequired Kraken
 check; its live acceptance remains pending.

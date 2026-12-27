@@ -11,6 +11,7 @@ use axum::response::Response;
 use sqlx::PgConnection;
 
 use crate::ids;
+use crate::metadata::MetadataUpdate;
 use crate::webhook_endpoints::{self, Changes, EndpointError, NewEndpoint, Page};
 
 use super::AppState;
@@ -18,7 +19,7 @@ use super::auth::Merchant;
 use super::error::{ApiError, ErrorResponse};
 use super::extract::{ApiJson, ApiPath, query_pairs};
 use super::idempotency::Idempotent;
-use super::metadata::{self, MetadataUpdate};
+use super::metadata;
 use super::models::{
     CreateWebhookEndpointRequest, DeletedWebhookEndpoint, EventObjectResponse,
     UpdateWebhookEndpointRequest, WebhookEndpointList, WebhookEndpointObject,
@@ -443,7 +444,7 @@ pub(super) fn map_error(error: EndpointError) -> ApiError {
         EndpointError::EventNotFound => ApiError::not_found(),
         EndpointError::Disabled => ApiError::webhook_endpoint_disabled(),
         EndpointError::LimitReached => ApiError::webhook_endpoint_cap(),
-        EndpointError::Metadata(error) => error,
+        EndpointError::Metadata(error) => error.into(),
         EndpointError::Serialization => ApiError::internal(),
         EndpointError::Database(error) => error.into(),
     }

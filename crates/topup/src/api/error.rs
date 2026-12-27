@@ -1002,12 +1002,6 @@ impl ApiError {
             || self.status == StatusCode::SERVICE_UNAVAILABLE
     }
 
-    /// The request parameter the error names.
-    #[cfg(test)]
-    pub(crate) fn param(&self) -> Option<&str> {
-        self.detail.param.as_deref()
-    }
-
     fn new(status: StatusCode, code: &'static str, message: impl Into<String>) -> Self {
         let error_type = if status.is_server_error() {
             ErrorType::Api
@@ -1046,6 +1040,21 @@ impl IntoResponse for ApiError {
             response.extensions_mut().insert(NotExecuted);
         }
         response
+    }
+}
+
+impl From<crate::metadata::InvalidMetadata> for ApiError {
+    fn from(error: crate::metadata::InvalidMetadata) -> Self {
+        Self::invalid_param(error.param, error.message)
+    }
+}
+
+impl From<crate::objects::ObjectError> for ApiError {
+    fn from(error: crate::objects::ObjectError) -> Self {
+        match error {
+            crate::objects::ObjectError::Invariant => Self::internal(),
+            crate::objects::ObjectError::Database(error) => Self::from(error),
+        }
     }
 }
 
@@ -1090,6 +1099,8 @@ impl From<sqlx::Error> for ApiError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::audit::Actor;
+    use crate::pause::{InstancePause, PauseError};
 
     /// Every constructor's code is documented, with its status.
     #[test]
@@ -1205,5 +1216,35 @@ mod tests {
         let replayable = ApiError::deposit_not_final().into_response();
         assert_eq!(replayable.status(), StatusCode::BAD_REQUEST);
         assert!(replayable.extensions().get::<NotExecuted>().is_none());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn failed_audit_releases_admission_and_does_not_set_a_pause() {
+        let pool = sqlx::postgres::PgPoolOptions::new()
+            .acquire_timeout(std::time::Duration::from_secs(60))
+            .connect_lazy("postgres://unused:unused@127.0.0.1:1/unused")
+            .expect("test connection URL");
+        let pause = InstancePause::default();
+        let started = tokio::time::Instant::now();
+        let result = pause
+            .mutate(
+                &pool,
+                "deploy-1",
+                900,
+                &Actor::admin("admin/test"),
+                "test upgrade",
+            )
+            .await;
+        let error = result.unwrap_err();
+        assert!(matches!(error, PauseError::AuditOutcomeUnknown));
+        let error = ApiError::from(error);
+        assert_eq!(error.code(), "internal_error");
+        let response = error.into_response();
+        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        assert!(response.extensions().get::<NotExecuted>().is_none());
+        assert!(!response.headers().contains_key(header::RETRY_AFTER));
+        assert!(started.elapsed() <= std::time::Duration::from_secs(5));
+        assert!(!pause.mutations_paused().await);
+        pool.close().await;
     }
 }
