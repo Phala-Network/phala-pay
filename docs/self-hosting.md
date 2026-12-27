@@ -2,7 +2,7 @@
 
 Phala Pay is open-source, self-hosted software. An operator runs its own instance in its own
 dstack confidential VM (CVM) on Phala Cloud, for its own merchants, each an account (`acct_…`)
-that the operator creates. Phala's instance serves RedPill (live) and Phala Cloud (planned),
+that the operator creates. Phala's instance serves RedPill and Phala Cloud,
 with no third-party merchants; its staging instance and the demo at [pay.phala.com](https://pay.phala.com/)
 are Phala's own, on Sepolia and Base Sepolia. Nothing in an instance depends on Phala's: you deploy
 a verified [release](https://github.com/Phala-Network/phala-pay/releases) of the software from a

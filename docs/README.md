@@ -51,7 +51,7 @@ For the operator who runs an instance, onboards merchants, and handles incidents
 | [Design: chain reads](design/chain-reads.md) | Read/verify endpoints, dual coverage, checkpoints and operator compatibility; current operations are in the [RPC runbook](../deploy/RPC.md). |
 | [Design: SDK ergonomics](design/sdk-ergonomics.md) | Phases 1–2 implemented in 0.9.0; phase 3 (setup CLI) pending: server client, pins, setup, checkout handoff, ledger recipes, and the owner’s compatibility decision. |
 | [Plan: Go SDK](design/go-sdk.md) | Proposed backend scope, security parity, generation and release decisions, and acceptance gates; not implemented. |
-| [Post-launch status](plan.md) | RedPill live, Phala Cloud onboarding pending, and gates before widening the pilot. |
+| [Post-launch status](plan.md) | RedPill and Phala Cloud live, and gates before widening the pilot. |
 
 ## Contributing
 
