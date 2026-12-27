@@ -210,19 +210,34 @@ pub async fn reserve_receipt(
         == 1)
 }
 
+/// What a probe of the chain's heads found for a deposit.
+#[derive(Clone, Copy, Debug)]
+pub struct Probe {
+    /// The confirmation policy the heads were read for.
+    pub policy: Confirmations,
+    /// When the policy is estimated to be reached.
+    pub anchor: DateTime<Utc>,
+    /// Whether both providers' heads reach the policy.
+    pub ready: bool,
+    /// When the probe finished.
+    pub at: DateTime<Utc>,
+}
+
 /// Commits the first normal deadline after its heads finish, or enters L after the last
 /// successful height-only probe. A slow probe retains its already-reserved segmented due.
-#[allow(clippy::too_many_arguments)]
 pub async fn finish_probe(
     pool: &PgPool,
     id: Uuid,
     token: Uuid,
     claim: ReadClaim,
-    policy: Confirmations,
-    anchor: DateTime<Utc>,
-    ready: bool,
-    now: DateTime<Utc>,
+    probe: Probe,
 ) -> Result<bool, sqlx::Error> {
+    let Probe {
+        policy,
+        anchor,
+        ready,
+        at,
+    } = probe;
     let times = offsets(policy);
     let last = times[times.len() - 1];
     let end = claim.deadline.unwrap_or(anchor + Duration::seconds(last));
@@ -231,7 +246,7 @@ pub async fn finish_probe(
     let next = if claim.first_slow_at.is_some() {
         None
     } else if enter_slow || ready {
-        Some(now + Duration::seconds(60))
+        Some(at + Duration::seconds(60))
     } else {
         times
             .get(position)
@@ -248,7 +263,7 @@ pub async fn finish_probe(
     .bind(claim.version)
     .bind(end)
     .bind(enter_slow)
-    .bind(now)
+    .bind(at)
     .bind(next)
     .execute(pool)
     .await?

@@ -317,50 +317,6 @@ pub enum RateLockError {
     Database(#[from] sqlx::Error),
 }
 
-/// Creates a lock for `credit` on `route` for `customer` of `account`, and returns it with its
-/// `client_secret`, issued in the same transaction: a quote never exists without the secret its
-/// creation returned, so a failed creation leaves nothing a retry would duplicate. It prices the
-/// lock ([`price`]) and then creates it in its own transaction ([`create_in`]).
-#[allow(clippy::too_many_arguments)]
-pub async fn create(
-    pool: &PgPool,
-    quotes: &Arc<dyn QuoteProvider>,
-    client_secrets: &ClientSecretKey,
-    account: &Account,
-    customer: &Customer,
-    route: &RouteFile,
-    max_issued_addresses: u32,
-    credit_minor: MinorAmount,
-    metadata: &BTreeMap<String, String>,
-) -> Result<(RateLock, String), RateLockError> {
-    let priced = price(
-        pool,
-        quotes,
-        account,
-        customer,
-        route,
-        credit_minor,
-        tokio::time::Instant::now() + QUOTE_PRICING_BUDGET,
-    )
-    .await?;
-    let mut transaction = pool.begin().await?;
-    let created = create_in(
-        &mut transaction,
-        client_secrets,
-        account,
-        customer,
-        Creation {
-            route,
-            max_issued_addresses,
-            priced: &priced,
-            metadata,
-        },
-    )
-    .await?;
-    transaction.commit().await?;
-    Ok(created)
-}
-
 /// A lock's price and amount, fetched and checked before the transaction that creates it, with
 /// the terms they were resolved from.
 #[derive(Clone, Copy, Debug)]
@@ -471,8 +427,9 @@ pub struct Creation<'a> {
 }
 
 /// Creates the priced lock for `customer` of `account` in `transaction`, with its
-/// `client_secret`, after checking the customer's creation rate, the exposure caps, and the
-/// chain's treasury again; its window starts now.
+/// `client_secret`: a quote never exists without the secret its creation returned. It checks the
+/// customer's creation rate, the exposure caps, and the chain's treasury again; the lock's window
+/// starts now.
 pub async fn create_in(
     transaction: &mut Transaction<'_, Postgres>,
     client_secrets: &ClientSecretKey,

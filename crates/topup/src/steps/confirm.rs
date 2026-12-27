@@ -316,9 +316,15 @@ impl ConfirmStep {
             Ok(anchor) => anchor,
             Err(error) => return unresolved(error),
         };
+        let probe = crate::db::confirmation::Probe {
+            policy,
+            anchor,
+            ready,
+            at: now,
+        };
         match self
             .context_lookup
-            .finish_probe(deposit, claim, policy, anchor, ready, now)
+            .finish_probe(deposit, claim, probe)
             .await
         {
             Ok(true) => {}
@@ -1168,10 +1174,7 @@ trait ContextLookup: Send + Sync {
         &self,
         deposit: &Deposit,
         claim: crate::db::confirmation::ReadClaim,
-        policy: Confirmations,
-        anchor: DateTime<Utc>,
-        ready: bool,
-        now: DateTime<Utc>,
+        probe: crate::db::confirmation::Probe,
     ) -> Result<bool, sqlx::Error>;
     async fn load(
         &self,
@@ -1278,16 +1281,10 @@ impl ContextLookup for PostgresContextLookup {
         &self,
         deposit: &Deposit,
         claim: crate::db::confirmation::ReadClaim,
-        policy: Confirmations,
-        anchor: DateTime<Utc>,
-        ready: bool,
-        now: DateTime<Utc>,
+        probe: crate::db::confirmation::Probe,
     ) -> Result<bool, sqlx::Error> {
         let token = lease_token(deposit)?;
-        crate::db::confirmation::finish_probe(
-            &self.0, deposit.id, token, claim, policy, anchor, ready, now,
-        )
-        .await
+        crate::db::confirmation::finish_probe(&self.0, deposit.id, token, claim, probe).await
     }
     async fn load(
         &self,

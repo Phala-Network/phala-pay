@@ -1,19 +1,25 @@
-#![allow(dead_code)]
-
+pub mod api;
 pub mod chain;
+pub mod fakes;
 pub mod queries;
+pub mod quotes;
+pub mod routes;
+#[allow(dead_code)] // Only unit tests publish another list.
 pub mod sanctions;
 pub mod seed;
+pub mod server;
+pub mod sql;
 pub mod tls;
 
 use std::env;
-use std::future::{Future, poll_fn};
+use std::future::poll_fn;
 use std::panic::{self, AssertUnwindSafe};
-use std::pin::Pin;
+use std::pin::pin;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::task::Poll;
 use std::time::{Duration, Instant};
 
+use alloy_primitives::U256;
 use anyhow::{Context, Result};
 use axum::body::Body;
 use axum::http::{Method, Request};
@@ -24,14 +30,13 @@ use sfv::{DictionarySerializer, Integer, KeyRef, ListSerializer, StringRef};
 use sha2::{Digest, Sha256};
 use sqlx::postgres::PgPoolOptions;
 use sqlx::{AssertSqlSafe, Executor, PgPool};
+use topup_core::money::AtomicAmount;
 use url::Url;
 use uuid::Uuid;
 
 /// Waits out transient `max_connections` exhaustion when many test databases share one
 /// server under load; sqlx's 30 s default turns that into spurious `PoolTimedOut` failures.
 pub const DB_ACQUIRE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
-
-pub type TestFuture<'a> = Pin<Box<dyn Future<Output = Result<()>> + 'a>>;
 
 /// An isolated, migrated database with an owner connection and a `topup_app` login.
 pub struct TestDatabase {
@@ -165,29 +170,42 @@ impl TestDatabase {
 /// Runs `test` against a fresh [`TestDatabase`] and drops it afterwards, or skips when the
 /// database URLs are not set. A panicking test still drops its database and role before the
 /// panic resumes.
-pub async fn with_database<F>(test: F) -> Result<()>
-where
-    F: for<'a> FnOnce(&'a TestDatabase) -> TestFuture<'a>,
-{
-    let Some(database) = TestDatabase::create().await? else {
+pub async fn with_database(test: impl AsyncFnOnce(&TestDatabase) -> Result<()>) -> Result<()> {
+    with_created(TestDatabase::create().await?, test).await
+}
+
+/// Like [`with_database`], without the schema: `test` runs the migrations it is about.
+pub async fn with_unmigrated_database(
+    test: impl AsyncFnOnce(&TestDatabase) -> Result<()>,
+) -> Result<()> {
+    with_created(TestDatabase::create_with_migrations(false).await?, test).await
+}
+
+async fn with_created(
+    database: Option<TestDatabase>,
+    test: impl AsyncFnOnce(&TestDatabase) -> Result<()>,
+) -> Result<()> {
+    let Some(database) = database else {
         return Ok(());
     };
-    let outcome = {
-        let mut future = test(&database);
-        poll_fn(|context| {
-            match panic::catch_unwind(AssertUnwindSafe(|| future.as_mut().poll(context))) {
-                Ok(Poll::Pending) => Poll::Pending,
-                Ok(Poll::Ready(result)) => Poll::Ready(Ok(result)),
-                Err(payload) => Poll::Ready(Err(payload)),
-            }
-        })
-        .await
-    };
+    let outcome = catch_panic(test(&database)).await;
     let cleanup = database.cleanup().await;
     match outcome {
         Ok(result) => result.and(cleanup),
         Err(payload) => panic::resume_unwind(payload),
     }
+}
+
+async fn catch_panic<T>(future: impl Future<Output = T>) -> std::thread::Result<T> {
+    let mut future = pin!(future);
+    poll_fn(|context| {
+        match panic::catch_unwind(AssertUnwindSafe(|| future.as_mut().poll(context))) {
+            Ok(Poll::Pending) => Poll::Pending,
+            Ok(Poll::Ready(output)) => Poll::Ready(Ok(output)),
+            Err(payload) => Poll::Ready(Err(payload)),
+        }
+    })
+    .await
 }
 
 /// Gives the quote `quote` a client secret tagged with `client_reads`' key, as `POST /v1/quotes`
@@ -210,25 +228,19 @@ pub async fn issue_client_secret(
 }
 
 /// The payer's view of the quote whose client secret is `secret`, read without credentials.
-pub async fn client_quote(app: &axum::Router, secret: &str) -> Result<serde_json::Value> {
-    use tower::ServiceExt as _;
+pub async fn client_quote(api: &api::Api, secret: &str) -> Result<serde_json::Value> {
     let id = secret
         .split("_secret_")
         .next()
         .context("quote client secret")?;
-    let response = app
-        .clone()
-        .oneshot(
-            Request::get(format!("/v1/quotes/{id}?client_secret={secret}")).body(Body::empty())?,
-        )
-        .await?;
-    anyhow::ensure!(
-        response.status() == axum::http::StatusCode::OK,
-        "{}",
-        response.status()
-    );
-    let body = axum::body::to_bytes(response.into_body(), 1_048_576).await?;
-    Ok(serde_json::from_slice(&body)?)
+    api.public_get(&format!("/v1/quotes/{id}?client_secret={secret}"))
+        .await?
+        .ok()
+}
+
+/// An amount in a token's smallest unit.
+pub fn atomic(units: u64) -> AtomicAmount {
+    AtomicAmount::new(U256::from(units))
 }
 
 /// Public origin the test routers are configured with and requests are signed for by default.
@@ -469,20 +481,6 @@ pub fn skip(reason: &str) -> Result<()> {
     }
     eprintln!("skipping integration test: {reason}");
     Ok(())
-}
-
-/// Refund destination screening that clears every address.
-pub struct ClearScreener;
-
-#[async_trait::async_trait]
-impl topup::refunds::DestinationScreener for ClearScreener {
-    async fn screen(
-        &self,
-        _route: &topup_core::route::RouteFile,
-        _destination: alloy_primitives::Address,
-    ) -> topup::refunds::DestinationScreening {
-        topup::refunds::DestinationScreening::Clear
-    }
 }
 
 /// A rate limiter's clock that stands still until the test advances it, so whether a request is
