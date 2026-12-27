@@ -36,6 +36,8 @@ version=v9.9.9 commit=$(git -C "$root" rev-parse HEAD)
 # The Python SDK of this commit's version, as Python spells it.
 sdk_version=$("$root/scripts/version.sh")
 sdk=phala-pay==${sdk_version/-rc./rc}
+# The stub uvx below stands in for that SDK, so check that this commit's has the command.
+grep -q '^phala-pay = ' "$root/sdk/python/pyproject.toml" || { echo "deploy: the SDK has no phala-pay command" >&2; exit 1; }
 fail() {
     echo "deploy: $*" >&2
     exit 1

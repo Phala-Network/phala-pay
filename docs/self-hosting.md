@@ -158,6 +158,9 @@ comes from a release.
    uvx --from "phala-pay==${version#v}" phala-pay keygen --keyid admin/production-v1 --seed-out ~/phala-pay/admin.seed
    ```
 
+   Releases through v0.16.0 name the command `topup-sdk`: run `topup-sdk keygen` there, with the
+   same `uvx --from` and options.
+
 3. **Environments.** In your repository's Settings > Environments: `production` and, for a
    pre-production instance with test routes only, `staging` (the only names Deploy accepts).
    Deployment branches: `main` only. The only secret is `PHALA_CLOUD_API_KEY`, the workspace's
