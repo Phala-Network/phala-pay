@@ -333,6 +333,44 @@ jobs:
         env:
           SHA256SUMS: ${{ needs.js-build.outputs.sha256sums }}
         run: sha256sum --check --strict <<<"$SHA256SUMS"
+      # The digests come from js-build, so they prove only the transfer. npm takes the package, the
+      # version and the registry it authenticates to from the tarball, and more settings from an
+      # .npmrc beside it. Read each manifest as `npm publish` does, with npm's own pacote, which
+      # runs no package script for a file, and accept only the values written here.
+      - name: Verify what the tarballs would publish
+        working-directory: dist
+        run: |
+          expected=$(printf '%s\n' "phala-pay-$VERSION.tgz" "phala-pay-react-$VERSION.tgz" "phala-pay-server-$VERSION.tgz")
+          found=$(find . -mindepth 1 -printf '%P\n' | LC_ALL=C sort)
+          [[ "$found" == "$expected" ]] || { echo "::error::unexpected files in sdk-js-dist: ${found@Q}"; exit 1; }
+          cat >"$RUNNER_TEMP/verify-manifests.cjs" <<'EOF'
+          const { deepStrictEqual } = require("node:assert");
+          const { join, resolve } = require("node:path");
+          const [npmRoot, version] = process.argv.slice(2);
+          const pacote = require(join(npmRoot, "npm/node_modules/pacote"));
+          const packages = {
+            "phala-pay": "@phala/pay",
+            "phala-pay-react": "@phala/pay-react",
+            "phala-pay-server": "@phala/pay-server",
+          };
+          (async () => {
+            for (const [file, name] of Object.entries(packages)) {
+              const manifest = await pacote.manifest(`file:${resolve(`${file}-${version}.tgz`)}`, {
+                fullMetadata: true, fullReadJson: true,
+              });
+              deepStrictEqual(
+                { name: manifest.name, version: manifest.version, publishConfig: manifest.publishConfig },
+                { name, version, publishConfig: { access: "public" } },
+              );
+              console.log(`${file}-${version}.tgz publishes ${name}@${version}`);
+            }
+          })().catch((error) => {
+            console.error(error);
+            console.log("::error::a tarball does not publish what this release expects");
+            process.exit(1);
+          });
+          EOF
+          node "$RUNNER_TEMP/verify-manifests.cjs" "$(npm root -g)" "$VERSION"
       - name: npm supports trusted publishing (11.5.1 or later)
         run: |
           npm --version
