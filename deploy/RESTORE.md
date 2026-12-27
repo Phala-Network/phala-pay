@@ -441,20 +441,21 @@ request and queued merge.
 
 - `controlled` forces a WAL switch and requires the last marker and LSN back. It then pauses the
   archiver on the disposable source, so its later business changes are definitely lost.
-- `crash` keeps the natural 30-second archive timer, kills PostgreSQL after an upload while it is
-  being written to, and reports the observed loss.
+- `crash` keeps the natural 30-second archive timer, kills PostgreSQL after an upload and at least
+  five background writes, and reports the observed loss.
 
 Both boot the whole restore-check variant on an empty volume, with its own read-only values in
 `AWS_*` instead of the live read-write token, and require:
 
 - a wrong key fails the restore command (`126`);
-- PostgreSQL uses only the read-only credentials, which cannot write;
+- PostgreSQL uses only the read-only credentials: they read the backups, and storage denies a write;
 - promotion with archiving off, and no heartbeat, backup, egress, or ingress running;
 - an `ok` report with a complete reconciliation;
 - `503` on writes;
 - an unchanged object listing;
 - RPO ≤ 60 seconds from the recorded failure instant to the newest replayed committed marker;
-- RTO ≤ 3600 seconds through service boot, real rescan, unfreeze, and a successful merchant API read.
+- RTO ≤ 3600 seconds through service boot, real rescan of every payment chain, unfreeze, and a
+  successful merchant API read.
 
 `controlled` also reconciles a merchant's lost changes
 ([local/restore_drill/merchant.py](local/restore_drill/merchant.py)). The merchant is the reference

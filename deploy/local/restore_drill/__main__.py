@@ -25,13 +25,14 @@ import threading
 import time
 import traceback
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from types import FrameType
 from typing import Any
 
-from .chains import start_chains
+from .chains import NETWORKS, start_chains
 from .merchant import ADDRESSES, SALTS, TREASURY_A, Merchant, new_api_key, unfreeze
 from .stack import (
     RESTORE_STORAGE,
@@ -46,6 +47,8 @@ from .stack import (
 ALLOWED_RPO_S = 60
 ALLOWED_RTO_S = 3600
 ARCHIVE_WINDOW_S = 30
+# What the crash drill's writer must commit, so that PostgreSQL is killed under real writes.
+MIN_CRASH_SAMPLES = 5
 # Services only the service variant runs (deploy/compose.service.yaml).
 BACKGROUND_SERVICES = {"heartbeat", "backup", "smokescreen", "dstack-ingress"}
 INSERT_SAMPLE = """INSERT INTO heartbeat DEFAULT VALUES;
@@ -73,25 +76,28 @@ def add_sample(stack: Stack, mode: str, returning: str = "id") -> str:
 
 @contextmanager
 def sampling(stack: Stack, mode: str, markers: list[int]) -> Iterator[None]:
-    """Appends a committed marker to `markers` every second, until the block ends."""
-    stopped, failures = threading.Event(), []
+    """Appends a committed marker to `markers` every second, until the block ends and at least
+    MIN_CRASH_SAMPLES are committed. Any failure of the writer fails the drill."""
+    stopped = threading.Event()
+    enough = len(markers) + MIN_CRASH_SAMPLES
 
     def write() -> None:
-        try:
-            while not stopped.wait(1):
-                markers.append(int(add_sample(stack, mode)))
-        except subprocess.CalledProcessError as error:
-            failures.append(error)
+        while not stopped.wait(1):
+            markers.append(int(add_sample(stack, mode)))
 
-    writer = threading.Thread(target=write)
-    writer.start()
-    try:
-        yield
-    finally:
-        stopped.set()
-        writer.join()
-    if failures:
-        raise DrillError("the crash drill's writer failed") from failures[0]
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        writer = pool.submit(write)
+        try:
+            yield
+            wait_for(
+                f"{MIN_CRASH_SAMPLES} samples of the crash drill's writer",
+                lambda: writer.done() or len(markers) >= enough,
+                limit=60,
+            )
+        finally:
+            stopped.set()
+            if error := writer.exception():
+                raise DrillError("the crash drill's writer failed") from error
 
 
 # The source
@@ -152,18 +158,37 @@ def check_restore_failures_are_fatal(stack: Stack, segment: str) -> None:
     stack.exec("backup", "walg-restore-command", segment, "/tmp/restored-wal")  # noqa: S108
 
 
+def write_probe(stack: Stack, service: str) -> None:
+    """Writes an object with the credentials `service` runs with."""
+    stack.exec(
+        service,
+        *("sh", "-c"),
+        "printf probe >/tmp/probe &&"
+        " wal-g st put --no-compress --no-encrypt /tmp/probe drill-write-probe",
+    )
+
+
 def check_storage_probe(stack: Stack) -> None:
     """The write probe's positive control with the source's credentials, so that the read-only check
     cannot pass on a broken probe."""
-    write_probe(stack)
-    stack.storage("wal-g st rm drill-write-probe")
+    write_probe(stack, "backup")
+    stack.exec("backup", "wal-g", "st", "rm", "drill-write-probe")
 
 
-def write_probe(stack: Stack) -> None:
-    stack.storage(
-        "printf probe >/tmp/probe &&"
-        " wal-g st put --no-compress --no-encrypt /tmp/probe drill-write-probe"
+def check_read_only_storage(stack: Stack) -> None:
+    """The replacement's PostgreSQL can read object storage, which itself denies its write: a probe
+    that fails for any other reason proves nothing."""
+    require(
+        stack.exec("postgres", "wal-g", "st", "ls", "basebackups_005/").strip(),
+        "the replacement's credentials read no base backup",
     )
+    try:
+        write_probe(stack, "postgres")
+    except subprocess.CalledProcessError as error:
+        if "AccessDenied" not in error.stderr:
+            raise DrillError("storage did not deny the replacement's failed write") from error
+    else:
+        raise DrillError("replacement object-storage credentials can write")
 
 
 def wal_closed_at(stack: Stack, segment: str) -> float:
@@ -299,12 +324,7 @@ def boot_replacement(stack: Stack, loss: Loss) -> dict[str, Any]:
         key_id == RESTORE_STORAGE[0],
         "the replacement's PostgreSQL does not use the read-only restore credentials",
     )
-    try:
-        write_probe(stack)
-    except subprocess.CalledProcessError:
-        pass
-    else:
-        raise DrillError("replacement object-storage credentials can write")
+    check_read_only_storage(stack)
 
     # The operator's only view of the replacement is /healthz and the read API on its restore URL
     # (validate-compose.sh checks how the attested variant publishes it).
@@ -388,10 +408,14 @@ def resume_service(stack: Stack, merchant_key: str) -> None:
         return stack.admin_call("GET", "/v1/admin/restore").expect(200)
 
     wait_for("service admin API", restore)
-    wait_for(
-        "service rescan",
-        lambda: all(chain["complete"] and not chain["blocked"] for chain in restore()["rescan"]),
-    )
+
+    def rescanned() -> bool:
+        rescan = restore()["rescan"]
+        chains = sorted(chain["chain_id"] for chain in rescan)
+        require(chains == sorted(NETWORKS), f"the rescan covers chains {chains}")
+        return all(chain["complete"] and not chain["blocked"] for chain in rescan)
+
+    wait_for("service rescan", rescanned)
     unfreeze(stack, "restore drill: checks and merchant reconciliation complete").expect(200)
     stack.merchant_call("GET", "/v1/account", merchant_key).expect(200)
 

@@ -14,6 +14,11 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
 
 ## [Unreleased]
 
+### Changed
+
+- The local restore drill is now a Python package: run `make restore-drill` instead of
+  `deploy/local/restore-drill.sh`, which is gone. It is a repository test tool, not part of the kit.
+
 ### Removed
 
 - The one-time KMS migration tool, which moved Phala's instances from Phala KMS to Base KMS in

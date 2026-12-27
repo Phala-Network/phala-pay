@@ -25,6 +25,7 @@ ANVILS = {
     1: "anvil-mainnet-price",
     8453: "anvil-base-mainnet-price",
 }
+# The payment chains, which the committed routes name.
 NETWORKS = {11155111: "sepolia", 84532: "base-sepolia"}
 DEPLOY_CONTRACTS = ROOT / "deploy/contracts"
 
