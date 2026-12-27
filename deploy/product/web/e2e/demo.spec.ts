@@ -2741,8 +2741,8 @@ test("the page's content is the viewport less its gutters, up to 1600px and cent
   // at its left edge, the header's last action, the footer's links, and the rightmost content (the
   // hero's scene, the full comparison, the docs' outline, the reference's examples) at its
   // right, and every section of the home page and the comparison from one edge to the other. The
-  // sections' backgrounds and rules still span the viewport. Only running text (leads, answers, the
-  // docs' paragraphs) stops at its measure, 36em.
+  // sections' backgrounds and rules still span the viewport. Only running text (leads, answers) stops
+  // at its measure, 36em; the docs' text, code, and tables share one width.
   // Each page's rightmost content, its containers between the header's and the footer's, and the
   // parts with a background or a rule besides the header and the footer.
   const pages: Record<string, { rightmost: string; containers: string; bleeds?: string }> = {
@@ -2831,6 +2831,16 @@ test("the page's content is the viewport less its gutters, up to 1600px and cent
           expect(Math.abs(left - inset), `${where}, ${name}: left edge`).toBeLessThanOrEqual(1);
           expect(Math.abs(right - inset), `${where}, ${name}: right edge`).toBeLessThanOrEqual(1);
         }
+      }
+      if (path.startsWith("docs/")) {
+        const widths = await page.locator("main article").evaluate((article) =>
+          [article, ...article.querySelectorAll<HTMLElement>(".docs-prose > :is(p, h2, ul, table, .code-block)")]
+            .filter((element) => element.checkVisibility())
+            .map((element) => Math.round(element.getBoundingClientRect().width)));
+        expect(widths.length, `${where}: blocks`).toBeGreaterThan(10);
+        expect([...new Set(widths)], `${where}: one width for every block`).toHaveLength(1);
+        expect(widths[0], `${where}: the text's width`).toBeLessThanOrEqual(768);
+        continue;
       }
       // Running text: no paragraph of more than a line or two wider than its measure.
       const measures = await page.locator("main").evaluate((main) => [...main.querySelectorAll<HTMLElement>(".docs-prose > p, section p, details p")]

@@ -150,11 +150,11 @@ export function DocsPage({ doc }: { doc: DocContent }) {
       </aside>
       <main id="top" data-column="right" className={PAGE_COLUMN}>
         <DocsMobileNav label="Documentation menu"><DocsNav current={doc.slug} toc={doc.toc} /></DocsMobileNav>
-        {/* From xl, the text and its outline: the text beside the navigation, its paragraphs at a
-            reading measure and its code and tables up to 60rem; the outline a column of its own
-            width at the page's right edge. */}
+        {/* From xl, the text and its outline: the text beside the navigation, its paragraphs, rules,
+            code, and tables all to one width of up to 48rem; the outline a column of its own width at
+            the page's right edge. */}
         <div className="xl:grid xl:grid-cols-[minmax(0,1fr)_14rem] xl:gap-x-16 2xl:grid-cols-[minmax(0,1fr)_16rem] 2xl:gap-x-20">
-          <article className="w-full max-w-[60rem] min-w-0 xl:col-start-1 xl:row-start-1">
+          <article className="w-full max-w-3xl min-w-0 [--container-measure:none] xl:col-start-1 xl:row-start-1">
             {section !== undefined && <Eyebrow>{section.title}</Eyebrow>}
             {/* A package's name (`@phala/pay-server`) breaks where it divides, on a phone. */}
             <h1 className="mt-4 text-title-sm font-semibold text-balance sm:text-title">{doc.title.includes(" ") ? unbroken(doc.title) : divided(doc.title)}</h1>

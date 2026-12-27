@@ -363,9 +363,9 @@
 /*
  * Rendered markdown (/docs, /reference): the site's type scale and colours applied to plain
  * elements, which the markdown carries without classes. Running text in body-foreground at 16px
- * and 1.75, at a reading measure (`--container-measure`) however wide its column; headings on the
- * scale; code in the one dark code window and tables ruled, not boxed, both free to take the
- * column's width.
+ * and 1.75, at a reading measure (`--container-measure`) however wide its column, which /docs lifts,
+ * its column being one width for everything in it; headings on the scale; code in the one dark code
+ * window and tables ruled, not boxed, both free to take the column's width.
  */
 @layer components {
   /* A long URL or identifier breaks rather than widening the page. */
