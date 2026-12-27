@@ -337,7 +337,7 @@ Release rollback rules:
 
 1. Open a release pull request, `chore(release): v<version>`, that runs
    `scripts/version.sh <version>`, regenerates the OpenAPI snapshots, whose `info.version` is the
-   crate version (`UPDATE_OPENAPI=1 cargo test -p topup --test api openapi_snapshot`), renames
+   crate version (`UPDATE_OPENAPI=1 cargo test -p topup --test it openapi_snapshot`), renames
    `## [Unreleased]` in `CHANGELOG.md` to `## [<version>] - <YYYY-MM-DD>` above a new empty
    `## [Unreleased]`, and updates the link references at its end:
 

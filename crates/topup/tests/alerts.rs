@@ -1,4 +1,5 @@
 //! Real tracing-to-database coverage, independent of Sentry configuration.
+#[allow(dead_code)] // This program uses little of what the integration tests share.
 mod support;
 
 use anyhow::{Context, Result, ensure};
