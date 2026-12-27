@@ -155,7 +155,7 @@ comes from a release.
    key id go into the environment directory's `topup.yaml` (step 4):
 
    ```sh
-   uvx --from "phala-pay==${version#v}" topup-sdk keygen --keyid admin/production-v1 --seed-out ~/phala-pay/admin.seed
+   uvx --from "phala-pay==${version#v}" phala-pay keygen --keyid admin/production-v1 --seed-out ~/phala-pay/admin.seed
    ```
 
 3. **Environments.** In your repository's Settings > Environments: `production` and, for a

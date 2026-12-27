@@ -14,6 +14,38 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
 
 ## [Unreleased]
 
+### Python SDK (`phala-pay`)
+
+- **Breaking:** `phala_pay` is the only package `phala-pay` installs. `topup_sdk` and `topup_client`
+  are gone, with no aliases, and `PhalaPay` is the only client. Requests, retries, address and
+  webhook checks are unchanged.
+
+  | 0.16.0 | Now |
+  |---|---|
+  | `from topup_sdk import X` | `from phala_pay import X`, for every `X` not listed below |
+  | `topup_sdk.addresses`, `.attestation`, `.chains`, `.errors`, `.fulfillment`, `.ids`, `.receipts`, `.signing`, `.sweeps`, `.treasury`, `.webhooks` | the same module of `phala_pay` |
+  | `topup_sdk.TopupError` | `phala_pay.PhalaPayError` |
+  | `topup_sdk.export_account(client, directory)` | `pay.export_account(directory)` |
+  | `topup_sdk.TopupClient(base_url, key, account=, forwarder=, treasuries=)` | `phala_pay.PhalaPay(key, pins=)`, with `Pins`, or `AddressPins` before the webhook keys are attested |
+  | `client.create_quote(ref, amount, …)`, `.get_quote`, `.cancel_quote`, `.submit_quote_transaction(id, hash)` | `pay.quotes.create(client_reference_id=, amount=, …)`, `.retrieve`, `.cancel`, `.submit_transaction(id, transaction_hash=)` |
+  | `client.create_refund(deposit, to, amount)`, `.mark_refund_paid(id, hash)` | `pay.refunds.create(deposit=, destination_address=, amount_atomic=)`, `.mark_paid(id, transaction_hash=)` |
+  | `client.list_deposits(page_size=)` and the other `list_*` | `pay.deposits.list(limit=)` and the same of each resource |
+  | `client.get_account()`, `.get_config()`, `.get_balance()` | `pay.account.retrieve()`, `pay.config.retrieve()`, `pay.balance.retrieve()` |
+  | `client.attestation(nonce)` | `pay.attestation.retrieve(nonce)` |
+  | `topup_sdk.UnpinnedTreasuryWarning`, `client.account_id()` | gone: every client has pins |
+  | `from topup_client.models import X` | `from phala_pay.models import X` |
+  | `from topup_client.types import UNSET, Unset` | `from phala_pay.models import UNSET, Unset` |
+  | `topup_client.api.*`, `topup_client.Client` | gone: use `PhalaPay` |
+  | `topup-sdk`, `python -m topup_sdk` | `phala-pay`, `python -m phala_pay` |
+
+- **Breaking:** no client works without pins any more. `TopupClient` in test mode could trust the
+  service's treasury with a warning, or skip the address check without a forwarder. The API key's
+  checksum is always checked too.
+- `PhalaPay` accepts `AddressPins`, the pins without `webhook_keys`, for a client that has yet to
+  attest them. Such a client refuses every webhook.
+- `pay.attestation.retrieve(nonce)` fetches attestation evidence and checks that it binds the nonce,
+  account, mode, and webhook keys.
+
 ## [0.16.0] - 2026-12-26
 
 ### Upgrading from v0.15.0
