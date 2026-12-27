@@ -7,10 +7,7 @@ use topup::db::rpc_usage::{Recorder, snapshot};
 
 #[tokio::test]
 async fn observation_index_resumes_completed_concurrent_build() -> Result<()> {
-    let Some(database) = support::TestDatabase::create_with_migrations(false).await? else {
-        return Ok(());
-    };
-    let result = async {
+    support::with_unmigrated_database(async |database| {
         let pool = &database.owner_pool;
         let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations");
         let mut previous = sqlx::migrate::Migrator::new(directory.as_path()).await?;
@@ -34,84 +31,83 @@ async fn observation_index_resumes_completed_concurrent_build() -> Result<()> {
         ).fetch_one(pool).await?;
         ensure!(floor == 20261113000000, "observation index must use the declared release floor");
         Ok::<_, anyhow::Error>(())
-    }.await;
-    result.and(database.cleanup().await)
+    }).await
 }
 
 #[tokio::test]
 async fn durable_packet_usage_counts_batch_members_retries_and_utc_days() -> Result<()> {
-    support::with_database(|context| {
-        Box::pin(async move {
-            let day = chrono::Utc::now().date_naive();
-            let recorder = std::sync::Arc::new(Recorder::default());
-            let mut workers = tokio::task::JoinSet::new();
-            for _ in 0..10 {
-                let recorder = recorder.clone();
-                workers.spawn(async move {
-                    recorder.record_on(
-                        day,
-                        "ankr-mainnet",
-                        1,
-                        &["eth_getLogs", "eth_call", "eth_call"],
-                    );
-                });
-            }
-            while let Some(result) = workers.join_next().await {
-                result?;
-            }
-            recorder.record_on(day, "ankr-mainnet", 1, &["eth_getLogs"]); // Transport retry.
-            recorder.record_on(day, "ankr-base-mainnet", 8453, &["eth_getLogs"]);
-            recorder.record_on(day.succ_opt().unwrap(), "ankr-mainnet", 1, &["eth_call"]);
-            ensure!(
-                snapshot(&context.app_pool, day).await?.is_empty(),
-                "call path must not write DB"
-            );
-            // Failed background persistence retains every buffered call.
-            sqlx::query("REVOKE INSERT ON rpc_daily_usage FROM topup_app")
-                .execute(&context.owner_pool)
-                .await?;
-            let failures = topup_adapters::chain::evm::metrics::rpc_accounting_failures();
-            let cancellation = tokio_util::sync::CancellationToken::new();
-            let worker = tokio::spawn({
-                let recorder = recorder.clone();
-                let pool = context.app_pool.clone();
-                let cancellation = cancellation.clone();
-                async move { recorder.run(pool, cancellation).await }
+    support::with_database(async |context| {
+        let day = chrono::Utc::now().date_naive();
+        let recorder = std::sync::Arc::new(Recorder::default());
+        let mut workers = tokio::task::JoinSet::new();
+        for _ in 0..10 {
+            let recorder = recorder.clone();
+            workers.spawn(async move {
+                recorder.record_on(
+                    day,
+                    "ankr-mainnet",
+                    1,
+                    &["eth_getLogs", "eth_call", "eth_call"],
+                );
             });
-            let failed = tokio::time::timeout(std::time::Duration::from_secs(3), async {
-                while topup_adapters::chain::evm::metrics::rpc_accounting_failures() == failures {
-                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-                }
-            })
-            .await;
-            sqlx::query("GRANT INSERT ON rpc_daily_usage TO topup_app")
-                .execute(&context.owner_pool)
-                .await?;
-            cancellation.cancel();
-            worker.await?; // The shutdown flush retries the failed snapshot.
-            failed?;
-            recorder.flush(&context.app_pool).await?; // Lost acknowledgements/retries cannot double count.
-            let restarted = Recorder::default();
-            restarted.record_on(day, "ankr-mainnet", 1, &["eth_getLogs"]);
-            restarted.flush(&context.app_pool).await?;
-            let counts = snapshot(&context.app_pool, day).await?;
-            ensure!(
-                counts.iter().any(|r| r.provider == "ankr-mainnet"
-                    && r.method == "eth_call"
-                    && r.calls == 20)
-            );
-            ensure!(counts.iter().any(|r| r.provider == "ankr-mainnet"
-                && r.method == "eth_getLogs"
-                && r.calls == 12));
-            ensure!(
-                counts
-                    .iter()
-                    .any(|r| r.provider == "ankr-base-mainnet" && r.calls == 1)
-            );
-            let tomorrow = snapshot(&context.app_pool, day.succ_opt().unwrap()).await?;
-            ensure!(tomorrow.len() == 1 && tomorrow[0].calls == 1);
-            Ok(())
+        }
+        while let Some(result) = workers.join_next().await {
+            result?;
+        }
+        recorder.record_on(day, "ankr-mainnet", 1, &["eth_getLogs"]); // Transport retry.
+        recorder.record_on(day, "ankr-base-mainnet", 8453, &["eth_getLogs"]);
+        recorder.record_on(day.succ_opt().unwrap(), "ankr-mainnet", 1, &["eth_call"]);
+        ensure!(
+            snapshot(&context.app_pool, day).await?.is_empty(),
+            "call path must not write DB"
+        );
+        // Failed background persistence retains every buffered call.
+        sqlx::query("REVOKE INSERT ON rpc_daily_usage FROM topup_app")
+            .execute(&context.owner_pool)
+            .await?;
+        let failures = topup_adapters::chain::evm::metrics::rpc_accounting_failures();
+        let cancellation = tokio_util::sync::CancellationToken::new();
+        let worker = tokio::spawn({
+            let recorder = recorder.clone();
+            let pool = context.app_pool.clone();
+            let cancellation = cancellation.clone();
+            async move { recorder.run(pool, cancellation).await }
+        });
+        let failed = tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            while topup_adapters::chain::evm::metrics::rpc_accounting_failures() == failures {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
         })
+        .await;
+        sqlx::query("GRANT INSERT ON rpc_daily_usage TO topup_app")
+            .execute(&context.owner_pool)
+            .await?;
+        cancellation.cancel();
+        worker.await?; // The shutdown flush retries the failed snapshot.
+        failed?;
+        recorder.flush(&context.app_pool).await?; // Lost acknowledgements/retries cannot double count.
+        let restarted = Recorder::default();
+        restarted.record_on(day, "ankr-mainnet", 1, &["eth_getLogs"]);
+        restarted.flush(&context.app_pool).await?;
+        let counts = snapshot(&context.app_pool, day).await?;
+        ensure!(
+            counts
+                .iter()
+                .any(|r| r.provider == "ankr-mainnet" && r.method == "eth_call" && r.calls == 20)
+        );
+        ensure!(
+            counts.iter().any(|r| r.provider == "ankr-mainnet"
+                && r.method == "eth_getLogs"
+                && r.calls == 12)
+        );
+        ensure!(
+            counts
+                .iter()
+                .any(|r| r.provider == "ankr-base-mainnet" && r.calls == 1)
+        );
+        let tomorrow = snapshot(&context.app_pool, day.succ_opt().unwrap()).await?;
+        ensure!(tomorrow.len() == 1 && tomorrow[0].calls == 1);
+        Ok(())
     })
     .await
 }
@@ -143,7 +139,7 @@ async fn only_consecutive_flush_failures_are_an_accounting_outage() -> Result<()
 
 #[tokio::test]
 async fn deposits_count_observation_day_once() -> Result<()> {
-    support::with_database(|context| Box::pin(async move {
+    support::with_database(async |context| {
         let mut connection = context.app_pool.acquire().await?;
         sqlx::raw_sql("SET TIME ZONE 'America/Los_Angeles';
             CREATE TEMP TABLE deposits (id int PRIMARY KEY, created_at timestamptz, block_time timestamptz, updated_at timestamptz);
@@ -157,5 +153,5 @@ async fn deposits_count_observation_day_once() -> Result<()> {
         ensure!(topup::db::rpc_usage::deposits_on(&mut *connection, day).await? == 2);
         ensure!(topup::db::rpc_usage::deposits_on(&mut *connection, day.succ_opt().unwrap()).await? == 1);
         Ok(())
-    })).await
+    }).await
 }

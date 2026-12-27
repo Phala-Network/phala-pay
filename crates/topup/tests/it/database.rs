@@ -37,137 +37,126 @@ fn migrate(url: &str) -> Result<std::process::Output> {
 
 #[tokio::test]
 async fn migrations_apply_from_scratch_and_are_idempotent() -> Result<()> {
-    with_database(|context| {
-        Box::pin(async move {
-            assert_session_budgets(&context.owner_pool, ("5min", "30s", "5min")).await?;
-            assert_session_budgets(&context.app_pool, ("30s", "5s", "1min")).await?;
-            db::migrate(&context.owner_pool).await?;
-            let output = migrate(&context.owner_url)?;
-            ensure!(
-                output.status.success(),
-                "topup migrate failed: {}{}",
-                String::from_utf8_lossy(&output.stdout),
-                String::from_utf8_lossy(&output.stderr)
-            );
-            // The application login is refused before it touches the schema.
-            let output = migrate(&context.app_url)?;
-            let text = String::from_utf8_lossy(&output.stdout);
-            ensure!(
-                !output.status.success() && text.contains("migrate requires the database owner"),
-                "migrate must refuse the application login: {text}"
-            );
-            Ok(())
-        })
+    with_database(async |context| {
+        assert_session_budgets(&context.owner_pool, ("5min", "30s", "5min")).await?;
+        assert_session_budgets(&context.app_pool, ("30s", "5s", "1min")).await?;
+        db::migrate(&context.owner_pool).await?;
+        let output = migrate(&context.owner_url)?;
+        ensure!(
+            output.status.success(),
+            "topup migrate failed: {}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        // The application login is refused before it touches the schema.
+        let output = migrate(&context.app_url)?;
+        let text = String::from_utf8_lossy(&output.stdout);
+        ensure!(
+            !output.status.success() && text.contains("migrate requires the database owner"),
+            "migrate must refuse the application login: {text}"
+        );
+        Ok(())
     })
     .await
 }
 
 #[tokio::test]
 async fn migrate_refuses_a_pre_cutover_database_without_changing_it() -> Result<()> {
-    with_database(|context| {
-        Box::pin(async move {
-            let pool = &context.owner_pool;
-            let issued = seed_account(pool, 90).await?;
-            // The historical down migrations reproduce the schema an older image left behind,
-            // including its issued address and quote, without changing migration history.
-            db::MIGRATOR.undo(pool, 20261023000000).await?;
-            let before: Value = sqlx::query_scalar(
-                "SELECT jsonb_agg(to_jsonb(m) ORDER BY version) FROM _sqlx_migrations m",
-            )
-            .fetch_one(pool)
-            .await?;
-            let address_before: Value =
-                sqlx::query_scalar("SELECT to_jsonb(a) FROM addresses a WHERE id = $1")
-                    .bind(issued.address_id)
-                    .fetch_one(pool)
-                    .await?;
-            let output = migrate(&context.owner_url)?;
-            ensure!(!output.status.success());
-            let text = format!(
-                "{}{}",
-                String::from_utf8_lossy(&output.stdout),
-                String::from_utf8_lossy(&output.stderr)
-            );
-            ensure!(
-                text.contains(
-                    "payment settings cutover is incomplete; upgrade through 0.9.x first"
-                ),
-                "{text}"
-            );
-            let after: Value = sqlx::query_scalar(
-                "SELECT jsonb_agg(to_jsonb(m) ORDER BY version) FROM _sqlx_migrations m",
-            )
-            .fetch_one(pool)
-            .await?;
-            ensure!(after == before, "migrate changed the migration records");
-            let address_after: Value =
-                sqlx::query_scalar("SELECT to_jsonb(a) FROM addresses a WHERE id = $1")
-                    .bind(issued.address_id)
-                    .fetch_one(pool)
-                    .await?;
-            ensure!(
-                address_after == address_before,
-                "migrate changed the issued address"
-            );
-            let has_cutover: bool = sqlx::query_scalar(
-                "SELECT to_regclass('public.payment_settings_cutover') IS NOT NULL",
-            )
-            .fetch_one(pool)
-            .await?;
-            ensure!(!has_cutover, "migrate applied the cutover migration");
-            Ok(())
-        })
+    with_database(async |context| {
+        let pool = &context.owner_pool;
+        let issued = seed_account(pool, 90).await?;
+        // The historical down migrations reproduce the schema an older image left behind,
+        // including its issued address and quote, without changing migration history.
+        db::MIGRATOR.undo(pool, 20261023000000).await?;
+        let before: Value = sqlx::query_scalar(
+            "SELECT jsonb_agg(to_jsonb(m) ORDER BY version) FROM _sqlx_migrations m",
+        )
+        .fetch_one(pool)
+        .await?;
+        let address_before: Value =
+            sqlx::query_scalar("SELECT to_jsonb(a) FROM addresses a WHERE id = $1")
+                .bind(issued.address_id)
+                .fetch_one(pool)
+                .await?;
+        let output = migrate(&context.owner_url)?;
+        ensure!(!output.status.success());
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        ensure!(
+            text.contains("payment settings cutover is incomplete; upgrade through 0.9.x first"),
+            "{text}"
+        );
+        let after: Value = sqlx::query_scalar(
+            "SELECT jsonb_agg(to_jsonb(m) ORDER BY version) FROM _sqlx_migrations m",
+        )
+        .fetch_one(pool)
+        .await?;
+        ensure!(after == before, "migrate changed the migration records");
+        let address_after: Value =
+            sqlx::query_scalar("SELECT to_jsonb(a) FROM addresses a WHERE id = $1")
+                .bind(issued.address_id)
+                .fetch_one(pool)
+                .await?;
+        ensure!(
+            address_after == address_before,
+            "migrate changed the issued address"
+        );
+        let has_cutover: bool =
+            sqlx::query_scalar("SELECT to_regclass('public.payment_settings_cutover') IS NOT NULL")
+                .fetch_one(pool)
+                .await?;
+        ensure!(!has_cutover, "migrate applied the cutover migration");
+        Ok(())
     })
     .await
 }
 
 #[tokio::test]
 async fn migrate_refuses_an_unfinished_cutover_before_applying_later_migrations() -> Result<()> {
-    with_database(|context| {
-        Box::pin(async move {
-            let pool = &context.owner_pool;
-            db::MIGRATOR.undo(pool, 20261024000000).await?;
-            sqlx::query("UPDATE payment_settings_cutover SET recording_resumed_at = NULL")
-                .execute(pool)
+    with_database(async |context| {
+        let pool = &context.owner_pool;
+        db::MIGRATOR.undo(pool, 20261024000000).await?;
+        sqlx::query("UPDATE payment_settings_cutover SET recording_resumed_at = NULL")
+            .execute(pool)
+            .await?;
+        let before: Value = sqlx::query_scalar(
+            "SELECT jsonb_agg(to_jsonb(m) ORDER BY version) FROM _sqlx_migrations m",
+        )
+        .fetch_one(pool)
+        .await?;
+        let cutover_before: Value =
+            sqlx::query_scalar("SELECT to_jsonb(c) FROM payment_settings_cutover c")
+                .fetch_one(pool)
                 .await?;
-            let before: Value = sqlx::query_scalar(
-                "SELECT jsonb_agg(to_jsonb(m) ORDER BY version) FROM _sqlx_migrations m",
-            )
-            .fetch_one(pool)
-            .await?;
-            let cutover_before: Value =
-                sqlx::query_scalar("SELECT to_jsonb(c) FROM payment_settings_cutover c")
-                    .fetch_one(pool)
-                    .await?;
-            let output = migrate(&context.owner_url)?;
-            ensure!(!output.status.success());
-            let text = format!(
-                "{}{}",
-                String::from_utf8_lossy(&output.stdout),
-                String::from_utf8_lossy(&output.stderr)
-            );
-            ensure!(
-                text.contains(
-                    "payment settings cutover is incomplete; upgrade through 0.9.x first"
-                ),
-                "{text}"
-            );
-            let after: Value = sqlx::query_scalar(
-                "SELECT jsonb_agg(to_jsonb(m) ORDER BY version) FROM _sqlx_migrations m",
-            )
-            .fetch_one(pool)
-            .await?;
-            ensure!(after == before, "migrate applied later migrations");
-            let cutover_after: Value =
-                sqlx::query_scalar("SELECT to_jsonb(c) FROM payment_settings_cutover c")
-                    .fetch_one(pool)
-                    .await?;
-            ensure!(
-                cutover_after == cutover_before,
-                "migrate changed the unfinished cutover"
-            );
-            Ok(())
-        })
+        let output = migrate(&context.owner_url)?;
+        ensure!(!output.status.success());
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        ensure!(
+            text.contains("payment settings cutover is incomplete; upgrade through 0.9.x first"),
+            "{text}"
+        );
+        let after: Value = sqlx::query_scalar(
+            "SELECT jsonb_agg(to_jsonb(m) ORDER BY version) FROM _sqlx_migrations m",
+        )
+        .fetch_one(pool)
+        .await?;
+        ensure!(after == before, "migrate applied later migrations");
+        let cutover_after: Value =
+            sqlx::query_scalar("SELECT to_jsonb(c) FROM payment_settings_cutover c")
+                .fetch_one(pool)
+                .await?;
+        ensure!(
+            cutover_after == cutover_before,
+            "migrate changed the unfinished cutover"
+        );
+        Ok(())
     })
     .await
 }
@@ -176,38 +165,35 @@ async fn migrate_refuses_an_unfinished_cutover_before_applying_later_migrations(
 /// staging is reset rather than migrated (design §14). Later migrations are additive.
 #[tokio::test]
 async fn the_migrations_build_the_schema_on_an_empty_database() -> Result<()> {
-    with_database(|context| {
-        Box::pin(async move {
-            let first = db::MIGRATOR
-                .iter()
-                .find(|migration| migration.migration_type.is_up_migration())
-                .map(|migration| migration.version);
-            ensure!(
-                first == Some(20_261_004_000_000),
-                "expected the squashed migration first, found {first:?}"
-            );
-            // `with_database` migrated a database created empty; every documented table exists
-            // and nothing else does.
-            let tables: Vec<String> = sqlx::query_scalar(
-                "SELECT tablename::text FROM pg_tables WHERE schemaname = 'public' ORDER BY 1",
-            )
-            .fetch_all(&context.owner_pool)
-            .await?;
-            let mut documented: Vec<&str> =
-                DOCUMENTED_GRANTS.iter().map(|(table, _)| *table).collect();
-            documented.sort_unstable();
-            ensure!(tables == documented, "tables={tables:?}");
-            // The migration refuses a database that already holds the pre-tenancy schema: it
-            // runs only on an empty one.
-            let rerun = sqlx::raw_sql(include_str!(
-                "../../migrations/20261004000000_multi_tenant.up.sql"
-            ))
-            .execute(&context.owner_pool)
-            .await
-            .err();
-            assert_sqlstate(rerun, "42723")?;
-            Ok(())
-        })
+    with_database(async |context| {
+        let first = db::MIGRATOR
+            .iter()
+            .find(|migration| migration.migration_type.is_up_migration())
+            .map(|migration| migration.version);
+        ensure!(
+            first == Some(20_261_004_000_000),
+            "expected the squashed migration first, found {first:?}"
+        );
+        // `with_database` migrated a database created empty; every documented table exists
+        // and nothing else does.
+        let tables: Vec<String> = sqlx::query_scalar(
+            "SELECT tablename::text FROM pg_tables WHERE schemaname = 'public' ORDER BY 1",
+        )
+        .fetch_all(&context.owner_pool)
+        .await?;
+        let mut documented: Vec<&str> = DOCUMENTED_GRANTS.iter().map(|(table, _)| *table).collect();
+        documented.sort_unstable();
+        ensure!(tables == documented, "tables={tables:?}");
+        // The migration refuses a database that already holds the pre-tenancy schema: it
+        // runs only on an empty one.
+        let rerun = sqlx::raw_sql(include_str!(
+            "../../migrations/20261004000000_multi_tenant.up.sql"
+        ))
+        .execute(&context.owner_pool)
+        .await
+        .err();
+        assert_sqlstate(rerun, "42723")?;
+        Ok(())
     })
     .await
 }
@@ -216,8 +202,7 @@ async fn the_migrations_build_the_schema_on_an_empty_database() -> Result<()> {
 /// rows of two accounts or two modes (design D13).
 #[tokio::test]
 async fn tenant_rows_cannot_join_another_accounts_or_modes_rows() -> Result<()> {
-    with_database(|context| {
-        Box::pin(async move {
+    with_database(async |context| {
             let pool = &context.app_pool;
             let seed = seed_account(pool, 90).await?;
             let other = seed_account_without_address(pool, 91).await?;
@@ -303,144 +288,135 @@ async fn tenant_rows_cannot_join_another_accounts_or_modes_rows() -> Result<()> 
             )?;
             Ok(())
         })
-    })
     .await
 }
 
 #[tokio::test]
 async fn restore_check_rejects_failed_rpc_with_current_schema_and_fresh_heartbeat() -> Result<()> {
-    with_database(|context| {
-        Box::pin(async move {
-            let restore_pool = db::connect(&context.owner_url, "restore-check", 4).await?;
-            assert_session_budgets(&restore_pool, ("5min", "30s", "5min")).await?;
-            let heartbeat = heartbeat::record(&context.app_pool).await?;
+    with_database(async |context| {
+        let restore_pool = db::connect(&context.owner_url, "restore-check", 4).await?;
+        assert_session_budgets(&restore_pool, ("5min", "30s", "5min")).await?;
+        let heartbeat = heartbeat::record(&context.app_pool).await?;
 
-            let seed = seed_restore_account(&context.app_pool, 11).await?;
-            seed_restore_custody(&context.owner_pool, &seed, 11).await?;
-            let reconciler = restore_reconciler(&restore_pool)?;
-            let expectations = restore_expectations(&heartbeat);
-            let report = restore::check(&restore_pool, &expectations, &reconciler)
-                .await
-                .map_err(anyhow::Error::msg)?;
-            ensure!(report.status == "incomplete");
-            // The check records the restore, which freezes the service until the operator
-            // reconciles and unfreezes it.
-            let restore = topup::restore_mode::active(&context.app_pool)
-                .await?
-                .context("restore-check freezes the service")?;
-            ensure!(report.restore_id == restore.id.to_string());
-            ensure!(restore.detected_by == "restore_check");
-            let latest = db::MIGRATOR
+        let seed = seed_restore_account(&context.app_pool, 11).await?;
+        seed_restore_custody(&context.owner_pool, &seed, 11).await?;
+        let reconciler = restore_reconciler(&restore_pool)?;
+        let expectations = restore_expectations(&heartbeat);
+        let report = restore::check(&restore_pool, &expectations, &reconciler)
+            .await
+            .map_err(anyhow::Error::msg)?;
+        ensure!(report.status == "incomplete");
+        // The check records the restore, which freezes the service until the operator
+        // reconciles and unfreezes it.
+        let restore = topup::restore_mode::active(&context.app_pool)
+            .await?
+            .context("restore-check freezes the service")?;
+        ensure!(report.restore_id == restore.id.to_string());
+        ensure!(restore.detected_by == "restore_check");
+        let latest = db::MIGRATOR
+            .iter()
+            .map(|migration| migration.version)
+            .max()
+            .context("embedded migrations")?;
+        ensure!(report.latest_migration == latest);
+        ensure!(report.measured_rpo_seconds == Some(0));
+        ensure!(report.rpo_basis == "heartbeat_and_lsn");
+        ensure!(report.wal_bytes_behind == Some(0));
+        ensure!(report.expected_lsn.as_deref() == Some(heartbeat.wal_lsn.as_str()));
+        ensure!(report.row_counts.get("heartbeat") == Some(&1));
+        ensure!(report.row_counts.get("custody_opening_balances") == Some(&0));
+        ensure!(report.row_counts.get("custody_opening_jobs") == Some(&0));
+        ensure!(report.post_restore_reconciliation.status == "incomplete");
+        ensure!(
+            report.post_restore_reconciliation.failed_checks == vec![CheckName::CustodyBalance]
+        );
+        ensure!(
+            !report
+                .post_restore_reconciliation
+                .findings
                 .iter()
-                .map(|migration| migration.version)
-                .max()
-                .context("embedded migrations")?;
-            ensure!(report.latest_migration == latest);
-            ensure!(report.measured_rpo_seconds == Some(0));
-            ensure!(report.rpo_basis == "heartbeat_and_lsn");
-            ensure!(report.wal_bytes_behind == Some(0));
-            ensure!(report.expected_lsn.as_deref() == Some(heartbeat.wal_lsn.as_str()));
-            ensure!(report.row_counts.get("heartbeat") == Some(&1));
-            ensure!(report.row_counts.get("custody_opening_balances") == Some(&0));
-            ensure!(report.row_counts.get("custody_opening_jobs") == Some(&0));
-            ensure!(report.post_restore_reconciliation.status == "incomplete");
-            ensure!(
-                report.post_restore_reconciliation.failed_checks == vec![CheckName::CustodyBalance]
-            );
-            ensure!(
-                !report
-                    .post_restore_reconciliation
-                    .findings
-                    .iter()
-                    .any(|finding| finding.incomplete)
-            );
-            restore_pool.close().await;
-            Ok(())
-        })
+                .any(|finding| finding.incomplete)
+        );
+        restore_pool.close().await;
+        Ok(())
     })
     .await
 }
 
 #[tokio::test]
 async fn restore_check_without_a_source_lsn_flags_heartbeat_only_rpo() -> Result<()> {
-    with_database(|context| {
-        Box::pin(async move {
-            let heartbeat = heartbeat::record(&context.app_pool).await?;
-            seed::initialize_dual_chain(&context.owner_pool, 1).await?;
-            seed_restore_account(&context.app_pool, 11).await?;
-            let reconciler = restore_reconciler(&context.owner_pool)?;
-            let expectations = restore::RestoreExpectations {
-                failure_at: Some(heartbeat.recorded_at),
-                expected_lsn: None,
-            };
-            let report = restore::check(&context.owner_pool, &expectations, &reconciler)
-                .await
-                .map_err(anyhow::Error::msg)?;
-            ensure!(report.status == "ok");
-            ensure!(report.post_restore_reconciliation.status == "complete");
-            ensure!(report.rpo_basis == "heartbeat_only");
-            let encoded = serde_json::to_value(&report)?;
-            ensure!(encoded["failure_at"] == serde_json::to_value(heartbeat.recorded_at)?);
-            ensure!(report.failure_at == Some(heartbeat.recorded_at));
-            ensure!(report.expected_lsn.is_none());
-            ensure!(report.wal_bytes_behind.is_none());
-            Ok(())
-        })
+    with_database(async |context| {
+        let heartbeat = heartbeat::record(&context.app_pool).await?;
+        seed::initialize_dual_chain(&context.owner_pool, 1).await?;
+        seed_restore_account(&context.app_pool, 11).await?;
+        let reconciler = restore_reconciler(&context.owner_pool)?;
+        let expectations = restore::RestoreExpectations {
+            failure_at: Some(heartbeat.recorded_at),
+            expected_lsn: None,
+        };
+        let report = restore::check(&context.owner_pool, &expectations, &reconciler)
+            .await
+            .map_err(anyhow::Error::msg)?;
+        ensure!(report.status == "ok");
+        ensure!(report.post_restore_reconciliation.status == "complete");
+        ensure!(report.rpo_basis == "heartbeat_only");
+        let encoded = serde_json::to_value(&report)?;
+        ensure!(encoded["failure_at"] == serde_json::to_value(heartbeat.recorded_at)?);
+        ensure!(report.failure_at == Some(heartbeat.recorded_at));
+        ensure!(report.expected_lsn.is_none());
+        ensure!(report.wal_bytes_behind.is_none());
+        Ok(())
     })
     .await
 }
 
 #[tokio::test]
 async fn restore_check_at_boot_reports_an_unanchored_rpo() -> Result<()> {
-    with_database(|context| {
-        Box::pin(async move {
-            let heartbeat = heartbeat::record(&context.app_pool).await?;
-            seed::initialize_dual_chain(&context.owner_pool, 1).await?;
-            seed_restore_account(&context.app_pool, 11).await?;
-            let reconciler = restore_reconciler(&context.owner_pool)?;
-            let expectations = restore::RestoreExpectations {
-                failure_at: None,
-                expected_lsn: None,
-            };
-            let report = restore::check(&context.owner_pool, &expectations, &reconciler)
-                .await
-                .map_err(anyhow::Error::msg)?;
-            ensure!(report.status == "ok");
-            ensure!(report.post_restore_reconciliation.status == "complete");
-            ensure!(report.rpo_basis == "unanchored");
-            ensure!(report.measured_rpo_seconds.is_none());
-            ensure!(report.restored_heartbeat_at == heartbeat.recorded_at);
-            Ok(())
-        })
+    with_database(async |context| {
+        let heartbeat = heartbeat::record(&context.app_pool).await?;
+        seed::initialize_dual_chain(&context.owner_pool, 1).await?;
+        seed_restore_account(&context.app_pool, 11).await?;
+        let reconciler = restore_reconciler(&context.owner_pool)?;
+        let expectations = restore::RestoreExpectations {
+            failure_at: None,
+            expected_lsn: None,
+        };
+        let report = restore::check(&context.owner_pool, &expectations, &reconciler)
+            .await
+            .map_err(anyhow::Error::msg)?;
+        ensure!(report.status == "ok");
+        ensure!(report.post_restore_reconciliation.status == "complete");
+        ensure!(report.rpo_basis == "unanchored");
+        ensure!(report.measured_rpo_seconds.is_none());
+        ensure!(report.restored_heartbeat_at == heartbeat.recorded_at);
+        Ok(())
     })
     .await
 }
 
 #[tokio::test]
 async fn application_role_can_only_append_heartbeats() -> Result<()> {
-    with_database(|context| {
-        Box::pin(async move {
-            let heartbeat = heartbeat::record(&context.app_pool).await?;
-            ensure!(heartbeat.wal_lsn.contains('/'));
-            let update = sqlx::query("UPDATE heartbeat SET recorded_at = now() WHERE id = $1")
-                .bind(heartbeat.id)
-                .execute(&context.app_pool)
-                .await
-                .err();
-            assert_sqlstate(update, "42501")?;
-            let delete = sqlx::query("DELETE FROM heartbeat WHERE id = $1")
-                .bind(heartbeat.id)
-                .execute(&context.app_pool)
-                .await
-                .err();
-            assert_sqlstate(delete, "42501")?;
-            let truncate = sqlx::query("TRUNCATE heartbeat")
-                .execute(&context.app_pool)
-                .await
-                .err();
-            assert_sqlstate(truncate, "42501")?;
-            Ok(())
-        })
+    with_database(async |context| {
+        let heartbeat = heartbeat::record(&context.app_pool).await?;
+        ensure!(heartbeat.wal_lsn.contains('/'));
+        let update = sqlx::query("UPDATE heartbeat SET recorded_at = now() WHERE id = $1")
+            .bind(heartbeat.id)
+            .execute(&context.app_pool)
+            .await
+            .err();
+        assert_sqlstate(update, "42501")?;
+        let delete = sqlx::query("DELETE FROM heartbeat WHERE id = $1")
+            .bind(heartbeat.id)
+            .execute(&context.app_pool)
+            .await
+            .err();
+        assert_sqlstate(delete, "42501")?;
+        let truncate = sqlx::query("TRUNCATE heartbeat")
+            .execute(&context.app_pool)
+            .await
+            .err();
+        assert_sqlstate(truncate, "42501")?;
+        Ok(())
     })
     .await
 }
@@ -531,50 +507,48 @@ async fn seed_restore_custody(pool: &PgPool, seed: &Seed, number: u8) -> Result<
 
 #[tokio::test]
 async fn restore_check_asks_the_product_nothing_and_keeps_recorded_credits() -> Result<()> {
-    with_database(|context| {
-        Box::pin(async move {
-            let heartbeat = heartbeat::record(&context.app_pool).await?;
-            let seed = seed_restore_account(&context.app_pool, 3).await?;
-            let credited = seed_restore_custody(&context.owner_pool, &seed, 3).await?;
-            sqlx::query(
-                "UPDATE deposits SET state = 'credited', valuation_at = now(), \
+    with_database(async |context| {
+        let heartbeat = heartbeat::record(&context.app_pool).await?;
+        let seed = seed_restore_account(&context.app_pool, 3).await?;
+        let credited = seed_restore_custody(&context.owner_pool, &seed, 3).await?;
+        sqlx::query(
+            "UPDATE deposits SET state = 'credited', valuation_at = now(), \
                  price_scaled = 25000000, price_source = 'spot', credit_minor = 250 WHERE id = $1",
-            )
-            .bind(credited)
-            .execute(&context.owner_pool)
-            .await?;
-            let reconciler = restore_reconciler(&context.owner_pool)?;
-            let expectations = restore_expectations(&heartbeat);
+        )
+        .bind(credited)
+        .execute(&context.owner_pool)
+        .await?;
+        let reconciler = restore_reconciler(&context.owner_pool)?;
+        let expectations = restore_expectations(&heartbeat);
 
-            let report = restore::check(&context.owner_pool, &expectations, &reconciler)
-                .await
-                .map_err(anyhow::Error::msg)?;
-            ensure!(
-                report.status == "incomplete",
-                "failed RPC must block acceptance: {:?}",
-                report.failures
-            );
-            ensure!(report.post_restore_reconciliation.status == "incomplete");
-            // Critical chain checks fail closed, while the recorded credit stays unchanged.
-            ensure!(
-                report
-                    .post_restore_reconciliation
-                    .failed_checks
-                    .contains(&CheckName::CustodyBalance)
-            );
-            ensure!(
-                report
-                    .failures
-                    .iter()
-                    .any(|failure| failure.contains("custody_balance"))
-            );
-            let deposit = db::get_deposit(&context.app_pool, credited)
-                .await?
-                .context("credited deposit")?;
-            ensure!(deposit.state == DepositState::Credited);
-            ensure!(deposit.credit_minor.map(|value| value.value()) == Some(250));
-            Ok(())
-        })
+        let report = restore::check(&context.owner_pool, &expectations, &reconciler)
+            .await
+            .map_err(anyhow::Error::msg)?;
+        ensure!(
+            report.status == "incomplete",
+            "failed RPC must block acceptance: {:?}",
+            report.failures
+        );
+        ensure!(report.post_restore_reconciliation.status == "incomplete");
+        // Critical chain checks fail closed, while the recorded credit stays unchanged.
+        ensure!(
+            report
+                .post_restore_reconciliation
+                .failed_checks
+                .contains(&CheckName::CustodyBalance)
+        );
+        ensure!(
+            report
+                .failures
+                .iter()
+                .any(|failure| failure.contains("custody_balance"))
+        );
+        let deposit = db::get_deposit(&context.app_pool, credited)
+            .await?
+            .context("credited deposit")?;
+        ensure!(deposit.state == DepositState::Credited);
+        ensure!(deposit.credit_minor.map(|value| value.value()) == Some(250));
+        Ok(())
     })
     .await
 }
@@ -583,66 +557,63 @@ async fn restore_check_asks_the_product_nothing_and_keeps_recorded_credits() -> 
 /// fails its write: only a reversed deposit restored from a delivery lacks its origin.
 #[tokio::test]
 async fn rows_keep_the_invariants_the_service_reads() -> Result<()> {
-    with_database(|context| {
-        Box::pin(async move {
-            let seed = seed_account(&context.app_pool, 1).await?;
-            let deposit = new_deposit(seed.address_id, 1, 1, 0);
-            let id = deposit_id(deposit.chain_id, deposit.tx_hash, deposit.log_index);
-            ensure!(db::insert_deposit(&context.app_pool, &deposit).await?);
-            for statement in [
-                "UPDATE deposits SET tx_from = NULL, tx_nonce = NULL WHERE id = $1",
-                "UPDATE deposits SET tx_nonce = NULL WHERE id = $1",
-            ] {
-                assert_sqlstate(
-                    sqlx::query(statement)
-                        .bind(id)
-                        .execute(&context.owner_pool)
-                        .await
-                        .err(),
-                    "23514",
-                )?;
-            }
-
-            let insert_event = |object_type: &'static str, data: Value| {
-                let pool = context.app_pool.clone();
-                async move {
-                    sqlx::query(
-                        "INSERT INTO events (id, account_id, livemode, type, object_type, \
-                         object_id, actor, data) VALUES ($1, $2, true, $3, $4, $5, 'system', $6)",
-                    )
-                    .bind(Uuid::new_v4())
-                    .bind(seed.account_id)
-                    .bind(format!("{object_type}.test"))
-                    .bind(object_type)
-                    .bind(Uuid::new_v4())
-                    .bind(data)
-                    .execute(&pool)
+    with_database(async |context| {
+        let seed = seed_account(&context.app_pool, 1).await?;
+        let deposit = new_deposit(seed.address_id, 1, 1, 0);
+        let id = deposit_id(deposit.chain_id, deposit.tx_hash, deposit.log_index);
+        ensure!(db::insert_deposit(&context.app_pool, &deposit).await?);
+        for statement in [
+            "UPDATE deposits SET tx_from = NULL, tx_nonce = NULL WHERE id = $1",
+            "UPDATE deposits SET tx_nonce = NULL WHERE id = $1",
+        ] {
+            assert_sqlstate(
+                sqlx::query(statement)
+                    .bind(id)
+                    .execute(&context.owner_pool)
                     .await
-                }
-            };
-            let identity = json!({"object": {"receipt_log_index": 0, "revision": 0,
-                "block_hash": format!("{:#x}", b256(1)), "block_time": 1_790_000_000}});
-            insert_event("deposit", identity.clone()).await?;
-            insert_event("quote", json!({"object": {}})).await?;
-            let mut without_block = identity;
-            without_block["object"]["block_hash"] = Value::Null;
-            for (object_type, data) in [
-                ("deposit", json!({"object": {}})),
-                ("deposit", without_block),
-                ("quote", json!({})),
-            ] {
-                assert_sqlstate(insert_event(object_type, data).await.err(), "23514")?;
+                    .err(),
+                "23514",
+            )?;
+        }
+
+        let insert_event = |object_type: &'static str, data: Value| {
+            let pool = context.app_pool.clone();
+            async move {
+                sqlx::query(
+                    "INSERT INTO events (id, account_id, livemode, type, object_type, \
+                         object_id, actor, data) VALUES ($1, $2, true, $3, $4, $5, 'system', $6)",
+                )
+                .bind(Uuid::new_v4())
+                .bind(seed.account_id)
+                .bind(format!("{object_type}.test"))
+                .bind(object_type)
+                .bind(Uuid::new_v4())
+                .bind(data)
+                .execute(&pool)
+                .await
             }
-            Ok(())
-        })
+        };
+        let identity = json!({"object": {"receipt_log_index": 0, "revision": 0,
+                "block_hash": format!("{:#x}", b256(1)), "block_time": 1_790_000_000}});
+        insert_event("deposit", identity.clone()).await?;
+        insert_event("quote", json!({"object": {}})).await?;
+        let mut without_block = identity;
+        without_block["object"]["block_hash"] = Value::Null;
+        for (object_type, data) in [
+            ("deposit", json!({"object": {}})),
+            ("deposit", without_block),
+            ("quote", json!({})),
+        ] {
+            assert_sqlstate(insert_event(object_type, data).await.err(), "23514")?;
+        }
+        Ok(())
     })
     .await
 }
 
 #[tokio::test]
 async fn application_role_can_append_and_read_history_but_cannot_mutate_it() -> Result<()> {
-    with_database(|context| {
-        Box::pin(async move {
+    with_database(async |context| {
             let seed = seed_account(&context.app_pool, 1).await?;
             let deposit = new_deposit(seed.address_id, 1, 1, 0);
             let deposit_id = deposit_id(deposit.chain_id, deposit.tx_hash, deposit.log_index);
@@ -694,39 +665,36 @@ async fn application_role_can_append_and_read_history_but_cannot_mutate_it() -> 
             )?;
             Ok(())
         })
-    })
     .await
 }
 
 #[tokio::test]
 async fn application_role_can_read_but_cannot_mutate_migration_history() -> Result<()> {
-    with_database(|context| {
-        Box::pin(async move {
-            let versions: Vec<i64> =
-                sqlx::query_scalar("SELECT version FROM _sqlx_migrations ORDER BY version")
-                    .fetch_all(&context.app_pool)
-                    .await?;
-            let expected: Vec<i64> = db::MIGRATOR
-                .iter()
-                .filter(|migration| migration.migration_type.is_up_migration())
-                .map(|migration| migration.version)
-                .collect();
-            ensure!(versions == expected);
+    with_database(async |context| {
+        let versions: Vec<i64> =
+            sqlx::query_scalar("SELECT version FROM _sqlx_migrations ORDER BY version")
+                .fetch_all(&context.app_pool)
+                .await?;
+        let expected: Vec<i64> = db::MIGRATOR
+            .iter()
+            .filter(|migration| migration.migration_type.is_up_migration())
+            .map(|migration| migration.version)
+            .collect();
+        ensure!(versions == expected);
 
-            for statement in [
-                "UPDATE _sqlx_migrations SET version = version",
-                "DELETE FROM _sqlx_migrations",
-            ] {
-                assert_sqlstate(
-                    sqlx::query(statement)
-                        .execute(&context.app_pool)
-                        .await
-                        .err(),
-                    "42501",
-                )?;
-            }
-            Ok(())
-        })
+        for statement in [
+            "UPDATE _sqlx_migrations SET version = version",
+            "DELETE FROM _sqlx_migrations",
+        ] {
+            assert_sqlstate(
+                sqlx::query(statement)
+                    .execute(&context.app_pool)
+                    .await
+                    .err(),
+                "42501",
+            )?;
+        }
+        Ok(())
     })
     .await
 }
@@ -805,8 +773,7 @@ const OPERATIONAL: &[&str] = &["SELECT", "INSERT", "UPDATE", "DELETE"];
 
 #[tokio::test]
 async fn application_role_privileges_match_the_documented_grants() -> Result<()> {
-    with_database(|context| {
-        Box::pin(async move {
+    with_database(async |context| {
             let tables: Vec<String> = sqlx::query_scalar(
                 "SELECT tablename::text FROM pg_tables WHERE schemaname = 'public' ORDER BY 1",
             )
@@ -877,14 +844,12 @@ async fn application_role_privileges_match_the_documented_grants() -> Result<()>
             }
             Ok(())
         })
-    })
     .await
 }
 
 #[tokio::test]
 async fn owner_side_history_mutation_is_rejected_by_defense_in_depth_triggers() -> Result<()> {
-    with_database(|context| {
-        Box::pin(async move {
+    with_database(async |context| {
             let seed = seed_account(&context.app_pool, 2).await?;
             let deposit = new_deposit(seed.address_id, 1, 2, 0);
             let deposit_id = deposit_id(deposit.chain_id, deposit.tx_hash, deposit.log_index);
@@ -916,433 +881,418 @@ async fn owner_side_history_mutation_is_rejected_by_defense_in_depth_triggers() 
             }
             Ok(())
         })
-    })
     .await
 }
 
 #[tokio::test]
 async fn accounts_and_customers_enforce_identity_uniqueness_and_only_pause_mutates() -> Result<()> {
-    with_database(|context| {
-        Box::pin(async move {
-            let first_account =
-                seed::create_account(&context.app_pool, &NewAccount::named("a")).await?;
-            let second_account =
-                seed::create_account(&context.app_pool, &NewAccount::named("b")).await?;
-            ensure!(
-                first_account.public_id
-                    == topup::ids::format(topup::ids::ACCOUNT, first_account.id)
-            );
+    with_database(async |context| {
+        let first_account =
+            seed::create_account(&context.app_pool, &NewAccount::named("a")).await?;
+        let second_account =
+            seed::create_account(&context.app_pool, &NewAccount::named("b")).await?;
+        ensure!(
+            first_account.public_id == topup::ids::format(topup::ids::ACCOUNT, first_account.id)
+        );
 
-            seed::set_account_paused_scopes(
+        seed::set_account_paused_scopes(
+            &context.app_pool,
+            first_account.id,
+            &["quotes".to_owned()],
+        )
+        .await?;
+        let stored_account = db::get_account(&context.app_pool, first_account.id)
+            .await?
+            .context("account must exist")?;
+        ensure!(stored_account.paused_scopes == ["quotes"]);
+
+        let first_customer = NewCustomer {
+            id: Uuid::new_v4(),
+            account_id: first_account.id,
+            livemode: true,
+            client_reference_id: "workspace".to_owned(),
+            paused_scopes: Vec::new(),
+        };
+        seed::create_customer(&context.app_pool, &first_customer).await?;
+        assert_unique(
+            seed::create_customer(
                 &context.app_pool,
-                first_account.id,
-                &["quotes".to_owned()],
+                &NewCustomer {
+                    id: Uuid::new_v4(),
+                    ..first_customer.clone()
+                },
+            )
+            .await
+            .err(),
+        )?;
+        // The same reference is another customer in the other mode or another account.
+        for (account_id, livemode) in [(first_account.id, false), (second_account.id, true)] {
+            seed::create_customer(
+                &context.app_pool,
+                &NewCustomer {
+                    id: Uuid::new_v4(),
+                    account_id,
+                    livemode,
+                    ..first_customer.clone()
+                },
             )
             .await?;
-            let stored_account = db::get_account(&context.app_pool, first_account.id)
-                .await?
-                .context("account must exist")?;
-            ensure!(stored_account.paused_scopes == ["quotes"]);
-
-            let first_customer = NewCustomer {
-                id: Uuid::new_v4(),
-                account_id: first_account.id,
-                livemode: true,
-                client_reference_id: "workspace".to_owned(),
-                paused_scopes: Vec::new(),
-            };
-            seed::create_customer(&context.app_pool, &first_customer).await?;
-            assert_unique(
-                seed::create_customer(
-                    &context.app_pool,
-                    &NewCustomer {
-                        id: Uuid::new_v4(),
-                        ..first_customer.clone()
-                    },
-                )
-                .await
-                .err(),
-            )?;
-            // The same reference is another customer in the other mode or another account.
-            for (account_id, livemode) in [(first_account.id, false), (second_account.id, true)] {
-                seed::create_customer(
-                    &context.app_pool,
-                    &NewCustomer {
-                        id: Uuid::new_v4(),
-                        account_id,
-                        livemode,
-                        ..first_customer.clone()
-                    },
-                )
-                .await?;
-            }
-            seed::set_customer_paused_scopes(
-                &context.app_pool,
-                first_customer.id,
-                &["settlement".to_owned()],
-            )
-            .await?;
-            let stored_customer = db::get_customer(&context.app_pool, first_customer.id)
-                .await?
-                .context("customer must exist")?;
-            ensure!(stored_customer.account_id == first_customer.account_id);
-            ensure!(stored_customer.client_reference_id == first_customer.client_reference_id);
-            ensure!(stored_customer.paused_scopes == ["settlement"]);
-            Ok(())
-        })
+        }
+        seed::set_customer_paused_scopes(
+            &context.app_pool,
+            first_customer.id,
+            &["settlement".to_owned()],
+        )
+        .await?;
+        let stored_customer = db::get_customer(&context.app_pool, first_customer.id)
+            .await?
+            .context("customer must exist")?;
+        ensure!(stored_customer.account_id == first_customer.account_id);
+        ensure!(stored_customer.client_reference_id == first_customer.client_reference_id);
+        ensure!(stored_customer.paused_scopes == ["settlement"]);
+        Ok(())
     })
     .await
 }
 
 #[tokio::test]
 async fn addresses_are_canonical_and_unique_per_chain() -> Result<()> {
-    with_database(|context| {
-        Box::pin(async move {
-            let first_account = seed_account_without_address(&context.app_pool, 20).await?;
-            let second = seed_account_without_address(&context.app_pool, 21).await?;
-            let checksum = Address::from_str("0x52908400098527886E0F7030069857D2E4169EE7")?;
-            let lowercase = Address::from_str("0x52908400098527886e0f7030069857d2e4169ee7")?;
-            ensure!(checksum == lowercase);
-            let first = new_address(first_account.customer_id, 1, checksum, 20);
-            seed::insert_address(&context.app_pool, &first).await?;
-            assert_unique(
-                seed::insert_address(
-                    &context.app_pool,
-                    &new_address(second.customer_id, 1, lowercase, 22),
-                )
-                .await
-                .err(),
-            )?;
-
-            // One customer may hold several addresses on a chain.
+    with_database(async |context| {
+        let first_account = seed_account_without_address(&context.app_pool, 20).await?;
+        let second = seed_account_without_address(&context.app_pool, 21).await?;
+        let checksum = Address::from_str("0x52908400098527886E0F7030069857D2E4169EE7")?;
+        let lowercase = Address::from_str("0x52908400098527886e0f7030069857d2e4169ee7")?;
+        ensure!(checksum == lowercase);
+        let first = new_address(first_account.customer_id, 1, checksum, 20);
+        seed::insert_address(&context.app_pool, &first).await?;
+        assert_unique(
             seed::insert_address(
                 &context.app_pool,
-                &new_address(first_account.customer_id, 1, evm_address(23), 23),
+                &new_address(second.customer_id, 1, lowercase, 22),
             )
-            .await?;
-            seed::insert_address(
-                &context.app_pool,
-                &new_address(second.customer_id, 2, lowercase, 24),
-            )
-            .await?;
+            .await
+            .err(),
+        )?;
 
-            let before: i64 = sqlx::query("SELECT count(*) FROM addresses")
-                .fetch_one(&context.app_pool)
-                .await?
-                .try_get(0)?;
-            ensure!(Address::from_str("not-an-address").is_err());
-            ensure!(B256::from_str("not-a-hash").is_err());
-            let after: i64 = sqlx::query("SELECT count(*) FROM addresses")
-                .fetch_one(&context.app_pool)
-                .await?
-                .try_get(0)?;
-            ensure!(before == after, "malformed input reached the database");
-            Ok(())
-        })
+        // One customer may hold several addresses on a chain.
+        seed::insert_address(
+            &context.app_pool,
+            &new_address(first_account.customer_id, 1, evm_address(23), 23),
+        )
+        .await?;
+        seed::insert_address(
+            &context.app_pool,
+            &new_address(second.customer_id, 2, lowercase, 24),
+        )
+        .await?;
+
+        let before: i64 = sqlx::query("SELECT count(*) FROM addresses")
+            .fetch_one(&context.app_pool)
+            .await?
+            .try_get(0)?;
+        ensure!(Address::from_str("not-an-address").is_err());
+        ensure!(B256::from_str("not-a-hash").is_err());
+        let after: i64 = sqlx::query("SELECT count(*) FROM addresses")
+            .fetch_one(&context.app_pool)
+            .await?
+            .try_get(0)?;
+        ensure!(before == after, "malformed input reached the database");
+        Ok(())
     })
     .await
 }
 
 #[tokio::test]
 async fn deposits_are_idempotent_and_concurrent_claimers_get_different_rows() -> Result<()> {
-    with_database(|context| {
-        Box::pin(async move {
-            let seed = seed_account(&context.app_pool, 30).await?;
-            let first = NewDeposit {
-                is_final: false,
-                ..new_deposit(seed.address_id, 1, 30, 0)
-            };
-            ensure!(db::insert_deposit(&context.app_pool, &first).await?);
-            ensure!(!db::insert_deposit(&context.app_pool, &first).await?);
-            ensure!(
-                db::insert_deposit(
-                    &context.app_pool,
-                    &NewDeposit {
-                        chain_id: 2,
-                        ..first.clone()
-                    },
-                )
-                .await?
-            );
+    with_database(async |context| {
+        let seed = seed_account(&context.app_pool, 30).await?;
+        let first = NewDeposit {
+            is_final: false,
+            ..new_deposit(seed.address_id, 1, 30, 0)
+        };
+        ensure!(db::insert_deposit(&context.app_pool, &first).await?);
+        ensure!(!db::insert_deposit(&context.app_pool, &first).await?);
+        ensure!(
             db::insert_deposit(
                 &context.app_pool,
                 &NewDeposit {
-                    is_final: false,
-                    ..new_deposit(seed.address_id, 1, 31, 0)
+                    chain_id: 2,
+                    ..first.clone()
                 },
             )
-            .await?;
+            .await?
+        );
+        db::insert_deposit(
+            &context.app_pool,
+            &NewDeposit {
+                is_final: false,
+                ..new_deposit(seed.address_id, 1, 31, 0)
+            },
+        )
+        .await?;
 
-            let (first_claim, second_claim) = tokio::join!(
-                db::claim_deposit(&context.app_pool, Uuid::new_v4()),
-                db::claim_deposit(&context.app_pool, Uuid::new_v4())
-            );
-            let first_claim = first_claim?.context("first claim must return a row")?;
-            let second_claim = second_claim?.context("second claim must return a row")?;
-            ensure!(first_claim.id != second_claim.id);
-            Ok(())
-        })
+        let (first_claim, second_claim) = tokio::join!(
+            db::claim_deposit(&context.app_pool, Uuid::new_v4()),
+            db::claim_deposit(&context.app_pool, Uuid::new_v4())
+        );
+        let first_claim = first_claim?.context("first claim must return a row")?;
+        let second_claim = second_claim?.context("second claim must return a row")?;
+        ensure!(first_claim.id != second_claim.id);
+        Ok(())
     })
     .await
 }
 
 #[tokio::test]
 async fn attempts_survive_claim_and_wait_then_reset_on_advance() -> Result<()> {
-    with_database(|context| {
-        Box::pin(async move {
-            let seed = seed_account(&context.app_pool, 40).await?;
-            let deposit = NewDeposit {
-                is_final: false,
-                ..new_deposit(seed.address_id, 1, 40, 0)
-            };
-            let id = deposit_id(deposit.chain_id, deposit.tx_hash, deposit.log_index);
-            db::insert_deposit(&context.app_pool, &deposit).await?;
-            sqlx::query("UPDATE deposits SET attempt = 3 WHERE id = $1")
-                .bind(id)
-                .execute(&context.app_pool)
-                .await?;
-
-            let claimed = db::claim_deposit(&context.app_pool, Uuid::new_v4())
-                .await?
-                .context("deposit must be claimable")?;
-            ensure!(claimed.attempt == 3);
-            let wait = next(
-                DepositState::Detected,
-                &StepOutcome::Wait {
-                    reason: WaitReason::Paused,
-                },
-            )?;
-            let mut transaction = context.app_pool.begin().await?;
-            let result = db::apply_transition(
-                &mut transaction,
-                &topup::routes::RouteSet::default(),
-                id,
-                DepositState::Detected,
-                claimed.lease_token.context("claim must have a token")?,
-                TransitionUpdate {
-                    transition: wait,
-                    rejection_reason: None,
-                    attempt: 3,
-                    next_attempt_at: Utc::now() - Duration::seconds(1),
-                },
-                db::TransitionWrites {
-                    evidence: &json!({"wait": "paused"}),
-                    effects: &db::TransitionEffects::default(),
-                    outbox_events: &[],
-                    checked_at: Utc::now(),
-                },
-            )
+    with_database(async |context| {
+        let seed = seed_account(&context.app_pool, 40).await?;
+        let deposit = NewDeposit {
+            is_final: false,
+            ..new_deposit(seed.address_id, 1, 40, 0)
+        };
+        let id = deposit_id(deposit.chain_id, deposit.tx_hash, deposit.log_index);
+        db::insert_deposit(&context.app_pool, &deposit).await?;
+        sqlx::query("UPDATE deposits SET attempt = 3 WHERE id = $1")
+            .bind(id)
+            .execute(&context.app_pool)
             .await?;
-            ensure!(result == ApplyTransitionResult::Applied);
-            transaction.commit().await?;
-            ensure!(
-                db::get_deposit(&context.app_pool, id)
-                    .await?
-                    .context("deposit")?
-                    .attempt
-                    == 3
-            );
 
-            let claimed = db::claim_deposit(&context.app_pool, Uuid::new_v4())
+        let claimed = db::claim_deposit(&context.app_pool, Uuid::new_v4())
+            .await?
+            .context("deposit must be claimable")?;
+        ensure!(claimed.attempt == 3);
+        let wait = next(
+            DepositState::Detected,
+            &StepOutcome::Wait {
+                reason: WaitReason::Paused,
+            },
+        )?;
+        let mut transaction = context.app_pool.begin().await?;
+        let result = db::apply_transition(
+            &mut transaction,
+            &topup::routes::RouteSet::default(),
+            id,
+            DepositState::Detected,
+            claimed.lease_token.context("claim must have a token")?,
+            TransitionUpdate {
+                transition: wait,
+                rejection_reason: None,
+                attempt: 3,
+                next_attempt_at: Utc::now() - Duration::seconds(1),
+            },
+            db::TransitionWrites {
+                evidence: &json!({"wait": "paused"}),
+                effects: &db::TransitionEffects::default(),
+                outbox_events: &[],
+                checked_at: Utc::now(),
+            },
+        )
+        .await?;
+        ensure!(result == ApplyTransitionResult::Applied);
+        transaction.commit().await?;
+        ensure!(
+            db::get_deposit(&context.app_pool, id)
                 .await?
-                .context("deposit must be claimable again")?;
-            let advance = next(DepositState::Detected, &StepOutcome::Advance)?;
-            let mut transaction = context.app_pool.begin().await?;
-            db::apply_transition(
-                &mut transaction,
-                &topup::routes::RouteSet::default(),
-                id,
-                DepositState::Detected,
-                claimed.lease_token.context("claim must have a token")?,
-                TransitionUpdate {
-                    transition: advance,
-                    rejection_reason: None,
-                    attempt: 0,
-                    next_attempt_at: Utc::now(),
-                },
-                db::TransitionWrites {
-                    evidence: &json!({"advance": true}),
-                    effects: &db::TransitionEffects::default(),
-                    outbox_events: &[],
-                    checked_at: Utc::now(),
-                },
-            )
-            .await?;
-            transaction.commit().await?;
-            let stored = db::get_deposit(&context.app_pool, id)
-                .await?
-                .context("deposit must exist")?;
-            ensure!(stored.state == DepositState::Confirmed && stored.attempt == 0);
-            Ok(())
-        })
+                .context("deposit")?
+                .attempt
+                == 3
+        );
+
+        let claimed = db::claim_deposit(&context.app_pool, Uuid::new_v4())
+            .await?
+            .context("deposit must be claimable again")?;
+        let advance = next(DepositState::Detected, &StepOutcome::Advance)?;
+        let mut transaction = context.app_pool.begin().await?;
+        db::apply_transition(
+            &mut transaction,
+            &topup::routes::RouteSet::default(),
+            id,
+            DepositState::Detected,
+            claimed.lease_token.context("claim must have a token")?,
+            TransitionUpdate {
+                transition: advance,
+                rejection_reason: None,
+                attempt: 0,
+                next_attempt_at: Utc::now(),
+            },
+            db::TransitionWrites {
+                evidence: &json!({"advance": true}),
+                effects: &db::TransitionEffects::default(),
+                outbox_events: &[],
+                checked_at: Utc::now(),
+            },
+        )
+        .await?;
+        transaction.commit().await?;
+        let stored = db::get_deposit(&context.app_pool, id)
+            .await?
+            .context("deposit must exist")?;
+        ensure!(stored.state == DepositState::Confirmed && stored.attempt == 0);
+        Ok(())
     })
     .await
 }
 
 #[tokio::test]
 async fn transition_cas_and_outbox_are_atomic() -> Result<()> {
-    with_database(|context| {
-        Box::pin(async move {
-            let seed = seed_account(&context.app_pool, 50).await?;
-            let deposit = NewDeposit {
-                is_final: false,
-                ..new_deposit(seed.address_id, 1, 50, 0)
-            };
-            let id = deposit_id(deposit.chain_id, deposit.tx_hash, deposit.log_index);
-            db::insert_deposit(&context.app_pool, &deposit).await?;
-            let claimed = db::claim_deposit(&context.app_pool, Uuid::new_v4())
-                .await?
-                .context("deposit must be claimable")?;
-            let transition = next(DepositState::Detected, &StepOutcome::Advance)?;
-            let update = TransitionUpdate {
-                transition,
-                rejection_reason: None,
-                attempt: 0,
-                next_attempt_at: Utc::now(),
-            };
+    with_database(async |context| {
+        let seed = seed_account(&context.app_pool, 50).await?;
+        let deposit = NewDeposit {
+            is_final: false,
+            ..new_deposit(seed.address_id, 1, 50, 0)
+        };
+        let id = deposit_id(deposit.chain_id, deposit.tx_hash, deposit.log_index);
+        db::insert_deposit(&context.app_pool, &deposit).await?;
+        let claimed = db::claim_deposit(&context.app_pool, Uuid::new_v4())
+            .await?
+            .context("deposit must be claimable")?;
+        let transition = next(DepositState::Detected, &StepOutcome::Advance)?;
+        let update = TransitionUpdate {
+            transition,
+            rejection_reason: None,
+            attempt: 0,
+            next_attempt_at: Utc::now(),
+        };
 
-            let mut transaction = context.app_pool.begin().await?;
-            ensure!(
-                db::apply_transition(
-                    &mut transaction,
-                    &topup::routes::RouteSet::default(),
-                    id,
-                    DepositState::Detected,
-                    Uuid::new_v4(),
-                    update,
-                    db::TransitionWrites {
-                        evidence: &json!({}),
-                        effects: &db::TransitionEffects::default(),
-                        outbox_events: &[],
-                        checked_at: Utc::now(),
-                    },
-                )
-                .await?
-                    == ApplyTransitionResult::Stale
-            );
-            transaction.commit().await?;
-
-            // The second event cannot be stored (its account does not exist), after the state,
-            // transition, and first event were written: none of them may survive.
-            let first_event = Uuid::new_v4();
-            let events = [
-                OutboxEvent {
-                    id: first_event,
-                    event_type: "deposit.rejected".to_owned(),
-                    account_id: seed.account_id,
-                    livemode: true,
-                    object: EventObject::Deposit(id),
-                    next_attempt_at: Utc::now(),
-                    actor: topup::db::SYSTEM_ACTOR.to_owned(),
-                    request: None,
-                    signing_key_version: None,
+        let mut transaction = context.app_pool.begin().await?;
+        ensure!(
+            db::apply_transition(
+                &mut transaction,
+                &topup::routes::RouteSet::default(),
+                id,
+                DepositState::Detected,
+                Uuid::new_v4(),
+                update,
+                db::TransitionWrites {
+                    evidence: &json!({}),
+                    effects: &db::TransitionEffects::default(),
+                    outbox_events: &[],
+                    checked_at: Utc::now(),
                 },
-                OutboxEvent {
-                    id: Uuid::new_v4(),
-                    event_type: "deposit.rejected".to_owned(),
-                    account_id: Uuid::new_v4(),
-                    livemode: true,
-                    object: EventObject::Deposit(id),
-                    next_attempt_at: Utc::now(),
-                    actor: topup::db::SYSTEM_ACTOR.to_owned(),
-                    request: None,
-                    signing_key_version: None,
-                },
-            ];
-            let mut transaction = context.app_pool.begin().await?;
-            ensure!(
-                db::apply_transition(
-                    &mut transaction,
-                    &topup::routes::RouteSet::default(),
-                    id,
-                    DepositState::Detected,
-                    claimed.lease_token.context("claim must have a token")?,
-                    update,
-                    db::TransitionWrites {
-                        evidence: &json!({"atomic": true}),
-                        effects: &db::TransitionEffects::default(),
-                        outbox_events: &events,
-                        checked_at: Utc::now(),
-                    },
-                )
-                .await
-                .is_err()
-            );
-            transaction.rollback().await?;
-            let stored = db::get_deposit(&context.app_pool, id)
-                .await?
-                .context("deposit must exist")?;
-            ensure!(stored.state == DepositState::Detected);
-            ensure!(count_where(&context.app_pool, "transitions", "deposit_id", id).await? == 0);
-            ensure!(count_where(&context.app_pool, "events", "id", first_event).await? == 0);
+            )
+            .await?
+                == ApplyTransitionResult::Stale
+        );
+        transaction.commit().await?;
 
-            // A repeated event id is written once: deterministic ids make re-emission a no-op.
-            let repeated = Uuid::new_v4();
-            let events = [id, Uuid::new_v4()].map(|object| OutboxEvent {
-                id: repeated,
-                event_type: "deposit.credited".to_owned(),
+        // The second event cannot be stored (its account does not exist), after the state,
+        // transition, and first event were written: none of them may survive.
+        let first_event = Uuid::new_v4();
+        let events = [
+            OutboxEvent {
+                id: first_event,
+                event_type: "deposit.rejected".to_owned(),
                 account_id: seed.account_id,
                 livemode: true,
-                object: EventObject::Deposit(object),
+                object: EventObject::Deposit(id),
                 next_attempt_at: Utc::now(),
                 actor: topup::db::SYSTEM_ACTOR.to_owned(),
                 request: None,
                 signing_key_version: None,
-            });
-            let mut transaction = context.app_pool.begin().await?;
-            ensure!(
-                db::apply_transition(
-                    &mut transaction,
-                    &topup::routes::RouteSet::default(),
-                    id,
-                    DepositState::Detected,
-                    claimed.lease_token.context("claim must have a token")?,
-                    update,
-                    db::TransitionWrites {
-                        evidence: &json!({}),
-                        effects: &db::TransitionEffects::default(),
-                        outbox_events: &events,
-                        checked_at: Utc::now(),
-                    },
-                )
-                .await?
-                    == ApplyTransitionResult::Applied
-            );
-            transaction.commit().await?;
-            let objects: Vec<Uuid> =
-                sqlx::query_scalar("SELECT object_id FROM events WHERE id = $1")
-                    .bind(repeated)
-                    .fetch_all(&context.app_pool)
-                    .await?;
-            ensure!(objects == [id]);
-            Ok(())
-        })
+            },
+            OutboxEvent {
+                id: Uuid::new_v4(),
+                event_type: "deposit.rejected".to_owned(),
+                account_id: Uuid::new_v4(),
+                livemode: true,
+                object: EventObject::Deposit(id),
+                next_attempt_at: Utc::now(),
+                actor: topup::db::SYSTEM_ACTOR.to_owned(),
+                request: None,
+                signing_key_version: None,
+            },
+        ];
+        let mut transaction = context.app_pool.begin().await?;
+        ensure!(
+            db::apply_transition(
+                &mut transaction,
+                &topup::routes::RouteSet::default(),
+                id,
+                DepositState::Detected,
+                claimed.lease_token.context("claim must have a token")?,
+                update,
+                db::TransitionWrites {
+                    evidence: &json!({"atomic": true}),
+                    effects: &db::TransitionEffects::default(),
+                    outbox_events: &events,
+                    checked_at: Utc::now(),
+                },
+            )
+            .await
+            .is_err()
+        );
+        transaction.rollback().await?;
+        let stored = db::get_deposit(&context.app_pool, id)
+            .await?
+            .context("deposit must exist")?;
+        ensure!(stored.state == DepositState::Detected);
+        ensure!(count_where(&context.app_pool, "transitions", "deposit_id", id).await? == 0);
+        ensure!(count_where(&context.app_pool, "events", "id", first_event).await? == 0);
+
+        // A repeated event id is written once: deterministic ids make re-emission a no-op.
+        let repeated = Uuid::new_v4();
+        let events = [id, Uuid::new_v4()].map(|object| OutboxEvent {
+            id: repeated,
+            event_type: "deposit.credited".to_owned(),
+            account_id: seed.account_id,
+            livemode: true,
+            object: EventObject::Deposit(object),
+            next_attempt_at: Utc::now(),
+            actor: topup::db::SYSTEM_ACTOR.to_owned(),
+            request: None,
+            signing_key_version: None,
+        });
+        let mut transaction = context.app_pool.begin().await?;
+        ensure!(
+            db::apply_transition(
+                &mut transaction,
+                &topup::routes::RouteSet::default(),
+                id,
+                DepositState::Detected,
+                claimed.lease_token.context("claim must have a token")?,
+                update,
+                db::TransitionWrites {
+                    evidence: &json!({}),
+                    effects: &db::TransitionEffects::default(),
+                    outbox_events: &events,
+                    checked_at: Utc::now(),
+                },
+            )
+            .await?
+                == ApplyTransitionResult::Applied
+        );
+        transaction.commit().await?;
+        let objects: Vec<Uuid> = sqlx::query_scalar("SELECT object_id FROM events WHERE id = $1")
+            .bind(repeated)
+            .fetch_all(&context.app_pool)
+            .await?;
+        ensure!(objects == [id]);
+        Ok(())
     })
     .await
 }
 
 #[tokio::test]
 async fn rate_lock_consumption_is_unique_but_unconsumed_locks_are_independent() -> Result<()> {
-    with_database(|context| {
-        Box::pin(async move {
-            let seed = seed_account(&context.app_pool, 80).await?;
-            let first_deposit = insert_numbered_deposit(&context.app_pool, &seed, 80).await?;
-            let second_deposit = insert_numbered_deposit(&context.app_pool, &seed, 81).await?;
-            let first_lock = insert_lock_address(&context.app_pool, seed.customer_id, 80).await?;
-            let second_lock = insert_lock_address(&context.app_pool, seed.customer_id, 81).await?;
-            let third_lock = insert_lock_address(&context.app_pool, seed.customer_id, 82).await?;
-            let fourth_lock = insert_lock_address(&context.app_pool, seed.customer_id, 83).await?;
+    with_database(async |context| {
+        let seed = seed_account(&context.app_pool, 80).await?;
+        let first_deposit = insert_numbered_deposit(&context.app_pool, &seed, 80).await?;
+        let second_deposit = insert_numbered_deposit(&context.app_pool, &seed, 81).await?;
+        let first_lock = insert_lock_address(&context.app_pool, seed.customer_id, 80).await?;
+        let second_lock = insert_lock_address(&context.app_pool, seed.customer_id, 81).await?;
+        let third_lock = insert_lock_address(&context.app_pool, seed.customer_id, 82).await?;
+        let fourth_lock = insert_lock_address(&context.app_pool, seed.customer_id, 83).await?;
 
-            insert_rate_lock(&context.app_pool, first_lock, Some(first_deposit)).await?;
-            assert_unique(
-                insert_rate_lock(&context.app_pool, second_lock, Some(first_deposit))
-                    .await
-                    .err(),
-            )?;
-            insert_rate_lock(&context.app_pool, third_lock, None).await?;
-            insert_rate_lock(&context.app_pool, fourth_lock, Some(second_deposit)).await?;
-            Ok(())
-        })
+        insert_rate_lock(&context.app_pool, first_lock, Some(first_deposit)).await?;
+        assert_unique(
+            insert_rate_lock(&context.app_pool, second_lock, Some(first_deposit))
+                .await
+                .err(),
+        )?;
+        insert_rate_lock(&context.app_pool, third_lock, None).await?;
+        insert_rate_lock(&context.app_pool, fourth_lock, Some(second_deposit)).await?;
+        Ok(())
     })
     .await
 }
@@ -1551,49 +1501,47 @@ async fn assert_session_budgets(pool: &PgPool, expected: (&str, &str, &str)) -> 
 
 #[tokio::test]
 async fn restore_check_counts_failure_time_and_does_not_grant_sampling_tolerance() -> Result<()> {
-    with_database(|context| {
-        Box::pin(async move {
-            let heartbeat = heartbeat::record(&context.app_pool).await?;
-            seed::initialize_dual_chain(&context.owner_pool, 1).await?;
-            let reconciler = restore_reconciler(&context.owner_pool)?;
-            let expectations = restore::RestoreExpectations {
-                failure_at: Some(heartbeat.recorded_at + chrono::TimeDelta::milliseconds(60_100)),
-                expected_lsn: None,
-            };
-            let report = restore::check(&context.owner_pool, &expectations, &reconciler)
+    with_database(async |context| {
+        let heartbeat = heartbeat::record(&context.app_pool).await?;
+        seed::initialize_dual_chain(&context.owner_pool, 1).await?;
+        let reconciler = restore_reconciler(&context.owner_pool)?;
+        let expectations = restore::RestoreExpectations {
+            failure_at: Some(heartbeat.recorded_at + chrono::TimeDelta::milliseconds(60_100)),
+            expected_lsn: None,
+        };
+        let report = restore::check(&context.owner_pool, &expectations, &reconciler)
+            .await
+            .map_err(anyhow::Error::msg)?;
+        ensure!(report.measured_rpo_seconds == Some(61));
+        ensure!(report.allowed_rpo_seconds == 60);
+        ensure!(
+            report
+                .failures
+                .iter()
+                .any(|failure| failure.contains("restore RPO exceeded"))
+        );
+        let active = topup::restore_mode::active(&context.owner_pool)
+            .await?
+            .context("frozen")?;
+        topup::restore_mode::record_validation(&context.owner_pool, &active, "ok", &[]).await?;
+        // An early DB failure during a repeated validation must invalidate the old pass.
+        let invalid = restore::RestoreExpectations {
+            expected_lsn: Some("invalid-lsn".to_owned()),
+            ..expectations
+        };
+        ensure!(
+            restore::check(&context.owner_pool, &invalid, &reconciler)
                 .await
-                .map_err(anyhow::Error::msg)?;
-            ensure!(report.measured_rpo_seconds == Some(61));
-            ensure!(report.allowed_rpo_seconds == 60);
-            ensure!(
-                report
-                    .failures
-                    .iter()
-                    .any(|failure| failure.contains("restore RPO exceeded"))
-            );
-            let active = topup::restore_mode::active(&context.owner_pool)
-                .await?
-                .context("frozen")?;
-            topup::restore_mode::record_validation(&context.owner_pool, &active, "ok", &[]).await?;
-            // An early DB failure during a repeated validation must invalidate the old pass.
-            let invalid = restore::RestoreExpectations {
-                expected_lsn: Some("invalid-lsn".to_owned()),
-                ..expectations
-            };
-            ensure!(
-                restore::check(&context.owner_pool, &invalid, &reconciler)
-                    .await
-                    .is_err()
-            );
-            let status: String = sqlx::query_scalar(
-                "SELECT reason::jsonb ->> 'status' FROM audit WHERE action = 'restore.validation' \
+                .is_err()
+        );
+        let status: String = sqlx::query_scalar(
+            "SELECT reason::jsonb ->> 'status' FROM audit WHERE action = 'restore.validation' \
                  ORDER BY created_at DESC LIMIT 1",
-            )
-            .fetch_one(&context.owner_pool)
-            .await?;
-            ensure!(status == "incomplete");
-            Ok(())
-        })
+        )
+        .fetch_one(&context.owner_pool)
+        .await?;
+        ensure!(status == "incomplete");
+        Ok(())
     })
     .await
 }
@@ -1603,7 +1551,7 @@ async fn restore_check_counts_failure_time_and_does_not_grant_sampling_tolerance
 /// available throughout the additive cutover.
 #[tokio::test]
 async fn scale_indexes_resume_unrecorded_builds_and_round_trip() -> Result<()> {
-    with_legacy_database(|context| Box::pin(async move {
+    with_legacy_database(async |context| {
         let pool=&context.owner_pool;
         undo_legacy_indexes(pool,20261028000002).await?;
         for sql in [
@@ -1641,15 +1589,14 @@ async fn scale_indexes_resume_unrecorded_builds_and_round_trip() -> Result<()> {
         db::list_scan_addresses(&context.app_pool,1).await?;
         ensure!(objects().await?.len()==5);
         Ok(())
-    })).await
+    }).await
 }
 
 /// Concurrent service list and heartbeat indexes reuse completed builds, round trip, and leave existing
 /// compatibility ledger entries intact across rollback and migration retries.
 #[tokio::test]
 async fn service_indexes_resume_unrecorded_builds_and_round_trip() -> Result<()> {
-    with_legacy_database(|context| {
-        Box::pin(async move {
+    with_legacy_database(async |context| {
             let pool = &context.owner_pool;
             undo_legacy_indexes(pool, 20261029030005).await?;
             for sql in [
@@ -1707,16 +1654,12 @@ async fn service_indexes_resume_unrecorded_builds_and_round_trip() -> Result<()>
             ensure!(retained == ledger, "rollback rewrote existing ledger entries");
             Ok(())
         })
-    })
     .await
 }
 
 #[tokio::test]
 async fn discovery_indexes_resume_completed_builds_with_expand_only_compatibility() -> Result<()> {
-    let Some(database) = support::TestDatabase::create_with_migrations(false).await? else {
-        return Ok(());
-    };
-    let result = async {
+    support::with_unmigrated_database(async |database| {
         let pool = &database.owner_pool;
         let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations");
         let mut previous = sqlx::migrate::Migrator::new(directory.as_path()).await?;
@@ -1749,8 +1692,7 @@ async fn discovery_indexes_resume_completed_builds_with_expand_only_compatibilit
         ).fetch_one(pool).await?;
         ensure!(compatible == 2, "discovery indexes must use the declared release floor");
         Ok::<_, anyhow::Error>(())
-    }.await;
-    result.and(database.cleanup().await)
+    }).await
 }
 
 async fn legacy_migrations() -> Result<sqlx::migrate::Migrator> {
@@ -1763,19 +1705,14 @@ async fn legacy_migrations() -> Result<sqlx::migrate::Migrator> {
     migrations.set_ignore_missing(true);
     Ok(migrations)
 }
-async fn with_legacy_database<F>(test: F) -> Result<()>
-where
-    F: for<'a> FnOnce(&'a support::TestDatabase) -> support::TestFuture<'a>,
-{
-    let Some(database) = support::TestDatabase::create_with_migrations(false).await? else {
-        return Ok(());
-    };
-    let result = async {
+async fn with_legacy_database(
+    test: impl AsyncFnOnce(&support::TestDatabase) -> Result<()>,
+) -> Result<()> {
+    support::with_unmigrated_database(async |database| {
         legacy_migrations().await?.run(&database.owner_pool).await?;
-        test(&database).await
-    }
-    .await;
-    result.and(database.cleanup().await)
+        test(database).await
+    })
+    .await
 }
 
 // Binary rollback keeps the expand-only evidence migration registered. Index tests undo only

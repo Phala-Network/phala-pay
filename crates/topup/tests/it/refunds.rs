@@ -117,7 +117,7 @@ async fn age_attachment(pool: &sqlx::PgPool, id: &str) -> Result<()> {
 #[tokio::test]
 async fn refund_attachment_daily_cap_is_atomic_across_merchants_and_keeps_reservations()
 -> Result<()> {
-    support::with_database(|database| Box::pin(async move {
+    support::with_database(async |database| {
         let pool = &database.app_pool;
         seed::initialize_dual_chain(pool, 1).await?;
         let app = test_router(pool, &SigningKey::from_bytes(&[43; 32]));
@@ -177,109 +177,106 @@ async fn refund_attachment_daily_cap_is_atomic_across_merchants_and_keeps_reserv
         age_attachment(pool, &id).await?;
         merchant.mark_paid(&next, OTHER_TX).await?;
         Ok(())
-    })).await
+    }).await
 }
 
 #[tokio::test]
 async fn configured_refund_daily_cap_admits_exactly_three_concurrent_attachments() -> Result<()> {
-    support::with_database(|database| {
-        Box::pin(async move {
-            let pool = &database.app_pool;
-            seed::initialize_dual_chain(pool, 1).await?;
-            let app = test_router_on_with_limits(
-                pool,
-                &SigningKey::from_bytes(&[43; 32]),
-                Arc::new(StaticScreener::Listing),
-                Arc::default(),
-                vec![route_fixture()],
-                std::num::NonZeroU32::new(5).unwrap(),
-                3,
-            );
-            let barrier = Arc::new(tokio::sync::Barrier::new(6));
-            let auth_shed = Arc::new(Notify::new());
-            let mut tasks = tokio::task::JoinSet::new();
-            for index in 0..5 {
-                let merchant =
-                    Merchant::seed(pool, &app, &format!("configured-cap-{index}")).await?;
-                let deposit = seed_rejected_deposit(pool, merchant.account.id, "cap", 100).await?;
-                let id = merchant.refund(deposit, "100").await?;
-                let barrier = barrier.clone();
-                let auth_shed = auth_shed.clone();
-                tasks.spawn(async move {
-                    barrier.wait().await;
-                    let key = format!("admission-contention-{index}");
-                    for attempt in 0..4 {
-                        let response = merchant
-                            .app
-                            .clone()
-                            .oneshot(support::merchant_request_with_key(
-                                Method::POST,
-                                &format!("/v1/refunds/{id}/mark_paid"),
-                                mark_paid_body(REFUND_TX)?,
-                                &merchant.key,
-                                &key,
-                            ))
-                            .await?;
-                        let status = response.status();
-                        let replayed = response.headers().contains_key("idempotent-replayed");
-                        let retry_after = response.headers().get("retry-after").cloned();
-                        let body = response_json(response).await?;
-                        if status == StatusCode::SERVICE_UNAVAILABLE
-                            && body["error"]["code"] == "unavailable"
-                        {
-                            ensure!(
-                                !replayed && attempt < 3,
-                                "unsaved overload did not recover: {body}"
-                            );
-                            ensure!(retry_after.as_ref().is_some_and(|value| value == "1"));
-                            auth_shed.notify_one();
-                            tokio::time::sleep(StdDuration::from_secs(1)).await;
-                            continue;
-                        }
+    support::with_database(async |database| {
+        let pool = &database.app_pool;
+        seed::initialize_dual_chain(pool, 1).await?;
+        let app = test_router_on_with_limits(
+            pool,
+            &SigningKey::from_bytes(&[43; 32]),
+            Arc::new(StaticScreener::Listing),
+            Arc::default(),
+            vec![route_fixture()],
+            std::num::NonZeroU32::new(5).unwrap(),
+            3,
+        );
+        let barrier = Arc::new(tokio::sync::Barrier::new(6));
+        let auth_shed = Arc::new(Notify::new());
+        let mut tasks = tokio::task::JoinSet::new();
+        for index in 0..5 {
+            let merchant = Merchant::seed(pool, &app, &format!("configured-cap-{index}")).await?;
+            let deposit = seed_rejected_deposit(pool, merchant.account.id, "cap", 100).await?;
+            let id = merchant.refund(deposit, "100").await?;
+            let barrier = barrier.clone();
+            let auth_shed = auth_shed.clone();
+            tasks.spawn(async move {
+                barrier.wait().await;
+                let key = format!("admission-contention-{index}");
+                for attempt in 0..4 {
+                    let response = merchant
+                        .app
+                        .clone()
+                        .oneshot(support::merchant_request_with_key(
+                            Method::POST,
+                            &format!("/v1/refunds/{id}/mark_paid"),
+                            mark_paid_body(REFUND_TX)?,
+                            &merchant.key,
+                            &key,
+                        ))
+                        .await?;
+                    let status = response.status();
+                    let replayed = response.headers().contains_key("idempotent-replayed");
+                    let retry_after = response.headers().get("retry-after").cloned();
+                    let body = response_json(response).await?;
+                    if status == StatusCode::SERVICE_UNAVAILABLE
+                        && body["error"]["code"] == "unavailable"
+                    {
                         ensure!(
-                            status == StatusCode::OK
-                                || (status == StatusCode::UNPROCESSABLE_ENTITY
-                                    && body["error"]["code"] == "refund_attachment_limit_exceeded"),
-                            "{body}"
+                            !replayed && attempt < 3,
+                            "unsaved overload did not recover: {body}"
                         );
-                        return anyhow::Ok(status == StatusCode::OK);
+                        ensure!(retry_after.as_ref().is_some_and(|value| value == "1"));
+                        auth_shed.notify_one();
+                        tokio::time::sleep(StdDuration::from_secs(1)).await;
+                        continue;
                     }
-                    anyhow::bail!("refund attachment exceeded its bounded attempts")
-                });
-            }
-            // Four authentication slots on this eight-connection pool deliberately shed the
-            // fifth HTTP request after 250 ms. Prove it happens before idempotency/admission,
-            // then recover like the official SDKs, keeping the same key on every attempt.
-            let mut lock = database.owner_pool.begin().await?;
-            sqlx::query("LOCK TABLE restores IN ACCESS EXCLUSIVE MODE")
-                .execute(&mut *lock)
-                .await?;
-            barrier.wait().await;
-            tokio::time::timeout(StdDuration::from_secs(5), auth_shed.notified())
-                .await
-                .context("the saturated authentication gate did not shed a request")?;
-            ensure!(
-                sqlx::query_scalar::<_, i64>(
-                    "SELECT count(*) FROM idempotency_keys WHERE key LIKE 'admission-contention-%'"
-                )
-                .fetch_one(&database.owner_pool)
-                .await?
-                    == 0,
-                "auth overload must not save an idempotency result"
-            );
-            lock.rollback().await?;
-            let mut admitted = 0;
-            while let Some(result) = tasks.join_next().await {
-                if result?? {
-                    admitted += 1;
+                    ensure!(
+                        status == StatusCode::OK
+                            || (status == StatusCode::UNPROCESSABLE_ENTITY
+                                && body["error"]["code"] == "refund_attachment_limit_exceeded"),
+                        "{body}"
+                    );
+                    return anyhow::Ok(status == StatusCode::OK);
                 }
+                anyhow::bail!("refund attachment exceeded its bounded attempts")
+            });
+        }
+        // Four authentication slots on this eight-connection pool deliberately shed the
+        // fifth HTTP request after 250 ms. Prove it happens before idempotency/admission,
+        // then recover like the official SDKs, keeping the same key on every attempt.
+        let mut lock = database.owner_pool.begin().await?;
+        sqlx::query("LOCK TABLE restores IN ACCESS EXCLUSIVE MODE")
+            .execute(&mut *lock)
+            .await?;
+        barrier.wait().await;
+        tokio::time::timeout(StdDuration::from_secs(5), auth_shed.notified())
+            .await
+            .context("the saturated authentication gate did not shed a request")?;
+        ensure!(
+            sqlx::query_scalar::<_, i64>(
+                "SELECT count(*) FROM idempotency_keys WHERE key LIKE 'admission-contention-%'"
+            )
+            .fetch_one(&database.owner_pool)
+            .await?
+                == 0,
+            "auth overload must not save an idempotency result"
+        );
+        lock.rollback().await?;
+        let mut admitted = 0;
+        while let Some(result) = tasks.join_next().await {
+            if result?? {
+                admitted += 1;
             }
-            ensure!(
-                admitted == 3,
-                "configured daily cap must be atomic across merchants"
-            );
-            Ok(())
-        })
+        }
+        ensure!(
+            admitted == 3,
+            "configured daily cap must be atomic across merchants"
+        );
+        Ok(())
     })
     .await
 }
@@ -287,84 +284,79 @@ async fn configured_refund_daily_cap_admits_exactly_three_concurrent_attachments
 #[tokio::test]
 async fn refund_attachment_pending_cap_keeps_existing_checks_and_reservations() -> Result<()> {
     for limit in [1_usize, 2] {
-        support::with_database(|database| {
-            Box::pin(async move {
-                let pool = &database.app_pool;
-                seed::initialize_dual_chain(pool, 1).await?;
-                let app = test_router_on_with_limit(
+        support::with_database(async |database| {
+            let pool = &database.app_pool;
+            seed::initialize_dual_chain(pool, 1).await?;
+            let app = test_router_on_with_limit(
+                pool,
+                &SigningKey::from_bytes(&[43; 32]),
+                Arc::new(StaticScreener::Listing),
+                Arc::default(),
+                vec![route_fixture()],
+                std::num::NonZeroU32::new(u32::try_from(limit)?).context("positive cap")?,
+            );
+            let mut refunds = Vec::new();
+            for index in 0..=limit {
+                let merchant = Merchant::seed(pool, &app, &format!("pending-cap-{index}")).await?;
+                let deposit =
+                    seed_rejected_deposit(pool, merchant.account.id, "pending-cap", 100).await?;
+                let id = merchant.refund(deposit, "100").await?;
+                refunds.push((merchant, deposit, id));
+            }
+            for (merchant, _, id) in &refunds[..limit] {
+                merchant.mark_paid(id, REFUND_TX).await?;
+                age_attachment(pool, id).await?;
+            }
+            let (merchant, deposit, id) = &refunds[limit];
+            let (status, error) = merchant
+                .post(
+                    &format!("/v1/refunds/{id}/mark_paid"),
+                    mark_paid_body(OTHER_TX)?,
+                )
+                .await?;
+            ensure!(
+                status == StatusCode::UNPROCESSABLE_ENTITY
+                    && error["error"]["code"] == "refund_attachment_limit_exceeded",
+                "{error}"
+            );
+            let (status, error) = merchant
+                .post(
+                    "/v1/refunds",
+                    refund_body(*deposit, REFUND_DESTINATION, "1")?,
+                )
+                .await?;
+            ensure!(
+                status == StatusCode::BAD_REQUEST && error["error"]["code"] == "amount_too_large",
+                "reservation released: {error}"
+            );
+            // Admission refusal cannot stop existing verification or invalidate idempotent retries.
+            for (merchant, _, id) in &refunds[..limit] {
+                merchant.mark_paid(id, REFUND_TX).await?;
+            }
+            ensure!(
+                test_worker(
                     pool,
-                    &SigningKey::from_bytes(&[43; 32]),
-                    Arc::new(StaticScreener::Listing),
-                    Arc::default(),
-                    vec![route_fixture()],
-                    std::num::NonZeroU32::new(u32::try_from(limit)?).context("positive cap")?,
-                );
-                let mut refunds = Vec::new();
-                for index in 0..=limit {
-                    let merchant =
-                        Merchant::seed(pool, &app, &format!("pending-cap-{index}")).await?;
-                    let deposit =
-                        seed_rejected_deposit(pool, merchant.account.id, "pending-cap", 100)
-                            .await?;
-                    let id = merchant.refund(deposit, "100").await?;
-                    refunds.push((merchant, deposit, id));
-                }
-                for (merchant, _, id) in &refunds[..limit] {
-                    merchant.mark_paid(id, REFUND_TX).await?;
-                    age_attachment(pool, id).await?;
-                }
-                let (merchant, deposit, id) = &refunds[limit];
-                let (status, error) = merchant
-                    .post(
-                        &format!("/v1/refunds/{id}/mark_paid"),
-                        mark_paid_body(OTHER_TX)?,
-                    )
-                    .await?;
-                ensure!(
-                    status == StatusCode::UNPROCESSABLE_ENTITY
-                        && error["error"]["code"] == "refund_attachment_limit_exceeded",
-                    "{error}"
-                );
-                let (status, error) = merchant
-                    .post(
-                        "/v1/refunds",
-                        refund_body(*deposit, REFUND_DESTINATION, "1")?,
-                    )
-                    .await?;
-                ensure!(
-                    status == StatusCode::BAD_REQUEST
-                        && error["error"]["code"] == "amount_too_large",
-                    "reservation released: {error}"
-                );
-                // Admission refusal cannot stop existing verification or invalidate idempotent retries.
-                for (merchant, _, id) in &refunds[..limit] {
-                    merchant.mark_paid(id, REFUND_TX).await?;
-                }
-                ensure!(
-                    test_worker(
-                        pool,
-                        vec![RefundReceipt::Missing; 2],
-                        vec![RefundReceipt::Missing; 2]
-                    )
+                    vec![RefundReceipt::Missing; 2],
+                    vec![RefundReceipt::Missing; 2]
+                )
+                .check_once()
+                .await?
+                    == Verification::Waiting
+            );
+            let receipt = finalized(vec![transfer(
+                FIXTURE_TREASURY,
+                REFUND_DESTINATION,
+                100,
+                7,
+            )?]);
+            ensure!(
+                test_worker(pool, vec![receipt.clone()], vec![receipt])
                     .check_once()
                     .await?
-                        == Verification::Waiting
-                );
-                let receipt = finalized(vec![transfer(
-                    FIXTURE_TREASURY,
-                    REFUND_DESTINATION,
-                    100,
-                    7,
-                )?]);
-                ensure!(
-                    test_worker(pool, vec![receipt.clone()], vec![receipt])
-                        .check_once()
-                        .await?
-                        == Verification::Succeeded
-                );
-                merchant.mark_paid(id, OTHER_TX).await?;
-                Ok(())
-            })
+                    == Verification::Succeeded
+            );
+            merchant.mark_paid(id, OTHER_TX).await?;
+            Ok(())
         })
         .await?;
     }
@@ -373,156 +365,148 @@ async fn refund_attachment_pending_cap_keeps_existing_checks_and_reservations() 
 
 #[tokio::test]
 async fn refund_attachment_caps_are_shared_by_live_and_test_modes() -> Result<()> {
-    support::with_database(|database| {
-        Box::pin(async move {
-            let pool = &database.app_pool;
-            seed::initialize_dual_chain(pool, 1).await?;
-            let admin = SigningKey::from_bytes(&[43; 32]);
-            let live_app = test_router(pool, &admin);
-            let live = Merchant::seed(pool, &live_app, "live-cap").await?;
-            let mut test_route = route_fixture();
-            test_route.livemode = false;
-            test_route.chain.chain_id = 11155111;
-            seed::initialize_dual_chain(pool, 11155111).await?;
-            let test_app = test_router_on(
-                pool,
-                &admin,
-                Arc::new(StaticScreener::Listing),
-                Arc::default(),
-                vec![test_route],
-            );
-            let (account, key) = seed_product_in_mode(pool, "test-cap", false).await?;
-            let test = Merchant {
-                app: test_app,
-                account,
-                key,
-            };
-            let deposit = seed_deposit_in_mode(
-                pool,
-                test.account.id,
-                ("test-cap", false),
-                100,
-                DepositState::Rejected,
-                Some(RejectReason::OutOfBounds),
+    support::with_database(async |database| {
+        let pool = &database.app_pool;
+        seed::initialize_dual_chain(pool, 1).await?;
+        let admin = SigningKey::from_bytes(&[43; 32]);
+        let live_app = test_router(pool, &admin);
+        let live = Merchant::seed(pool, &live_app, "live-cap").await?;
+        let mut test_route = route_fixture();
+        test_route.livemode = false;
+        test_route.chain.chain_id = 11155111;
+        seed::initialize_dual_chain(pool, 11155111).await?;
+        let test_app = test_router_on(
+            pool,
+            &admin,
+            Arc::new(StaticScreener::Listing),
+            Arc::default(),
+            vec![test_route],
+        );
+        let (account, key) = seed_product_in_mode(pool, "test-cap", false).await?;
+        let test = Merchant {
+            app: test_app,
+            account,
+            key,
+        };
+        let deposit = seed_deposit_in_mode(
+            pool,
+            test.account.id,
+            ("test-cap", false),
+            100,
+            DepositState::Rejected,
+            Some(RejectReason::OutOfBounds),
+        )
+        .await?;
+        let first = test.refund(deposit, "100").await?;
+        test.mark_paid(&first, REFUND_TX).await?;
+        let deposit = seed_rejected_deposit(pool, live.account.id, "live-cap", 100).await?;
+        let second = live.refund(deposit, "100").await?;
+        let (status, error) = live
+            .post(
+                &format!("/v1/refunds/{second}/mark_paid"),
+                mark_paid_body(OTHER_TX)?,
             )
             .await?;
-            let first = test.refund(deposit, "100").await?;
-            test.mark_paid(&first, REFUND_TX).await?;
-            let deposit = seed_rejected_deposit(pool, live.account.id, "live-cap", 100).await?;
-            let second = live.refund(deposit, "100").await?;
-            let (status, error) = live
-                .post(
-                    &format!("/v1/refunds/{second}/mark_paid"),
-                    mark_paid_body(OTHER_TX)?,
-                )
-                .await?;
-            ensure!(
-                status == StatusCode::UNPROCESSABLE_ENTITY
-                    && error["error"]["code"] == "refund_attachment_limit_exceeded",
-                "mode bypassed daily cap: {error}"
-            );
-            age_attachment(pool, &first).await?;
-            live.mark_paid(&second, OTHER_TX).await?;
-            age_attachment(pool, &second).await?;
-            let deposit = seed_rejected_deposit(pool, live.account.id, "live-third", 100).await?;
-            let third = live.refund(deposit, "100").await?;
-            let (status, error) = live
-                .post(
-                    &format!("/v1/refunds/{third}/mark_paid"),
-                    mark_paid_body(REFUND_TX)?,
-                )
-                .await?;
-            ensure!(
-                status == StatusCode::UNPROCESSABLE_ENTITY
-                    && error["error"]["code"] == "refund_attachment_limit_exceeded",
-                "mode bypassed pending cap: {error}"
-            );
-            Ok(())
-        })
+        ensure!(
+            status == StatusCode::UNPROCESSABLE_ENTITY
+                && error["error"]["code"] == "refund_attachment_limit_exceeded",
+            "mode bypassed daily cap: {error}"
+        );
+        age_attachment(pool, &first).await?;
+        live.mark_paid(&second, OTHER_TX).await?;
+        age_attachment(pool, &second).await?;
+        let deposit = seed_rejected_deposit(pool, live.account.id, "live-third", 100).await?;
+        let third = live.refund(deposit, "100").await?;
+        let (status, error) = live
+            .post(
+                &format!("/v1/refunds/{third}/mark_paid"),
+                mark_paid_body(REFUND_TX)?,
+            )
+            .await?;
+        ensure!(
+            status == StatusCode::UNPROCESSABLE_ENTITY
+                && error["error"]["code"] == "refund_attachment_limit_exceeded",
+            "mode bypassed pending cap: {error}"
+        );
+        Ok(())
     })
     .await
 }
 
 #[tokio::test]
 async fn a_pending_refund_cannot_be_marked_paid_after_a_sanctions_hit() -> Result<()> {
-    support::with_database(|database| {
-        Box::pin(async move {
-            let pool = &database.app_pool;
-            seed::initialize_dual_chain(pool, 1).await?;
-            let (merchant, deposit, id, refund) = pending_credited_refund(pool).await?;
-            let mut hit = database.owner_pool.begin().await?;
-            sqlx::query("UPDATE deposits SET sanctions_hit_at = now() WHERE id = $1")
-                .bind(deposit)
-                .execute(&mut *hit)
-                .await?;
-            let request = tokio::spawn({
-                let merchant = merchant.clone();
-                let id = id.clone();
-                async move {
-                    merchant
-                        .post(
-                            &format!("/v1/refunds/{id}/mark_paid"),
-                            mark_paid_body(REFUND_TX)?,
-                        )
-                        .await
-                }
-            });
-            wait_for_deposit_lock(&database.owner_pool, &request).await?;
-            hit.commit().await?;
-            let (status, error) =
-                tokio::time::timeout(StdDuration::from_secs(5), request).await???;
-            ensure!(status == StatusCode::BAD_REQUEST, "{error}");
-            ensure!(
-                error["error"]["code"] == "deposit_not_refundable",
-                "{error}"
-            );
-            let hash: Option<String> =
-                sqlx::query_scalar("SELECT tx_hash FROM refunds WHERE id = $1")
-                    .bind(refund)
-                    .fetch_one(pool)
-                    .await?;
-            ensure!(hash.is_none());
-            ensure!(refund_status(pool, refund).await? == "pending");
-            Ok(())
-        })
+    support::with_database(async |database| {
+        let pool = &database.app_pool;
+        seed::initialize_dual_chain(pool, 1).await?;
+        let (merchant, deposit, id, refund) = pending_credited_refund(pool).await?;
+        let mut hit = database.owner_pool.begin().await?;
+        sqlx::query("UPDATE deposits SET sanctions_hit_at = now() WHERE id = $1")
+            .bind(deposit)
+            .execute(&mut *hit)
+            .await?;
+        let request = tokio::spawn({
+            let merchant = merchant.clone();
+            let id = id.clone();
+            async move {
+                merchant
+                    .post(
+                        &format!("/v1/refunds/{id}/mark_paid"),
+                        mark_paid_body(REFUND_TX)?,
+                    )
+                    .await
+            }
+        });
+        wait_for_deposit_lock(&database.owner_pool, &request).await?;
+        hit.commit().await?;
+        let (status, error) = tokio::time::timeout(StdDuration::from_secs(5), request).await???;
+        ensure!(status == StatusCode::BAD_REQUEST, "{error}");
+        ensure!(
+            error["error"]["code"] == "deposit_not_refundable",
+            "{error}"
+        );
+        let hash: Option<String> = sqlx::query_scalar("SELECT tx_hash FROM refunds WHERE id = $1")
+            .bind(refund)
+            .fetch_one(pool)
+            .await?;
+        ensure!(hash.is_none());
+        ensure!(refund_status(pool, refund).await? == "pending");
+        Ok(())
     })
     .await
 }
 
 #[tokio::test]
 async fn a_paid_pending_refund_is_not_claimed_after_a_sanctions_hit() -> Result<()> {
-    support::with_database(|database| {
-        Box::pin(async move {
-            let pool = &database.app_pool;
-            seed::initialize_dual_chain(pool, 1).await?;
-            let (merchant, deposit, id, refund) = pending_credited_refund(pool).await?;
-            merchant.mark_paid(&id, REFUND_TX).await?;
-            let paying = finalized(vec![transfer(
-                FIXTURE_TREASURY,
-                REFUND_DESTINATION,
-                100,
-                7,
-            )?]);
-            let worker = test_worker(pool, vec![paying.clone()], vec![paying]);
-            let mut hit = database.owner_pool.begin().await?;
-            sqlx::query("UPDATE deposits SET sanctions_hit_at = now() WHERE id = $1")
-                .bind(deposit)
-                .execute(&mut *hit)
+    support::with_database(async |database| {
+        let pool = &database.app_pool;
+        seed::initialize_dual_chain(pool, 1).await?;
+        let (merchant, deposit, id, refund) = pending_credited_refund(pool).await?;
+        merchant.mark_paid(&id, REFUND_TX).await?;
+        let paying = finalized(vec![transfer(
+            FIXTURE_TREASURY,
+            REFUND_DESTINATION,
+            100,
+            7,
+        )?]);
+        let worker = test_worker(pool, vec![paying.clone()], vec![paying]);
+        let mut hit = database.owner_pool.begin().await?;
+        sqlx::query("UPDATE deposits SET sanctions_hit_at = now() WHERE id = $1")
+            .bind(deposit)
+            .execute(&mut *hit)
+            .await?;
+        // The claim skips the locked deposit even while the marker is still uncommitted.
+        let while_locked =
+            tokio::time::timeout(StdDuration::from_secs(5), worker.check_once()).await;
+        hit.commit().await?;
+        ensure!(while_locked?? == Verification::Idle);
+        ensure!(worker.check_once().await? == Verification::Idle);
+        ensure!(refund_status(pool, refund).await? == "pending");
+        let events: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM events WHERE type = 'deposit.refunded'")
+                .fetch_one(pool)
                 .await?;
-            // The claim skips the locked deposit even while the marker is still uncommitted.
-            let while_locked =
-                tokio::time::timeout(StdDuration::from_secs(5), worker.check_once()).await;
-            hit.commit().await?;
-            ensure!(while_locked?? == Verification::Idle);
-            ensure!(worker.check_once().await? == Verification::Idle);
-            ensure!(refund_status(pool, refund).await? == "pending");
-            let events: i64 =
-                sqlx::query_scalar("SELECT count(*) FROM events WHERE type = 'deposit.refunded'")
-                    .fetch_one(pool)
-                    .await?;
-            ensure!(events == 0);
-            Ok(())
-        })
+        ensure!(events == 0);
+        Ok(())
     })
     .await
 }
@@ -562,63 +546,60 @@ impl RefundChainReader for ReceiptGate {
 #[tokio::test]
 async fn a_sanctions_hit_during_verification_keeps_the_refund_pending() -> Result<()> {
     for valid_payment in [true, false] {
-        support::with_database(|database| {
-            Box::pin(async move {
-                let pool = &database.app_pool;
-                seed::initialize_dual_chain(pool, 1).await?;
-                let (merchant, deposit, id, refund) = pending_credited_refund(pool).await?;
-                merchant.mark_paid(&id, REFUND_TX).await?;
-                let paying = finalized(vec![transfer(
-                    FIXTURE_TREASURY,
-                    REFUND_DESTINATION,
-                    if valid_payment { 100 } else { 99 },
-                    7,
-                )?]);
-                let started = Arc::new(Notify::new());
-                let resume = Arc::new(Notify::new());
-                let worker = RefundVerificationWorker::new(
-                    pool.clone(),
-                    Arc::new(
-                        topup::routes::RouteSet::new(vec![route_fixture()])
-                            .map_err(anyhow::Error::msg)?,
-                    ),
-                    ReceiptGate {
-                        receipt: paying.clone(),
-                        gate: Some((started.clone(), resume.clone())),
-                    },
-                    ReceiptGate {
-                        receipt: paying,
-                        gate: None,
-                    },
-                    RefundVerificationConfig {
-                        observe_timeout: StdDuration::from_secs(10),
-                        ..Default::default()
-                    },
-                    test_heads(100),
-                );
-                let verifying = tokio::spawn(async move { worker.check_once().await });
-                tokio::time::timeout(StdDuration::from_secs(5), started.notified()).await?;
-                let mut hit = database.owner_pool.begin().await?;
-                sqlx::query("UPDATE deposits SET sanctions_hit_at = now() WHERE id = $1")
-                    .bind(deposit)
-                    .execute(&mut *hit)
-                    .await?;
-                resume.notify_one();
-                wait_for_deposit_lock(&database.owner_pool, &verifying).await?;
-                hit.commit().await?;
-                ensure!(
-                    tokio::time::timeout(StdDuration::from_secs(5), verifying).await???
-                        == Verification::Waiting
-                );
-                ensure!(refund_status(pool, refund).await? == "pending");
-                let events: i64 = sqlx::query_scalar(
-                    "SELECT count(*) FROM events WHERE type = 'deposit.refunded'",
-                )
-                .fetch_one(pool)
+        support::with_database(async |database| {
+            let pool = &database.app_pool;
+            seed::initialize_dual_chain(pool, 1).await?;
+            let (merchant, deposit, id, refund) = pending_credited_refund(pool).await?;
+            merchant.mark_paid(&id, REFUND_TX).await?;
+            let paying = finalized(vec![transfer(
+                FIXTURE_TREASURY,
+                REFUND_DESTINATION,
+                if valid_payment { 100 } else { 99 },
+                7,
+            )?]);
+            let started = Arc::new(Notify::new());
+            let resume = Arc::new(Notify::new());
+            let worker = RefundVerificationWorker::new(
+                pool.clone(),
+                Arc::new(
+                    topup::routes::RouteSet::new(vec![route_fixture()])
+                        .map_err(anyhow::Error::msg)?,
+                ),
+                ReceiptGate {
+                    receipt: paying.clone(),
+                    gate: Some((started.clone(), resume.clone())),
+                },
+                ReceiptGate {
+                    receipt: paying,
+                    gate: None,
+                },
+                RefundVerificationConfig {
+                    observe_timeout: StdDuration::from_secs(10),
+                    ..Default::default()
+                },
+                test_heads(100),
+            );
+            let verifying = tokio::spawn(async move { worker.check_once().await });
+            tokio::time::timeout(StdDuration::from_secs(5), started.notified()).await?;
+            let mut hit = database.owner_pool.begin().await?;
+            sqlx::query("UPDATE deposits SET sanctions_hit_at = now() WHERE id = $1")
+                .bind(deposit)
+                .execute(&mut *hit)
                 .await?;
-                ensure!(events == 0);
-                Ok(())
-            })
+            resume.notify_one();
+            wait_for_deposit_lock(&database.owner_pool, &verifying).await?;
+            hit.commit().await?;
+            ensure!(
+                tokio::time::timeout(StdDuration::from_secs(5), verifying).await???
+                    == Verification::Waiting
+            );
+            ensure!(refund_status(pool, refund).await? == "pending");
+            let events: i64 =
+                sqlx::query_scalar("SELECT count(*) FROM events WHERE type = 'deposit.refunded'")
+                    .fetch_one(pool)
+                    .await?;
+            ensure!(events == 0);
+            Ok(())
         })
         .await?;
     }
@@ -627,72 +608,67 @@ async fn a_sanctions_hit_during_verification_keeps_the_refund_pending() -> Resul
 
 #[tokio::test]
 async fn a_missing_bound_route_version_never_uses_the_current_refund_floor() -> Result<()> {
-    support::with_database(|database| {
-        Box::pin(async move {
-            let pool = &database.app_pool;
-            seed::initialize_dual_chain(pool, 1).await?;
-            let app = test_router(pool, &SigningKey::from_bytes(&[43; 32]));
-            let merchant = Merchant::seed(pool, &app, "phala-cloud").await?;
-            let deposit = seed_deposit(
-                pool,
-                merchant.account.id,
-                "missing-version",
-                100,
-                DepositState::Rejected,
-                Some(RejectReason::AssetNotAccepted),
+    support::with_database(async |database| {
+        let pool = &database.app_pool;
+        seed::initialize_dual_chain(pool, 1).await?;
+        let app = test_router(pool, &SigningKey::from_bytes(&[43; 32]));
+        let merchant = Merchant::seed(pool, &app, "phala-cloud").await?;
+        let deposit = seed_deposit(
+            pool,
+            merchant.account.id,
+            "missing-version",
+            100,
+            DepositState::Rejected,
+            Some(RejectReason::AssetNotAccepted),
+        )
+        .await?;
+        let mut current = route_fixture();
+        current.version = 2;
+        current.merchant.min_refund_atomic =
+            topup_core::route::Bounded::at(AtomicAmount::new(U256::from(1)));
+        let routes =
+            topup::routes::RouteSet::new(vec![current.clone()]).map_err(anyhow::Error::msg)?;
+        let error = topup::payment_config::refund_floor(
+            &mut *pool.acquire().await?,
+            &routes,
+            deposit,
+            &current,
+        )
+        .await
+        .expect_err("a missing bound version must fail closed");
+        ensure!(
+            error.to_string().contains("version 1 is not loaded"),
+            "{error}"
+        );
+        let app = test_router_on(
+            pool,
+            &SigningKey::from_bytes(&[43; 32]),
+            Arc::new(StaticScreener::Listing),
+            Arc::default(),
+            vec![current],
+        );
+        let merchant = Merchant { app, ..merchant };
+        let (status, error) = merchant
+            .post(
+                "/v1/refunds",
+                refund_body(deposit, REFUND_DESTINATION, "100")?,
             )
             .await?;
-            let mut current = route_fixture();
-            current.version = 2;
-            current.merchant.min_refund_atomic =
-                topup_core::route::Bounded::at(AtomicAmount::new(U256::from(1)));
-            let routes =
-                topup::routes::RouteSet::new(vec![current.clone()]).map_err(anyhow::Error::msg)?;
-            let error = topup::payment_config::refund_floor(
-                &mut *pool.acquire().await?,
-                &routes,
-                deposit,
-                &current,
-            )
-            .await
-            .expect_err("a missing bound version must fail closed");
-            ensure!(
-                error.to_string().contains("version 1 is not loaded"),
-                "{error}"
-            );
-            let app = test_router_on(
-                pool,
-                &SigningKey::from_bytes(&[43; 32]),
-                Arc::new(StaticScreener::Listing),
-                Arc::default(),
-                vec![current],
-            );
-            let merchant = Merchant { app, ..merchant };
-            let (status, error) = merchant
-                .post(
-                    "/v1/refunds",
-                    refund_body(deposit, REFUND_DESTINATION, "100")?,
-                )
-                .await?;
-            ensure!(status == StatusCode::INTERNAL_SERVER_ERROR, "{error}");
-            ensure!(error["error"]["code"] == "internal_error", "{error}");
-            ensure!(!error.to_string().contains("version 1"));
-            let refunds: i64 = sqlx::query_scalar("SELECT count(*) FROM refunds")
-                .fetch_one(pool)
-                .await?;
-            ensure!(refunds == 0);
-            Ok(())
-        })
+        ensure!(status == StatusCode::INTERNAL_SERVER_ERROR, "{error}");
+        ensure!(error["error"]["code"] == "internal_error", "{error}");
+        ensure!(!error.to_string().contains("version 1"));
+        let refunds: i64 = sqlx::query_scalar("SELECT count(*) FROM refunds")
+            .fetch_one(pool)
+            .await?;
+        ensure!(refunds == 0);
+        Ok(())
     })
     .await
 }
 
 #[tokio::test]
 async fn a_refund_paid_from_the_address_treasury_succeeds_at_finality() -> Result<()> {
-    let Some(database) = TestDatabase::create().await? else {
-        return Ok(());
-    };
-    let result = async {
+    support::with_database(async |database| {
         let pool = &database.app_pool;
         seed::initialize_dual_chain(pool, 1).await?;
         let admin_key = SigningKey::from_bytes(&[43; 32]);
@@ -881,18 +857,13 @@ async fn a_refund_paid_from_the_address_treasury_succeeds_at_finality() -> Resul
             "{error}"
         );
         Ok(())
-    }
-    .await;
-    let cleanup = database.cleanup().await;
-    result.and(cleanup)
+    })
+    .await
 }
 
 #[tokio::test]
 async fn a_refused_or_repeated_refund_call_holds_no_lock_once_it_answers() -> Result<()> {
-    let Some(database) = TestDatabase::create().await? else {
-        return Ok(());
-    };
-    let result = async {
+    support::with_database(async |database| {
         let pool = &database.app_pool;
         seed::initialize_dual_chain(pool, 1).await?;
         let admin_key = SigningKey::from_bytes(&[49; 32]);
@@ -956,10 +927,8 @@ async fn a_refused_or_repeated_refund_call_holds_no_lock_once_it_answers() -> Re
         );
         ensure!(worker.check_once().await? == Verification::Waiting);
         Ok(())
-    }
-    .await;
-    let cleanup = database.cleanup().await;
-    result.and(cleanup)
+    })
+    .await
 }
 
 const DEPOSIT_ROW: &str = "SELECT id FROM deposits WHERE id = $1 FOR UPDATE SKIP LOCKED";
@@ -977,10 +946,7 @@ async fn unlocked(probe: &mut sqlx::PgConnection, query: &'static str, id: Uuid)
 
 #[tokio::test]
 async fn transfers_that_do_not_pay_the_refund_fail_it_and_release_the_reservation() -> Result<()> {
-    let Some(database) = TestDatabase::create().await? else {
-        return Ok(());
-    };
-    let result = async {
+    support::with_database(async |database| {
         let pool = &database.app_pool;
         seed::initialize_dual_chain(pool, 1).await?;
         let admin_key = SigningKey::from_bytes(&[44; 32]);
@@ -1113,18 +1079,13 @@ async fn transfers_that_do_not_pay_the_refund_fail_it_and_release_the_reservatio
             ensure!(refund["transaction_hash"] == REFUND_TX, "{body}");
         }
         Ok(())
-    }
-    .await;
-    let cleanup = database.cleanup().await;
-    result.and(cleanup)
+    })
+    .await
 }
 
 #[tokio::test]
 async fn a_deposit_address_refund_is_paid_from_that_networks_own_treasury() -> Result<()> {
-    let Some(database) = TestDatabase::create().await? else {
-        return Ok(());
-    };
-    let result = async {
+    support::with_database(async |database| {
         let pool = &database.app_pool;
         seed::initialize_dual_chain(pool, 1).await?;
         let admin_key = SigningKey::from_bytes(&[49; 32]);
@@ -1232,18 +1193,13 @@ async fn a_deposit_address_refund_is_paid_from_that_networks_own_treasury() -> R
         let worker = test_worker(pool, vec![receipt.clone()], vec![receipt]);
         ensure!(worker.check_once().await? == Verification::Succeeded);
         Ok(())
-    }
-    .await;
-    let cleanup = database.cleanup().await;
-    result.and(cleanup)
+    })
+    .await
 }
 
 #[tokio::test]
 async fn a_transfer_log_pays_only_one_refund() -> Result<()> {
-    let Some(database) = TestDatabase::create().await? else {
-        return Ok(());
-    };
-    let result = async {
+    support::with_database(async |database| {
         let pool = &database.app_pool;
         seed::initialize_dual_chain(pool, 1).await?;
         let admin_key = SigningKey::from_bytes(&[46; 32]);
@@ -1318,19 +1274,14 @@ async fn a_transfer_log_pays_only_one_refund() -> Result<()> {
             "{refund}"
         );
         Ok(())
-    }
-    .await;
-    let cleanup = database.cleanup().await;
-    result.and(cleanup)
+    })
+    .await
 }
 
 #[tokio::test]
 async fn only_an_unpaid_refund_is_canceled_and_missing_receipts_keep_the_reservation() -> Result<()>
 {
-    let Some(database) = TestDatabase::create().await? else {
-        return Ok(());
-    };
-    let result = async {
+    support::with_database(async |database| {
         let pool = &database.app_pool;
         seed::initialize_dual_chain(pool, 1).await?;
         let admin_key = SigningKey::from_bytes(&[48; 32]);
@@ -1484,19 +1435,14 @@ async fn only_an_unpaid_refund_is_canceled_and_missing_receipts_keep_the_reserva
                 == 1
         );
         Ok(())
-    }
-    .await;
-    let cleanup = database.cleanup().await;
-    result.and(cleanup)
+    })
+    .await
 }
 
 #[tokio::test]
 #[tracing_test::traced_test]
 async fn an_unseen_refund_alerts_after_a_day_and_cannot_be_refunded_twice() -> Result<()> {
-    let Some(database) = TestDatabase::create().await? else {
-        return Ok(());
-    };
-    let result = async {
+    support::with_database(async |database| {
         let pool = &database.app_pool;
         seed::initialize_dual_chain(pool, 1).await?;
         let admin_key = SigningKey::from_bytes(&[49; 32]);
@@ -1564,18 +1510,13 @@ async fn an_unseen_refund_alerts_after_a_day_and_cannot_be_refunded_twice() -> R
         ensure!(worker.check_once().await? == Verification::Succeeded);
         ensure!(refund_status(pool, refund_id).await? == "succeeded");
         Ok(())
-    }
-    .await;
-    let cleanup = database.cleanup().await;
-    result.and(cleanup)
+    })
+    .await
 }
 
 #[tokio::test]
 async fn refunds_take_back_the_credit_pro_rata_in_each_deposit_snapshot() -> Result<()> {
-    let Some(database) = TestDatabase::create().await? else {
-        return Ok(());
-    };
-    let result = async {
+    support::with_database(async |database| {
         let pool = &database.app_pool;
         seed::initialize_dual_chain(pool, 1).await?;
         let admin_key = SigningKey::from_bytes(&[51; 32]);
@@ -1683,18 +1624,13 @@ async fn refunds_take_back_the_credit_pro_rata_in_each_deposit_snapshot() -> Res
             "{view}"
         );
         Ok(())
-    }
-    .await;
-    let cleanup = database.cleanup().await;
-    result.and(cleanup)
+    })
+    .await
 }
 
 #[tokio::test]
 async fn only_a_refundable_deposit_to_a_screened_destination_is_refunded() -> Result<()> {
-    let Some(database) = TestDatabase::create().await? else {
-        return Ok(());
-    };
-    let result = async {
+    support::with_database(async |database| {
         let pool = &database.app_pool;
         seed::initialize_dual_chain(pool, 1).await?;
         let admin_key = SigningKey::from_bytes(&[61; 32]);
@@ -1779,20 +1715,15 @@ async fn only_a_refundable_deposit_to_a_screened_destination_is_refunded() -> Re
         .await?;
         merchant.refund(credited, "100").await?;
         Ok(())
-    }
-    .await;
-    let cleanup = database.cleanup().await;
-    result.and(cleanup)
+    })
+    .await
 }
 
 /// The dust floor of a deposit its binding does not accept is the default of the route version
 /// it was recorded on, so raising the default later never strands it (design §9).
 #[tokio::test]
 async fn a_raised_refund_floor_does_not_strand_a_deposit_recorded_before() -> Result<()> {
-    let Some(database) = TestDatabase::create().await? else {
-        return Ok(());
-    };
-    let result = async {
+    support::with_database(async |database| {
         let pool = &database.app_pool;
         seed::initialize_dual_chain(pool, 1).await?;
         let admin_key = SigningKey::from_bytes(&[62; 32]);
@@ -1825,18 +1756,13 @@ async fn a_raised_refund_floor_does_not_strand_a_deposit_recorded_before() -> Re
         };
         merchant.refund(deposit, "100").await?;
         Ok(())
-    }
-    .await;
-    let cleanup = database.cleanup().await;
-    result.and(cleanup)
+    })
+    .await
 }
 
 #[tokio::test]
 async fn a_deposit_that_could_still_be_reversed_is_not_refunded() -> Result<()> {
-    let Some(database) = TestDatabase::create().await? else {
-        return Ok(());
-    };
-    let result = async {
+    support::with_database(async |database| {
         let admin_key = SigningKey::from_bytes(&[64; 32]);
         let (product, product_key) = seed_product(&database.app_pool, "phala-cloud").await?;
         let deposit =
@@ -1872,18 +1798,13 @@ async fn a_deposit_that_could_still_be_reversed_is_not_refunded() -> Result<()> 
             .await?;
         ensure!(response.status() == StatusCode::OK);
         Ok(())
-    }
-    .await;
-    let cleanup = database.cleanup().await;
-    result.and(cleanup)
+    })
+    .await
 }
 
 #[tokio::test]
 async fn refund_idempotency_keys_replay_and_refuse_other_parameters() -> Result<()> {
-    let Some(database) = TestDatabase::create().await? else {
-        return Ok(());
-    };
-    let result = async {
+    support::with_database(async |database| {
         let admin_key = SigningKey::from_bytes(&[72; 32]);
         let (product, product_key) = seed_product(&database.app_pool, "phala-cloud").await?;
         let deposit = seed_rejected_deposit(&database.app_pool, product.id, "keyed", 150).await?;
@@ -1924,150 +1845,143 @@ async fn refund_idempotency_keys_replay_and_refuse_other_parameters() -> Result<
             .await?;
         ensure!(count == 1);
         Ok(())
-    }
-    .await;
-    let cleanup = database.cleanup().await;
-    result.and(cleanup)
+    })
+    .await
 }
 
 /// Batched refund pages preserve both cursor directions and filters, with the same objects
 /// returned by individual reads, including when creation timestamps tie.
 #[tokio::test]
 async fn refund_lists_page_with_stripe_cursors_and_match_individual_reads() -> Result<()> {
-    support::with_database(|database| {
-        Box::pin(async move {
-            let pool = &database.app_pool;
-            seed::initialize_dual_chain(pool, 1).await?;
-            let admin_key = SigningKey::from_bytes(&[49; 32]);
-            let app = test_router(pool, &admin_key);
-            let merchant = Merchant::seed(pool, &app, "refund-pages").await?;
-            let first = seed_rejected_deposit(pool, merchant.account.id, "first", 100).await?;
-            let second = seed_rejected_deposit(pool, merchant.account.id, "second", 100).await?;
-            let base = Utc::now() - Duration::hours(1);
-            let mut refunds = Vec::new();
-            for number in 1..=12 {
-                for deposit in [first, second] {
-                    let id = merchant.refund(deposit, &number.to_string()).await?;
-                    let refund_status = if number % 2 == 0 {
-                        "pending"
-                    } else {
-                        let (status, canceled) = merchant
-                            .post(&format!("/v1/refunds/{id}/cancel"), Vec::new())
-                            .await?;
-                        ensure!(status == StatusCode::OK, "{canceled}");
-                        "canceled"
-                    };
-                    let created_at = base + Duration::seconds(number / 2);
-                    let uuid = topup::ids::parse(topup::ids::REFUND, &id).context("refund id")?;
-                    sqlx::query("UPDATE refunds SET created_at = $2, metadata = $3 WHERE id = $1")
-                        .bind(uuid)
-                        .bind(created_at)
-                        .bind(json!({"number": number.to_string(), "deposit": deposit.to_string()}))
-                        .execute(pool)
+    support::with_database(async |database| {
+        let pool = &database.app_pool;
+        seed::initialize_dual_chain(pool, 1).await?;
+        let admin_key = SigningKey::from_bytes(&[49; 32]);
+        let app = test_router(pool, &admin_key);
+        let merchant = Merchant::seed(pool, &app, "refund-pages").await?;
+        let first = seed_rejected_deposit(pool, merchant.account.id, "first", 100).await?;
+        let second = seed_rejected_deposit(pool, merchant.account.id, "second", 100).await?;
+        let base = Utc::now() - Duration::hours(1);
+        let mut refunds = Vec::new();
+        for number in 1..=12 {
+            for deposit in [first, second] {
+                let id = merchant.refund(deposit, &number.to_string()).await?;
+                let refund_status = if number % 2 == 0 {
+                    "pending"
+                } else {
+                    let (status, canceled) = merchant
+                        .post(&format!("/v1/refunds/{id}/cancel"), Vec::new())
                         .await?;
-                    let (status, object) = merchant
-                        .call(Method::GET, &format!("/v1/refunds/{id}"), Vec::new())
-                        .await?;
-                    ensure!(status == StatusCode::OK, "{object}");
-                    ensure!(object["status"] == refund_status, "{object}");
-                    refunds.push((created_at, uuid, deposit, refund_status, object));
-                }
+                    ensure!(status == StatusCode::OK, "{canceled}");
+                    "canceled"
+                };
+                let created_at = base + Duration::seconds(number / 2);
+                let uuid = topup::ids::parse(topup::ids::REFUND, &id).context("refund id")?;
+                sqlx::query("UPDATE refunds SET created_at = $2, metadata = $3 WHERE id = $1")
+                    .bind(uuid)
+                    .bind(created_at)
+                    .bind(json!({"number": number.to_string(), "deposit": deposit.to_string()}))
+                    .execute(pool)
+                    .await?;
+                let (status, object) = merchant
+                    .call(Method::GET, &format!("/v1/refunds/{id}"), Vec::new())
+                    .await?;
+                ensure!(status == StatusCode::OK, "{object}");
+                ensure!(object["status"] == refund_status, "{object}");
+                refunds.push((created_at, uuid, deposit, refund_status, object));
             }
-            refunds.sort_by_key(|refund| std::cmp::Reverse((refund.0, refund.1)));
+        }
+        refunds.sort_by_key(|refund| std::cmp::Reverse((refund.0, refund.1)));
 
-            for deposit in [None, Some(first), Some(second)] {
-                for refund_status in [None, Some("pending"), Some("canceled")] {
-                    let expected: Vec<Value> = refunds
-                        .iter()
-                        .filter(|(_, _, row_deposit, row_status, _)| {
-                            deposit.is_none_or(|deposit| deposit == *row_deposit)
-                                && refund_status.is_none_or(|status| status == *row_status)
-                        })
-                        .map(|(_, _, _, _, object)| object.clone())
-                        .collect();
-                    let pages = expected.len().div_ceil(2);
-                    ensure!(pages >= 3);
-                    let mut query = "limit=2".to_owned();
-                    if let Some(deposit) = deposit {
-                        query.push_str(&format!("&deposit=dep_{}", deposit.simple()));
+        for deposit in [None, Some(first), Some(second)] {
+            for refund_status in [None, Some("pending"), Some("canceled")] {
+                let expected: Vec<Value> = refunds
+                    .iter()
+                    .filter(|(_, _, row_deposit, row_status, _)| {
+                        deposit.is_none_or(|deposit| deposit == *row_deposit)
+                            && refund_status.is_none_or(|status| status == *row_status)
+                    })
+                    .map(|(_, _, _, _, object)| object.clone())
+                    .collect();
+                let pages = expected.len().div_ceil(2);
+                ensure!(pages >= 3);
+                let mut query = "limit=2".to_owned();
+                if let Some(deposit) = deposit {
+                    query.push_str(&format!("&deposit=dep_{}", deposit.simple()));
+                }
+                if let Some(status) = refund_status {
+                    query.push_str(&format!("&status={status}"));
+                }
+                // Each scenario gets a fresh request limiter so elapsed time does not
+                // determine whether the pagination checks reach the API.
+                let merchant = Merchant {
+                    app: test_router(pool, &admin_key),
+                    ..merchant.clone()
+                };
+                let mut cursor = None;
+                let mut forward = Vec::new();
+                let mut last_page = Vec::new();
+                for page_number in 0..pages {
+                    let mut path = format!("/v1/refunds?{query}");
+                    if let Some(id) = &cursor {
+                        path.push_str(&format!("&starting_after={id}"));
                     }
-                    if let Some(status) = refund_status {
-                        query.push_str(&format!("&status={status}"));
-                    }
-                    // Each scenario gets a fresh request limiter so elapsed time does not
-                    // determine whether the pagination checks reach the API.
-                    let merchant = Merchant {
-                        app: test_router(pool, &admin_key),
-                        ..merchant.clone()
-                    };
-                    let mut cursor = None;
-                    let mut forward = Vec::new();
-                    let mut last_page = Vec::new();
-                    for page_number in 0..pages {
-                        let mut path = format!("/v1/refunds?{query}");
-                        if let Some(id) = &cursor {
-                            path.push_str(&format!("&starting_after={id}"));
-                        }
-                        let (status, page) = merchant.call(Method::GET, &path, Vec::new()).await?;
-                        ensure!(status == StatusCode::OK, "{path}: {page}");
-                        ensure!(page["object"] == "list" && page["url"] == "/v1/refunds");
-                        ensure!(
-                            page["has_more"] == (page_number + 1 < pages),
-                            "{path}: {page}"
-                        );
-                        let data = page["data"].as_array().context("refund page data")?;
-                        ensure!(data.len() == 2, "{path}: {page}");
-                        cursor = Some(
-                            data.last().context("last refund")?["id"]
-                                .as_str()
-                                .context("refund id")?
-                                .to_owned(),
-                        );
-                        forward.extend(data.iter().cloned());
-                        last_page = data.clone();
-                    }
+                    let (status, page) = merchant.call(Method::GET, &path, Vec::new()).await?;
+                    ensure!(status == StatusCode::OK, "{path}: {page}");
+                    ensure!(page["object"] == "list" && page["url"] == "/v1/refunds");
                     ensure!(
-                        forward == expected,
-                        "forward order or GET objects differ: {query}"
+                        page["has_more"] == (page_number + 1 < pages),
+                        "{path}: {page}"
                     );
-
-                    // Walk from the final forward page back to the newest page. Each
-                    // ending_before page stays newest first and is prepended to the result.
-                    let mut backward = last_page;
-                    for page_number in 1..pages {
-                        let cursor = backward.first().context("first refund")?["id"]
+                    let data = page["data"].as_array().context("refund page data")?;
+                    ensure!(data.len() == 2, "{path}: {page}");
+                    cursor = Some(
+                        data.last().context("last refund")?["id"]
                             .as_str()
-                            .context("refund id")?;
-                        let path = format!("/v1/refunds?{query}&ending_before={cursor}");
-                        let (status, page) = merchant.call(Method::GET, &path, Vec::new()).await?;
-                        ensure!(status == StatusCode::OK, "{path}: {page}");
-                        ensure!(
-                            page["has_more"] == (page_number + 1 < pages),
-                            "{path}: {page}"
-                        );
-                        let mut data = page["data"].as_array().context("refund page data")?.clone();
-                        ensure!(data.len() == 2, "{path}: {page}");
-                        data.extend(backward);
-                        backward = data;
-                    }
-                    ensure!(
-                        backward == expected,
-                        "backward order or GET objects differ: {query}"
+                            .context("refund id")?
+                            .to_owned(),
                     );
+                    forward.extend(data.iter().cloned());
+                    last_page = data.clone();
                 }
+                ensure!(
+                    forward == expected,
+                    "forward order or GET objects differ: {query}"
+                );
+
+                // Walk from the final forward page back to the newest page. Each
+                // ending_before page stays newest first and is prepended to the result.
+                let mut backward = last_page;
+                for page_number in 1..pages {
+                    let cursor = backward.first().context("first refund")?["id"]
+                        .as_str()
+                        .context("refund id")?;
+                    let path = format!("/v1/refunds?{query}&ending_before={cursor}");
+                    let (status, page) = merchant.call(Method::GET, &path, Vec::new()).await?;
+                    ensure!(status == StatusCode::OK, "{path}: {page}");
+                    ensure!(
+                        page["has_more"] == (page_number + 1 < pages),
+                        "{path}: {page}"
+                    );
+                    let mut data = page["data"].as_array().context("refund page data")?.clone();
+                    ensure!(data.len() == 2, "{path}: {page}");
+                    data.extend(backward);
+                    backward = data;
+                }
+                ensure!(
+                    backward == expected,
+                    "backward order or GET objects differ: {query}"
+                );
             }
-            Ok(())
-        })
+        }
+        Ok(())
     })
     .await
 }
 
 #[tokio::test]
 async fn deposit_lists_page_with_stripe_cursors() -> Result<()> {
-    let Some(database) = TestDatabase::create().await? else {
-        return Ok(());
-    };
-    let result = async {
+    support::with_database(async |database| {
         let admin_key = SigningKey::from_bytes(&[48; 32]);
         let (product, product_key) = seed_product(&database.app_pool, "phala-cloud").await?;
         seed_same_address_deposits(&database.app_pool, product.id, 52).await?;
@@ -2128,120 +2042,115 @@ async fn deposit_lists_page_with_stripe_cursors() -> Result<()> {
             ensure!(error["error"]["param"] == param, "{query}: {error}");
         }
         Ok(())
-    }
-    .await;
-    let cleanup = database.cleanup().await;
-    result.and(cleanup)
+    })
+    .await
 }
 
 #[tokio::test]
 async fn evm_reader_reads_every_transfer_only_at_finality_and_times_out() -> Result<()> {
-    let Some(database) = TestDatabase::create().await? else {
-        return Ok(());
-    };
-    db::chain_reads::advance_checkpoint(
-        &database.app_pool,
-        1,
-        db::chain_reads::Boundary {
-            number: 100,
-            hash: B256::from(U256::from(100_u64)),
-            time: Utc::now(),
-        },
-    )
-    .await?;
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
-    let address = listener.local_addr()?;
-    let server = tokio::spawn(async move {
-        axum::serve(
-            listener,
-            Router::new()
-                .route("/", post(refund_rpc))
-                .route("/hang", post(std::future::pending::<Json<Value>>)),
+    support::with_database(async |database| {
+        db::chain_reads::advance_checkpoint(
+            &database.app_pool,
+            1,
+            db::chain_reads::Boundary {
+                number: 100,
+                hash: B256::from(U256::from(100_u64)),
+                time: Utc::now(),
+            },
         )
-        .await
-    });
-    let reader = EvmRefundChainReader::new(BTreeMap::from([(
-        1,
-        Arc::new(EvmClient::new(&format!("http://{address}"))?),
-    )]));
-    let token = route_fixture().asset.contract;
-    // Scenario 1 transfers another token, 4 is above `finalized`, 5 reverted.
-    for scenario in [1_u64, 2, 3, 5] {
-        let receipt = reader
-            .receipt(1, B256::from(U256::from(scenario)), 100)
-            .await?;
-        let RefundReceipt::Finalized {
-            block_number,
-            succeeded,
-            transfers,
-            ..
-        } = receipt
-        else {
-            anyhow::bail!("scenario {scenario}: expected a finalized receipt");
-        };
-        ensure!(block_number == 90 && succeeded == (scenario != 5));
-        let [transfer] = transfers.as_slice() else {
-            anyhow::bail!("scenario {scenario}: expected one transfer");
-        };
-        // The log's position in its receipt, not its block-wide `logIndex` (7).
-        ensure!(transfer.receipt_log_index == 0 && transfer.amount == U256::from(100_u64));
-        ensure!((transfer.token == token) == (scenario != 1));
-    }
-    ensure!(
-        reader
-            .receipt(1, B256::from(U256::from(4_u64)), 100)
-            .await?
-            == RefundReceipt::Pending { block_number: 101 }
-    );
-    ensure!(
-        reader
-            .receipt(1, B256::from(U256::from(7_u64)), 100)
-            .await?
-            == RefundReceipt::Missing
-    );
-    ensure!(
-        reader.origin(1, B256::from(U256::from(2_u64))).await?
-            == Some((Address::from_str(REFUND_SENDER)?, 5))
-    );
-    ensure!(
-        reader
-            .origin(1, B256::from(U256::from(7_u64)))
-            .await?
-            .is_none()
-    );
-    ensure!(
-        matches!(
-            reader.origin(1, B256::from(U256::from(6_u64))).await,
-            Err(RefundReadError::Rpc("transaction fetch"))
-        ),
-        "an origin from another transaction was accepted"
-    );
-    let hanging = EvmRefundChainReader::new(BTreeMap::from([(
-        1,
-        Arc::new(EvmClient::with_timeout(
-            &format!("http://{address}/hang"),
-            StdDuration::from_millis(50),
-        )?),
-    )]));
-    ensure!(matches!(
-        hanging.receipt(1, B256::from(U256::from(6_u64)), 100).await,
-        Err(RefundReadError::Rpc("transaction receipt fetch"))
-    ));
-    ensure!(matches!(
-        reader.receipt(2, B256::ZERO, 100).await,
-        Err(RefundReadError::UnknownChain(2))
-    ));
-    server.abort();
-    let _ = server.await;
-    Ok(())
+        .await?;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let address = listener.local_addr()?;
+        let server = tokio::spawn(async move {
+            axum::serve(
+                listener,
+                Router::new()
+                    .route("/", post(refund_rpc))
+                    .route("/hang", post(std::future::pending::<Json<Value>>)),
+            )
+            .await
+        });
+        let reader = EvmRefundChainReader::new(BTreeMap::from([(
+            1,
+            Arc::new(EvmClient::new(&format!("http://{address}"))?),
+        )]));
+        let token = route_fixture().asset.contract;
+        // Scenario 1 transfers another token, 4 is above `finalized`, 5 reverted.
+        for scenario in [1_u64, 2, 3, 5] {
+            let receipt = reader
+                .receipt(1, B256::from(U256::from(scenario)), 100)
+                .await?;
+            let RefundReceipt::Finalized {
+                block_number,
+                succeeded,
+                transfers,
+                ..
+            } = receipt
+            else {
+                anyhow::bail!("scenario {scenario}: expected a finalized receipt");
+            };
+            ensure!(block_number == 90 && succeeded == (scenario != 5));
+            let [transfer] = transfers.as_slice() else {
+                anyhow::bail!("scenario {scenario}: expected one transfer");
+            };
+            // The log's position in its receipt, not its block-wide `logIndex` (7).
+            ensure!(transfer.receipt_log_index == 0 && transfer.amount == U256::from(100_u64));
+            ensure!((transfer.token == token) == (scenario != 1));
+        }
+        ensure!(
+            reader
+                .receipt(1, B256::from(U256::from(4_u64)), 100)
+                .await?
+                == RefundReceipt::Pending { block_number: 101 }
+        );
+        ensure!(
+            reader
+                .receipt(1, B256::from(U256::from(7_u64)), 100)
+                .await?
+                == RefundReceipt::Missing
+        );
+        ensure!(
+            reader.origin(1, B256::from(U256::from(2_u64))).await?
+                == Some((Address::from_str(REFUND_SENDER)?, 5))
+        );
+        ensure!(
+            reader
+                .origin(1, B256::from(U256::from(7_u64)))
+                .await?
+                .is_none()
+        );
+        ensure!(
+            matches!(
+                reader.origin(1, B256::from(U256::from(6_u64))).await,
+                Err(RefundReadError::Rpc("transaction fetch"))
+            ),
+            "an origin from another transaction was accepted"
+        );
+        let hanging = EvmRefundChainReader::new(BTreeMap::from([(
+            1,
+            Arc::new(EvmClient::with_timeout(
+                &format!("http://{address}/hang"),
+                StdDuration::from_millis(50),
+            )?),
+        )]));
+        ensure!(matches!(
+            hanging.receipt(1, B256::from(U256::from(6_u64)), 100).await,
+            Err(RefundReadError::Rpc("transaction receipt fetch"))
+        ));
+        ensure!(matches!(
+            reader.receipt(2, B256::ZERO, 100).await,
+            Err(RefundReadError::UnknownChain(2))
+        ));
+        server.abort();
+        let _ = server.await;
+        Ok(())
+    })
+    .await
 }
 
 #[tokio::test]
 async fn worker_shutdown_cancels_a_hung_read() -> Result<()> {
-    let Some(database) = TestDatabase::create().await? else {
-        return Ok(());
-    };
-    let result = async {
+    support::with_database(async |database| {
         let pool = &database.app_pool;
         seed::initialize_dual_chain(pool, 1).await?;
         let admin_key = SigningKey::from_bytes(&[50; 32]);
@@ -2278,18 +2187,13 @@ async fn worker_shutdown_cancels_a_hung_read() -> Result<()> {
         cancellation.cancel();
         tokio::time::timeout(StdDuration::from_millis(100), task).await??;
         Ok(())
-    }
-    .await;
-    let cleanup = database.cleanup().await;
-    result.and(cleanup)
+    })
+    .await
 }
 
 #[tokio::test]
 async fn admin_nudge_reschedules_only_a_deposit_the_pump_claims() -> Result<()> {
-    let Some(database) = TestDatabase::create().await? else {
-        return Ok(());
-    };
-    let result = async {
+    support::with_database(async |database| {
         let admin_key = SigningKey::from_bytes(&[53; 32]);
         let (product, _) = seed_product(&database.app_pool, "phala-cloud").await?;
         let pool = &database.app_pool;
@@ -2371,18 +2275,13 @@ async fn admin_nudge_reschedules_only_a_deposit_the_pump_claims() -> Result<()> 
             "{audits:?}"
         );
         Ok(())
-    }
-    .await;
-    let cleanup = database.cleanup().await;
-    result.and(cleanup)
+    })
+    .await
 }
 
 #[tokio::test]
 async fn admin_daily_report_uses_seeded_integer_facts() -> Result<()> {
-    let Some(database) = TestDatabase::create().await? else {
-        return Ok(());
-    };
-    let result = async {
+    support::with_database(async |database| {
         let admin_key = SigningKey::from_bytes(&[52; 32]);
         let (product, _) = seed_product(&database.app_pool, "phala-cloud").await?;
         let rejected = seed_rejected_deposit(&database.app_pool, product.id, "report-rejected", 100).await?;
@@ -2510,10 +2409,7 @@ async fn admin_daily_report_uses_seeded_integer_facts() -> Result<()> {
         ensure!(unrouted["rejected_holds_atomic"] == "25");
         ensure!(unrouted["deposits_by_state"]["rejected"] == 1);
         Ok(())
-    }
-    .await;
-    let cleanup = database.cleanup().await;
-    result.and(cleanup)
+    }).await
 }
 
 async fn refund_rpc(Json(request): Json<Value>) -> Json<Value> {
@@ -3419,7 +3315,7 @@ async fn response_json(response: axum::response::Response) -> Result<Value> {
 #[tokio::test]
 #[tracing_test::traced_test]
 async fn list_activation_rescreens_pending_refund_and_stale_hit_still_denies() -> Result<()> {
-    support::with_database(|db|Box::pin(async move {
+    support::with_database(async |db| {
         let (_,_,_,refund)=pending_credited_refund(&db.app_pool).await?;
         let id=Uuid::new_v4();
         let address:Address=REFUND_DESTINATION.parse()?;
@@ -3441,7 +3337,7 @@ async fn list_activation_rescreens_pending_refund_and_stale_hit_still_denies() -
         sqlx::query("UPDATE sanctions_list_snapshots SET verified_at=now()-interval '25 hours'").execute(&db.app_pool).await?;
         ensure!(source.screen(&route,address).await==DestinationScreening::Sanctioned);
         Ok(())
-    })).await
+    }).await
 }
 
 fn test_heads(number: u64) -> topup::scanner::FinalizedHeads {
@@ -3648,47 +3544,45 @@ mod event_driven {
 
     #[tokio::test]
     async fn typical_refund_waits_for_published_checkpoint_and_costs_seven_calls() -> Result<()> {
-        support::with_database(|database| {
-            Box::pin(async move {
-                let pool = &database.app_pool;
-                let (_, _, id, time) = attached(pool).await?;
-                let a = Endpoint::start().await?;
-                let b = Endpoint::start().await?;
-                a.state.receipt(REFUND_TX, 90, 100);
-                b.state.receipt(REFUND_TX, 90, 100);
-                let heads = test_heads(89);
-                let worker = worker(pool, &a, &b, &heads);
-                ensure!(worker.check_once_at(time).await? == Verification::Waiting);
-                ensure!(a.state.total() == 1 && b.state.total() == 0);
-                for minute in [1, 2, 5, 10, 60] {
-                    ensure!(
-                        worker
-                            .check_once_at(time + Duration::minutes(minute))
-                            .await?
-                            == Verification::Idle
-                    );
-                    ensure!(
-                        a.state.total() == 1 && b.state.total() == 0,
-                        "phase B performed RPC"
-                    );
-                }
-                heads.publish(
-                    1,
-                    topup_adapters::chain::evm::FinalizedHead { number: 90, time },
+        support::with_database(async |database| {
+            let pool = &database.app_pool;
+            let (_, _, id, time) = attached(pool).await?;
+            let a = Endpoint::start().await?;
+            let b = Endpoint::start().await?;
+            a.state.receipt(REFUND_TX, 90, 100);
+            b.state.receipt(REFUND_TX, 90, 100);
+            let heads = test_heads(89);
+            let worker = worker(pool, &a, &b, &heads);
+            ensure!(worker.check_once_at(time).await? == Verification::Waiting);
+            ensure!(a.state.total() == 1 && b.state.total() == 0);
+            for minute in [1, 2, 5, 10, 60] {
+                ensure!(
+                    worker
+                        .check_once_at(time + Duration::minutes(minute))
+                        .await?
+                        == Verification::Idle
                 );
                 ensure!(
-                    worker.check_once_at(time + Duration::minutes(60)).await?
-                        == Verification::Succeeded
+                    a.state.total() == 1 && b.state.total() == 0,
+                    "phase B performed RPC"
                 );
-                ensure!(a.state.total() == 4 && b.state.total() == 3);
-                ensure!(
-                    a.state.count("eth_getBlockByNumber") == 1
-                        && b.state.count("eth_getBlockByNumber") == 1,
-                    "checkpoint header was reread"
-                );
-                ensure!(refund_status(pool, id).await? == "succeeded");
-                Ok(())
-            })
+            }
+            heads.publish(
+                1,
+                topup_adapters::chain::evm::FinalizedHead { number: 90, time },
+            );
+            ensure!(
+                worker.check_once_at(time + Duration::minutes(60)).await?
+                    == Verification::Succeeded
+            );
+            ensure!(a.state.total() == 4 && b.state.total() == 3);
+            ensure!(
+                a.state.count("eth_getBlockByNumber") == 1
+                    && b.state.count("eth_getBlockByNumber") == 1,
+                "checkpoint header was reread"
+            );
+            ensure!(refund_status(pool, id).await? == "succeeded");
+            Ok(())
         })
         .await
     }
@@ -3696,107 +3590,98 @@ mod event_driven {
     #[tokio::test]
     async fn absent_receipts_use_sixty_calls_in_first_day_and_preserve_cadence_on_restart()
     -> Result<()> {
-        support::with_database(|database| {
-            Box::pin(async move {
-                let pool = &database.app_pool;
-                let (_, _, id, time) = attached(pool).await?;
-                let a = Endpoint::start().await?;
-                let b = Endpoint::start().await?;
-                let heads = test_heads(100);
-                let mut now = time;
-                let mut ticks = Vec::new();
-                while now < time + Duration::days(1) {
-                    // Reconstructing the worker simulates a restart: all cadence state is durable.
-                    let worker = worker(pool, &a, &b, &heads);
-                    ensure!(worker.check_once_at(now).await? == Verification::Waiting);
-                    ticks.push((now - time).num_minutes());
-                    now = next(pool, id).await?;
-                    ensure!(
-                        worker.check_once_at(now - Duration::seconds(1)).await?
-                            == Verification::Idle
-                    );
-                }
-                ensure!(ticks.starts_with(&[
-                    0, 1, 2, 5, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 180
-                ]));
-                ensure!(
-                    a.state.count("eth_getTransactionReceipt") == 37
-                        && b.state.count("eth_getTransactionReceipt") == 23,
-                    "read {}, verify {}",
-                    a.state.total(),
-                    b.state.total()
-                );
-                ensure!(
-                    a.state.count("eth_getTransactionByHash") == 1
-                        && b.state.count("eth_getTransactionByHash") == 1
-                        && a.state.count("eth_getBlockByNumber") == 0
-                );
-                let later = time + Duration::days(365);
+        support::with_database(async |database| {
+            let pool = &database.app_pool;
+            let (_, _, id, time) = attached(pool).await?;
+            let a = Endpoint::start().await?;
+            let b = Endpoint::start().await?;
+            let heads = test_heads(100);
+            let mut now = time;
+            let mut ticks = Vec::new();
+            while now < time + Duration::days(1) {
+                // Reconstructing the worker simulates a restart: all cadence state is durable.
                 let worker = worker(pool, &a, &b, &heads);
-                ensure!(worker.check_once_at(later).await? == Verification::Waiting);
+                ensure!(worker.check_once_at(now).await? == Verification::Waiting);
+                ticks.push((now - time).num_minutes());
+                now = next(pool, id).await?;
                 ensure!(
-                    worker.check_once_at(later + Duration::minutes(59)).await?
-                        == Verification::Idle
+                    worker.check_once_at(now - Duration::seconds(1)).await? == Verification::Idle
                 );
-                ensure!(
-                    worker.check_once_at(later + Duration::hours(6)).await?
-                        == Verification::Waiting
-                );
-                ensure!(refund_status(pool, id).await? == "pending");
-                Ok(())
-            })
+            }
+            ensure!(ticks.starts_with(&[
+                0, 1, 2, 5, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 180
+            ]));
+            ensure!(
+                a.state.count("eth_getTransactionReceipt") == 37
+                    && b.state.count("eth_getTransactionReceipt") == 23,
+                "read {}, verify {}",
+                a.state.total(),
+                b.state.total()
+            );
+            ensure!(
+                a.state.count("eth_getTransactionByHash") == 1
+                    && b.state.count("eth_getTransactionByHash") == 1
+                    && a.state.count("eth_getBlockByNumber") == 0
+            );
+            let later = time + Duration::days(365);
+            let worker = worker(pool, &a, &b, &heads);
+            ensure!(worker.check_once_at(later).await? == Verification::Waiting);
+            ensure!(
+                worker.check_once_at(later + Duration::minutes(59)).await? == Verification::Idle
+            );
+            ensure!(
+                worker.check_once_at(later + Duration::hours(6)).await? == Verification::Waiting
+            );
+            ensure!(refund_status(pool, id).await? == "pending");
+            Ok(())
         })
         .await
     }
 
     #[tokio::test]
     async fn disagreeing_receipts_back_off_to_six_hours_and_cache_origin_once() -> Result<()> {
-        support::with_database(|database| {
-            Box::pin(async move {
-                let pool = &database.app_pool;
-                let (_, _, id, time) = attached(pool).await?;
-                let a = Endpoint::start().await?;
-                let b = Endpoint::start().await?;
-                let heads = test_heads(100);
-                a.state.receipt(REFUND_TX, 90, 100);
-                b.state.receipt(REFUND_TX, 90, 101);
-                let mut now = time;
-                let mut checks = 0;
-                while now < time + Duration::days(1) {
-                    let worker = worker(pool, &a, &b, &heads);
-                    ensure!(worker.check_once_at(now).await? == Verification::Waiting);
-                    checks += 1;
-                    let due = next(pool, id).await?;
-                    ensure!(
-                        due - now
-                            == if checks == 1 {
-                                Duration::minutes(10)
-                            } else {
-                                Duration::hours(1)
-                            }
-                    );
-                    ensure!(
-                        worker.check_once_at(due - Duration::seconds(1)).await?
-                            == Verification::Idle
-                    );
-                    now = due;
-                }
-                ensure!(checks == 25 && a.state.total() == 52 && b.state.total() == 51);
-                ensure!(a.state.total() <= 80 && b.state.total() <= 80);
-                ensure!(
-                    a.state.count("eth_getTransactionByHash") == 1
-                        && b.state.count("eth_getTransactionByHash") == 1
-                );
+        support::with_database(async |database| {
+            let pool = &database.app_pool;
+            let (_, _, id, time) = attached(pool).await?;
+            let a = Endpoint::start().await?;
+            let b = Endpoint::start().await?;
+            let heads = test_heads(100);
+            a.state.receipt(REFUND_TX, 90, 100);
+            b.state.receipt(REFUND_TX, 90, 101);
+            let mut now = time;
+            let mut checks = 0;
+            while now < time + Duration::days(1) {
                 let worker = worker(pool, &a, &b, &heads);
                 ensure!(worker.check_once_at(now).await? == Verification::Waiting);
-                ensure!(next(pool, id).await? - now == Duration::hours(6));
-                b.state.receipt(REFUND_TX, 90, 100);
+                checks += 1;
+                let due = next(pool, id).await?;
                 ensure!(
-                    worker.check_once_at(now + Duration::hours(6)).await?
-                        == Verification::Succeeded
+                    due - now
+                        == if checks == 1 {
+                            Duration::minutes(10)
+                        } else {
+                            Duration::hours(1)
+                        }
                 );
-                Ok(())
-            })
+                ensure!(
+                    worker.check_once_at(due - Duration::seconds(1)).await? == Verification::Idle
+                );
+                now = due;
+            }
+            ensure!(checks == 25 && a.state.total() == 52 && b.state.total() == 51);
+            ensure!(a.state.total() <= 80 && b.state.total() <= 80);
+            ensure!(
+                a.state.count("eth_getTransactionByHash") == 1
+                    && b.state.count("eth_getTransactionByHash") == 1
+            );
+            let worker = worker(pool, &a, &b, &heads);
+            ensure!(worker.check_once_at(now).await? == Verification::Waiting);
+            ensure!(next(pool, id).await? - now == Duration::hours(6));
+            b.state.receipt(REFUND_TX, 90, 100);
+            ensure!(
+                worker.check_once_at(now + Duration::hours(6)).await? == Verification::Succeeded
+            );
+            Ok(())
         })
         .await
     }
@@ -3804,48 +3689,46 @@ mod event_driven {
     #[tokio::test]
     async fn late_inclusion_and_unknown_origin_stay_within_eighty_calls_per_endpoint() -> Result<()>
     {
-        support::with_database(|database| {
-            Box::pin(async move {
-                let pool = &database.app_pool;
-                let (_, _, id, time) = attached(pool).await?;
-                let a = Endpoint::start().await?;
-                let b = Endpoint::start().await?;
-                let heads = test_heads(100);
-                a.state
-                    .unknown_origins
-                    .lock()
-                    .expect("origins")
-                    .insert(REFUND_TX.to_owned());
-                b.state
-                    .unknown_origins
-                    .lock()
-                    .expect("origins")
-                    .insert(REFUND_TX.to_owned());
-                let worker = worker(pool, &a, &b, &heads);
-                let mut now = time;
-                while now < time + Duration::hours(2) {
-                    ensure!(worker.check_once_at(now).await? == Verification::Waiting);
-                    now = next(pool, id).await?;
-                }
-                a.state.receipt(REFUND_TX, 90, 100);
-                b.state.receipt(REFUND_TX, 90, 101);
-                while now < time + Duration::days(1) {
-                    ensure!(worker.check_once_at(now).await? == Verification::Waiting);
-                    now = next(pool, id).await?;
-                }
-                ensure!(
-                    a.state.total() <= 80 && b.state.total() <= 80,
-                    "read {}, verify {}",
-                    a.state.total(),
-                    b.state.total()
-                );
-                ensure!(
-                    a.state.count("eth_getTransactionByHash") == 4
-                        && b.state.count("eth_getTransactionByHash") == 4
-                );
-                ensure!(refund_status(pool, id).await? == "pending");
-                Ok(())
-            })
+        support::with_database(async |database| {
+            let pool = &database.app_pool;
+            let (_, _, id, time) = attached(pool).await?;
+            let a = Endpoint::start().await?;
+            let b = Endpoint::start().await?;
+            let heads = test_heads(100);
+            a.state
+                .unknown_origins
+                .lock()
+                .expect("origins")
+                .insert(REFUND_TX.to_owned());
+            b.state
+                .unknown_origins
+                .lock()
+                .expect("origins")
+                .insert(REFUND_TX.to_owned());
+            let worker = worker(pool, &a, &b, &heads);
+            let mut now = time;
+            while now < time + Duration::hours(2) {
+                ensure!(worker.check_once_at(now).await? == Verification::Waiting);
+                now = next(pool, id).await?;
+            }
+            a.state.receipt(REFUND_TX, 90, 100);
+            b.state.receipt(REFUND_TX, 90, 101);
+            while now < time + Duration::days(1) {
+                ensure!(worker.check_once_at(now).await? == Verification::Waiting);
+                now = next(pool, id).await?;
+            }
+            ensure!(
+                a.state.total() <= 80 && b.state.total() <= 80,
+                "read {}, verify {}",
+                a.state.total(),
+                b.state.total()
+            );
+            ensure!(
+                a.state.count("eth_getTransactionByHash") == 4
+                    && b.state.count("eth_getTransactionByHash") == 4
+            );
+            ensure!(refund_status(pool, id).await? == "pending");
+            Ok(())
         })
         .await
     }
@@ -3853,58 +3736,50 @@ mod event_driven {
     #[tokio::test]
     async fn hourly_verify_hint_survives_a_lagging_read_and_reorg_returns_to_checkpoint_wait()
     -> Result<()> {
-        support::with_database(|database| {
-            Box::pin(async move {
-                let pool = &database.app_pool;
-                let (_, _, id, time) = attached(pool).await?;
-                let a = Endpoint::start().await?;
-                let b = Endpoint::start().await?;
-                let heads = test_heads(89);
-                b.state.receipt(REFUND_TX, 90, 100);
-                let worker = worker(pool, &a, &b, &heads);
-                let mut now = time;
-                while now < time + Duration::hours(1) {
-                    ensure!(worker.check_once_at(now).await? == Verification::Waiting);
-                    now = next(pool, id).await?;
-                }
-                ensure!(b.state.count("eth_getTransactionReceipt") == 0);
+        support::with_database(async |database| {
+            let pool = &database.app_pool;
+            let (_, _, id, time) = attached(pool).await?;
+            let a = Endpoint::start().await?;
+            let b = Endpoint::start().await?;
+            let heads = test_heads(89);
+            b.state.receipt(REFUND_TX, 90, 100);
+            let worker = worker(pool, &a, &b, &heads);
+            let mut now = time;
+            while now < time + Duration::hours(1) {
                 ensure!(worker.check_once_at(now).await? == Verification::Waiting);
-                ensure!(
-                    b.state.count("eth_getTransactionReceipt") == 1,
-                    "verify did not discover the inclusion"
-                );
-                let count = (a.state.total(), b.state.total());
-                ensure!(
-                    worker.check_once_at(now + Duration::minutes(10)).await? == Verification::Idle
-                );
-                ensure!(count == (a.state.total(), b.state.total()));
-                // Both providers now have the receipt, moved by a reorg beyond the old checkpoint.
-                a.state.receipt(REFUND_TX, 110, 100);
-                b.state.receipt(REFUND_TX, 110, 100);
-                heads.publish(
-                    1,
-                    topup_adapters::chain::evm::FinalizedHead { number: 100, time },
-                );
-                ensure!(
-                    worker.check_once_at(now + Duration::minutes(10)).await?
-                        == Verification::Waiting
-                );
-                let count = (a.state.total(), b.state.total());
-                ensure!(
-                    worker.check_once_at(now + Duration::hours(2)).await? == Verification::Idle
-                );
-                ensure!(count == (a.state.total(), b.state.total()));
-                heads.publish(
-                    1,
-                    topup_adapters::chain::evm::FinalizedHead { number: 110, time },
-                );
-                ensure!(
-                    worker.check_once_at(now + Duration::hours(2)).await?
-                        == Verification::Succeeded
-                );
-                ensure!(refund_status(pool, id).await? == "succeeded");
-                Ok(())
-            })
+                now = next(pool, id).await?;
+            }
+            ensure!(b.state.count("eth_getTransactionReceipt") == 0);
+            ensure!(worker.check_once_at(now).await? == Verification::Waiting);
+            ensure!(
+                b.state.count("eth_getTransactionReceipt") == 1,
+                "verify did not discover the inclusion"
+            );
+            let count = (a.state.total(), b.state.total());
+            ensure!(worker.check_once_at(now + Duration::minutes(10)).await? == Verification::Idle);
+            ensure!(count == (a.state.total(), b.state.total()));
+            // Both providers now have the receipt, moved by a reorg beyond the old checkpoint.
+            a.state.receipt(REFUND_TX, 110, 100);
+            b.state.receipt(REFUND_TX, 110, 100);
+            heads.publish(
+                1,
+                topup_adapters::chain::evm::FinalizedHead { number: 100, time },
+            );
+            ensure!(
+                worker.check_once_at(now + Duration::minutes(10)).await? == Verification::Waiting
+            );
+            let count = (a.state.total(), b.state.total());
+            ensure!(worker.check_once_at(now + Duration::hours(2)).await? == Verification::Idle);
+            ensure!(count == (a.state.total(), b.state.total()));
+            heads.publish(
+                1,
+                topup_adapters::chain::evm::FinalizedHead { number: 110, time },
+            );
+            ensure!(
+                worker.check_once_at(now + Duration::hours(2)).await? == Verification::Succeeded
+            );
+            ensure!(refund_status(pool, id).await? == "succeeded");
+            Ok(())
         })
         .await
     }
@@ -3912,46 +3787,43 @@ mod event_driven {
     #[tokio::test]
     async fn captured_pending_origin_resolves_replacement_after_both_nodes_evict_original()
     -> Result<()> {
-        support::with_database(|database| {
-            Box::pin(async move {
-                let pool = &database.app_pool;
-                let (merchant, id, uuid, time) = attached(pool).await?;
-                let a = Endpoint::start().await?;
-                let b = Endpoint::start().await?;
-                let heads = test_heads(100);
-                let worker = worker(pool, &a, &b, &heads);
-                ensure!(worker.check_once_at(time).await? == Verification::Waiting);
-                let origin: (Option<String>, Option<String>) =
-                    sqlx::query_as("SELECT tx_from,tx_nonce::text FROM refunds WHERE id=$1")
-                        .bind(uuid)
-                        .fetch_one(pool)
-                        .await?;
-                ensure!(origin == (Some(REFUND_SENDER.to_owned()), Some("5".to_owned())));
-                for endpoint in [&a, &b] {
-                    endpoint
-                        .state
-                        .unknown_origins
-                        .lock()
-                        .expect("origins")
-                        .insert(REFUND_TX.to_owned());
-                    endpoint.state.receipt(OTHER_TX, 90, 0);
-                }
-                let (status, body) = merchant
-                    .post(
-                        &format!("/v1/refunds/{id}/mark_paid"),
-                        serde_json::to_vec(&json!({
-                            "transaction_hash": REFUND_TX, "replacement_transaction_hash": OTHER_TX,
-                        }))?,
-                    )
+        support::with_database(async |database| {
+            let pool = &database.app_pool;
+            let (merchant, id, uuid, time) = attached(pool).await?;
+            let a = Endpoint::start().await?;
+            let b = Endpoint::start().await?;
+            let heads = test_heads(100);
+            let worker = worker(pool, &a, &b, &heads);
+            ensure!(worker.check_once_at(time).await? == Verification::Waiting);
+            let origin: (Option<String>, Option<String>) =
+                sqlx::query_as("SELECT tx_from,tx_nonce::text FROM refunds WHERE id=$1")
+                    .bind(uuid)
+                    .fetch_one(pool)
                     .await?;
-                ensure!(status == StatusCode::OK, "{body}");
-                ensure!(
-                    worker.check_once_at(time + Duration::minutes(1)).await?
-                        == Verification::Failed
-                );
-                ensure!(refund_status(pool, uuid).await? == "failed");
-                Ok(())
-            })
+            ensure!(origin == (Some(REFUND_SENDER.to_owned()), Some("5".to_owned())));
+            for endpoint in [&a, &b] {
+                endpoint
+                    .state
+                    .unknown_origins
+                    .lock()
+                    .expect("origins")
+                    .insert(REFUND_TX.to_owned());
+                endpoint.state.receipt(OTHER_TX, 90, 0);
+            }
+            let (status, body) = merchant
+                .post(
+                    &format!("/v1/refunds/{id}/mark_paid"),
+                    serde_json::to_vec(&json!({
+                        "transaction_hash": REFUND_TX, "replacement_transaction_hash": OTHER_TX,
+                    }))?,
+                )
+                .await?;
+            ensure!(status == StatusCode::OK, "{body}");
+            ensure!(
+                worker.check_once_at(time + Duration::minutes(1)).await? == Verification::Failed
+            );
+            ensure!(refund_status(pool, uuid).await? == "failed");
+            Ok(())
         })
         .await
     }
@@ -3963,134 +3835,129 @@ mod event_driven {
         use alloy_signer::SignerSync;
         use alloy_signer_local::PrivateKeySigner;
 
-        support::with_database(|database| {
-            Box::pin(async move {
-                let pool = &database.app_pool;
-                let signer = PrivateKeySigner::from_bytes(&B256::repeat_byte(0x55))?;
-                let transaction = TxEip7702 {
-                    chain_id: 1,
-                    nonce: 5,
-                    ..Default::default()
-                };
-                let signature = signer.sign_hash_sync(&transaction.signature_hash())?;
-                let envelope: TxEnvelope = transaction.into_signed(signature).into();
-                let hash = format!("{:#x}", envelope.tx_hash());
-                let raw = format!("0x{}", hex::encode(envelope.encoded_2718()));
-                let (merchant, id, uuid, time) = attached_transaction(pool, &hash).await?;
-                let a = Endpoint::start().await?;
-                let b = Endpoint::start().await?;
-                for endpoint in [&a, &b] {
-                    endpoint
-                        .state
-                        .unknown_origins
-                        .lock()
-                        .expect("origins")
-                        .insert(hash.clone());
-                }
-                let heads = test_heads(100);
-                let worker = worker(pool, &a, &b, &heads);
-                for minute in [0, 10, 60, 120, 180] {
-                    ensure!(
-                        worker
-                            .check_once_at(time + Duration::minutes(minute))
-                            .await?
-                            == Verification::Waiting
-                    );
-                }
+        support::with_database(async |database| {
+            let pool = &database.app_pool;
+            let signer = PrivateKeySigner::from_bytes(&B256::repeat_byte(0x55))?;
+            let transaction = TxEip7702 {
+                chain_id: 1,
+                nonce: 5,
+                ..Default::default()
+            };
+            let signature = signer.sign_hash_sync(&transaction.signature_hash())?;
+            let envelope: TxEnvelope = transaction.into_signed(signature).into();
+            let hash = format!("{:#x}", envelope.tx_hash());
+            let raw = format!("0x{}", hex::encode(envelope.encoded_2718()));
+            let (merchant, id, uuid, time) = attached_transaction(pool, &hash).await?;
+            let a = Endpoint::start().await?;
+            let b = Endpoint::start().await?;
+            for endpoint in [&a, &b] {
+                endpoint
+                    .state
+                    .unknown_origins
+                    .lock()
+                    .expect("origins")
+                    .insert(hash.clone());
+            }
+            let heads = test_heads(100);
+            let worker = worker(pool, &a, &b, &heads);
+            for minute in [0, 10, 60, 120, 180] {
                 ensure!(
-                    a.state.count("eth_getTransactionByHash") == 3
-                        && b.state.count("eth_getTransactionByHash") == 3
+                    worker
+                        .check_once_at(time + Duration::minutes(minute))
+                        .await?
+                        == Verification::Waiting
                 );
-                let origin: Option<String> =
-                    sqlx::query_scalar("SELECT tx_from FROM refunds WHERE id=$1")
-                        .bind(uuid)
-                        .fetch_one(pool)
-                        .await?;
-                ensure!(origin.is_none());
-                let path = format!("/v1/refunds/{id}/mark_paid");
-                for bad in ["0xzz".to_owned(), format!("{raw}00")] {
-                    let (status, body) = merchant
-                        .post(
-                            &path,
-                            serde_json::to_vec(&json!({
-                                "transaction_hash": hash, "replacement_transaction_hash": OTHER_TX,
-                                "original_signed_transaction": bad,
-                            }))?,
-                        )
-                        .await?;
-                    ensure!(
-                        status == StatusCode::BAD_REQUEST
-                            && body["error"]["param"] == "original_signed_transaction",
-                        "{body}"
-                    );
-                }
-                // Raw proof alone cannot declare a drop, and cannot be supplied without a candidate.
-                let (status, _) = merchant
-                    .post(
-                        &path,
-                        serde_json::to_vec(&json!({
-                            "transaction_hash": hash, "original_signed_transaction": raw,
-                        }))?,
-                    )
+            }
+            ensure!(
+                a.state.count("eth_getTransactionByHash") == 3
+                    && b.state.count("eth_getTransactionByHash") == 3
+            );
+            let origin: Option<String> =
+                sqlx::query_scalar("SELECT tx_from FROM refunds WHERE id=$1")
+                    .bind(uuid)
+                    .fetch_one(pool)
                     .await?;
-                ensure!(status == StatusCode::BAD_REQUEST);
-                let calls = (a.state.total(), b.state.total());
+            ensure!(origin.is_none());
+            let path = format!("/v1/refunds/{id}/mark_paid");
+            for bad in ["0xzz".to_owned(), format!("{raw}00")] {
                 let (status, body) = merchant
                     .post(
                         &path,
                         serde_json::to_vec(&json!({
                             "transaction_hash": hash, "replacement_transaction_hash": OTHER_TX,
-                            "original_signed_transaction": raw,
+                            "original_signed_transaction": bad,
                         }))?,
                     )
                     .await?;
                 ensure!(
-                    status == StatusCode::OK && body["status"] == "pending",
+                    status == StatusCode::BAD_REQUEST
+                        && body["error"]["param"] == "original_signed_transaction",
                     "{body}"
                 );
-                ensure!(
-                    calls == (a.state.total(), b.state.total()),
-                    "signed proof made RPC calls"
-                );
-                let origin: (Option<String>, Option<String>) =
-                    sqlx::query_as("SELECT tx_from,tx_nonce::text FROM refunds WHERE id=$1")
-                        .bind(uuid)
-                        .fetch_one(pool)
-                        .await?;
-                ensure!(
-                    origin
-                        == (
-                            Some(format!("{:#x}", signer.address())),
-                            Some("5".to_owned())
-                        )
-                );
-                for endpoint in [&a, &b] {
-                    endpoint.state.receipt(OTHER_TX, 90, 0);
-                    endpoint
-                        .state
-                        .origins
-                        .lock()
-                        .expect("origins")
-                        .insert(OTHER_TX.to_owned(), (format!("{:#x}", signer.address()), 5));
-                }
-                ensure!(
-                    worker.check_once_at(time + Duration::hours(4)).await? == Verification::Failed
-                );
-                // Only the replacement's origin was fetched: the original stays evicted on both.
-                ensure!(
-                    a.state.count("eth_getTransactionByHash") == 4
-                        && b.state.count("eth_getTransactionByHash") == 4
-                );
-                let (_, body) = merchant
-                    .call(Method::GET, &format!("/v1/refunds/{id}"), Vec::new())
+            }
+            // Raw proof alone cannot declare a drop, and cannot be supplied without a candidate.
+            let (status, _) = merchant
+                .post(
+                    &path,
+                    serde_json::to_vec(&json!({
+                        "transaction_hash": hash, "original_signed_transaction": raw,
+                    }))?,
+                )
+                .await?;
+            ensure!(status == StatusCode::BAD_REQUEST);
+            let calls = (a.state.total(), b.state.total());
+            let (status, body) = merchant
+                .post(
+                    &path,
+                    serde_json::to_vec(&json!({
+                        "transaction_hash": hash, "replacement_transaction_hash": OTHER_TX,
+                        "original_signed_transaction": raw,
+                    }))?,
+                )
+                .await?;
+            ensure!(
+                status == StatusCode::OK && body["status"] == "pending",
+                "{body}"
+            );
+            ensure!(
+                calls == (a.state.total(), b.state.total()),
+                "signed proof made RPC calls"
+            );
+            let origin: (Option<String>, Option<String>) =
+                sqlx::query_as("SELECT tx_from,tx_nonce::text FROM refunds WHERE id=$1")
+                    .bind(uuid)
+                    .fetch_one(pool)
                     .await?;
-                ensure!(
-                    body["failure_reason"] == "transaction_dropped"
-                        && body["transaction_hash"] == hash,
-                    "{body}"
-                );
-                Ok(())
-            })
+            ensure!(
+                origin
+                    == (
+                        Some(format!("{:#x}", signer.address())),
+                        Some("5".to_owned())
+                    )
+            );
+            for endpoint in [&a, &b] {
+                endpoint.state.receipt(OTHER_TX, 90, 0);
+                endpoint
+                    .state
+                    .origins
+                    .lock()
+                    .expect("origins")
+                    .insert(OTHER_TX.to_owned(), (format!("{:#x}", signer.address()), 5));
+            }
+            ensure!(worker.check_once_at(time + Duration::hours(4)).await? == Verification::Failed);
+            // Only the replacement's origin was fetched: the original stays evicted on both.
+            ensure!(
+                a.state.count("eth_getTransactionByHash") == 4
+                    && b.state.count("eth_getTransactionByHash") == 4
+            );
+            let (_, body) = merchant
+                .call(Method::GET, &format!("/v1/refunds/{id}"), Vec::new())
+                .await?;
+            ensure!(
+                body["failure_reason"] == "transaction_dropped" && body["transaction_hash"] == hash,
+                "{body}"
+            );
+            Ok(())
         })
         .await
     }
@@ -4099,8 +3966,7 @@ mod event_driven {
     async fn exhausted_replacement_renews_only_on_explicit_post_after_twenty_four_hours()
     -> Result<()> {
         for included in [false, true] {
-            support::with_database(|database| {
-                Box::pin(async move {
+            support::with_database(async |database| {
                     let pool = &database.app_pool;
                     let (merchant, id, uuid, time) = attached(pool).await?;
                     // Model setup crossing a second boundary before the replacement POST.
@@ -4171,8 +4037,7 @@ mod event_driven {
                     ).bind(uuid).fetch_one(pool).await?);
                     ensure!(worker.check_once_at(now).await? == Verification::Failed);
                     Ok(())
-                })
-            }).await?;
+                }).await?;
         }
         Ok(())
     }
@@ -4180,150 +4045,143 @@ mod event_driven {
     #[tokio::test]
     async fn replacement_requires_dual_finalized_receipt_and_same_original_sender_and_nonce()
     -> Result<()> {
-        support::with_database(|database| {
-            Box::pin(async move {
-                let pool = &database.app_pool;
-                let (merchant, id, uuid, _) = attached(pool).await?;
-                let original: (chrono::DateTime<Utc>, String) =
-                    sqlx::query_as("SELECT paid_at,tx_hash FROM refunds WHERE id=$1")
-                        .bind(uuid)
-                        .fetch_one(pool)
-                        .await?;
-                let body = serde_json::to_vec(
-                    &json!({"transaction_hash":REFUND_TX,"replacement_transaction_hash":OTHER_TX}),
-                )?;
-                let (status, response) = merchant
-                    .post(&format!("/v1/refunds/{id}/mark_paid"), body.clone())
-                    .await?;
-                ensure!(
-                    status == StatusCode::OK && response["status"] == "pending",
-                    "{response}"
-                );
-                merchant
-                    .post(&format!("/v1/refunds/{id}/mark_paid"), body)
-                    .await?;
-                ensure!(
-                    original
-                        == sqlx::query_as::<_, (chrono::DateTime<Utc>, String)>(
-                            "SELECT paid_at,tx_hash FROM refunds WHERE id=$1"
-                        )
-                        .bind(uuid)
-                        .fetch_one(pool)
-                        .await?
-                );
-                // Attaching the candidate schedules it at database now(), after the original
-                // fixture clock. Anchor subsequent checks to the persisted due time.
-                let time = next(pool, uuid).await?;
-                let a = Endpoint::start().await?;
-                let b = Endpoint::start().await?;
-                let heads = test_heads(100);
-                b.state
-                    .unknown_origins
-                    .lock()
-                    .expect("unknown origins")
-                    .insert(REFUND_TX.to_owned());
-                a.state.receipt(OTHER_TX, 90, 0);
-                let worker = worker(pool, &a, &b, &heads);
-                // Candidate known on only one source cannot release the reservation.
-                ensure!(
-                    worker.check_once_at(time + Duration::seconds(1)).await?
-                        == Verification::Waiting
-                );
-                ensure!(refund_status(pool, uuid).await? == "pending");
-                b.state.receipt(OTHER_TX, 90, 0);
-                sqlx::query("UPDATE refunds SET next_check_at=$2 WHERE id=$1")
+        support::with_database(async |database| {
+            let pool = &database.app_pool;
+            let (merchant, id, uuid, _) = attached(pool).await?;
+            let original: (chrono::DateTime<Utc>, String) =
+                sqlx::query_as("SELECT paid_at,tx_hash FROM refunds WHERE id=$1")
                     .bind(uuid)
-                    .bind(time)
-                    .execute(pool)
+                    .fetch_one(pool)
                     .await?;
-                ensure!(
-                    worker.check_once_at(time + Duration::seconds(2)).await?
-                        == Verification::Waiting
-                );
-                ensure!(
-                    refund_status(pool, uuid).await? == "pending",
-                    "an unknown original origin released the reservation"
-                );
-                b.state
-                    .unknown_origins
-                    .lock()
-                    .expect("unknown origins")
-                    .clear();
-                // A nonce change alone (including EIP-7702 authorization) is not replacement proof.
-                b.state
-                    .origins
-                    .lock()
-                    .expect("origins")
-                    .insert(OTHER_TX.to_owned(), (REFUND_SENDER.to_owned(), 6));
-                sqlx::query("UPDATE refunds SET next_check_at=$2 WHERE id=$1")
-                    .bind(uuid)
-                    .bind(time)
-                    .execute(pool)
-                    .await?;
-                ensure!(
-                    worker.check_once_at(time + Duration::minutes(1)).await?
-                        == Verification::Waiting
-                );
-                ensure!(refund_status(pool, uuid).await? == "pending");
-                b.state
-                    .origins
-                    .lock()
-                    .expect("origins")
-                    .insert(OTHER_TX.to_owned(), (REFUND_DESTINATION.to_owned(), 5));
-                sqlx::query("UPDATE refunds SET next_check_at=$2 WHERE id=$1")
-                    .bind(uuid)
-                    .bind(time)
-                    .execute(pool)
-                    .await?;
-                ensure!(
-                    worker.check_once_at(time + Duration::minutes(2)).await?
-                        == Verification::Waiting
-                );
-                ensure!(refund_status(pool, uuid).await? == "pending");
-                b.state
-                    .origins
-                    .lock()
-                    .expect("origins")
-                    .insert(OTHER_TX.to_owned(), (REFUND_SENDER.to_owned(), 5));
-                sqlx::query("UPDATE refunds SET next_check_at=$2 WHERE id=$1")
-                    .bind(uuid)
-                    .bind(time)
-                    .execute(pool)
-                    .await?;
-                ensure!(
-                    worker.check_once_at(time + Duration::minutes(3)).await?
-                        == Verification::Failed
-                );
-                let (_, refund) = merchant
-                    .call(Method::GET, &format!("/v1/refunds/{id}"), Vec::new())
-                    .await?;
-                ensure!(
-                    refund["failure_reason"] == "transaction_dropped"
-                        && refund["transaction_hash"] == REFUND_TX,
-                    "{refund}"
-                );
-                let (status, replayed) = merchant
-                    .post(
-                        &format!("/v1/refunds/{id}/mark_paid"),
-                        serde_json::to_vec(&json!({
-                    "transaction_hash":REFUND_TX,"replacement_transaction_hash":OTHER_TX}))?,
+            let body = serde_json::to_vec(
+                &json!({"transaction_hash":REFUND_TX,"replacement_transaction_hash":OTHER_TX}),
+            )?;
+            let (status, response) = merchant
+                .post(&format!("/v1/refunds/{id}/mark_paid"), body.clone())
+                .await?;
+            ensure!(
+                status == StatusCode::OK && response["status"] == "pending",
+                "{response}"
+            );
+            merchant
+                .post(&format!("/v1/refunds/{id}/mark_paid"), body)
+                .await?;
+            ensure!(
+                original
+                    == sqlx::query_as::<_, (chrono::DateTime<Utc>, String)>(
+                        "SELECT paid_at,tx_hash FROM refunds WHERE id=$1"
                     )
+                    .bind(uuid)
+                    .fetch_one(pool)
+                    .await?
+            );
+            // Attaching the candidate schedules it at database now(), after the original
+            // fixture clock. Anchor subsequent checks to the persisted due time.
+            let time = next(pool, uuid).await?;
+            let a = Endpoint::start().await?;
+            let b = Endpoint::start().await?;
+            let heads = test_heads(100);
+            b.state
+                .unknown_origins
+                .lock()
+                .expect("unknown origins")
+                .insert(REFUND_TX.to_owned());
+            a.state.receipt(OTHER_TX, 90, 0);
+            let worker = worker(pool, &a, &b, &heads);
+            // Candidate known on only one source cannot release the reservation.
+            ensure!(
+                worker.check_once_at(time + Duration::seconds(1)).await? == Verification::Waiting
+            );
+            ensure!(refund_status(pool, uuid).await? == "pending");
+            b.state.receipt(OTHER_TX, 90, 0);
+            sqlx::query("UPDATE refunds SET next_check_at=$2 WHERE id=$1")
+                .bind(uuid)
+                .bind(time)
+                .execute(pool)
+                .await?;
+            ensure!(
+                worker.check_once_at(time + Duration::seconds(2)).await? == Verification::Waiting
+            );
+            ensure!(
+                refund_status(pool, uuid).await? == "pending",
+                "an unknown original origin released the reservation"
+            );
+            b.state
+                .unknown_origins
+                .lock()
+                .expect("unknown origins")
+                .clear();
+            // A nonce change alone (including EIP-7702 authorization) is not replacement proof.
+            b.state
+                .origins
+                .lock()
+                .expect("origins")
+                .insert(OTHER_TX.to_owned(), (REFUND_SENDER.to_owned(), 6));
+            sqlx::query("UPDATE refunds SET next_check_at=$2 WHERE id=$1")
+                .bind(uuid)
+                .bind(time)
+                .execute(pool)
+                .await?;
+            ensure!(
+                worker.check_once_at(time + Duration::minutes(1)).await? == Verification::Waiting
+            );
+            ensure!(refund_status(pool, uuid).await? == "pending");
+            b.state
+                .origins
+                .lock()
+                .expect("origins")
+                .insert(OTHER_TX.to_owned(), (REFUND_DESTINATION.to_owned(), 5));
+            sqlx::query("UPDATE refunds SET next_check_at=$2 WHERE id=$1")
+                .bind(uuid)
+                .bind(time)
+                .execute(pool)
+                .await?;
+            ensure!(
+                worker.check_once_at(time + Duration::minutes(2)).await? == Verification::Waiting
+            );
+            ensure!(refund_status(pool, uuid).await? == "pending");
+            b.state
+                .origins
+                .lock()
+                .expect("origins")
+                .insert(OTHER_TX.to_owned(), (REFUND_SENDER.to_owned(), 5));
+            sqlx::query("UPDATE refunds SET next_check_at=$2 WHERE id=$1")
+                .bind(uuid)
+                .bind(time)
+                .execute(pool)
+                .await?;
+            ensure!(
+                worker.check_once_at(time + Duration::minutes(3)).await? == Verification::Failed
+            );
+            let (_, refund) = merchant
+                .call(Method::GET, &format!("/v1/refunds/{id}"), Vec::new())
+                .await?;
+            ensure!(
+                refund["failure_reason"] == "transaction_dropped"
+                    && refund["transaction_hash"] == REFUND_TX,
+                "{refund}"
+            );
+            let (status, replayed) = merchant
+                .post(
+                    &format!("/v1/refunds/{id}/mark_paid"),
+                    serde_json::to_vec(&json!({
+                    "transaction_hash":REFUND_TX,"replacement_transaction_hash":OTHER_TX}))?,
+                )
+                .await?;
+            ensure!(
+                status == StatusCode::OK && replayed["status"] == "failed",
+                "{replayed}"
+            );
+            let events: i64 =
+                sqlx::query_scalar("SELECT count(*) FROM events WHERE type='refund.failed'")
+                    .fetch_one(pool)
                     .await?;
-                ensure!(
-                    status == StatusCode::OK && replayed["status"] == "failed",
-                    "{replayed}"
-                );
-                let events: i64 =
-                    sqlx::query_scalar("SELECT count(*) FROM events WHERE type='refund.failed'")
-                        .fetch_one(pool)
-                        .await?;
-                ensure!(
-                    events == 1
-                        && a.state.count("eth_getTransactionCount") == 0
-                        && b.state.count("eth_getTransactionCount") == 0
-                );
-                Ok(())
-            })
+            ensure!(
+                events == 1
+                    && a.state.count("eth_getTransactionCount") == 0
+                    && b.state.count("eth_getTransactionCount") == 0
+            );
+            Ok(())
         })
         .await
     }
@@ -4332,92 +4190,88 @@ mod event_driven {
 #[tokio::test]
 async fn account_refund_cap_is_atomic_across_modes_and_leaves_capacity_for_other_accounts()
 -> Result<()> {
-    support::with_database(|database| {
-        Box::pin(async move {
-            let pool = &database.app_pool;
-            seed::initialize_dual_chain(pool, 1).await?;
-            seed::initialize_dual_chain(pool, 11155111).await?;
-            let admin = SigningKey::from_bytes(&[43; 32]);
-            let mut test_route = route_fixture();
-            test_route.livemode = false;
-            test_route.chain.chain_id = 11155111;
-            let mut state = test_state_on_with_limits(
-                pool,
-                &admin,
-                Arc::new(StaticScreener::Listing),
-                Arc::default(),
-                vec![route_fixture()],
-                std::num::NonZeroU32::new(3).context("env cap")?,
-                10,
-            );
-            state.max_attached_pending_refunds_per_account = std::num::NonZeroU32::MIN;
-            let mut test_state = state.clone();
-            test_state.routes =
-                Arc::new(topup::routes::RouteSet::new(vec![test_route]).expect("test routes"));
-            let test_app = topup::api::router(test_state).0;
-            let app = topup::api::router(state).0;
-            let merchant = Merchant::seed(pool, &app, "capped-account").await?;
-            let test_key = seed::create_api_key(pool, merchant.account.id, false).await?;
-            seed::set_treasury(pool, merchant.account.id, false, 11155111, FIXTURE_TREASURY)
-                .await?;
-            let test_merchant = Merchant {
-                app: test_app,
-                account: merchant.account.clone(),
-                key: test_key,
-            };
-            let live_deposit =
-                seed_rejected_deposit(pool, merchant.account.id, "live", 100).await?;
-            let test_deposit = seed_deposit_in_mode(
-                pool,
-                merchant.account.id,
-                ("test", false),
-                100,
-                DepositState::Rejected,
-                Some(RejectReason::OutOfBounds),
+    support::with_database(async |database| {
+        let pool = &database.app_pool;
+        seed::initialize_dual_chain(pool, 1).await?;
+        seed::initialize_dual_chain(pool, 11155111).await?;
+        let admin = SigningKey::from_bytes(&[43; 32]);
+        let mut test_route = route_fixture();
+        test_route.livemode = false;
+        test_route.chain.chain_id = 11155111;
+        let mut state = test_state_on_with_limits(
+            pool,
+            &admin,
+            Arc::new(StaticScreener::Listing),
+            Arc::default(),
+            vec![route_fixture()],
+            std::num::NonZeroU32::new(3).context("env cap")?,
+            10,
+        );
+        state.max_attached_pending_refunds_per_account = std::num::NonZeroU32::MIN;
+        let mut test_state = state.clone();
+        test_state.routes =
+            Arc::new(topup::routes::RouteSet::new(vec![test_route]).expect("test routes"));
+        let test_app = topup::api::router(test_state).0;
+        let app = topup::api::router(state).0;
+        let merchant = Merchant::seed(pool, &app, "capped-account").await?;
+        let test_key = seed::create_api_key(pool, merchant.account.id, false).await?;
+        seed::set_treasury(pool, merchant.account.id, false, 11155111, FIXTURE_TREASURY).await?;
+        let test_merchant = Merchant {
+            app: test_app,
+            account: merchant.account.clone(),
+            key: test_key,
+        };
+        let live_deposit = seed_rejected_deposit(pool, merchant.account.id, "live", 100).await?;
+        let test_deposit = seed_deposit_in_mode(
+            pool,
+            merchant.account.id,
+            ("test", false),
+            100,
+            DepositState::Rejected,
+            Some(RejectReason::OutOfBounds),
+        )
+        .await?;
+        let live = merchant.refund(live_deposit, "100").await?;
+        let test = test_merchant.refund(test_deposit, "100").await?;
+        let live_path = format!("/v1/refunds/{live}/mark_paid");
+        let test_path = format!("/v1/refunds/{test}/mark_paid");
+        let (a, b) = tokio::join!(
+            merchant.post(&live_path, mark_paid_body(REFUND_TX)?),
+            test_merchant.post(&test_path, mark_paid_body(OTHER_TX)?)
+        );
+        let (a, body_a) = a?;
+        let (b, body_b) = b?;
+        ensure!(
+            (a == StatusCode::OK && b == StatusCode::UNPROCESSABLE_ENTITY)
+                || (b == StatusCode::OK && a == StatusCode::UNPROCESSABLE_ENTITY),
+            "{body_a}, {body_b}"
+        );
+        let other = Merchant::seed(pool, &app, "other-account").await?;
+        let deposit = seed_rejected_deposit(pool, other.account.id, "other", 100).await?;
+        let id = other.refund(deposit, "100").await?;
+        other.mark_paid(&id, REFUND_TX).await?;
+        let count: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM refunds WHERE status='pending' AND tx_hash IS NOT NULL",
+        )
+        .fetch_one(pool)
+        .await?;
+        ensure!(count == 2);
+        let (winner, id) = if a == StatusCode::OK {
+            (&merchant, &live)
+        } else {
+            (&test_merchant, &test)
+        };
+        winner
+            .mark_paid(
+                id,
+                if a == StatusCode::OK {
+                    REFUND_TX
+                } else {
+                    OTHER_TX
+                },
             )
             .await?;
-            let live = merchant.refund(live_deposit, "100").await?;
-            let test = test_merchant.refund(test_deposit, "100").await?;
-            let live_path = format!("/v1/refunds/{live}/mark_paid");
-            let test_path = format!("/v1/refunds/{test}/mark_paid");
-            let (a, b) = tokio::join!(
-                merchant.post(&live_path, mark_paid_body(REFUND_TX)?),
-                test_merchant.post(&test_path, mark_paid_body(OTHER_TX)?)
-            );
-            let (a, body_a) = a?;
-            let (b, body_b) = b?;
-            ensure!(
-                (a == StatusCode::OK && b == StatusCode::UNPROCESSABLE_ENTITY)
-                    || (b == StatusCode::OK && a == StatusCode::UNPROCESSABLE_ENTITY),
-                "{body_a}, {body_b}"
-            );
-            let other = Merchant::seed(pool, &app, "other-account").await?;
-            let deposit = seed_rejected_deposit(pool, other.account.id, "other", 100).await?;
-            let id = other.refund(deposit, "100").await?;
-            other.mark_paid(&id, REFUND_TX).await?;
-            let count: i64 = sqlx::query_scalar(
-                "SELECT count(*) FROM refunds WHERE status='pending' AND tx_hash IS NOT NULL",
-            )
-            .fetch_one(pool)
-            .await?;
-            ensure!(count == 2);
-            let (winner, id) = if a == StatusCode::OK {
-                (&merchant, &live)
-            } else {
-                (&test_merchant, &test)
-            };
-            winner
-                .mark_paid(
-                    id,
-                    if a == StatusCode::OK {
-                        REFUND_TX
-                    } else {
-                        OTHER_TX
-                    },
-                )
-                .await?;
-            Ok(())
-        })
+        Ok(())
     })
     .await
 }

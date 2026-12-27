@@ -208,10 +208,7 @@ async fn audit_actions(pool: &PgPool, account: Uuid) -> Result<Vec<(String, Stri
 /// can revoke the mode's keys. Every step is audited and is an event naming its actor.
 #[tokio::test]
 async fn operator_onboards_accounts_enables_live_mode_and_recovers_keys() -> Result<()> {
-    let Some(database) = TestDatabase::create().await? else {
-        return Ok(());
-    };
-    let result = async {
+    support::with_database(async |database| {
         let pool = &database.app_pool;
         let harness = Harness::new(pool, RateLimits::default())?;
 
@@ -469,20 +466,14 @@ async fn operator_onboards_accounts_enables_live_mode_and_recovers_keys() -> Res
             .collect();
         ensure!(modes == [json!(false), json!(true)]);
         Ok(())
-    }
-    .await;
-    let cleanup = database.cleanup().await;
-    result.and(cleanup)
+    }).await
 }
 
 /// Bearer keys only: valid, missing, other schemes, malformed, bad checksum, unknown, revoked,
 /// expired, and rolled keys within and after their overlap.
 #[tokio::test]
 async fn keys_authenticate_by_bearer_and_expire_or_revoke() -> Result<()> {
-    let Some(database) = TestDatabase::create().await? else {
-        return Ok(());
-    };
-    let result = async {
+    support::with_database(async |database| {
         let pool = &database.app_pool;
         let harness = Harness::new(pool, RateLimits::default())?;
         let (account, key) = seed_test_account(pool, "auth").await?;
@@ -633,20 +624,15 @@ async fn keys_authenticate_by_bearer_and_expire_or_revoke() -> Result<()> {
                 == StatusCode::OK
         );
         Ok(())
-    }
-    .await;
-    let cleanup = database.cleanup().await;
-    result.and(cleanup)
+    })
+    .await
 }
 
 /// A secret key creates, lists, rolls, and revokes its mode's keys; the last active key cannot
 /// be revoked, and every change is an event naming the acting key.
 #[tokio::test]
 async fn merchants_manage_their_keys_and_cannot_lock_themselves_out() -> Result<()> {
-    let Some(database) = TestDatabase::create().await? else {
-        return Ok(());
-    };
-    let result = async {
+    support::with_database(async |database| {
         let pool = &database.app_pool;
         let harness = Harness::new(pool, RateLimits::default())?;
         let (account, key) = seed_test_account(pool, "manage").await?;
@@ -787,10 +773,8 @@ async fn merchants_manage_their_keys_and_cannot_lock_themselves_out() -> Result<
             "{events:?}"
         );
         Ok(())
-    }
-    .await;
-    let cleanup = database.cleanup().await;
-    result.and(cleanup)
+    })
+    .await
 }
 
 /// Every merchant POST is idempotent per account and mode: a repeat of the same request replays
@@ -798,10 +782,7 @@ async fn merchants_manage_their_keys_and_cannot_lock_themselves_out() -> Result<
 /// never stored for replay.
 #[tokio::test]
 async fn posts_are_idempotent_per_account_and_mode() -> Result<()> {
-    let Some(database) = TestDatabase::create().await? else {
-        return Ok(());
-    };
-    let result = async {
+    support::with_database(async |database| {
         let pool = &database.app_pool;
         let harness = Harness::new(pool, RateLimits::default())?;
         let (account, key) = seed_test_account(pool, "idempotent").await?;
@@ -960,20 +941,14 @@ async fn posts_are_idempotent_per_account_and_mode() -> Result<()> {
         .await?;
         ensure!(pruned == 0);
         Ok(())
-    }
-    .await;
-    let cleanup = database.cleanup().await;
-    result.and(cleanup)
+    }).await
 }
 
 /// Keys older than 24 hours are pruned in the background, every account's, not by a request's
 /// claim; a key a claim holds is skipped, not waited for.
 #[tokio::test]
 async fn expired_idempotency_keys_are_pruned_off_the_request_path() -> Result<()> {
-    let Some(database) = TestDatabase::create().await? else {
-        return Ok(());
-    };
-    let result = async {
+    support::with_database(async |database| {
         let pool = &database.app_pool;
         let harness = Harness::new(pool, RateLimits::default())?;
         let (account, key) = seed_test_account(pool, "pruned").await?;
@@ -1047,10 +1022,8 @@ async fn expired_idempotency_keys_are_pruned_off_the_request_path() -> Result<()
         ensure!(pruner.prune_once().await? == 1);
         ensure!(keys().await?.len() == 2);
         Ok(())
-    }
-    .await;
-    let cleanup = database.cleanup().await;
-    result.and(cleanup)
+    })
+    .await
 }
 
 /// A request's changes and its saved response commit in one transaction (Brandur Leach,
@@ -1059,10 +1032,7 @@ async fn expired_idempotency_keys_are_pruned_off_the_request_path() -> Result<()
 /// response the client never received is replayed, never run again.
 #[tokio::test]
 async fn a_saved_result_commits_with_the_changes_it_reports() -> Result<()> {
-    let Some(database) = TestDatabase::create().await? else {
-        return Ok(());
-    };
-    let result = async {
+    support::with_database(async |database| {
         let pool = &database.app_pool;
         let harness = Harness::new(pool, RateLimits::default())?;
         let (account, key) = seed_test_account(pool, "atomic").await?;
@@ -1137,10 +1107,8 @@ async fn a_saved_result_commits_with_the_changes_it_reports() -> Result<()> {
         ensure!(replayed.body["id"] == ran.body["id"]);
         ensure!(count().await? == before + 1, "the request ran once");
         Ok(())
-    }
-    .await;
-    let cleanup = database.cleanup().await;
-    result.and(cleanup)
+    })
+    .await
 }
 
 /// Cancellation while saving a response rolls back the business write with the result. A
@@ -1148,7 +1116,7 @@ async fn a_saved_result_commits_with_the_changes_it_reports() -> Result<()> {
 /// remains replayable if the client disappears just after commit.
 #[tokio::test]
 async fn cancelled_idempotent_handler_rolls_back_and_can_be_retried() -> Result<()> {
-    support::with_database(|database| Box::pin(async move {
+    support::with_database(async |database| {
         let pool=&database.app_pool;
         let harness=Harness::new(pool,RateLimits::default())?;
         let (account,key)=seed_test_account(pool,"cancelled").await?;
@@ -1198,7 +1166,7 @@ async fn cancelled_idempotent_handler_rolls_back_and_can_be_retried() -> Result<
         let count:i64=sqlx::query_scalar("SELECT count(*) FROM api_keys WHERE account_id=$1").bind(account).fetch_one(pool).await?;
         ensure!(count==before+1);
         Ok(())
-    })).await
+    }).await
 }
 
 /// Authorization runs before the idempotency layer, as Stripe's: a restricted key cannot replay
@@ -1206,10 +1174,7 @@ async fn cancelled_idempotent_handler_rolls_back_and_can_be_retried() -> Result<
 /// request by a secret key then runs.
 #[tokio::test]
 async fn authorization_runs_before_an_idempotent_replay() -> Result<()> {
-    let Some(database) = TestDatabase::create().await? else {
-        return Ok(());
-    };
-    let result = async {
+    support::with_database(async |database| {
         let pool = &database.app_pool;
         let harness = Harness::new(pool, RateLimits::default())?;
         let (_, key) = seed_test_account(pool, "authorized").await?;
@@ -1263,10 +1228,8 @@ async fn authorization_runs_before_an_idempotent_replay() -> Result<()> {
         ensure!(!ran.headers.contains_key("idempotent-replayed"));
         ensure!(ran.body["name"] == "later" && ran.body.get("secret").is_some());
         Ok(())
-    }
-    .await;
-    let cleanup = database.cleanup().await;
-    result.and(cleanup)
+    })
+    .await
 }
 
 /// Each account and mode has its own rate limit, and test mode shares a platform ceiling. The
@@ -1274,10 +1237,7 @@ async fn authorization_runs_before_an_idempotent_replay() -> Result<()> {
 /// of a few per second, a real clock refills a token within the test's own requests.
 #[tokio::test]
 async fn requests_are_rate_limited_per_account_and_mode() -> Result<()> {
-    let Some(database) = TestDatabase::create().await? else {
-        return Ok(());
-    };
-    let result = async {
+    support::with_database(async |database| {
         let pool = &database.app_pool;
         let harness = Harness::new(
             pool,
@@ -1324,10 +1284,8 @@ async fn requests_are_rate_limited_per_account_and_mode() -> Result<()> {
             harness.get("/v1/account", &other_key).await?.status == StatusCode::TOO_MANY_REQUESTS
         );
         Ok(())
-    }
-    .await;
-    let cleanup = database.cleanup().await;
-    result.and(cleanup)
+    })
+    .await
 }
 
 /// Restricted keys (design PR 12, Stripe's restricted keys): a secret key creates one with a
@@ -1336,10 +1294,7 @@ async fn requests_are_rate_limited_per_account_and_mode() -> Result<()> {
 /// account settings, and it cannot create keys itself.
 #[tokio::test]
 async fn restricted_keys_hold_only_their_grants() -> Result<()> {
-    let Some(database) = TestDatabase::create().await? else {
-        return Ok(());
-    };
-    let result = async {
+    support::with_database(async |database| {
         let pool = &database.app_pool;
         let limits = RateLimits {
             live: 1_000,
@@ -1579,67 +1534,62 @@ async fn restricted_keys_hold_only_their_grants() -> Result<()> {
             .count();
         ensure!(created_events == 3, "{created_events}");
         Ok(())
-    }
-    .await;
-    let cleanup = database.cleanup().await;
-    result.and(cleanup)
+    })
+    .await
 }
 
 #[tokio::test]
 async fn slow_bodies_do_not_shed_database_health_checks() -> Result<()> {
-    support::with_database(|database| {
-        Box::pin(async move {
-            use std::future::Future as _;
-            use std::task::Poll;
-            let harness = Harness::new(&database.app_pool, RateLimits::default())?;
-            let stalled = || {
-                // Only a signed request waits for its body.
-                let mut request = signed_request(
-                    Method::POST,
-                    "/v1/admin/accounts",
-                    Vec::new(),
-                    ADMIN_KID,
-                    &harness.admin_key,
-                    Utc::now().timestamp(),
+    support::with_database(async |database| {
+        use std::future::Future as _;
+        use std::task::Poll;
+        let harness = Harness::new(&database.app_pool, RateLimits::default())?;
+        let stalled = || {
+            // Only a signed request waits for its body.
+            let mut request = signed_request(
+                Method::POST,
+                "/v1/admin/accounts",
+                Vec::new(),
+                ADMIN_KID,
+                &harness.admin_key,
+                Utc::now().timestamp(),
+            );
+            *request.body_mut() = axum::body::Body::from_stream(futures_util::stream::pending::<
+                Result<axum::body::Bytes, std::io::Error>,
+            >());
+            request
+        };
+        let mut requests = (0..256)
+            .map(|_| Box::pin(harness.app.clone().oneshot(stalled())))
+            .collect::<Vec<_>>();
+        std::future::poll_fn(|cx| {
+            for request in &mut requests {
+                assert!(
+                    request.as_mut().poll(cx).is_pending(),
+                    "slow body unexpectedly completed before saturation"
                 );
-                *request.body_mut() =
-                    axum::body::Body::from_stream(futures_util::stream::pending::<
-                        Result<axum::body::Bytes, std::io::Error>,
-                    >());
-                request
-            };
-            let mut requests = (0..256)
-                .map(|_| Box::pin(harness.app.clone().oneshot(stalled())))
-                .collect::<Vec<_>>();
-            std::future::poll_fn(|cx| {
-                for request in &mut requests {
-                    assert!(
-                        request.as_mut().poll(cx).is_pending(),
-                        "slow body unexpectedly completed before saturation"
-                    );
-                }
-                Poll::Ready(())
-            })
-            .await;
-            let busy = harness.app.clone().oneshot(stalled()).await?;
-            ensure!(busy.status() == StatusCode::SERVICE_UNAVAILABLE);
-            let started = std::time::Instant::now();
-            let health = harness
-                .app
-                .clone()
-                .oneshot(axum::http::Request::get("/healthz").body(axum::body::Body::empty())?)
-                .await?;
-            ensure!(
-                health.status() == StatusCode::OK,
-                "health was shed by slow requests"
-            );
-            println!(
-                "SLOW BODY admitted=256 health_status=200 health_elapsed={:?}",
-                started.elapsed()
-            );
-            drop(requests);
-            Ok(())
+            }
+            Poll::Ready(())
         })
+        .await;
+        let busy = harness.app.clone().oneshot(stalled()).await?;
+        ensure!(busy.status() == StatusCode::SERVICE_UNAVAILABLE);
+        let started = std::time::Instant::now();
+        let health = harness
+            .app
+            .clone()
+            .oneshot(axum::http::Request::get("/healthz").body(axum::body::Body::empty())?)
+            .await?;
+        ensure!(
+            health.status() == StatusCode::OK,
+            "health was shed by slow requests"
+        );
+        println!(
+            "SLOW BODY admitted=256 health_status=200 health_elapsed={:?}",
+            started.elapsed()
+        );
+        drop(requests);
+        Ok(())
     })
     .await
 }

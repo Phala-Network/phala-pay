@@ -1,15 +1,17 @@
 #![allow(dead_code)]
 
+pub mod api;
 pub mod chain;
 pub mod queries;
 pub mod sanctions;
 pub mod seed;
+pub mod sql;
 pub mod tls;
 
 use std::env;
-use std::future::{Future, poll_fn};
+use std::future::poll_fn;
 use std::panic::{self, AssertUnwindSafe};
-use std::pin::Pin;
+use std::pin::pin;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::task::Poll;
 use std::time::{Duration, Instant};
@@ -30,8 +32,6 @@ use uuid::Uuid;
 /// Waits out transient `max_connections` exhaustion when many test databases share one
 /// server under load; sqlx's 30 s default turns that into spurious `PoolTimedOut` failures.
 pub const DB_ACQUIRE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
-
-pub type TestFuture<'a> = Pin<Box<dyn Future<Output = Result<()>> + 'a>>;
 
 /// An isolated, migrated database with an owner connection and a `topup_app` login.
 pub struct TestDatabase {
@@ -165,29 +165,42 @@ impl TestDatabase {
 /// Runs `test` against a fresh [`TestDatabase`] and drops it afterwards, or skips when the
 /// database URLs are not set. A panicking test still drops its database and role before the
 /// panic resumes.
-pub async fn with_database<F>(test: F) -> Result<()>
-where
-    F: for<'a> FnOnce(&'a TestDatabase) -> TestFuture<'a>,
-{
-    let Some(database) = TestDatabase::create().await? else {
+pub async fn with_database(test: impl AsyncFnOnce(&TestDatabase) -> Result<()>) -> Result<()> {
+    with_created(TestDatabase::create().await?, test).await
+}
+
+/// Like [`with_database`], without the schema: `test` runs the migrations it is about.
+pub async fn with_unmigrated_database(
+    test: impl AsyncFnOnce(&TestDatabase) -> Result<()>,
+) -> Result<()> {
+    with_created(TestDatabase::create_with_migrations(false).await?, test).await
+}
+
+async fn with_created(
+    database: Option<TestDatabase>,
+    test: impl AsyncFnOnce(&TestDatabase) -> Result<()>,
+) -> Result<()> {
+    let Some(database) = database else {
         return Ok(());
     };
-    let outcome = {
-        let mut future = test(&database);
-        poll_fn(|context| {
-            match panic::catch_unwind(AssertUnwindSafe(|| future.as_mut().poll(context))) {
-                Ok(Poll::Pending) => Poll::Pending,
-                Ok(Poll::Ready(result)) => Poll::Ready(Ok(result)),
-                Err(payload) => Poll::Ready(Err(payload)),
-            }
-        })
-        .await
-    };
+    let outcome = catch_panic(test(&database)).await;
     let cleanup = database.cleanup().await;
     match outcome {
         Ok(result) => result.and(cleanup),
         Err(payload) => panic::resume_unwind(payload),
     }
+}
+
+async fn catch_panic<T>(future: impl Future<Output = T>) -> std::thread::Result<T> {
+    let mut future = pin!(future);
+    poll_fn(|context| {
+        match panic::catch_unwind(AssertUnwindSafe(|| future.as_mut().poll(context))) {
+            Ok(Poll::Pending) => Poll::Pending,
+            Ok(Poll::Ready(output)) => Poll::Ready(Ok(output)),
+            Err(payload) => Poll::Ready(Err(payload)),
+        }
+    })
+    .await
 }
 
 /// Gives the quote `quote` a client secret tagged with `client_reads`' key, as `POST /v1/quotes`

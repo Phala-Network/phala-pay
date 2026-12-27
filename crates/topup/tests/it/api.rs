@@ -38,155 +38,153 @@ const ADMIN_KID: &str = "admin/v1";
 /// payer reads, health checks, and admin requests keep their independent admission paths.
 #[tokio::test]
 async fn pre_auth_database_gate_bounds_bearer_work_and_preserves_other_requests() -> Result<()> {
-    support::with_database(|database| {
-        Box::pin(async move {
-            let pool = &database.app_pool;
-            let admin = SigningKey::from_bytes(&[39; 32]);
-            let (account, key) = seed_product(pool, "pre-auth-gate").await?;
-            let customer = seed_customer(pool, account.id, "payer").await?;
-            let address = seed::insert_address(
-                pool,
-                &NewAddress {
-                    id: Uuid::new_v4(),
-                    customer_id: customer.id,
-                    chain_id: 1,
-                    route: "phala-cloud-ethereum-pha-usd".to_owned(),
-                    salt: B256::repeat_byte(0x71),
-                    address: Address::repeat_byte(0x72),
-                },
-            )
-            .await?;
-            let quote = address.quote_id.context("seeded quote")?;
-            let state = app_state(pool.clone(), &admin);
-            let secret = support::issue_client_secret(pool, &state.client_reads, quote).await?;
-            let quote_path = format!("/v1/quotes/{}", topup::locks::quote_id(quote));
-            let app = topup::api::router(state).0;
-            let unknown = topup::api_keys::generate(topup::api_keys::KeyKind::Secret, true)?;
-            ensure!(topup::api_keys::check_format(&unknown).is_some());
+    support::with_database(async |database| {
+        let pool = &database.app_pool;
+        let admin = SigningKey::from_bytes(&[39; 32]);
+        let (account, key) = seed_product(pool, "pre-auth-gate").await?;
+        let customer = seed_customer(pool, account.id, "payer").await?;
+        let address = seed::insert_address(
+            pool,
+            &NewAddress {
+                id: Uuid::new_v4(),
+                customer_id: customer.id,
+                chain_id: 1,
+                route: "phala-cloud-ethereum-pha-usd".to_owned(),
+                salt: B256::repeat_byte(0x71),
+                address: Address::repeat_byte(0x72),
+            },
+        )
+        .await?;
+        let quote = address.quote_id.context("seeded quote")?;
+        let state = app_state(pool.clone(), &admin);
+        let secret = support::issue_client_secret(pool, &state.client_reads, quote).await?;
+        let quote_path = format!("/v1/quotes/{}", topup::locks::quote_id(quote));
+        let app = topup::api::router(state).0;
+        let unknown = topup::api_keys::generate(topup::api_keys::KeyKind::Secret, true)?;
+        ensure!(topup::api_keys::check_format(&unknown).is_some());
 
-            // Block the first authentication query without occupying the application's pool.
-            let mut lock = database.owner_pool.begin().await?;
-            sqlx::query("LOCK TABLE restores IN ACCESS EXCLUSIVE MODE")
-                .execute(&mut *lock)
-                .await?;
-            let slots = pool.options().get_max_connections() / 2;
-            let mut pending = tokio::task::JoinSet::new();
-            for index in 0..slots {
-                let request = merchant_request(
-                    Method::GET,
-                    if index % 2 == 0 {
-                        "/v1/account"
-                    } else {
-                        &quote_path
-                    },
-                    vec![],
-                    &unknown,
-                );
-                pending.spawn(app.clone().oneshot(request));
-            }
-            tokio::time::timeout(std::time::Duration::from_secs(5), async {
-                loop {
-                    let waiting: i64 = sqlx::query_scalar(
-                        "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() \
+        // Block the first authentication query without occupying the application's pool.
+        let mut lock = database.owner_pool.begin().await?;
+        sqlx::query("LOCK TABLE restores IN ACCESS EXCLUSIVE MODE")
+            .execute(&mut *lock)
+            .await?;
+        let slots = pool.options().get_max_connections() / 2;
+        let mut pending = tokio::task::JoinSet::new();
+        for index in 0..slots {
+            let request = merchant_request(
+                Method::GET,
+                if index % 2 == 0 {
+                    "/v1/account"
+                } else {
+                    &quote_path
+                },
+                vec![],
+                &unknown,
+            );
+            pending.spawn(app.clone().oneshot(request));
+        }
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                let waiting: i64 = sqlx::query_scalar(
+                    "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() \
                      AND wait_event_type = 'Lock' \
                      AND query LIKE 'SELECT EXISTS (SELECT 1 FROM restores%'",
-                    )
-                    .fetch_one(&database.owner_pool)
-                    .await?;
-                    if waiting == i64::from(slots) {
-                        return Ok::<_, anyhow::Error>(());
-                    }
-                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                )
+                .fetch_one(&database.owner_pool)
+                .await?;
+                if waiting == i64::from(slots) {
+                    return Ok::<_, anyhow::Error>(());
                 }
-            })
-            .await
-            .context("authentication queries did not occupy half the pool")??;
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .context("authentication queries did not occupy half the pool")??;
 
-            for path in ["/v1/account", quote_path.as_str()] {
-                let started = std::time::Instant::now();
+        for path in ["/v1/account", quote_path.as_str()] {
+            let started = std::time::Instant::now();
+            let response = tokio::time::timeout(
+                std::time::Duration::from_secs(1),
+                app.clone()
+                    .oneshot(merchant_request(Method::GET, path, vec![], &unknown)),
+            )
+            .await
+            .context("authentication slot wait exceeded its bound")??;
+            ensure!(started.elapsed() >= std::time::Duration::from_millis(250));
+            ensure!(response.status() == StatusCode::SERVICE_UNAVAILABLE);
+            ensure!(response.headers()["retry-after"] == "1");
+            ensure!(response_json(response).await?["error"]["code"] == "unavailable");
+
+            let mut bad_checksum = unknown.to_string();
+            let last = bad_checksum.pop().context("key checksum")?;
+            bad_checksum.push(if last == '0' { '1' } else { '0' });
+            for invalid in ["malformed", bad_checksum.as_str()] {
+                ensure!(topup::api_keys::check_format(invalid).is_none());
                 let response = tokio::time::timeout(
-                    std::time::Duration::from_secs(1),
+                    std::time::Duration::from_millis(200),
                     app.clone()
-                        .oneshot(merchant_request(Method::GET, path, vec![], &unknown)),
+                        .oneshot(merchant_request(Method::GET, path, vec![], invalid)),
                 )
                 .await
-                .context("authentication slot wait exceeded its bound")??;
-                ensure!(started.elapsed() >= std::time::Duration::from_millis(250));
-                ensure!(response.status() == StatusCode::SERVICE_UNAVAILABLE);
-                ensure!(response.headers()["retry-after"] == "1");
-                ensure!(response_json(response).await?["error"]["code"] == "unavailable");
-
-                let mut bad_checksum = unknown.to_string();
-                let last = bad_checksum.pop().context("key checksum")?;
-                bad_checksum.push(if last == '0' { '1' } else { '0' });
-                for invalid in ["malformed", bad_checksum.as_str()] {
-                    ensure!(topup::api_keys::check_format(invalid).is_none());
-                    let response = tokio::time::timeout(
-                        std::time::Duration::from_millis(200),
-                        app.clone()
-                            .oneshot(merchant_request(Method::GET, path, vec![], invalid)),
-                    )
-                    .await
-                    .context("invalid key waited for a database slot")??;
-                    ensure!(response.status() == StatusCode::UNAUTHORIZED);
-                    ensure!(response.headers().contains_key("www-authenticate"));
-                    ensure!(response_json(response).await?["error"]["code"] == "api_key_invalid");
-                }
+                .context("invalid key waited for a database slot")??;
+                ensure!(response.status() == StatusCode::UNAUTHORIZED);
+                ensure!(response.headers().contains_key("www-authenticate"));
+                ensure!(response_json(response).await?["error"]["code"] == "api_key_invalid");
             }
-            let metrics = topup::observability::metrics::render(pool)?;
-            let shed: u64 = metrics
-                .lines()
-                .find_map(|line| line.strip_prefix("topup_merchant_auth_shed_total "))
-                .context("missing authentication admission metric")?
-                .parse()?;
-            ensure!(
-                shed >= 2,
-                "both Bearer entry points must report load shedding"
-            );
-            let view = support::client_quote(&app, &secret).await?;
-            ensure!(view["id"] == topup::locks::quote_id(quote));
-            ensure!(
-                app.clone()
-                    .oneshot(axum::http::Request::get("/healthz").body(Body::empty())?)
-                    .await?
-                    .status()
-                    == StatusCode::OK
-            );
-            ensure!(
-                app.clone()
-                    .oneshot(signed_request(
-                        Method::GET,
-                        "/v1/admin/instance/pause",
-                        vec![],
-                        ADMIN_KID,
-                        &admin,
-                        Utc::now().timestamp()
-                    ))
-                    .await?
-                    .status()
-                    == StatusCode::OK
-            );
+        }
+        let metrics = topup::observability::metrics::render(pool)?;
+        let shed: u64 = metrics
+            .lines()
+            .find_map(|line| line.strip_prefix("topup_merchant_auth_shed_total "))
+            .context("missing authentication admission metric")?
+            .parse()?;
+        ensure!(
+            shed >= 2,
+            "both Bearer entry points must report load shedding"
+        );
+        let view = support::client_quote(&app, &secret).await?;
+        ensure!(view["id"] == topup::locks::quote_id(quote));
+        ensure!(
+            app.clone()
+                .oneshot(axum::http::Request::get("/healthz").body(Body::empty())?)
+                .await?
+                .status()
+                == StatusCode::OK
+        );
+        ensure!(
+            app.clone()
+                .oneshot(signed_request(
+                    Method::GET,
+                    "/v1/admin/instance/pause",
+                    vec![],
+                    ADMIN_KID,
+                    &admin,
+                    Utc::now().timestamp()
+                ))
+                .await?
+                .status()
+                == StatusCode::OK
+        );
 
-            lock.rollback().await?;
-            while let Some(response) = pending.join_next().await {
-                ensure!(response??.status() == StatusCode::UNAUTHORIZED);
-            }
-            // Every failed authentication releases its slot; genuine Bearer requests work again.
-            ensure!(
-                app.clone()
-                    .oneshot(merchant_request(Method::GET, "/v1/account", vec![], &key))
-                    .await?
-                    .status()
-                    == StatusCode::OK
-            );
-            ensure!(
-                app.oneshot(merchant_request(Method::GET, &quote_path, vec![], &key))
-                    .await?
-                    .status()
-                    == StatusCode::OK
-            );
-            Ok(())
-        })
+        lock.rollback().await?;
+        while let Some(response) = pending.join_next().await {
+            ensure!(response??.status() == StatusCode::UNAUTHORIZED);
+        }
+        // Every failed authentication releases its slot; genuine Bearer requests work again.
+        ensure!(
+            app.clone()
+                .oneshot(merchant_request(Method::GET, "/v1/account", vec![], &key))
+                .await?
+                .status()
+                == StatusCode::OK
+        );
+        ensure!(
+            app.oneshot(merchant_request(Method::GET, &quote_path, vec![], &key))
+                .await?
+                .status()
+                == StatusCode::OK
+        );
+        Ok(())
     })
     .await
 }
@@ -194,10 +192,7 @@ async fn pre_auth_database_gate_bounds_bearer_work_and_preserves_other_requests(
 /// Exercise every documented admin route, including new ones, against the same narrow key.
 #[tokio::test]
 async fn maintenance_keys_are_scoped_audited_and_replay_protected() -> Result<()> {
-    let Some(database) = TestDatabase::create().await? else {
-        return Ok(());
-    };
-    let result = async {
+    support::with_database(async |database| {
         let admin = SigningKey::from_bytes(&[9; 32]);
         let maintenance = SigningKey::from_bytes(&[7; 32]);
         let rotated = SigningKey::from_bytes(&[8; 32]);
@@ -256,18 +251,13 @@ async fn maintenance_keys_are_scoped_audited_and_replay_protected() -> Result<()
             });
         ensure!(app.oneshot(foreign).await?.status() == StatusCode::UNAUTHORIZED);
         Ok(())
-    }.await;
-    database.cleanup().await?;
-    result
+    }).await
 }
 
 /// The admin API keeps RFC 9421 request signatures (design D7).
 #[tokio::test]
 async fn admin_signature_verification_vectors() -> Result<()> {
-    let Some(database) = TestDatabase::create().await? else {
-        return Ok(());
-    };
-    let result = async {
+    support::with_database(async |database| {
         let admin_key = SigningKey::from_bytes(&[9; 32]);
         let app = test_router(&database.app_pool, &admin_key);
         let path = "/v1/admin/reports/daily".to_owned();
@@ -494,56 +484,51 @@ async fn admin_signature_verification_vectors() -> Result<()> {
         ensure!(response.status() == StatusCode::UNAUTHORIZED);
         ensure!(response_json(response).await?["error"]["code"] == "signature_replayed");
         Ok(())
-    }
-    .await;
-    let cleanup = database.cleanup().await;
-    result.and(cleanup)
+    }).await
 }
 
 /// A signature that expires while its body arrives is refused, whether it was accepted before or
 /// not: its first use cannot be forgotten in time for a second one.
 #[tokio::test]
 async fn a_signature_that_expires_while_its_body_arrives_is_refused() -> Result<()> {
-    support::with_database(|database| {
-        Box::pin(async move {
-            let admin_key = SigningKey::from_bytes(&[10; 32]);
-            let app = test_router(&database.app_pool, &admin_key);
-            let created = Utc::now().timestamp() - 297;
-            let request = |body: &'static str| {
-                signed_request(
-                    Method::GET,
-                    "/v1/admin/reports/daily",
-                    body.into(),
-                    ADMIN_KID,
-                    &admin_key,
-                    created,
-                )
-            };
-            let delayed = |body: &'static str| {
-                let mut request = request(body);
-                *request.body_mut() = Body::from_stream(futures_util::stream::once(async move {
-                    let expired = created + 302 - Utc::now().timestamp();
-                    tokio::time::sleep(std::time::Duration::from_secs(
-                        u64::try_from(expired).unwrap_or(0),
-                    ))
-                    .await;
-                    Ok::<_, std::io::Error>(axum::body::Bytes::from_static(body.as_bytes()))
-                }));
-                app.clone().oneshot(request)
-            };
-            let first = app.clone().oneshot(request("{}")).await?;
-            ensure!(first.status() == StatusCode::OK);
-            let (replayed, unseen) = tokio::join!(delayed("{}"), delayed("{ }"));
-            for response in [replayed?, unseen?] {
-                ensure!(response.status() == StatusCode::UNAUTHORIZED);
-                ensure!(response_json(response).await?["error"]["code"] != "signature_replayed");
-            }
-            let seen: i64 = sqlx::query_scalar("SELECT count(*) FROM seen_signatures")
-                .fetch_one(&database.app_pool)
-                .await?;
-            ensure!(seen == 1, "{seen}");
-            Ok(())
-        })
+    support::with_database(async |database| {
+        let admin_key = SigningKey::from_bytes(&[10; 32]);
+        let app = test_router(&database.app_pool, &admin_key);
+        let created = Utc::now().timestamp() - 297;
+        let request = |body: &'static str| {
+            signed_request(
+                Method::GET,
+                "/v1/admin/reports/daily",
+                body.into(),
+                ADMIN_KID,
+                &admin_key,
+                created,
+            )
+        };
+        let delayed = |body: &'static str| {
+            let mut request = request(body);
+            *request.body_mut() = Body::from_stream(futures_util::stream::once(async move {
+                let expired = created + 302 - Utc::now().timestamp();
+                tokio::time::sleep(std::time::Duration::from_secs(
+                    u64::try_from(expired).unwrap_or(0),
+                ))
+                .await;
+                Ok::<_, std::io::Error>(axum::body::Bytes::from_static(body.as_bytes()))
+            }));
+            app.clone().oneshot(request)
+        };
+        let first = app.clone().oneshot(request("{}")).await?;
+        ensure!(first.status() == StatusCode::OK);
+        let (replayed, unseen) = tokio::join!(delayed("{}"), delayed("{ }"));
+        for response in [replayed?, unseen?] {
+            ensure!(response.status() == StatusCode::UNAUTHORIZED);
+            ensure!(response_json(response).await?["error"]["code"] != "signature_replayed");
+        }
+        let seen: i64 = sqlx::query_scalar("SELECT count(*) FROM seen_signatures")
+            .fetch_one(&database.app_pool)
+            .await?;
+        ensure!(seen == 1, "{seen}");
+        Ok(())
     })
     .await
 }
@@ -551,26 +536,24 @@ async fn a_signature_that_expires_while_its_body_arrives_is_refused() -> Result<
 /// A header the signature covers must be sent once, though the signature covers its first value.
 #[tokio::test]
 async fn a_repeated_idempotency_key_is_refused() -> Result<()> {
-    support::with_database(|database| {
-        Box::pin(async move {
-            let admin_key = SigningKey::from_bytes(&[11; 32]);
-            let app = test_router(&database.app_pool, &admin_key);
-            let mut request = support::signed_request_with_key(
-                Method::GET,
-                "/v1/admin/reports/daily",
-                Vec::new(),
-                ADMIN_KID,
-                &admin_key,
-                Utc::now().timestamp(),
-                "first",
-            );
-            request
-                .headers_mut()
-                .append("idempotency-key", "second".parse()?);
-            let response = app.oneshot(request).await?;
-            ensure!(response.status() == StatusCode::UNAUTHORIZED);
-            Ok(())
-        })
+    support::with_database(async |database| {
+        let admin_key = SigningKey::from_bytes(&[11; 32]);
+        let app = test_router(&database.app_pool, &admin_key);
+        let mut request = support::signed_request_with_key(
+            Method::GET,
+            "/v1/admin/reports/daily",
+            Vec::new(),
+            ADMIN_KID,
+            &admin_key,
+            Utc::now().timestamp(),
+            "first",
+        );
+        request
+            .headers_mut()
+            .append("idempotency-key", "second".parse()?);
+        let response = app.oneshot(request).await?;
+        ensure!(response.status() == StatusCode::UNAUTHORIZED);
+        Ok(())
     })
     .await
 }
@@ -579,10 +562,7 @@ async fn a_repeated_idempotency_key_is_refused() -> Result<()> {
 /// public origin determines an admin request's `@target-uri`.
 #[tokio::test]
 async fn admin_target_uri_uses_the_configured_public_origin() -> Result<()> {
-    let Some(database) = TestDatabase::create().await? else {
-        return Ok(());
-    };
-    let result = async {
+    support::with_database(async |database| {
         let admin_key = SigningKey::from_bytes(&[9; 32]);
         let app = test_router(&database.app_pool, &admin_key);
         let path = "/v1/admin/reports/daily".to_owned();
@@ -633,18 +613,13 @@ async fn admin_target_uri_uses_the_configured_public_origin() -> Result<()> {
         let response = app.clone().oneshot(tampered).await?;
         ensure!(response.status() == StatusCode::UNAUTHORIZED);
         Ok(())
-    }
-    .await;
-    let cleanup = database.cleanup().await;
-    result.and(cleanup)
+    })
+    .await
 }
 
 #[tokio::test]
 async fn tenant_isolation_and_operator_pauses() -> Result<()> {
-    let Some(database) = TestDatabase::create().await? else {
-        return Ok(());
-    };
-    let result = async {
+    support::with_database(async |database| {
         let admin_key = SigningKey::from_bytes(&[19; 32]);
         let (product, product_key) = seed_product(&database.app_pool, "phala-cloud").await?;
         let (other, _) = seed_product(&database.app_pool, "builder").await?;
@@ -771,10 +746,8 @@ async fn tenant_isolation_and_operator_pauses() -> Result<()> {
                 .await?;
         ensure!(admin_audit_count == 1);
         Ok(())
-    }
-    .await;
-    let cleanup = database.cleanup().await;
-    result.and(cleanup)
+    })
+    .await
 }
 
 /// Every merchant endpoint that names an object answers `404` to another account's key and to
@@ -782,10 +755,7 @@ async fn tenant_isolation_and_operator_pauses() -> Result<()> {
 /// lists show neither (design D13: the scope comes from the credential, never the request).
 #[tokio::test]
 async fn every_merchant_endpoint_is_404_across_accounts_and_modes() -> Result<()> {
-    let Some(database) = TestDatabase::create().await? else {
-        return Ok(());
-    };
-    let result = async {
+    support::with_database(async |database| {
         let pool = &database.app_pool;
         let admin_key = SigningKey::from_bytes(&[23; 32]);
         let (owner, owner_key) = seed_product(pool, "owner").await?;
@@ -1013,24 +983,18 @@ async fn every_merchant_endpoint_is_404_across_accounts_and_modes() -> Result<()
             "only the owner's own request created a refund"
         );
         Ok(())
-    }
-    .await;
-    let cleanup = database.cleanup().await;
-    result.and(cleanup)
+    }).await
 }
 
 /// An instance restored from backup serves reads only, and its `/healthz` carries the boot-time
 /// restore-check report (`deploy/RESTORE.md`).
 #[tokio::test]
 async fn read_only_router_refuses_writes_and_reports_the_restore_check() -> Result<()> {
-    let Some(database) = TestDatabase::create().await? else {
-        return Ok(());
-    };
     let report = std::env::temp_dir().join(format!(
         "topup-api-restore-check-{}.json",
         std::process::id()
     ));
-    let result = async {
+    let result = support::with_database(async |database| {
         let admin_key = SigningKey::from_bytes(&[44; 32]);
         let app = topup::api::read_only_router(
             app_state(database.app_pool.clone(), &admin_key),
@@ -1081,19 +1045,15 @@ async fn read_only_router_refuses_writes_and_reports_the_restore_check() -> Resu
             .await?;
         ensure!(accounts == 0);
         Ok(())
-    }
+    })
     .await;
     let _ = std::fs::remove_file(&report);
-    let cleanup = database.cleanup().await;
-    result.and(cleanup)
+    result
 }
 
 #[tokio::test]
 async fn frozen_chain_refuses_quotes() -> Result<()> {
-    let Some(database) = TestDatabase::create().await? else {
-        return Ok(());
-    };
-    let result = async {
+    support::with_database(async |database| {
         let admin_key = SigningKey::from_bytes(&[32; 32]);
         let (product, product_key) = seed_product(&database.app_pool, "phala-cloud").await?;
         seed_customer(&database.app_pool, product.id, "frozen-account").await?;
@@ -1129,20 +1089,15 @@ async fn frozen_chain_refuses_quotes() -> Result<()> {
         .await?;
         ensure!(leftovers == 0);
         Ok(())
-    }
-    .await;
-    let cleanup = database.cleanup().await;
-    result.and(cleanup)
+    })
+    .await
 }
 
 /// `POST /v1/admin/reconciliation_blocks/{block_key}/lift` is admin-signed, needs a reason,
 /// audits the lift with the block it removed, and answers a repeat with the first lift.
 #[tokio::test]
 async fn admin_metrics_serve_rpc_call_counters_to_the_admin_only() -> Result<()> {
-    let Some(database) = TestDatabase::create().await? else {
-        return Ok(());
-    };
-    let result = async {
+    support::with_database(async |database| {
         let admin_key = SigningKey::from_bytes(&[38; 32]);
         let (_, product_key) = seed_product(&database.app_pool, "phala-cloud").await?;
         let app = test_router(&database.app_pool, &admin_key);
@@ -1199,18 +1154,13 @@ async fn admin_metrics_serve_rpc_call_counters_to_the_admin_only() -> Result<()>
             ensure!(text.contains(metric), "missing {metric}");
         }
         Ok(())
-    }
-    .await;
-    let cleanup = database.cleanup().await;
-    result.and(cleanup)
+    })
+    .await
 }
 
 #[tokio::test]
 async fn attestation_binds_the_callers_account_keys_and_needs_a_key() -> Result<()> {
-    let Some(database) = TestDatabase::create().await? else {
-        return Ok(());
-    };
-    let result = async {
+    support::with_database(async |database| {
         let pool = &database.app_pool;
         let admin_key = SigningKey::from_bytes(&[30; 32]);
         let seed = [1; 32];
@@ -1396,10 +1346,8 @@ async fn attestation_binds_the_callers_account_keys_and_needs_a_key() -> Result<
         ensure!(response_json(refused).await?["error"]["code"] == "testmode_charges_only");
         check(&attest(test_key).await?, &owner, false, &[2])?;
         Ok(())
-    }
-    .await;
-    let cleanup = database.cleanup().await;
-    result.and(cleanup)
+    })
+    .await
 }
 
 #[tokio::test]
@@ -1765,61 +1713,58 @@ async fn load_shed_responses_match_the_shared_unavailable_contract() -> Result<(
     use std::task::Poll;
     use std::time::Duration;
 
-    support::with_database(|database| {
-        Box::pin(async move {
-            let pool = sqlx::postgres::PgPoolOptions::new()
-                .max_connections(1)
-                .connect(&database.app_url)
-                .await?;
-            let held = pool.acquire().await?;
-            let admin_key = SigningKey::from_bytes(&[49; 32]);
-            let (app, docs) = topup::api::router(app_state(pool.clone(), &admin_key));
-            let mut pending = Vec::with_capacity(256);
-            for _ in 0..256 {
-                let mut request = signed_request(
-                    Method::GET,
-                    "/v1/admin/reports/daily",
-                    Vec::new(),
-                    ADMIN_KID,
-                    &admin_key,
-                    Utc::now().timestamp(),
-                );
-                *request.body_mut() = Body::from_stream(futures_util::stream::pending::<
-                    Result<axum::body::Bytes, std::io::Error>,
-                >());
-                let mut future = Box::pin(app.clone().oneshot(request));
-                poll_fn(|context| match future.as_mut().poll(context) {
-                    Poll::Pending => Poll::Ready(Ok(())),
-                    Poll::Ready(_) => Poll::Ready(Err(anyhow::anyhow!(
-                        "admitted admin request did not wait for its incomplete body"
-                    ))),
-                })
-                .await?;
-                pending.push(future);
-            }
-            let request = axum::http::Request::get("/v1/account").body(Body::empty())?;
-            let response =
-                tokio::time::timeout(Duration::from_secs(2), app.oneshot(request)).await??;
-            // Release every permit and connection before assertions so failures leave no work behind.
-            drop(pending);
-            drop(held);
-            pool.close().await;
-            ensure!(response.status() == StatusCode::SERVICE_UNAVAILABLE);
-            ensure!(response.headers()["content-type"] == "application/json");
-            ensure!(response.headers()["retry-after"] == "1");
-            ensure!(response.headers()["cache-control"] == "no-store");
-            let request_id = response.headers()["request-id"].to_str()?;
-            ensure!(request_id.starts_with("req_") && request_id.len() == 36);
-            let body = response_json(response).await?;
-            ensure!(body["error"]["type"] == "api_error" && body["error"]["code"] == "unavailable");
-            let documented = &docs.merchant["paths"]["/v1/account"]["get"]["responses"]["503"];
-            ensure!(
-                documented["content"]["application/json"]["schema"]["$ref"]
-                    == "#/components/schemas/ErrorResponse"
+    support::with_database(async |database| {
+        let pool = sqlx::postgres::PgPoolOptions::new()
+            .max_connections(1)
+            .connect(&database.app_url)
+            .await?;
+        let held = pool.acquire().await?;
+        let admin_key = SigningKey::from_bytes(&[49; 32]);
+        let (app, docs) = topup::api::router(app_state(pool.clone(), &admin_key));
+        let mut pending = Vec::with_capacity(256);
+        for _ in 0..256 {
+            let mut request = signed_request(
+                Method::GET,
+                "/v1/admin/reports/daily",
+                Vec::new(),
+                ADMIN_KID,
+                &admin_key,
+                Utc::now().timestamp(),
             );
-            ensure!(documented["headers"]["Retry-After"]["required"] == false);
-            Ok(())
-        })
+            *request.body_mut() = Body::from_stream(futures_util::stream::pending::<
+                Result<axum::body::Bytes, std::io::Error>,
+            >());
+            let mut future = Box::pin(app.clone().oneshot(request));
+            poll_fn(|context| match future.as_mut().poll(context) {
+                Poll::Pending => Poll::Ready(Ok(())),
+                Poll::Ready(_) => Poll::Ready(Err(anyhow::anyhow!(
+                    "admitted admin request did not wait for its incomplete body"
+                ))),
+            })
+            .await?;
+            pending.push(future);
+        }
+        let request = axum::http::Request::get("/v1/account").body(Body::empty())?;
+        let response = tokio::time::timeout(Duration::from_secs(2), app.oneshot(request)).await??;
+        // Release every permit and connection before assertions so failures leave no work behind.
+        drop(pending);
+        drop(held);
+        pool.close().await;
+        ensure!(response.status() == StatusCode::SERVICE_UNAVAILABLE);
+        ensure!(response.headers()["content-type"] == "application/json");
+        ensure!(response.headers()["retry-after"] == "1");
+        ensure!(response.headers()["cache-control"] == "no-store");
+        let request_id = response.headers()["request-id"].to_str()?;
+        ensure!(request_id.starts_with("req_") && request_id.len() == 36);
+        let body = response_json(response).await?;
+        ensure!(body["error"]["type"] == "api_error" && body["error"]["code"] == "unavailable");
+        let documented = &docs.merchant["paths"]["/v1/account"]["get"]["responses"]["503"];
+        ensure!(
+            documented["content"]["application/json"]["schema"]["$ref"]
+                == "#/components/schemas/ErrorResponse"
+        );
+        ensure!(documented["headers"]["Retry-After"]["required"] == false);
+        Ok(())
     })
     .await
 }
@@ -1827,10 +1772,7 @@ async fn load_shed_responses_match_the_shared_unavailable_contract() -> Result<(
 /// Admission leases drain writes, boot health reopens the new process, and expiry needs no worker.
 #[tokio::test]
 async fn instance_maintenance_admission_and_expiry() -> Result<()> {
-    let Some(database) = TestDatabase::create().await? else {
-        return Ok(());
-    };
-    let result = async {
+    support::with_database(async |database| {
         let key = SigningKey::from_bytes(&[91; 32]);
         let app = test_router(&database.app_pool, &key);
         let now = Utc::now().timestamp();
@@ -1925,14 +1867,12 @@ async fn instance_maintenance_admission_and_expiry() -> Result<()> {
             .bind(account.id).fetch_one(&database.app_pool).await?;
         ensure!(business_scopes == vec!["quotes"], "upgrade never clears business incident pauses");
         Ok(())
-    }.await;
-    database.cleanup().await?;
-    result
+    }).await
 }
 
 #[tokio::test]
 async fn manual_sanctions_require_admin_signature_and_are_audited_atomically() -> Result<()> {
-    support::with_database(|db|Box::pin(async move {
+    support::with_database(async |db| {
         let key=SigningKey::from_bytes(&[29;32]);
         let state = app_state(db.app_pool.clone(), &key);
         let notify = state.sanctions_rescreen.clone();
@@ -1982,12 +1922,12 @@ async fn manual_sanctions_require_admin_signature_and_are_audited_atomically() -
         ensure!(response.status()==StatusCode::BAD_REQUEST);
         ensure!(sqlx::query_scalar::<_,i64>("SELECT count(*) FROM audit WHERE action IN ('sanctions.manual_added','sanctions.manual_removed')").fetch_one(&db.app_pool).await?==3);
         Ok(())
-    })).await
+    }).await
 }
 
 #[tokio::test]
 async fn alerts_admin_actions_are_audited_and_authentication_is_required() -> Result<()> {
-    support::with_database(|database| Box::pin(async move {
+    support::with_database(async |database| {
         let pool = &database.app_pool;
         let key = SigningKey::from_bytes(&[71; 32]);
         let maintenance = SigningKey::from_bytes(&[72; 32]);
@@ -2048,12 +1988,12 @@ async fn alerts_admin_actions_are_audited_and_authentication_is_required() -> Re
         let missing = format!("/v1/admin/alerts/{}", topup::ids::format(topup::ids::ALERT, Uuid::new_v4()));
         ensure!(app.clone().oneshot(admin(Method::GET, &missing, vec![])).await?.status() == StatusCode::NOT_FOUND);
         Ok(())
-    })).await
+    }).await
 }
 
 #[tokio::test]
 async fn alerts_lists_filter_and_page_in_both_directions_newest_first() -> Result<()> {
-    support::with_database(|database| Box::pin(async move {
+    support::with_database(async |database| {
         let pool = &database.app_pool;
         let key = SigningKey::from_bytes(&[73; 32]);
         let app = test_router(pool, &key);
@@ -2084,12 +2024,12 @@ async fn alerts_lists_filter_and_page_in_both_directions_newest_first() -> Resul
         }
         ensure!(app.clone().oneshot(request(&format!("?starting_after={}&ending_before={}", ids[0], ids[1]))).await?.status() == StatusCode::BAD_REQUEST);
         Ok(())
-    })).await
+    }).await
 }
 
 #[tokio::test]
 async fn ignored_transfer_admin_report_is_authenticated_filtered_and_paginated() -> Result<()> {
-    support::with_database(|d| Box::pin(async move {
+    support::with_database(async |d| {
         let owner=NewAccount::named("ignored transfer report");
         let (_,customer)=seed::create_account_and_customer(&d.app_pool,&owner,"ignored").await?;
         let address=seed::insert_address(&d.app_pool,&NewAddress{
@@ -2130,7 +2070,7 @@ async fn ignored_transfer_admin_report_is_authenticated_filtered_and_paginated()
             ensure!(app.clone().oneshot(get(&path)).await?.status()==StatusCode::BAD_REQUEST);
         }
         Ok(())
-    })).await
+    }).await
 }
 
 fn auth_request_from(key: &str, source: &str) -> Result<axum::http::Request<Body>> {
@@ -2143,7 +2083,7 @@ fn auth_request_from(key: &str, source: &str) -> Result<axum::http::Request<Body
 
 #[tokio::test]
 async fn unknown_keys_and_source_failures_bypass_saturated_authentication_slots() -> Result<()> {
-    support::with_database(|db| Box::pin(async move {
+    support::with_database(async |db| {
         let admin = SigningKey::from_bytes(&[39; 32]);
         let (_, key) = seed_product(&db.app_pool, "auth abuse").await?;
         let state = app_state(db.app_pool.clone(), &admin);
@@ -2189,54 +2129,52 @@ async fn unknown_keys_and_source_failures_bypass_saturated_authentication_slots(
         lock.rollback().await?;
         ensure!(app.clone().oneshot(auth_request_from(&key, "192.0.2.4:2")?).await?.status()==StatusCode::OK);
         Ok(())
-    })).await
+    }).await
 }
 
 #[tokio::test]
 async fn committed_key_issuance_invalidates_a_recent_unknown_hash() -> Result<()> {
-    support::with_database(|db| {
-        Box::pin(async move {
-            let admin = SigningKey::from_bytes(&[39; 32]);
-            let (account, _) = seed_product(&db.app_pool, "unknown key becoming valid").await?;
-            let state = app_state(db.app_pool.clone(), &admin);
-            let limits = state.rate_limits.clone();
-            let app = topup::api::router(state).0;
-            let mut transaction = db.app_pool.begin().await?;
-            let issued = topup::api_keys::create(
-                &mut *transaction,
-                topup::tenancy::Scope::new(account.id, true),
-                "new key",
-                &topup::audit::Actor::admin("test"),
-                "",
-            )
-            .await?;
-            // The row is still uncommitted, so authentication caches its hash as unknown.
-            ensure!(
-                app.clone()
-                    .oneshot(auth_request_from(&issued.secret, "192.0.2.1:1")?)
-                    .await?
-                    .status()
-                    == StatusCode::UNAUTHORIZED
-            );
-            transaction.commit().await?;
-            ensure!(
-                app.clone()
-                    .oneshot(auth_request_from(&issued.secret, "192.0.2.1:1")?)
-                    .await?
-                    .status()
-                    == StatusCode::UNAUTHORIZED
-            );
-            // Same post-commit invalidation used by HTTP create/roll/recovery and account issuance.
-            limits.invalidate_api_key(&issued.secret);
-            ensure!(
-                app.clone()
-                    .oneshot(auth_request_from(&issued.secret, "192.0.2.1:1")?)
-                    .await?
-                    .status()
-                    == StatusCode::OK
-            );
-            Ok(())
-        })
+    support::with_database(async |db| {
+        let admin = SigningKey::from_bytes(&[39; 32]);
+        let (account, _) = seed_product(&db.app_pool, "unknown key becoming valid").await?;
+        let state = app_state(db.app_pool.clone(), &admin);
+        let limits = state.rate_limits.clone();
+        let app = topup::api::router(state).0;
+        let mut transaction = db.app_pool.begin().await?;
+        let issued = topup::api_keys::create(
+            &mut *transaction,
+            topup::tenancy::Scope::new(account.id, true),
+            "new key",
+            &topup::audit::Actor::admin("test"),
+            "",
+        )
+        .await?;
+        // The row is still uncommitted, so authentication caches its hash as unknown.
+        ensure!(
+            app.clone()
+                .oneshot(auth_request_from(&issued.secret, "192.0.2.1:1")?)
+                .await?
+                .status()
+                == StatusCode::UNAUTHORIZED
+        );
+        transaction.commit().await?;
+        ensure!(
+            app.clone()
+                .oneshot(auth_request_from(&issued.secret, "192.0.2.1:1")?)
+                .await?
+                .status()
+                == StatusCode::UNAUTHORIZED
+        );
+        // Same post-commit invalidation used by HTTP create/roll/recovery and account issuance.
+        limits.invalidate_api_key(&issued.secret);
+        ensure!(
+            app.clone()
+                .oneshot(auth_request_from(&issued.secret, "192.0.2.1:1")?)
+                .await?
+                .status()
+                == StatusCode::OK
+        );
+        Ok(())
     })
     .await
 }

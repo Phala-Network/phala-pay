@@ -68,79 +68,73 @@ impl QuoteProvider for FixedQuote {
 
 #[tokio::test]
 async fn concurrent_quotes_share_one_price_fetch() -> Result<()> {
-    support::with_database(|database| {
-        Box::pin(async move {
-            struct CountedPrice(AtomicUsize);
-            #[async_trait]
-            impl topup_adapters::pricing::PriceSource for CountedPrice {
-                async fn observe(
-                    &self,
-                ) -> Result<Observation, topup_adapters::pricing::PriceError> {
-                    self.0.fetch_add(1, Ordering::SeqCst);
-                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-                    Ok(Observation {
-                        source: SourceId::new("chainlink"),
-                        price: ScaledPrice::new(100_000_000, PRICE_SCALE).unwrap(),
-                        observed_at: UnixSeconds::new(
-                            u64::try_from(Utc::now().timestamp()).unwrap(),
-                        ),
-                    })
-                }
+    support::with_database(async |database| {
+        struct CountedPrice(AtomicUsize);
+        #[async_trait]
+        impl topup_adapters::pricing::PriceSource for CountedPrice {
+            async fn observe(&self) -> Result<Observation, topup_adapters::pricing::PriceError> {
+                self.0.fetch_add(1, Ordering::SeqCst);
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                Ok(Observation {
+                    source: SourceId::new("chainlink"),
+                    price: ScaledPrice::new(100_000_000, PRICE_SCALE).unwrap(),
+                    observed_at: UnixSeconds::new(u64::try_from(Utc::now().timestamp()).unwrap()),
+                })
             }
-            struct SimultaneousQuotes {
-                provider: locks::ConfiguredQuoteProvider,
-                gate: tokio::sync::Barrier,
+        }
+        struct SimultaneousQuotes {
+            provider: locks::ConfiguredQuoteProvider,
+            gate: tokio::sync::Barrier,
+        }
+        #[async_trait]
+        impl QuoteProvider for SimultaneousQuotes {
+            async fn quote(
+                &self,
+                route: &RouteFile,
+                _deadline: tokio::time::Instant,
+            ) -> Result<ValidatedQuote, Value> {
+                self.gate.wait().await;
+                self.provider.quote(route, _deadline).await
             }
-            #[async_trait]
-            impl QuoteProvider for SimultaneousQuotes {
-                async fn quote(
-                    &self,
-                    route: &RouteFile,
-                    _deadline: tokio::time::Instant,
-                ) -> Result<ValidatedQuote, Value> {
-                    self.gate.wait().await;
-                    self.provider.quote(route, _deadline).await
-                }
-            }
-            let (account, _) = seed_product(&database.app_pool, "coalesced-quotes").await?;
-            let customer = seed_account(&database.app_pool, account.id, "concurrent").await?;
-            let mut route = test_route();
-            route.pricing.mode = topup_core::route::PricingMode::Stablecoin;
-            let source = Arc::new(CountedPrice(AtomicUsize::new(0)));
-            let runtime = Arc::new(locks::pricing::PricingRuntime::injected(
-                source.clone(),
-                None,
-                None,
-            ));
-            let runtimes = Arc::new(std::collections::BTreeMap::from([(
-                (route.route.clone(), route.version),
-                runtime,
-            )]));
-            let provider: Arc<dyn QuoteProvider> = Arc::new(SimultaneousQuotes {
-                provider: locks::ConfiguredQuoteProvider::from_runtimes(runtimes),
-                gate: tokio::sync::Barrier::new(10),
-            });
-            let results = futures_util::future::join_all((0..10).map(|_| {
-                locks::price(
-                    &database.app_pool,
-                    &provider,
-                    &account,
-                    &customer,
-                    &route,
-                    MinorAmount::new(100),
-                    tokio::time::Instant::now() + std::time::Duration::from_secs(60),
-                )
-            }))
-            .await;
-            for result in results {
-                let _ = result?;
-            }
-            ensure!(
-                source.0.load(Ordering::SeqCst) == 1,
-                "10 quotes must share one source fetch"
-            );
-            Ok(())
-        })
+        }
+        let (account, _) = seed_product(&database.app_pool, "coalesced-quotes").await?;
+        let customer = seed_account(&database.app_pool, account.id, "concurrent").await?;
+        let mut route = test_route();
+        route.pricing.mode = topup_core::route::PricingMode::Stablecoin;
+        let source = Arc::new(CountedPrice(AtomicUsize::new(0)));
+        let runtime = Arc::new(locks::pricing::PricingRuntime::injected(
+            source.clone(),
+            None,
+            None,
+        ));
+        let runtimes = Arc::new(std::collections::BTreeMap::from([(
+            (route.route.clone(), route.version),
+            runtime,
+        )]));
+        let provider: Arc<dyn QuoteProvider> = Arc::new(SimultaneousQuotes {
+            provider: locks::ConfiguredQuoteProvider::from_runtimes(runtimes),
+            gate: tokio::sync::Barrier::new(10),
+        });
+        let results = futures_util::future::join_all((0..10).map(|_| {
+            locks::price(
+                &database.app_pool,
+                &provider,
+                &account,
+                &customer,
+                &route,
+                MinorAmount::new(100),
+                tokio::time::Instant::now() + std::time::Duration::from_secs(60),
+            )
+        }))
+        .await;
+        for result in results {
+            let _ = result?;
+        }
+        ensure!(
+            source.0.load(Ordering::SeqCst) == 1,
+            "10 quotes must share one source fetch"
+        );
+        Ok(())
     })
     .await
 }
@@ -151,10 +145,7 @@ async fn concurrent_quotes_share_one_price_fetch() -> Result<()> {
 /// of every executed request, including a `500`).
 #[tokio::test]
 async fn a_failure_before_the_response_is_saved_creates_no_quote_and_is_replayed() -> Result<()> {
-    let Some(database) = TestDatabase::create().await? else {
-        return Ok(());
-    };
-    let result = async {
+    support::with_database(async |database| {
         let admin_key = SigningKey::from_bytes(&[44; 32]);
         let (product, product_key) = seed_product(&database.app_pool, "phala-cloud").await?;
         seed_account(&database.app_pool, product.id, "retried").await?;
@@ -221,10 +212,8 @@ async fn a_failure_before_the_response_is_saved_creates_no_quote_and_is_replayed
             "{count} quotes, {with_secret} with a secret"
         );
         Ok(())
-    }
-    .await;
-    let cleanup = database.cleanup().await;
-    result.and(cleanup)
+    })
+    .await
 }
 
 /// Prices at [`FixedQuote`], the first call only once released.
@@ -402,13 +391,10 @@ async fn wait_for_lock_wait(database: &TestDatabase, kinds: &[&str]) -> Result<(
 /// commit, so one quote exists and every later repeat replays it.
 #[tokio::test]
 async fn a_takeover_fences_the_slow_request_it_replaced() -> Result<()> {
-    let Some(database) = TestDatabase::create().await? else {
-        return Ok(());
-    };
-    let result = async {
-        let slow = SlowQuote::new(&database).await?;
+    support::with_database(async |database| {
+        let slow = SlowQuote::new(database).await?;
         let first = slow.start().await?;
-        slow.age_key(&database).await?;
+        slow.age_key(database).await?;
         let repeat = slow.app.clone().oneshot(slow.create()?).await?;
         ensure!(repeat.status() == StatusCode::OK);
         ensure!(repeat.headers().get("idempotent-replayed").is_none());
@@ -418,15 +404,13 @@ async fn a_takeover_fences_the_slow_request_it_replaced() -> Result<()> {
         let fenced = first.await??;
         ensure!(fenced.status() == StatusCode::CONFLICT);
         ensure!(response_json(fenced).await?["error"]["code"] == "idempotency_key_in_use");
-        ensure!(slow.quotes(&database).await? == 1);
+        ensure!(slow.quotes(database).await? == 1);
         let replayed = slow.app.clone().oneshot(slow.create()?).await?;
         ensure!(replayed.headers()["idempotent-replayed"] == "true");
         ensure!(response_json(replayed).await?["id"] == created["id"]);
         Ok(())
-    }
-    .await;
-    let cleanup = database.cleanup().await;
-    result.and(cleanup)
+    })
+    .await
 }
 
 /// A repeat that arrives past the takeover interval while the first request is inside its
@@ -434,19 +418,16 @@ async fn a_takeover_fences_the_slow_request_it_replaced() -> Result<()> {
 /// one quote, and the repeat replays it.
 #[tokio::test]
 async fn a_repeat_during_the_transaction_waits_and_replays_it() -> Result<()> {
-    let Some(database) = TestDatabase::create().await? else {
-        return Ok(());
-    };
-    let result = async {
-        let slow = SlowQuote::new(&database).await?;
-        let gate = InsertGate::close(&database).await?;
+    support::with_database(async |database| {
+        let slow = SlowQuote::new(database).await?;
+        let gate = InsertGate::close(database).await?;
         let first = slow.start().await?;
-        slow.age_key(&database).await?;
+        slow.age_key(database).await?;
         slow.quotes.release.notify_one();
-        wait_for_lock_wait(&database, &["advisory"]).await?;
+        wait_for_lock_wait(database, &["advisory"]).await?;
 
         let repeat = tokio::spawn(slow.app.clone().oneshot(slow.create()?));
-        wait_for_lock_wait(&database, &["transactionid", "tuple"]).await?;
+        wait_for_lock_wait(database, &["transactionid", "tuple"]).await?;
         gate.release().await?;
         let first = first.await??;
         ensure!(first.status() == StatusCode::OK);
@@ -456,12 +437,10 @@ async fn a_repeat_during_the_transaction_waits_and_replays_it() -> Result<()> {
         ensure!(repeat.status() == StatusCode::OK);
         ensure!(repeat.headers()["idempotent-replayed"] == "true");
         ensure!(response_json(repeat).await? == created);
-        ensure!(slow.quotes(&database).await? == 1);
+        ensure!(slow.quotes(database).await? == 1);
         Ok(())
-    }
-    .await;
-    let cleanup = database.cleanup().await;
-    result.and(cleanup)
+    })
+    .await
 }
 
 /// A request dropped inside its transaction, as when its client disconnects, commits nothing: a
@@ -469,35 +448,30 @@ async fn a_repeat_during_the_transaction_waits_and_replays_it() -> Result<()> {
 /// and creates the one quote.
 #[tokio::test]
 async fn a_request_dropped_in_its_transaction_commits_nothing() -> Result<()> {
-    let Some(database) = TestDatabase::create().await? else {
-        return Ok(());
-    };
-    let result = async {
-        let slow = SlowQuote::new(&database).await?;
-        let gate = InsertGate::close(&database).await?;
+    support::with_database(async |database| {
+        let slow = SlowQuote::new(database).await?;
+        let gate = InsertGate::close(database).await?;
         let first = slow.start().await?;
-        slow.age_key(&database).await?;
+        slow.age_key(database).await?;
         slow.quotes.release.notify_one();
-        wait_for_lock_wait(&database, &["advisory"]).await?;
+        wait_for_lock_wait(database, &["advisory"]).await?;
         first.abort();
         ensure!(first.await.is_err_and(|error| error.is_cancelled()));
 
         let repeat = tokio::spawn(slow.app.clone().oneshot(slow.create()?));
-        wait_for_lock_wait(&database, &["transactionid", "tuple"]).await?;
+        wait_for_lock_wait(database, &["transactionid", "tuple"]).await?;
         gate.release().await?;
         let repeat = repeat.await??;
         ensure!(repeat.status() == StatusCode::OK);
         ensure!(repeat.headers().get("idempotent-replayed").is_none());
         let created = response_json(repeat).await?;
-        ensure!(slow.quotes(&database).await? == 1);
+        ensure!(slow.quotes(database).await? == 1);
         let replayed = slow.app.clone().oneshot(slow.create()?).await?;
         ensure!(replayed.headers()["idempotent-replayed"] == "true");
         ensure!(response_json(replayed).await?["id"] == created["id"]);
         Ok(())
-    }
-    .await;
-    let cleanup = database.cleanup().await;
-    result.and(cleanup)
+    })
+    .await
 }
 
 /// A transaction PostgreSQL rolled back by a deadlock or a serialization failure (`40P01`,
@@ -505,11 +479,8 @@ async fn a_request_dropped_in_its_transaction_commits_nothing() -> Result<()> {
 /// save, so a retry with the key runs it.
 #[tokio::test]
 async fn a_transaction_rolled_back_by_a_conflict_is_an_unsaved_503() -> Result<()> {
-    let Some(database) = TestDatabase::create().await? else {
-        return Ok(());
-    };
-    let result = async {
-        let slow = SlowQuote::new(&database).await?;
+    support::with_database(async |database| {
+        let slow = SlowQuote::new(database).await?;
         // The first price fetch does not wait.
         slow.quotes.release.notify_one();
         sqlx::query(
@@ -550,23 +521,18 @@ async fn a_transaction_rolled_back_by_a_conflict_is_an_unsaved_503() -> Result<(
         let retried = slow.app.clone().oneshot(slow.create()?).await?;
         ensure!(retried.status() == StatusCode::OK);
         ensure!(retried.headers().get("idempotent-replayed").is_none());
-        ensure!(slow.quotes(&database).await? == 1);
+        ensure!(slow.quotes(database).await? == 1);
         Ok(())
-    }
-    .await;
-    let cleanup = database.cleanup().await;
-    result.and(cleanup)
+    })
+    .await
 }
 
 /// A repeat that waits for its key's row past `lock_timeout` (`55P03`), behind a transaction
 /// holding it, answers `409 idempotency_key_in_use` and saves nothing: a later repeat replays.
 #[tokio::test]
 async fn a_repeat_waiting_past_the_lock_timeout_is_a_409() -> Result<()> {
-    let Some(database) = TestDatabase::create().await? else {
-        return Ok(());
-    };
-    let result = async {
-        let slow = SlowQuote::new(&database).await?;
+    support::with_database(async |database| {
+        let slow = SlowQuote::new(database).await?;
         // The first price fetch does not wait.
         slow.quotes.release.notify_one();
         let first = slow.app.clone().oneshot(slow.create()?).await?;
@@ -583,20 +549,15 @@ async fn a_repeat_waiting_past_the_lock_timeout_is_a_409() -> Result<()> {
         let replayed = slow.app.clone().oneshot(slow.create()?).await?;
         ensure!(replayed.headers()["idempotent-replayed"] == "true");
         ensure!(response_json(replayed).await?["id"] == created["id"]);
-        ensure!(slow.quotes(&database).await? == 1);
+        ensure!(slow.quotes(database).await? == 1);
         Ok(())
-    }
-    .await;
-    let cleanup = database.cleanup().await;
-    result.and(cleanup)
+    })
+    .await
 }
 
 #[tokio::test]
 async fn quotes_api_is_idempotent_rate_limited_paused_tenant_safe_and_emits_eip681() -> Result<()> {
-    let Some(database) = TestDatabase::create().await? else {
-        return Ok(());
-    };
-    let result = async {
+    support::with_database(async |database| {
         let admin_key = SigningKey::from_bytes(&[43; 32]);
         let (product, product_key) = seed_product(&database.app_pool, "phala-cloud").await?;
         let (other, other_key) = seed_product(&database.app_pool, "builder").await?;
@@ -1101,18 +1062,13 @@ async fn quotes_api_is_idempotent_rate_limited_paused_tenant_safe_and_emits_eip6
         ensure!(asset["min_amount"] == 1 && asset["quote_ttl_seconds"] == 900);
         ensure!(asset["quote_spread_bps"] == 0 && asset["quote_tolerance_bps"] == 100);
         Ok(())
-    }
-    .await;
-    let cleanup = database.cleanup().await;
-    result.and(cleanup)
+    })
+    .await
 }
 
 #[tokio::test]
 async fn client_secret_reads_are_limited_per_object_and_forgeries_cost_nothing() -> Result<()> {
-    let Some(database) = TestDatabase::create().await? else {
-        return Ok(());
-    };
-    let result = async {
+    support::with_database(async |database| {
         let admin_key = SigningKey::from_bytes(&[46; 32]);
         let (product, product_key) = seed_product(&database.app_pool, "phala-cloud").await?;
         seed_account(&database.app_pool, product.id, "flooded").await?;
@@ -1219,18 +1175,13 @@ async fn client_secret_reads_are_limited_per_object_and_forgeries_cost_nothing()
         ensure!(response_json(limited).await?["error"]["code"] == "rate_limit");
         ensure!(read(&quotes[1].0, &quotes[1].1).await?.status() == StatusCode::OK);
         Ok(())
-    }
-    .await;
-    let cleanup = database.cleanup().await;
-    result.and(cleanup)
+    })
+    .await
 }
 
 #[tokio::test]
 async fn usd_stated_amount_rounds_token_amount_up() -> Result<()> {
-    let Some(database) = TestDatabase::create().await? else {
-        return Ok(());
-    };
-    let result = async {
+    support::with_database(async |database| {
         struct ThreeDollarQuote;
 
         #[async_trait]
@@ -1269,18 +1220,13 @@ async fn usd_stated_amount_rounds_token_amount_up() -> Result<()> {
         ensure!(lock.amount_atomic.value() == U256::from(34_u64));
         ensure!(lock.credit_minor.value() == 1);
         Ok(())
-    }
-    .await;
-    let cleanup = database.cleanup().await;
-    result.and(cleanup)
+    })
+    .await
 }
 
 #[tokio::test]
 async fn quoted_amount_rounds_up_to_the_routes_amount_decimals() -> Result<()> {
-    let Some(database) = TestDatabase::create().await? else {
-        return Ok(());
-    };
-    let result = async {
+    support::with_database(async |database| {
         struct CentsPriceQuote;
 
         #[async_trait]
@@ -1362,18 +1308,13 @@ async fn quoted_amount_rounds_up_to_the_routes_amount_decimals() -> Result<()> {
                 )
         );
         Ok(())
-    }
-    .await;
-    let cleanup = database.cleanup().await;
-    result.and(cleanup)
+    })
+    .await
 }
 
 #[tokio::test]
 async fn caps_are_per_account_and_mode_and_expiry_releases_them() -> Result<()> {
-    let Some(database) = TestDatabase::create().await? else {
-        return Ok(());
-    };
-    let result = async {
+    support::with_database(async |database| {
         let first = seed_product_without_key(&database.app_pool, "phala-cloud").await?;
         let second = seed_product_without_key(&database.app_pool, "builder").await?;
         seed::set_treasury(
@@ -1534,22 +1475,17 @@ async fn caps_are_per_account_and_mode_and_expiry_releases_them() -> Result<()> 
             .await?;
         ensure!(customer_status == "cancelled");
         Ok(())
-    }
-    .await;
-    let cleanup = database.cleanup().await;
-    result.and(cleanup)
+    })
+    .await
 }
 
 #[tokio::test]
 async fn unpaid_lock_expires_only_once_the_finalized_chain_passes_its_window() -> Result<()> {
-    let Some(database) = TestDatabase::create().await? else {
-        return Ok(());
-    };
-    let result = async {
+    support::with_database(async |database| {
         let product = seed_product_without_key(&database.app_pool, "phala-cloud").await?;
         let account = seed_account(&database.app_pool, product.id, "unpaid").await?;
         let quotes: Arc<dyn QuoteProvider> = Arc::new(FixedQuote);
-        let lock = create_lock(&database, &quotes, &product, &account, &test_route()).await?;
+        let lock = create_lock(database, &quotes, &product, &account, &test_route()).await?;
         let expires_at = Utc::now() - chrono::Duration::minutes(5);
         sqlx::query("UPDATE quotes SET expires_at = $2 WHERE id = $1")
             .bind(lock.id)
@@ -1603,22 +1539,17 @@ async fn unpaid_lock_expires_only_once_the_finalized_chain_passes_its_window() -
                 .await?;
         ensure!(events == 1);
         Ok(())
-    }
-    .await;
-    let cleanup = database.cleanup().await;
-    result.and(cleanup)
+    })
+    .await
 }
 
 #[tokio::test]
 async fn another_chains_cursor_never_expires_a_lock() -> Result<()> {
-    let Some(database) = TestDatabase::create().await? else {
-        return Ok(());
-    };
-    let result = async {
+    support::with_database(async |database| {
         let product = seed_product_without_key(&database.app_pool, "phala-cloud").await?;
         let account = seed_account(&database.app_pool, product.id, "cross-chain").await?;
         let quotes: Arc<dyn QuoteProvider> = Arc::new(FixedQuote);
-        let lock = create_lock(&database, &quotes, &product, &account, &test_route()).await?;
+        let lock = create_lock(database, &quotes, &product, &account, &test_route()).await?;
         let expires_at = Utc::now() - chrono::Duration::minutes(5);
         sqlx::query("UPDATE quotes SET expires_at = $2 WHERE id = $1")
             .bind(lock.id)
@@ -1638,34 +1569,29 @@ async fn another_chains_cursor_never_expires_a_lock() -> Result<()> {
         ensure!(lock_status(&database.app_pool, lock.id).await? == "open");
         ensure!(exposure(&database.app_pool, &format!("account:{}", account.id)).await? == 100);
         Ok(())
-    }
-    .await;
-    let cleanup = database.cleanup().await;
-    result.and(cleanup)
+    })
+    .await
 }
 
 #[tokio::test]
 async fn new_lock_addresses_start_after_the_agreed_checkpoint_and_reused_ones_keep_their_start()
 -> Result<()> {
-    let Some(database) = TestDatabase::create().await? else {
-        return Ok(());
-    };
-    let result = async {
+    support::with_database(async |database| {
         let product = seed_product_without_key(&database.app_pool, "phala-cloud").await?;
         let account = seed_account(&database.app_pool, product.id, "cursor").await?;
         let route = test_route();
         let quotes: Arc<dyn QuoteProvider> = Arc::new(FixedQuote);
-        let before_cursor = create_lock(&database, &quotes, &product, &account, &route).await?;
+        let before_cursor = create_lock(database, &quotes, &product, &account, &route).await?;
         sqlx::query("UPDATE chain_coverage SET through_block=1234 WHERE chain_id=1")
             .execute(&database.app_pool)
             .await?;
-        let after_cursor = create_lock(&database, &quotes, &product, &account, &route).await?;
+        let after_cursor = create_lock(database, &quotes, &product, &account, &route).await?;
         ensure!(before_cursor.address_id == after_cursor.address_id);
         sqlx::query("UPDATE chain_checkpoints SET block_number=2000 WHERE chain_id=1")
             .execute(&database.app_pool)
             .await?;
         let new_customer = seed_account(&database.app_pool, product.id, "checkpoint").await?;
-        let new = create_lock(&database, &quotes, &product, &new_customer, &route).await?;
+        let new = create_lock(database, &quotes, &product, &new_customer, &route).await?;
         for (address_id, start, through) in [
             (before_cursor.address_id, 1, 0),
             (new.address_id, 2001, 2000),
@@ -1683,18 +1609,13 @@ async fn new_lock_addresses_start_after_the_agreed_checkpoint_and_reused_ones_ke
             );
         }
         Ok(())
-    }
-    .await;
-    let cleanup = database.cleanup().await;
-    result.and(cleanup)
+    })
+    .await
 }
 
 #[tokio::test]
 async fn rate_limited_creation_does_not_fetch_a_price() -> Result<()> {
-    let Some(database) = TestDatabase::create().await? else {
-        return Ok(());
-    };
-    let result = async {
+    support::with_database(async |database| {
         struct CountingQuote(AtomicUsize);
 
         #[async_trait]
@@ -1715,7 +1636,7 @@ async fn rate_limited_creation_does_not_fetch_a_price() -> Result<()> {
         limit_quote_rate(&database.app_pool, product.id, 1).await?;
         let counter = Arc::new(CountingQuote(AtomicUsize::new(0)));
         let quotes: Arc<dyn QuoteProvider> = counter.clone();
-        create_lock(&database, &quotes, &product, &account, &route).await?;
+        create_lock(database, &quotes, &product, &account, &route).await?;
         ensure!(matches!(
             locks::create(
                 &database.app_pool,
@@ -1736,23 +1657,18 @@ async fn rate_limited_creation_does_not_fetch_a_price() -> Result<()> {
         ));
         ensure!(counter.0.load(Ordering::SeqCst) == 1);
         Ok(())
-    }
-    .await;
-    let cleanup = database.cleanup().await;
-    result.and(cleanup)
+    })
+    .await
 }
 
 #[tokio::test]
 async fn cancel_refuses_a_lock_whose_address_received_any_deposit() -> Result<()> {
-    let Some(database) = TestDatabase::create().await? else {
-        return Ok(());
-    };
-    let result = async {
+    support::with_database(async |database| {
         let product = seed_product_without_key(&database.app_pool, "phala-cloud").await?;
         let account = seed_account(&database.app_pool, product.id, "paid").await?;
         let route = test_route();
         let quotes: Arc<dyn QuoteProvider> = Arc::new(FixedQuote);
-        let lock = create_lock(&database, &quotes, &product, &account, &route).await?;
+        let lock = create_lock(database, &quotes, &product, &account, &route).await?;
         insert_rejected_deposit(&database.app_pool, &route, lock.address_id).await?;
         ensure!(matches!(
             cancel_lock(&database.app_pool, &product, lock.id).await,
@@ -1761,10 +1677,8 @@ async fn cancel_refuses_a_lock_whose_address_received_any_deposit() -> Result<()
         ensure!(lock_status(&database.app_pool, lock.id).await? == "open");
         ensure!(exposure(&database.app_pool, &format!("account:{}", account.id)).await? == 100);
         Ok(())
-    }
-    .await;
-    let cleanup = database.cleanup().await;
-    result.and(cleanup)
+    })
+    .await
 }
 
 /// The payer's view reports what was credited, not what was quoted: an underpayment valued at
@@ -1773,10 +1687,7 @@ async fn cancel_refuses_a_lock_whose_address_received_any_deposit() -> Result<()
 /// and `finalized` as the account's policy requires more; a shallower depth is refused.
 #[tokio::test]
 async fn the_client_view_reports_the_credit_of_a_spot_valued_underpayment() -> Result<()> {
-    let Some(database) = TestDatabase::create().await? else {
-        return Ok(());
-    };
-    let result = async {
+    support::with_database(async |database| {
         let pool = &database.app_pool;
         let (product, product_key) = seed_product(pool, "phala-cloud").await?;
         seed_account(pool, product.id, "underpaid").await?;
@@ -1918,19 +1829,14 @@ async fn the_client_view_reports_the_credit_of_a_spot_valued_underpayment() -> R
             "{credited}"
         );
         Ok(())
-    }
-    .await;
-    let cleanup = database.cleanup().await;
-    result.and(cleanup)
+    })
+    .await
 }
 
 #[tokio::test]
 #[traced_test]
 async fn a_creation_reaching_ninety_percent_of_the_account_cap_raises_an_alert() -> Result<()> {
-    let Some(database) = TestDatabase::create().await? else {
-        return Ok(());
-    };
-    let result = async {
+    support::with_database(async |database| {
         let product = seed_product_without_key(&database.app_pool, "phala-cloud").await?;
         let account = seed_account(&database.app_pool, product.id, "exposed").await?;
         let route = test_route();
@@ -1944,24 +1850,19 @@ async fn a_creation_reaching_ninety_percent_of_the_account_cap_raises_an_alert()
         )
         .await?;
         let quotes: Arc<dyn QuoteProvider> = Arc::new(FixedQuote);
-        create_lock(&database, &quotes, &product, &account, &route).await?;
+        create_lock(database, &quotes, &product, &account, &route).await?;
 
         ensure!(logs_contain("TopupLockExposureNearCap"));
         ensure!(logs_contain("tags.scope=\"account\""));
         ensure!(!logs_contain("tags.scope=\"customer\""));
         Ok(())
-    }
-    .await;
-    let cleanup = database.cleanup().await;
-    result.and(cleanup)
+    })
+    .await
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn concurrent_creations_never_exceed_the_shared_exposure_cap() -> Result<()> {
-    let Some(database) = TestDatabase::create().await? else {
-        return Ok(());
-    };
-    let result = async {
+    support::with_database(async |database| {
         const ATTEMPTS: usize = 12;
         let product = seed_product_without_key(&database.app_pool, "phala-cloud").await?;
         set_limits(
@@ -2020,25 +1921,20 @@ async fn concurrent_creations_never_exceed_the_shared_exposure_cap() -> Result<(
         let open = open.parse::<u64>()?;
         ensure!(open == successes * 100);
         Ok(())
-    }
-    .await;
-    let cleanup = database.cleanup().await;
-    result.and(cleanup)
+    })
+    .await
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn expiring_two_accounts_does_not_deadlock_with_a_concurrent_creation() -> Result<()> {
-    let Some(database) = TestDatabase::create().await? else {
-        return Ok(());
-    };
-    let result = async {
+    support::with_database(async |database| {
         let product = seed_product_without_key(&database.app_pool, "phala-cloud").await?;
         let first = seed_account(&database.app_pool, product.id, "expiring-a").await?;
         let second = seed_account(&database.app_pool, product.id, "expiring-b").await?;
         let route = test_route();
         let quotes: Arc<dyn QuoteProvider> = Arc::new(FixedQuote);
-        let first_lock = create_lock(&database, &quotes, &product, &first, &route).await?;
-        let second_lock = create_lock(&database, &quotes, &product, &second, &route).await?;
+        let first_lock = create_lock(database, &quotes, &product, &first, &route).await?;
+        let second_lock = create_lock(database, &quotes, &product, &second, &route).await?;
         sqlx::query(
             "UPDATE quotes SET expires_at = now() - interval '1 second' WHERE id = ANY($1)",
         )
@@ -2049,7 +1945,7 @@ async fn expiring_two_accounts_does_not_deadlock_with_a_concurrent_creation() ->
         let routes = test_routes();
         let (expired, created) = tokio::join!(
             locks::expire_once(&database.app_pool, &routes),
-            create_lock(&database, &quotes, &product, &second, &route),
+            create_lock(database, &quotes, &product, &second, &route),
         );
         let raced = expired?;
         created?;
@@ -2063,27 +1959,22 @@ async fn expiring_two_accounts_does_not_deadlock_with_a_concurrent_creation() ->
         ensure!(exposure(&database.app_pool, &format!("product:{}", product.id)).await? == 100);
         ensure!(exposure(&database.app_pool, "global").await? == 100);
         Ok(())
-    }
-    .await;
-    let cleanup = database.cleanup().await;
-    result.and(cleanup)
+    })
+    .await
 }
 
 #[tokio::test]
 async fn expiry_skips_a_quote_whose_address_a_creation_holds_and_closes_it_next_pass() -> Result<()>
 {
-    let Some(database) = TestDatabase::create().await? else {
-        return Ok(());
-    };
-    let result = async {
+    support::with_database(async |database| {
         let product = seed_product_without_key(&database.app_pool, "phala-cloud").await?;
         let first = seed_account(&database.app_pool, product.id, "expiring-a").await?;
         let second = seed_account(&database.app_pool, product.id, "expiring-b").await?;
         let route = test_route();
         let routes = test_routes();
         let quotes: Arc<dyn QuoteProvider> = Arc::new(FixedQuote);
-        let first_lock = create_lock(&database, &quotes, &product, &first, &route).await?;
-        let second_lock = create_lock(&database, &quotes, &product, &second, &route).await?;
+        let first_lock = create_lock(database, &quotes, &product, &first, &route).await?;
+        let second_lock = create_lock(database, &quotes, &product, &second, &route).await?;
         sqlx::query(
             "UPDATE quotes SET expires_at = now() - interval '1 second' WHERE id = ANY($1)",
         )
@@ -2131,23 +2022,18 @@ async fn expiry_skips_a_quote_whose_address_a_creation_holds_and_closes_it_next_
         ensure!(lock_status(&database.app_pool, second_lock.id).await? == "expired");
         ensure!(exposure(&database.app_pool, &format!("account:{}", second.id)).await? == 100);
         Ok(())
-    }
-    .await;
-    let cleanup = database.cleanup().await;
-    result.and(cleanup)
+    })
+    .await
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn cancel_waits_for_an_uncommitted_deposit_to_the_lock_address() -> Result<()> {
-    let Some(database) = TestDatabase::create().await? else {
-        return Ok(());
-    };
-    let result = async {
+    support::with_database(async |database| {
         let product = seed_product_without_key(&database.app_pool, "phala-cloud").await?;
         let account = seed_account(&database.app_pool, product.id, "racing").await?;
         let route = test_route();
         let quotes: Arc<dyn QuoteProvider> = Arc::new(FixedQuote);
-        let lock = create_lock(&database, &quotes, &product, &account, &route).await?;
+        let lock = create_lock(database, &quotes, &product, &account, &route).await?;
 
         // A scanner transaction has inserted the payment but not committed yet.
         let mut scanner = database.app_pool.begin().await?;
@@ -2174,10 +2060,8 @@ async fn cancel_waits_for_an_uncommitted_deposit_to_the_lock_address() -> Result
         ensure!(lock_status(&database.app_pool, lock.id).await? == "open");
         ensure!(exposure(&database.app_pool, &format!("account:{}", account.id)).await? == 100);
         Ok(())
-    }
-    .await;
-    let cleanup = database.cleanup().await;
-    result.and(cleanup)
+    })
+    .await
 }
 
 /// Commits the test chain's scanner cursor through a finalized block just past every lock already
@@ -2609,8 +2493,7 @@ fn client_secret_key() -> topup::client_secret::ClientSecretKey {
 /// payments from another tenant/mode or changing cursor direction, filters, or has_more.
 #[tokio::test]
 async fn quote_pages_preserve_payments_tenant_mode_and_cursor_semantics() -> Result<()> {
-    support::with_database(|database| {
-        Box::pin(async move {
+    support::with_database(async |database| {
         let pool = &database.app_pool;
         let route = test_route();
         let quotes: Arc<dyn QuoteProvider> = Arc::new(FixedQuote);
@@ -2725,7 +2608,6 @@ async fn quote_pages_preserve_payments_tenant_mode_and_cursor_semantics() -> Res
         }
         Ok(())
         })
-    })
     .await
 }
 
@@ -2743,8 +2625,7 @@ async fn configured_snapshot_budget_returns_price_unavailable_before_rpc() -> Re
 }
 
 async fn exhausted_snapshot_budget(limit: i32) -> Result<()> {
-    support::with_database(|database| {
-        Box::pin(async move {
+    support::with_database(async |database| {
             let pool = &database.app_pool;
             let (account, key) = seed_product(pool, "phala-cloud").await?;
             seed_account(pool, account.id, "budget-checkout").await?;
@@ -2801,14 +2682,13 @@ async fn exhausted_snapshot_budget(limit: i32) -> Result<()> {
             ensure!(requests.load(Ordering::SeqCst)==1,"the exhausted budget must refuse before any price RPC");
             server.abort();let _=server.await;
             Ok(())
-        })
-    }).await
+        }).await
 }
 
 #[tokio::test]
 async fn permanent_chain_capacity_counts_closed_history_and_returns_same_nonretryable_error()
 -> Result<()> {
-    support::with_database(|database| Box::pin(async move {
+    support::with_database(async |database| {
         let pool=&database.app_pool;
         let (account,key)=seed_product(pool,"capacity merchant").await?;
         let existing=seed_account(pool,account.id,"existing").await?;
@@ -2876,12 +2756,12 @@ async fn permanent_chain_capacity_counts_closed_history_and_returns_same_nonretr
         ensure!(later.contains("topup_address_issuances_24h{chain_id=\"1\"} 0"));
         server.abort();let _=server.await;
         Ok(())
-    })).await
+    }).await
 }
 
 #[tokio::test]
 async fn routed_chain_not_ready_returns_chain_unavailable_for_both_issuance_paths() -> Result<()> {
-    support::with_database(|database| Box::pin(async move {
+    support::with_database(async |database| {
         let pool=&database.app_pool;
         let (_,key)=seed_product(pool,"unready merchant").await?;
         let endpoint=Arc::new(topup_adapters::chain::evm::EvmClient::new("http://127.0.0.1:1")?);
@@ -2910,14 +2790,14 @@ async fn routed_chain_not_ready_returns_chain_unavailable_for_both_issuance_path
             ensure!(response_json(response).await?["error"]["code"]=="chain_unavailable");
         }
         Ok(())
-    })).await
+    }).await
 }
 
 /// Concurrent quotes share one network and cut even a consumed window. Reversal must keep
 /// that cut, and replacements retain exposure until complete chain coverage.
 #[tokio::test]
 async fn fixed_address_quotes_replace_windows_without_issuing_more_addresses() -> Result<()> {
-    support::with_database(|database| Box::pin(async move {
+    support::with_database(async |database| {
         let pool = &database.app_pool;
         let product = seed_product_without_key(pool, "fixed quotes").await?;
         let customer = seed_account(pool, product.id, "fixed").await?;
@@ -2953,39 +2833,33 @@ async fn fixed_address_quotes_replace_windows_without_issuing_more_addresses() -
             .bind(first.address_id).fetch_one(pool).await?;
         ensure!(quote_on_deposit == Some(first.id));
         Ok(())
-    })).await
+    }).await
 }
 
 #[tokio::test]
 async fn consumption_rechecks_a_window_cut_after_the_candidate_was_read() -> Result<()> {
-    support::with_database(|database| {
-        Box::pin(async move {
-            let pool = &database.app_pool;
-            let account = seed_product_without_key(pool, "window race").await?;
-            let customer = seed_account(pool, account.id, "racing").await?;
-            let provider: Arc<dyn QuoteProvider> = Arc::new(FixedQuote);
-            let route = test_route();
-            let first = create_lock(database, &provider, &account, &customer, &route).await?;
-            let canonical_time = first.window_start + chrono::Duration::seconds(5);
-            let replacement = create_lock(database, &provider, &account, &customer, &route).await?;
-            use topup::db::ApplyTransitionResult::{Applied, LockUnavailable};
-            ensure!(
-                try_consume_lock(pool, first.id, 0x21, canonical_time).await? == LockUnavailable
-            );
-            ensure!(
-                try_consume_lock(pool, replacement.id, 0x22, replacement.window_start).await?
-                    == LockUnavailable
-            );
-            ensure!(
-                try_consume_lock(pool, replacement.id, 0x23, replacement.expires_at).await?
-                    == Applied
-            );
-            ensure!(
-                try_consume_lock(pool, replacement.id, 0x24, canonical_time).await?
-                    == LockUnavailable
-            );
-            Ok(())
-        })
+    support::with_database(async |database| {
+        let pool = &database.app_pool;
+        let account = seed_product_without_key(pool, "window race").await?;
+        let customer = seed_account(pool, account.id, "racing").await?;
+        let provider: Arc<dyn QuoteProvider> = Arc::new(FixedQuote);
+        let route = test_route();
+        let first = create_lock(database, &provider, &account, &customer, &route).await?;
+        let canonical_time = first.window_start + chrono::Duration::seconds(5);
+        let replacement = create_lock(database, &provider, &account, &customer, &route).await?;
+        use topup::db::ApplyTransitionResult::{Applied, LockUnavailable};
+        ensure!(try_consume_lock(pool, first.id, 0x21, canonical_time).await? == LockUnavailable);
+        ensure!(
+            try_consume_lock(pool, replacement.id, 0x22, replacement.window_start).await?
+                == LockUnavailable
+        );
+        ensure!(
+            try_consume_lock(pool, replacement.id, 0x23, replacement.expires_at).await? == Applied
+        );
+        ensure!(
+            try_consume_lock(pool, replacement.id, 0x24, canonical_time).await? == LockUnavailable
+        );
+        Ok(())
     })
     .await
 }
@@ -3013,7 +2887,7 @@ fn stablecoin_test_routes() -> Vec<RouteFile> {
 #[tokio::test]
 async fn stablecoin_replacements_discount_customer_amount_but_keep_account_and_count_caps()
 -> Result<()> {
-    support::with_database(|db| Box::pin(async move {
+    support::with_database(async |db| {
         let pool = &db.app_pool;
         let account = seed_product_without_key(pool, "stable replacement").await?;
         let customer = seed_account(pool, account.id, "payer").await?;
@@ -3045,36 +2919,65 @@ async fn stablecoin_replacements_discount_customer_amount_but_keep_account_and_c
             .bind(second.id).fetch_one(pool).await?;
         ensure!(replaced.is_none(), "failed creations must roll back their window cuts");
         Ok(())
-    })).await
+    }).await
 }
 
 #[tokio::test]
 async fn cancel_requested_stablecoin_quote_allows_another_token_under_customer_cap() -> Result<()> {
-    support::with_database(|db| Box::pin(async move {
+    support::with_database(async |db| {
         let pool = &db.app_pool;
         let account = seed_product_without_key(pool, "token switch").await?;
         let customer = seed_account(pool, account.id, "payer").await?;
         let routes = stablecoin_test_routes();
-        seed::configure_payments(pool, account.id, true,
-            &topup::payment_config::Document::accepting(routes.iter())).await?;
-        set_limits(pool, account.id, true, None, Some(2_000_000), Some(1_000_000)).await?;
+        seed::configure_payments(
+            pool,
+            account.id,
+            true,
+            &topup::payment_config::Document::accepting(routes.iter()),
+        )
+        .await?;
+        set_limits(
+            pool,
+            account.id,
+            true,
+            None,
+            Some(2_000_000),
+            Some(1_000_000),
+        )
+        .await?;
         let provider: Arc<dyn QuoteProvider> = Arc::new(FixedQuote);
-        let first = create_lock_amount(db, &provider, &account, &customer, &routes[0], 600_000).await?;
-        let cancelled = locks::cancel(pool, &topup::routes::RouteSet::new(routes.clone()).unwrap(),
-            Scope::new(account.id, true), &Actor::system("test"), first.id).await?;
+        let first =
+            create_lock_amount(db, &provider, &account, &customer, &routes[0], 600_000).await?;
+        let cancelled = locks::cancel(
+            pool,
+            &topup::routes::RouteSet::new(routes.clone()).unwrap(),
+            Scope::new(account.id, true),
+            &Actor::system("test"),
+            first.id,
+        )
+        .await?;
         ensure!(cancelled.cancel_requested_at.is_some());
-        let second = create_lock_amount(db, &provider, &account, &customer, &routes[1], 600_000).await?;
+        let second =
+            create_lock_amount(db, &provider, &account, &customer, &routes[1], 600_000).await?;
         ensure!(first.route != second.route);
-        let reserved: String = sqlx::query_scalar("SELECT sum(credit_minor)::text FROM quotes WHERE customer_id=$1 AND exposure_reserved")
-            .bind(customer.id).fetch_one(pool).await?;
-        ensure!(reserved=="1200000", "account reservations must retain both payments");
+        let reserved: String = sqlx::query_scalar(
+            "SELECT sum(credit_minor)::text FROM quotes WHERE customer_id=$1 AND exposure_reserved",
+        )
+        .bind(customer.id)
+        .fetch_one(pool)
+        .await?;
+        ensure!(
+            reserved == "1200000",
+            "account reservations must retain both payments"
+        );
         Ok(())
-    })).await
+    })
+    .await
 }
 
 #[tokio::test]
 async fn spot_and_legacy_null_quotes_remain_in_customer_amount() -> Result<()> {
-    support::with_database(|db| Box::pin(async move {
+    support::with_database(async |db| {
         let pool = &db.app_pool;
         let account = seed_product_without_key(pool, "conservative exposure").await?;
         let customer = seed_account(pool, account.id, "spot payer").await?;
@@ -3099,5 +3002,5 @@ async fn spot_and_legacy_null_quotes_remain_in_customer_amount() -> Result<()> {
         ensure!(matches!(create_lock_amount(db, &provider, &account, &legacy_customer, &test_route(), 600_000).await,
             Err(RateLockError::ExposureCap {scope:"customer",..})));
         Ok(())
-    })).await
+    }).await
 }

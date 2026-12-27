@@ -197,10 +197,7 @@ async fn only_event(harness: &Harness, key: &str, event_type: &str) -> Result<Va
 /// names the request and its `Idempotency-Key`.
 #[tokio::test]
 async fn events_are_snapshots_with_their_request_and_previous_attributes() -> Result<()> {
-    let Some(database) = TestDatabase::create().await? else {
-        return Ok(());
-    };
-    let result = async {
+    support::with_database(async |database| {
         let pool = &database.app_pool;
         let harness = Harness::new(pool, RateLimits::default())?;
         let (_, key) = live_account(pool, "snapshots").await?;
@@ -303,20 +300,14 @@ async fn events_are_snapshots_with_their_request_and_previous_attributes() -> Re
         let unchanged = harness.get(&format!("/v1/events/{event}"), &key).await?;
         ensure!(unchanged.body == creation);
         Ok(())
-    }
-    .await;
-    let cleanup = database.cleanup().await;
-    result.and(cleanup)
+    }).await
 }
 
 /// A refund's life is its events: `refund.created`, and `refund.updated` with what changed; the
 /// creation's event keeps the refund as it was created.
 #[tokio::test]
 async fn refunds_are_created_and_updated_as_events() -> Result<()> {
-    let Some(database) = TestDatabase::create().await? else {
-        return Ok(());
-    };
-    let result = async {
+    support::with_database(async |database| {
         let pool = &database.app_pool;
         let harness = Harness::new(pool, RateLimits::default())?;
         let (account, key) = live_account(pool, "refunds").await?;
@@ -380,20 +371,14 @@ async fn refunds_are_created_and_updated_as_events() -> Result<()> {
         let list = harness.get("/v1/events?types[]=refund.updated", &key).await?;
         ensure!(list.body["data"].as_array().map(Vec::len) == Some(2));
         Ok(())
-    }
-    .await;
-    let cleanup = database.cleanup().await;
-    result.and(cleanup)
+    }).await
 }
 
 /// An endpoint that has not received its events shows it, `GET /v1/events` lists what it missed,
 /// and the operator's daily report lists it once it has failed longer than the threshold.
 #[tokio::test]
 async fn delivery_health_is_visible_to_the_merchant_and_the_operator() -> Result<()> {
-    let Some(database) = TestDatabase::create().await? else {
-        return Ok(());
-    };
-    let result = async {
+    support::with_database(async |database| {
         let pool = &database.app_pool;
         let harness = Harness::new(pool, RateLimits::default())?;
         let (account, key) = live_account(pool, "failing").await?;
@@ -469,20 +454,15 @@ async fn delivery_health_is_visible_to_the_merchant_and_the_operator() -> Result
             .await?;
         ensure!(invalid.status == StatusCode::BAD_REQUEST);
         Ok(())
-    }
-    .await;
-    let cleanup = database.cleanup().await;
-    result.and(cleanup)
+    })
+    .await
 }
 
 /// Business-state failures are `400` with a `doc_url`; every response names its request; a `429`
 /// says when to retry.
 #[tokio::test]
 async fn errors_carry_stripe_statuses_request_ids_and_retry_after() -> Result<()> {
-    let Some(database) = TestDatabase::create().await? else {
-        return Ok(());
-    };
-    let result = async {
+    support::with_database(async |database| {
         let pool = &database.app_pool;
         let harness = Harness::new(
             pool,
@@ -537,20 +517,15 @@ async fn errors_carry_stripe_statuses_request_ids_and_retry_after() -> Result<()
         ensure!(unauthenticated.status == StatusCode::UNAUTHORIZED);
         request_id(&unauthenticated)?;
         Ok(())
-    }
-    .await;
-    let cleanup = database.cleanup().await;
-    result.and(cleanup)
+    })
+    .await
 }
 
 /// Every list takes `limit`, `starting_after`, and `ending_before`, and a list with a `created`
 /// filter takes all four bounds.
 #[tokio::test]
 async fn lists_take_stripes_pagination_and_created_bounds() -> Result<()> {
-    let Some(database) = TestDatabase::create().await? else {
-        return Ok(());
-    };
-    let result = async {
+    support::with_database(async |database| {
         let pool = &database.app_pool;
         let harness = Harness::new(pool, RateLimits::default())?;
         let (account, key) = live_account(pool, "lists").await?;
@@ -662,10 +637,8 @@ async fn lists_take_stripes_pagination_and_created_bounds() -> Result<()> {
             );
         }
         Ok(())
-    }
-    .await;
-    let cleanup = database.cleanup().await;
-    result.and(cleanup)
+    })
+    .await
 }
 
 /// A credited, final live deposit of a new customer of `account`, created at `created`; returns
@@ -734,26 +707,55 @@ async fn seed_deposit(
 /// restore middleware, including optional 503 retry delays and tenant cache protection.
 #[tokio::test]
 async fn shared_error_and_cache_contracts_match_http_responses() -> Result<()> {
-    support::with_database(|database| {
-        Box::pin(async move {
+    support::with_database(async |database| {
         let pool = &database.app_pool;
-        let harness = Harness::new(pool, RateLimits { live: 1, test: 25, test_platform: 500 })?;
+        let harness = Harness::new(
+            pool,
+            RateLimits {
+                live: 1,
+                test: 25,
+                test_platform: 500,
+            },
+        )?;
         let (account, key) = live_account(pool, "contracts").await?;
         for document in [&harness.docs.merchant, &harness.docs.admin] {
             for (_, path) in document["paths"].as_object().context("paths")? {
                 for (method, operation) in path.as_object().context("operations")? {
-                    if !["get", "post", "delete", "patch", "put"].contains(&method.as_str()) { continue; }
-                    if matches!(operation["operationId"].as_str(), Some("submit_quote_transaction" | "submit_deposit_address_transaction" | "check_quote")) {
-                        ensure!(operation["responses"].as_object().is_some_and(|responses| responses.len()==1 && responses.contains_key("202")));
+                    if !["get", "post", "delete", "patch", "put"].contains(&method.as_str()) {
+                        continue;
+                    }
+                    if matches!(
+                        operation["operationId"].as_str(),
+                        Some(
+                            "submit_quote_transaction"
+                                | "submit_deposit_address_transaction"
+                                | "check_quote"
+                        )
+                    ) {
+                        ensure!(operation["responses"].as_object().is_some_and(|responses| {
+                            responses.len() == 1 && responses.contains_key("202")
+                        }));
                         continue;
                     }
                     let unavailable = &operation["responses"]["503"];
-                    ensure!(unavailable["content"]["application/json"]["schema"]["$ref"] == "#/components/schemas/ErrorResponse");
+                    ensure!(
+                        unavailable["content"]["application/json"]["schema"]["$ref"]
+                            == "#/components/schemas/ErrorResponse"
+                    );
                     ensure!(unavailable["headers"]["Retry-After"]["required"] == false);
                     ensure!(unavailable["headers"]["Retry-After"]["schema"]["minimum"] == 1);
-                    if document == &harness.docs.merchant && operation["operationId"] != "get_guest_info" {
-                        ensure!(operation["responses"]["403"]["content"]["application/json"]["schema"]["$ref"] == "#/components/schemas/ErrorResponse");
-                        ensure!(operation["responses"]["429"]["headers"]["Retry-After"]["required"] == true);
+                    if document == &harness.docs.merchant
+                        && operation["operationId"] != "get_guest_info"
+                    {
+                        ensure!(
+                            operation["responses"]["403"]["content"]["application/json"]["schema"]
+                                ["$ref"]
+                                == "#/components/schemas/ErrorResponse"
+                        );
+                        ensure!(
+                            operation["responses"]["429"]["headers"]["Retry-After"]["required"]
+                                == true
+                        );
                     }
                 }
             }
@@ -768,26 +770,44 @@ async fn shared_error_and_cache_contracts_match_http_responses() -> Result<()> {
         let invalid = harness.get("/v1/account", "ppay_sk_live_invalid").await?;
         ensure!(invalid.status == StatusCode::UNAUTHORIZED);
         ensure!(invalid.headers["cache-control"] == "no-store");
-        sqlx::query("UPDATE accounts SET charges_enabled=false WHERE id=$1").bind(account).execute(pool).await?;
+        sqlx::query("UPDATE accounts SET charges_enabled=false WHERE id=$1")
+            .bind(account)
+            .execute(pool)
+            .await?;
         let forbidden = harness.get("/v1/account", &key).await?;
         ensure!(forbidden.status == StatusCode::FORBIDDEN);
         ensure!(forbidden.body["error"]["code"] == "testmode_charges_only");
         ensure!(forbidden.headers["cache-control"] == "no-store");
-        sqlx::query("UPDATE accounts SET charges_enabled=true WHERE id=$1").bind(account).execute(pool).await?;
-        sqlx::query("INSERT INTO restores(id,detected_by,timeline_id) VALUES($1,'restore_check',1)")
-            .bind(Uuid::new_v4()).execute(pool).await?;
+        sqlx::query("UPDATE accounts SET charges_enabled=true WHERE id=$1")
+            .bind(account)
+            .execute(pool)
+            .await?;
+        sqlx::query(
+            "INSERT INTO restores(id,detected_by,timeline_id) VALUES($1,'restore_check',1)",
+        )
+        .bind(Uuid::new_v4())
+        .execute(pool)
+        .await?;
         let restoring = harness.get("/v1/account", &key).await?;
         ensure!(restoring.status == StatusCode::SERVICE_UNAVAILABLE);
         ensure!(restoring.body["error"]["code"] == "service_restoring");
         ensure!(restoring.headers["retry-after"] == "300");
         ensure!(restoring.headers["cache-control"] == "no-store");
         // A handler's temporary unavailability is allowed to omit Retry-After.
-        let admin = harness.admin_get(&format!("/v1/admin/attestation?account=acct_{}&livemode=true&nonce=01",account.simple())).await?;
-        ensure!(admin.status == StatusCode::SERVICE_UNAVAILABLE, "{}", admin.body);
+        let admin = harness
+            .admin_get(&format!(
+                "/v1/admin/attestation?account=acct_{}&livemode=true&nonce=01",
+                account.simple()
+            ))
+            .await?;
+        ensure!(
+            admin.status == StatusCode::SERVICE_UNAVAILABLE,
+            "{}",
+            admin.body
+        );
         ensure!(!admin.headers.contains_key("retry-after"));
         ensure!(admin.headers["cache-control"] == "no-store");
         Ok(())
-        })
     })
     .await
 }

@@ -40,6 +40,7 @@ use topup_core::route::RouteFile;
 use topup_core::screening::{SanctionsResult, SanctionsVerdict};
 use tower::ServiceExt;
 
+use crate::support;
 use crate::support::chain::{
     ANVIL_PRIVATE_KEY, Anvil, CHAIN_ID, forge_create_in_profile, run_checked,
 };
@@ -56,71 +57,65 @@ const ADMIN_KEY: [u8; 32] = [53; 32];
 
 #[tokio::test]
 async fn an_eoa_proves_its_first_treasury_with_siwe_and_it_applies_at_once() -> Result<()> {
-    with_database(|database| {
-        Box::pin(async move {
-            let fixture = Fixture::new(&database.app_pool, Contracts::None).await?;
-            let signer = PrivateKeySigner::random();
-            // No treasury yet: nothing can be issued.
-            let (status, body) = fixture.quote(&fixture.live_key, 1).await?;
-            ensure!(status == StatusCode::BAD_REQUEST, "{body}");
-            ensure!(body["error"]["code"] == "treasury_not_set");
+    with_database(async |database| {
+        let fixture = Fixture::new(&database.app_pool, Contracts::None).await?;
+        let signer = PrivateKeySigner::random();
+        // No treasury yet: nothing can be issued.
+        let (status, body) = fixture.quote(&fixture.live_key, 1).await?;
+        ensure!(status == StatusCode::BAD_REQUEST, "{body}");
+        ensure!(body["error"]["code"] == "treasury_not_set");
 
-            let challenge = fixture
-                .challenge(&fixture.live_key, 1, signer.address())
-                .await?;
-            let message = challenge["message"].as_str().context("message")?;
-            let account = &fixture.account.public_id;
-            let lines: Vec<&str> = message.lines().collect();
-            ensure!(lines[0] == "api.test wants you to sign in with your Ethereum account:");
-            ensure!(lines[1] == signer.address().to_checksum(None));
-            ensure!(
-                lines[3]
-                    == format!(
-                        "Set this address as the live mode treasury of {account} on Phala Pay."
-                    )
-            );
-            ensure!(lines[5] == "URI: http://api.test" && lines[6] == "Version: 1");
-            ensure!(lines[7] == "Chain ID: 1");
-            ensure!(
-                lines[8] == format!("Nonce: {}", challenge["nonce"].as_str().context("nonce")?)
-            );
-            ensure!(lines[10].starts_with("Expiration Time: "));
-            let expires_in =
-                challenge["expires_at"].as_i64().context("expires_at")? - Utc::now().timestamp();
-            ensure!((590..=600).contains(&expires_in), "{expires_in}");
+        let challenge = fixture
+            .challenge(&fixture.live_key, 1, signer.address())
+            .await?;
+        let message = challenge["message"].as_str().context("message")?;
+        let account = &fixture.account.public_id;
+        let lines: Vec<&str> = message.lines().collect();
+        ensure!(lines[0] == "api.test wants you to sign in with your Ethereum account:");
+        ensure!(lines[1] == signer.address().to_checksum(None));
+        ensure!(
+            lines[3]
+                == format!("Set this address as the live mode treasury of {account} on Phala Pay.")
+        );
+        ensure!(lines[5] == "URI: http://api.test" && lines[6] == "Version: 1");
+        ensure!(lines[7] == "Chain ID: 1");
+        ensure!(lines[8] == format!("Nonce: {}", challenge["nonce"].as_str().context("nonce")?));
+        ensure!(lines[10].starts_with("Expiration Time: "));
+        let expires_in =
+            challenge["expires_at"].as_i64().context("expires_at")? - Utc::now().timestamp();
+        ensure!((590..=600).contains(&expires_in), "{expires_in}");
 
-            let signature = sign(&signer, message).await?;
-            let (status, treasury) = fixture
-                .submit(&fixture.live_key, 1, message, &signature)
-                .await?;
-            ensure!(status == StatusCode::OK, "{treasury}");
-            ensure!(treasury["object"] == "treasury" && treasury["livemode"] == true);
-            ensure!(treasury["status"] == "active" && treasury["kind"] == "eoa");
-            ensure!(treasury["address"] == format!("{:#x}", signer.address()));
-            ensure!(treasury["effective_at"] == treasury["created"]);
-            let id = treasury["id"].as_str().context("id")?;
-            ensure!(id.starts_with("trs_"));
+        let signature = sign(&signer, message).await?;
+        let (status, treasury) = fixture
+            .submit(&fixture.live_key, 1, message, &signature)
+            .await?;
+        ensure!(status == StatusCode::OK, "{treasury}");
+        ensure!(treasury["object"] == "treasury" && treasury["livemode"] == true);
+        ensure!(treasury["status"] == "active" && treasury["kind"] == "eoa");
+        ensure!(treasury["address"] == format!("{:#x}", signer.address()));
+        ensure!(treasury["effective_at"] == treasury["created"]);
+        let id = treasury["id"].as_str().context("id")?;
+        ensure!(id.starts_with("trs_"));
 
-            // Quotes and deposit addresses pay it on its chain, and only there.
-            let (status, quote) = fixture.quote(&fixture.live_key, 1).await?;
-            ensure!(status == StatusCode::OK, "{quote}");
-            ensure!(quote["treasury"] == format!("{:#x}", signer.address()));
-            let (status, _) = fixture.quote(&fixture.live_key, OTHER_CHAIN).await?;
-            ensure!(status == StatusCode::BAD_REQUEST);
-            let address = fixture.deposit_address(&fixture.live_key, "team-1").await?;
-            ensure!(chain_ids(&address) == vec![1], "{address}");
+        // Quotes and deposit addresses pay it on its chain, and only there.
+        let (status, quote) = fixture.quote(&fixture.live_key, 1).await?;
+        ensure!(status == StatusCode::OK, "{quote}");
+        ensure!(quote["treasury"] == format!("{:#x}", signer.address()));
+        let (status, _) = fixture.quote(&fixture.live_key, OTHER_CHAIN).await?;
+        ensure!(status == StatusCode::BAD_REQUEST);
+        let address = fixture.deposit_address(&fixture.live_key, "team-1").await?;
+        ensure!(chain_ids(&address) == vec![1], "{address}");
 
-            // The account security event carries the account and mode and reaches an endpoint
-            // that subscribes to other events only.
-            // A first treasury is created active, with nothing to replace.
-            let events = fixture.events("treasury.created").await?;
-            ensure!(events == vec![(fixture.account.id, true, "treasury".to_owned())]);
-            ensure!(fixture.deliveries("treasury.created").await? == 1);
-            ensure!(fixture.events("treasury.updated").await?.is_empty());
-            let data = fixture.event_data("treasury.created").await?;
-            ensure!(data[0]["object"]["status"] == "active", "{data:?}");
-            Ok(())
-        })
+        // The account security event carries the account and mode and reaches an endpoint
+        // that subscribes to other events only.
+        // A first treasury is created active, with nothing to replace.
+        let events = fixture.events("treasury.created").await?;
+        ensure!(events == vec![(fixture.account.id, true, "treasury".to_owned())]);
+        ensure!(fixture.deliveries("treasury.created").await? == 1);
+        ensure!(fixture.events("treasury.updated").await?.is_empty());
+        let data = fixture.event_data("treasury.created").await?;
+        ensure!(data[0]["object"]["status"] == "active", "{data:?}");
+        Ok(())
     })
     .await
 }
@@ -128,309 +123,299 @@ async fn an_eoa_proves_its_first_treasury_with_siwe_and_it_applies_at_once() -> 
 #[tokio::test]
 async fn proofs_are_refused_unless_they_answer_an_unused_live_challenge_of_the_scope() -> Result<()>
 {
-    with_database(|database| {
-        Box::pin(async move {
-            let fixture = Fixture::new(&database.app_pool, Contracts::None).await?;
-            let signer = PrivateKeySigner::random();
-            let refused = |status: StatusCode, body: &Value, code: &str, param: &str| {
-                ensure!(status == StatusCode::BAD_REQUEST, "{body}");
-                ensure!(body["error"]["code"] == code, "{body}");
-                ensure!(body["error"]["param"] == param, "{body}");
-                Ok(())
-            };
-
-            // Expired.
-            let challenge = fixture
-                .challenge(&fixture.live_key, 1, signer.address())
-                .await?;
-            let message = challenge["message"].as_str().context("message")?;
-            sqlx::query(
-                "UPDATE treasury_challenges SET expires_at = now() - interval '1 second' \
-                 WHERE nonce = $1",
-            )
-            .bind(challenge["nonce"].as_str())
-            .execute(&fixture.pool)
-            .await?;
-            let signature = sign(&signer, message).await?;
-            let (status, body) = fixture
-                .submit(&fixture.live_key, 1, message, &signature)
-                .await?;
-            refused(status, &body, "treasury_challenge_expired", "message")?;
-
-            // The message's chain is not the request's.
-            let challenge = fixture
-                .challenge(&fixture.live_key, 1, signer.address())
-                .await?;
-            let message = challenge["message"].as_str().context("message")?;
-            let signature = sign(&signer, message).await?;
-            let (status, body) = fixture
-                .submit(&fixture.live_key, OTHER_CHAIN, message, &signature)
-                .await?;
-            refused(status, &body, "treasury_proof_invalid", "chain_id")?;
-            // Editing the chain (or anything else) in the message breaks it.
-            let edited = message.replace("Chain ID: 1", &format!("Chain ID: {OTHER_CHAIN}"));
-            let signature_edited = sign(&signer, &edited).await?;
-            let (status, body) = fixture
-                .submit(&fixture.live_key, OTHER_CHAIN, &edited, &signature_edited)
-                .await?;
-            refused(status, &body, "treasury_proof_invalid", "message")?;
-            // Another key's signature: not an EOA's, and no contract is deployed there.
-            let stranger = sign(&PrivateKeySigner::random(), message).await?;
-            let (status, body) = fixture
-                .submit(&fixture.live_key, 1, message, &stranger)
-                .await?;
-            refused(status, &body, "treasury_not_deployed", "signature")?;
-            // An ERC-6492 wrapper (a counterfactual contract's signature) is refused outright.
-            let wrapped = format!(
-                "{}{}",
-                signature, "6492649264926492649264926492649264926492649264926492649264926492"
-            );
-            let (status, body) = fixture
-                .submit(&fixture.live_key, 1, message, &wrapped)
-                .await?;
-            refused(status, &body, "treasury_proof_invalid", "signature")?;
-            ensure!(
-                body["error"]["message"]
-                    .as_str()
-                    .is_some_and(|message| message.contains("ERC-6492")),
-                "{body}"
-            );
-            // A challenge of the other mode is not this mode's.
-            let (status, body) = fixture
-                .submit(&fixture.test_key, 1, message, &signature)
-                .await?;
+    with_database(async |database| {
+        let fixture = Fixture::new(&database.app_pool, Contracts::None).await?;
+        let signer = PrivateKeySigner::random();
+        let refused = |status: StatusCode, body: &Value, code: &str, param: &str| {
             ensure!(status == StatusCode::BAD_REQUEST, "{body}");
-
-            // The right proof succeeds once; the same nonce is refused afterwards.
-            let (status, body) = fixture
-                .submit(&fixture.live_key, 1, message, &signature)
-                .await?;
-            ensure!(status == StatusCode::OK, "{body}");
-            let (status, body) = fixture
-                .submit(&fixture.live_key, 1, message, &signature)
-                .await?;
-            refused(status, &body, "treasury_challenge_used", "message")?;
-
-            // Another account cannot use this account's challenge.
-            let other = fixture.other_account().await?;
-            let challenge = fixture
-                .challenge(&fixture.live_key, 1, signer.address())
-                .await?;
-            let message = challenge["message"].as_str().context("message")?;
-            let signature = sign(&signer, message).await?;
-            let (status, body) = fixture.submit(&other, 1, message, &signature).await?;
-            refused(status, &body, "treasury_proof_invalid", "message")?;
+            ensure!(body["error"]["code"] == code, "{body}");
+            ensure!(body["error"]["param"] == param, "{body}");
             Ok(())
-        })
+        };
+
+        // Expired.
+        let challenge = fixture
+            .challenge(&fixture.live_key, 1, signer.address())
+            .await?;
+        let message = challenge["message"].as_str().context("message")?;
+        sqlx::query(
+            "UPDATE treasury_challenges SET expires_at = now() - interval '1 second' \
+                 WHERE nonce = $1",
+        )
+        .bind(challenge["nonce"].as_str())
+        .execute(&fixture.pool)
+        .await?;
+        let signature = sign(&signer, message).await?;
+        let (status, body) = fixture
+            .submit(&fixture.live_key, 1, message, &signature)
+            .await?;
+        refused(status, &body, "treasury_challenge_expired", "message")?;
+
+        // The message's chain is not the request's.
+        let challenge = fixture
+            .challenge(&fixture.live_key, 1, signer.address())
+            .await?;
+        let message = challenge["message"].as_str().context("message")?;
+        let signature = sign(&signer, message).await?;
+        let (status, body) = fixture
+            .submit(&fixture.live_key, OTHER_CHAIN, message, &signature)
+            .await?;
+        refused(status, &body, "treasury_proof_invalid", "chain_id")?;
+        // Editing the chain (or anything else) in the message breaks it.
+        let edited = message.replace("Chain ID: 1", &format!("Chain ID: {OTHER_CHAIN}"));
+        let signature_edited = sign(&signer, &edited).await?;
+        let (status, body) = fixture
+            .submit(&fixture.live_key, OTHER_CHAIN, &edited, &signature_edited)
+            .await?;
+        refused(status, &body, "treasury_proof_invalid", "message")?;
+        // Another key's signature: not an EOA's, and no contract is deployed there.
+        let stranger = sign(&PrivateKeySigner::random(), message).await?;
+        let (status, body) = fixture
+            .submit(&fixture.live_key, 1, message, &stranger)
+            .await?;
+        refused(status, &body, "treasury_not_deployed", "signature")?;
+        // An ERC-6492 wrapper (a counterfactual contract's signature) is refused outright.
+        let wrapped = format!(
+            "{}{}",
+            signature, "6492649264926492649264926492649264926492649264926492649264926492"
+        );
+        let (status, body) = fixture
+            .submit(&fixture.live_key, 1, message, &wrapped)
+            .await?;
+        refused(status, &body, "treasury_proof_invalid", "signature")?;
+        ensure!(
+            body["error"]["message"]
+                .as_str()
+                .is_some_and(|message| message.contains("ERC-6492")),
+            "{body}"
+        );
+        // A challenge of the other mode is not this mode's.
+        let (status, body) = fixture
+            .submit(&fixture.test_key, 1, message, &signature)
+            .await?;
+        ensure!(status == StatusCode::BAD_REQUEST, "{body}");
+
+        // The right proof succeeds once; the same nonce is refused afterwards.
+        let (status, body) = fixture
+            .submit(&fixture.live_key, 1, message, &signature)
+            .await?;
+        ensure!(status == StatusCode::OK, "{body}");
+        let (status, body) = fixture
+            .submit(&fixture.live_key, 1, message, &signature)
+            .await?;
+        refused(status, &body, "treasury_challenge_used", "message")?;
+
+        // Another account cannot use this account's challenge.
+        let other = fixture.other_account().await?;
+        let challenge = fixture
+            .challenge(&fixture.live_key, 1, signer.address())
+            .await?;
+        let message = challenge["message"].as_str().context("message")?;
+        let signature = sign(&signer, message).await?;
+        let (status, body) = fixture.submit(&other, 1, message, &signature).await?;
+        refused(status, &body, "treasury_proof_invalid", "message")?;
+        Ok(())
     })
     .await
 }
 
 #[tokio::test]
 async fn a_sanctioned_treasury_is_refused() -> Result<()> {
-    with_database(|database| {
-        Box::pin(async move {
-            let mut fixture = Fixture::new(&database.app_pool, Contracts::None).await?;
-            fixture.app = app(
-                &fixture.pool,
-                fixture.routes.clone(),
-                Arc::new(Sanctioned),
-                Arc::new(NoContracts),
-            )?;
-            let signer = PrivateKeySigner::random();
-            let (status, body) = fixture.prove(&fixture.live_key, 1, &signer).await?;
-            ensure!(status == StatusCode::BAD_REQUEST, "{body}");
-            ensure!(body["error"]["code"] == "treasury_sanctioned");
-            let count: i64 = sqlx::query_scalar("SELECT count(*) FROM treasuries")
-                .fetch_one(&fixture.pool)
-                .await?;
-            ensure!(count == 0);
-            Ok(())
-        })
+    with_database(async |database| {
+        let mut fixture = Fixture::new(&database.app_pool, Contracts::None).await?;
+        fixture.app = app(
+            &fixture.pool,
+            fixture.routes.clone(),
+            Arc::new(Sanctioned),
+            Arc::new(NoContracts),
+        )?;
+        let signer = PrivateKeySigner::random();
+        let (status, body) = fixture.prove(&fixture.live_key, 1, &signer).await?;
+        ensure!(status == StatusCode::BAD_REQUEST, "{body}");
+        ensure!(body["error"]["code"] == "treasury_sanctioned");
+        let count: i64 = sqlx::query_scalar("SELECT count(*) FROM treasuries")
+            .fetch_one(&fixture.pool)
+            .await?;
+        ensure!(count == 0);
+        Ok(())
     })
     .await
 }
 
 #[tokio::test]
 async fn a_live_change_waits_48_hours_then_moves_that_chains_deposit_addresses() -> Result<()> {
-    with_database(|database| {
-        Box::pin(async move {
-            let fixture = Fixture::new(&database.app_pool, Contracts::None).await?;
-            let first = PrivateKeySigner::random();
-            let next = PrivateKeySigner::random();
-            for chain_id in [1, OTHER_CHAIN] {
-                let (status, body) = fixture.prove(&fixture.live_key, chain_id, &first).await?;
-                ensure!(
-                    status == StatusCode::OK && body["status"] == "active",
-                    "{body}"
-                );
-            }
-            let before = fixture.deposit_address(&fixture.live_key, "team-1").await?;
-            let shared = before["address"]
-                .as_str()
-                .context("shared address")?
-                .to_owned();
-            let (_, old_quote) = fixture.quote(&fixture.live_key, 1).await?;
+    with_database(async |database| {
+        let fixture = Fixture::new(&database.app_pool, Contracts::None).await?;
+        let first = PrivateKeySigner::random();
+        let next = PrivateKeySigner::random();
+        for chain_id in [1, OTHER_CHAIN] {
+            let (status, body) = fixture.prove(&fixture.live_key, chain_id, &first).await?;
+            ensure!(
+                status == StatusCode::OK && body["status"] == "active",
+                "{body}"
+            );
+        }
+        let before = fixture.deposit_address(&fixture.live_key, "team-1").await?;
+        let shared = before["address"]
+            .as_str()
+            .context("shared address")?
+            .to_owned();
+        let (_, old_quote) = fixture.quote(&fixture.live_key, 1).await?;
 
-            // A later live change is pending for 48 hours.
-            let (status, pending) = fixture.prove(&fixture.live_key, 1, &next).await?;
-            ensure!(status == StatusCode::OK, "{pending}");
-            ensure!(pending["status"] == "pending", "{pending}");
-            let lock = pending["effective_at"].as_i64().context("effective_at")?
-                - pending["created"].as_i64().context("created")?;
-            ensure!(lock == TIME_LOCK.num_seconds(), "{lock}");
-            // Two first treasuries created active, and the pending change.
-            ensure!(fixture.events("treasury.created").await?.len() == 3);
-            ensure!(fixture.deliveries("treasury.created").await? == 3);
-            // Only one change waits per chain, and the current treasury is not a change.
-            let (status, body) = fixture.prove(&fixture.live_key, 1, &next).await?;
-            ensure!(status == StatusCode::BAD_REQUEST, "{body}");
-            ensure!(body["error"]["code"] == "treasury_change_pending");
-            let (status, body) = fixture
-                .prove(&fixture.live_key, OTHER_CHAIN, &first)
-                .await?;
-            ensure!(body["error"]["code"] == "treasury_unchanged" && status.as_u16() == 400);
-
-            // Until it applies, quotes and addresses keep paying the current treasury.
-            let (_, quote) = fixture.quote(&fixture.live_key, 1).await?;
-            ensure!(quote["treasury"] == format!("{:#x}", first.address()));
-            let now = Utc::now();
-            let routes = fixture.route_set()?;
-            ensure!(
-                apply_due(&fixture.pool, &routes, &Clear, now + Duration::hours(47)).await? == 0
-            );
-            ensure!(fixture.deposit_address(&fixture.live_key, "team-1").await? == before);
-
-            // After 48 hours it applies, and the chain's network of every deposit address moves.
-            ensure!(
-                apply_due(
-                    &fixture.pool,
-                    &routes,
-                    &Clear,
-                    now + TIME_LOCK + Duration::minutes(1)
-                )
-                .await?
-                    == 1
-            );
-            let id = pending["id"].as_str().context("id")?;
-            let (_, applied) = fixture.get(&format!("/v1/treasuries/{id}")).await?;
-            ensure!(applied["status"] == "active", "{applied}");
-            let (_, list) = fixture.get("/v1/treasuries?chain_id=1").await?;
-            let statuses: Vec<&str> = list["data"]
-                .as_array()
-                .context("data")?
-                .iter()
-                .filter_map(|treasury| treasury["status"].as_str())
-                .collect();
-            ensure!(statuses == vec!["active", "replaced"], "{list}");
-            // The change applies, and the treasury it replaces is `replaced`, each with the
-            // status it left in `previous_attributes`.
-            let updated = fixture.event_data("treasury.updated").await?;
-            ensure!(updated.len() == 2, "{updated:?}");
-            let statuses: Vec<(&Value, &Value)> = updated
-                .iter()
-                .map(|data| {
-                    (
-                        &data["object"]["status"],
-                        &data["previous_attributes"]["status"],
-                    )
-                })
-                .collect();
-            ensure!(
-                statuses.contains(&(&json!("active"), &json!("pending")))
-                    && statuses.contains(&(&json!("replaced"), &json!("active"))),
-                "{updated:?}"
-            );
-            // The pending change's own `treasury.created` still shows it pending.
-            let created = fixture.event_data("treasury.created").await?;
-            ensure!(
-                created
-                    .iter()
-                    .any(|data| data["object"]["id"] == pending["id"]
-                        && data["object"]["status"] == "pending"),
-                "{created:?}"
-            );
-
-            let after = fixture.deposit_address(&fixture.live_key, "team-1").await?;
-            ensure!(
-                after["id"] == before["id"] && after["address"].is_null(),
-                "{after}"
-            );
-            let [ethereum, optimism] = networks(&after)? else {
-                anyhow::bail!("two networks: {after}");
-            };
-            ensure!(ethereum["treasury"] == format!("{:#x}", next.address()));
-            ensure!(ethereum["address"] != shared.as_str());
-            ensure!(optimism["address"] == shared.as_str());
-            // The old chain-1 forwarder is kept, watched, and pays the old treasury.
-            let superseded: (String, bool) = sqlx::query_as(
-                "SELECT treasury, superseded_at IS NOT NULL FROM addresses \
-                 WHERE chain_id = 1 AND address = $1",
-            )
-            .bind(&shared)
-            .fetch_one(&fixture.pool)
+        // A later live change is pending for 48 hours.
+        let (status, pending) = fixture.prove(&fixture.live_key, 1, &next).await?;
+        ensure!(status == StatusCode::OK, "{pending}");
+        ensure!(pending["status"] == "pending", "{pending}");
+        let lock = pending["effective_at"].as_i64().context("effective_at")?
+            - pending["created"].as_i64().context("created")?;
+        ensure!(lock == TIME_LOCK.num_seconds(), "{lock}");
+        // Two first treasuries created active, and the pending change.
+        ensure!(fixture.events("treasury.created").await?.len() == 3);
+        ensure!(fixture.deliveries("treasury.created").await? == 3);
+        // Only one change waits per chain, and the current treasury is not a change.
+        let (status, body) = fixture.prove(&fixture.live_key, 1, &next).await?;
+        ensure!(status == StatusCode::BAD_REQUEST, "{body}");
+        ensure!(body["error"]["code"] == "treasury_change_pending");
+        let (status, body) = fixture
+            .prove(&fixture.live_key, OTHER_CHAIN, &first)
             .await?;
-            ensure!(superseded == (format!("{:#x}", first.address()), true));
-            let watched = db::list_scan_addresses(&fixture.pool, 1).await?;
-            ensure!(
-                watched
-                    .iter()
-                    .any(|watched| format!("{:#x}", watched.address) == shared)
-            );
+        ensure!(body["error"]["code"] == "treasury_unchanged" && status.as_u16() == 400);
 
-            // A quote created before keeps its address; new ones pay the new treasury.
-            let (_, kept) = fixture
-                .get(&format!(
-                    "/v1/quotes/{}",
-                    old_quote["id"].as_str().context("id")?
-                ))
-                .await?;
-            ensure!(kept["address"] == old_quote["address"]);
-            ensure!(kept["treasury"] == format!("{:#x}", first.address()));
-            let (_, quote) = fixture.quote(&fixture.live_key, 1).await?;
-            ensure!(quote["treasury"] == format!("{:#x}", next.address()));
-            Ok(())
-        })
+        // Until it applies, quotes and addresses keep paying the current treasury.
+        let (_, quote) = fixture.quote(&fixture.live_key, 1).await?;
+        ensure!(quote["treasury"] == format!("{:#x}", first.address()));
+        let now = Utc::now();
+        let routes = fixture.route_set()?;
+        ensure!(apply_due(&fixture.pool, &routes, &Clear, now + Duration::hours(47)).await? == 0);
+        ensure!(fixture.deposit_address(&fixture.live_key, "team-1").await? == before);
+
+        // After 48 hours it applies, and the chain's network of every deposit address moves.
+        ensure!(
+            apply_due(
+                &fixture.pool,
+                &routes,
+                &Clear,
+                now + TIME_LOCK + Duration::minutes(1)
+            )
+            .await?
+                == 1
+        );
+        let id = pending["id"].as_str().context("id")?;
+        let (_, applied) = fixture.get(&format!("/v1/treasuries/{id}")).await?;
+        ensure!(applied["status"] == "active", "{applied}");
+        let (_, list) = fixture.get("/v1/treasuries?chain_id=1").await?;
+        let statuses: Vec<&str> = list["data"]
+            .as_array()
+            .context("data")?
+            .iter()
+            .filter_map(|treasury| treasury["status"].as_str())
+            .collect();
+        ensure!(statuses == vec!["active", "replaced"], "{list}");
+        // The change applies, and the treasury it replaces is `replaced`, each with the
+        // status it left in `previous_attributes`.
+        let updated = fixture.event_data("treasury.updated").await?;
+        ensure!(updated.len() == 2, "{updated:?}");
+        let statuses: Vec<(&Value, &Value)> = updated
+            .iter()
+            .map(|data| {
+                (
+                    &data["object"]["status"],
+                    &data["previous_attributes"]["status"],
+                )
+            })
+            .collect();
+        ensure!(
+            statuses.contains(&(&json!("active"), &json!("pending")))
+                && statuses.contains(&(&json!("replaced"), &json!("active"))),
+            "{updated:?}"
+        );
+        // The pending change's own `treasury.created` still shows it pending.
+        let created = fixture.event_data("treasury.created").await?;
+        ensure!(
+            created
+                .iter()
+                .any(|data| data["object"]["id"] == pending["id"]
+                    && data["object"]["status"] == "pending"),
+            "{created:?}"
+        );
+
+        let after = fixture.deposit_address(&fixture.live_key, "team-1").await?;
+        ensure!(
+            after["id"] == before["id"] && after["address"].is_null(),
+            "{after}"
+        );
+        let [ethereum, optimism] = networks(&after)? else {
+            anyhow::bail!("two networks: {after}");
+        };
+        ensure!(ethereum["treasury"] == format!("{:#x}", next.address()));
+        ensure!(ethereum["address"] != shared.as_str());
+        ensure!(optimism["address"] == shared.as_str());
+        // The old chain-1 forwarder is kept, watched, and pays the old treasury.
+        let superseded: (String, bool) = sqlx::query_as(
+            "SELECT treasury, superseded_at IS NOT NULL FROM addresses \
+                 WHERE chain_id = 1 AND address = $1",
+        )
+        .bind(&shared)
+        .fetch_one(&fixture.pool)
+        .await?;
+        ensure!(superseded == (format!("{:#x}", first.address()), true));
+        let watched = db::list_scan_addresses(&fixture.pool, 1).await?;
+        ensure!(
+            watched
+                .iter()
+                .any(|watched| format!("{:#x}", watched.address) == shared)
+        );
+
+        // A quote created before keeps its address; new ones pay the new treasury.
+        let (_, kept) = fixture
+            .get(&format!(
+                "/v1/quotes/{}",
+                old_quote["id"].as_str().context("id")?
+            ))
+            .await?;
+        ensure!(kept["address"] == old_quote["address"]);
+        ensure!(kept["treasury"] == format!("{:#x}", first.address()));
+        let (_, quote) = fixture.quote(&fixture.live_key, 1).await?;
+        ensure!(quote["treasury"] == format!("{:#x}", next.address()));
+        Ok(())
     })
     .await
 }
 
 #[tokio::test]
 async fn a_pending_change_can_be_canceled_during_the_lock() -> Result<()> {
-    with_database(|database| {
-        Box::pin(async move {
-            let fixture = Fixture::new(&database.app_pool, Contracts::None).await?;
-            let first = PrivateKeySigner::random();
-            let next = PrivateKeySigner::random();
-            fixture.prove(&fixture.live_key, 1, &first).await?;
-            let (_, pending) = fixture.prove(&fixture.live_key, 1, &next).await?;
-            let id = pending["id"].as_str().context("id")?;
-            let cancel = format!("/v1/treasuries/{id}/cancel");
-            let (status, canceled) = fixture
-                .post(&fixture.live_key, &cancel, Value::Null)
-                .await?;
-            ensure!(status == StatusCode::OK, "{canceled}");
-            ensure!(canceled["status"] == "canceled" && canceled["canceled_at"].is_i64());
-            ensure!(fixture.events("treasury.canceled").await?.len() == 1);
-            ensure!(fixture.deliveries("treasury.canceled").await? == 1);
-            let (status, body) = fixture
-                .post(&fixture.live_key, &cancel, Value::Null)
-                .await?;
-            ensure!(status == StatusCode::BAD_REQUEST, "{body}");
-            ensure!(body["error"]["code"] == "treasury_unexpected_state");
-            // It never applies; the current treasury stays.
-            let later = Utc::now() + TIME_LOCK + Duration::hours(1);
-            ensure!(apply_due(&fixture.pool, &fixture.route_set()?, &Clear, later).await? == 0);
-            let (_, quote) = fixture.quote(&fixture.live_key, 1).await?;
-            ensure!(quote["treasury"] == format!("{:#x}", first.address()));
-            // A new change can be requested after the cancellation.
-            let (status, again) = fixture.prove(&fixture.live_key, 1, &next).await?;
-            ensure!(
-                status == StatusCode::OK && again["status"] == "pending",
-                "{again}"
-            );
-            Ok(())
-        })
+    with_database(async |database| {
+        let fixture = Fixture::new(&database.app_pool, Contracts::None).await?;
+        let first = PrivateKeySigner::random();
+        let next = PrivateKeySigner::random();
+        fixture.prove(&fixture.live_key, 1, &first).await?;
+        let (_, pending) = fixture.prove(&fixture.live_key, 1, &next).await?;
+        let id = pending["id"].as_str().context("id")?;
+        let cancel = format!("/v1/treasuries/{id}/cancel");
+        let (status, canceled) = fixture
+            .post(&fixture.live_key, &cancel, Value::Null)
+            .await?;
+        ensure!(status == StatusCode::OK, "{canceled}");
+        ensure!(canceled["status"] == "canceled" && canceled["canceled_at"].is_i64());
+        ensure!(fixture.events("treasury.canceled").await?.len() == 1);
+        ensure!(fixture.deliveries("treasury.canceled").await? == 1);
+        let (status, body) = fixture
+            .post(&fixture.live_key, &cancel, Value::Null)
+            .await?;
+        ensure!(status == StatusCode::BAD_REQUEST, "{body}");
+        ensure!(body["error"]["code"] == "treasury_unexpected_state");
+        // It never applies; the current treasury stays.
+        let later = Utc::now() + TIME_LOCK + Duration::hours(1);
+        ensure!(apply_due(&fixture.pool, &fixture.route_set()?, &Clear, later).await? == 0);
+        let (_, quote) = fixture.quote(&fixture.live_key, 1).await?;
+        ensure!(quote["treasury"] == format!("{:#x}", first.address()));
+        // A new change can be requested after the cancellation.
+        let (status, again) = fixture.prove(&fixture.live_key, 1, &next).await?;
+        ensure!(
+            status == StatusCode::OK && again["status"] == "pending",
+            "{again}"
+        );
+        Ok(())
     })
     .await
 }
@@ -438,58 +423,56 @@ async fn a_pending_change_can_be_canceled_during_the_lock() -> Result<()> {
 #[tokio::test]
 async fn a_change_to_a_treasury_sanctioned_by_its_effective_time_is_canceled_not_applied()
 -> Result<()> {
-    with_database(|database| {
-        Box::pin(async move {
-            let fixture = Fixture::new(&database.app_pool, Contracts::None).await?;
-            let first = PrivateKeySigner::random();
-            let next = PrivateKeySigner::random();
-            fixture.prove(&fixture.live_key, 1, &first).await?;
-            let (_, pending) = fixture.prove(&fixture.live_key, 1, &next).await?;
-            ensure!(pending["status"] == "pending", "{pending}");
-            let id = pending["id"].as_str().context("id")?;
-            let routes = fixture.route_set()?;
-            let due = Utc::now() + TIME_LOCK + Duration::minutes(1);
+    with_database(async |database| {
+        let fixture = Fixture::new(&database.app_pool, Contracts::None).await?;
+        let first = PrivateKeySigner::random();
+        let next = PrivateKeySigner::random();
+        fixture.prove(&fixture.live_key, 1, &first).await?;
+        let (_, pending) = fixture.prove(&fixture.live_key, 1, &next).await?;
+        ensure!(pending["status"] == "pending", "{pending}");
+        let id = pending["id"].as_str().context("id")?;
+        let routes = fixture.route_set()?;
+        let due = Utc::now() + TIME_LOCK + Duration::minutes(1);
 
-            // Screening that cannot answer leaves it pending, to be tried again.
-            ensure!(apply_due(&fixture.pool, &routes, &Unavailable, due).await? == 0);
-            let (_, still) = fixture.get(&format!("/v1/treasuries/{id}")).await?;
-            ensure!(still["status"] == "pending", "{still}");
+        // Screening that cannot answer leaves it pending, to be tried again.
+        ensure!(apply_due(&fixture.pool, &routes, &Unavailable, due).await? == 0);
+        let (_, still) = fixture.get(&format!("/v1/treasuries/{id}")).await?;
+        ensure!(still["status"] == "pending", "{still}");
 
-            // Listed by then: canceled with its reason, never applied.
-            let listing = Listed(vec![next.address()]);
-            ensure!(apply_due(&fixture.pool, &routes, &listing, due).await? == 0);
-            let (_, canceled) = fixture.get(&format!("/v1/treasuries/{id}")).await?;
-            ensure!(canceled["status"] == "canceled", "{canceled}");
-            ensure!(
-                canceled["cancellation_reason"] == "sanctioned",
-                "{canceled}"
-            );
-            let events = fixture.events("treasury.canceled").await?;
-            ensure!(events == vec![(fixture.account.id, true, "treasury".to_owned())]);
-            ensure!(fixture.deliveries("treasury.canceled").await? == 1);
-            let actor: String =
-                sqlx::query_scalar("SELECT actor FROM events WHERE type = 'treasury.canceled'")
-                    .fetch_one(&fixture.pool)
-                    .await?;
-            ensure!(actor == "system");
-            // The current treasury stays; quotes keep paying it.
-            let (_, quote) = fixture.quote(&fixture.live_key, 1).await?;
-            ensure!(quote["treasury"] == format!("{:#x}", first.address()));
-            ensure!(apply_due(&fixture.pool, &routes, &Clear, due).await? == 0);
-
-            // A merchant's own cancellation says so.
-            let (_, again) = fixture.prove(&fixture.live_key, 1, &next).await?;
-            let again = again["id"].as_str().context("id")?;
-            let (_, canceled) = fixture
-                .post(
-                    &fixture.live_key,
-                    &format!("/v1/treasuries/{again}/cancel"),
-                    Value::Null,
-                )
+        // Listed by then: canceled with its reason, never applied.
+        let listing = Listed(vec![next.address()]);
+        ensure!(apply_due(&fixture.pool, &routes, &listing, due).await? == 0);
+        let (_, canceled) = fixture.get(&format!("/v1/treasuries/{id}")).await?;
+        ensure!(canceled["status"] == "canceled", "{canceled}");
+        ensure!(
+            canceled["cancellation_reason"] == "sanctioned",
+            "{canceled}"
+        );
+        let events = fixture.events("treasury.canceled").await?;
+        ensure!(events == vec![(fixture.account.id, true, "treasury".to_owned())]);
+        ensure!(fixture.deliveries("treasury.canceled").await? == 1);
+        let actor: String =
+            sqlx::query_scalar("SELECT actor FROM events WHERE type = 'treasury.canceled'")
+                .fetch_one(&fixture.pool)
                 .await?;
-            ensure!(canceled["cancellation_reason"] == "requested", "{canceled}");
-            Ok(())
-        })
+        ensure!(actor == "system");
+        // The current treasury stays; quotes keep paying it.
+        let (_, quote) = fixture.quote(&fixture.live_key, 1).await?;
+        ensure!(quote["treasury"] == format!("{:#x}", first.address()));
+        ensure!(apply_due(&fixture.pool, &routes, &Clear, due).await? == 0);
+
+        // A merchant's own cancellation says so.
+        let (_, again) = fixture.prove(&fixture.live_key, 1, &next).await?;
+        let again = again["id"].as_str().context("id")?;
+        let (_, canceled) = fixture
+            .post(
+                &fixture.live_key,
+                &format!("/v1/treasuries/{again}/cancel"),
+                Value::Null,
+            )
+            .await?;
+        ensure!(canceled["cancellation_reason"] == "requested", "{canceled}");
+        Ok(())
     })
     .await
 }
@@ -497,88 +480,85 @@ async fn a_change_to_a_treasury_sanctioned_by_its_effective_time_is_canceled_not
 #[tokio::test]
 async fn a_daily_rescreen_pauses_quotes_and_settlement_of_an_account_with_a_sanctioned_treasury()
 -> Result<()> {
-    with_database(|database| {
-        Box::pin(async move {
-            let fixture = Fixture::new(&database.app_pool, Contracts::None).await?;
-            let treasury = PrivateKeySigner::random();
-            let (_, set) = fixture.prove(&fixture.live_key, 1, &treasury).await?;
-            ensure!(set["status"] == "active", "{set}");
-            let routes = fixture.route_set()?;
-            let listing = Listed(vec![treasury.address()]);
-            let now = Utc::now();
+    with_database(async |database| {
+        let fixture = Fixture::new(&database.app_pool, Contracts::None).await?;
+        let treasury = PrivateKeySigner::random();
+        let (_, set) = fixture.prove(&fixture.live_key, 1, &treasury).await?;
+        ensure!(set["status"] == "active", "{set}");
+        let routes = fixture.route_set()?;
+        let listing = Listed(vec![treasury.address()]);
+        let now = Utc::now();
 
-            // Screened when set: nothing is due within a day.
-            let outcome =
-                rescreen_due(&fixture.pool, &routes, &listing, now + Duration::hours(23)).await?;
-            ensure!(outcome == Rescreen::default(), "{outcome:?}");
-            // A day later it is screened again; clear, and not again for another day.
-            let day = now + RESCREEN_INTERVAL + Duration::minutes(1);
-            ensure!(
-                rescreen_due(&fixture.pool, &routes, &Clear, day)
-                    .await?
-                    .clear
-                    == 1
-            );
-            let outcome =
-                rescreen_due(&fixture.pool, &routes, &listing, day + Duration::hours(1)).await?;
-            ensure!(outcome == Rescreen::default(), "{outcome:?}");
-            // Unavailable screening changes nothing and retries.
-            let later = day + RESCREEN_INTERVAL + Duration::minutes(1);
-            ensure!(
-                rescreen_due(&fixture.pool, &routes, &Unavailable, later).await?
-                    == Rescreen::default()
-            );
+        // Screened when set: nothing is due within a day.
+        let outcome =
+            rescreen_due(&fixture.pool, &routes, &listing, now + Duration::hours(23)).await?;
+        ensure!(outcome == Rescreen::default(), "{outcome:?}");
+        // A day later it is screened again; clear, and not again for another day.
+        let day = now + RESCREEN_INTERVAL + Duration::minutes(1);
+        ensure!(
+            rescreen_due(&fixture.pool, &routes, &Clear, day)
+                .await?
+                .clear
+                == 1
+        );
+        let outcome =
+            rescreen_due(&fixture.pool, &routes, &listing, day + Duration::hours(1)).await?;
+        ensure!(outcome == Rescreen::default(), "{outcome:?}");
+        // Unavailable screening changes nothing and retries.
+        let later = day + RESCREEN_INTERVAL + Duration::minutes(1);
+        ensure!(
+            rescreen_due(&fixture.pool, &routes, &Unavailable, later).await? == Rescreen::default()
+        );
 
-            // Listed: the account's quotes and settlement pause, audited and announced.
-            let outcome = rescreen_due(&fixture.pool, &routes, &listing, later).await?;
-            ensure!(outcome.sanctioned == 1, "{outcome:?}");
-            let scopes: Vec<String> =
-                sqlx::query_scalar("SELECT paused_scopes FROM accounts WHERE id = $1")
-                    .bind(fixture.account.id)
-                    .fetch_one(&fixture.pool)
-                    .await?;
-            ensure!(scopes == vec!["quotes", "settlement"], "{scopes:?}");
-            let audit: i64 = sqlx::query_scalar(
-                "SELECT count(*) FROM audit WHERE account_id = $1 AND action = 'pause' \
-                 AND actor_type = 'system' AND reason LIKE '%sanctions list%'",
-            )
-            .bind(fixture.account.id)
-            .fetch_one(&fixture.pool)
-            .await?;
-            ensure!(audit == 1);
-            let updated = fixture.events("account.updated").await?;
-            ensure!(updated.len() == 2, "{updated:?}");
-            let (status, body) = fixture.quote(&fixture.live_key, 1).await?;
-            ensure!(status == StatusCode::BAD_REQUEST && body["error"]["code"] == "paused");
-
-            // The operator lifts the pause after review, through the admin API.
-            let request = |path: &str| -> Result<_> {
-                Ok(signed_request(
-                    Method::POST,
-                    path,
-                    serde_json::to_vec(&json!({
-                        "scopes": ["quotes", "settlement"],
-                        "reason": "INC-9: the treasury was replaced and reviewed",
-                    }))?,
-                    "admin/v1",
-                    &SigningKey::from_bytes(&ADMIN_KEY),
-                    Utc::now().timestamp(),
-                ))
-            };
-            let account = &fixture.account.public_id;
-            let response = fixture
-                .app
-                .clone()
-                .oneshot(request(&format!("/v1/admin/accounts/{account}/resume"))?)
+        // Listed: the account's quotes and settlement pause, audited and announced.
+        let outcome = rescreen_due(&fixture.pool, &routes, &listing, later).await?;
+        ensure!(outcome.sanctioned == 1, "{outcome:?}");
+        let scopes: Vec<String> =
+            sqlx::query_scalar("SELECT paused_scopes FROM accounts WHERE id = $1")
+                .bind(fixture.account.id)
+                .fetch_one(&fixture.pool)
                 .await?;
-            ensure!(response.status() == StatusCode::OK);
-            let body: Value =
-                serde_json::from_slice(&to_bytes(response.into_body(), 1_048_576).await?)?;
-            ensure!(body["paused_scopes"] == json!([]), "{body}");
-            let (status, body) = fixture.quote(&fixture.live_key, 1).await?;
-            ensure!(status == StatusCode::OK, "{body}");
-            Ok(())
-        })
+        ensure!(scopes == vec!["quotes", "settlement"], "{scopes:?}");
+        let audit: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM audit WHERE account_id = $1 AND action = 'pause' \
+                 AND actor_type = 'system' AND reason LIKE '%sanctions list%'",
+        )
+        .bind(fixture.account.id)
+        .fetch_one(&fixture.pool)
+        .await?;
+        ensure!(audit == 1);
+        let updated = fixture.events("account.updated").await?;
+        ensure!(updated.len() == 2, "{updated:?}");
+        let (status, body) = fixture.quote(&fixture.live_key, 1).await?;
+        ensure!(status == StatusCode::BAD_REQUEST && body["error"]["code"] == "paused");
+
+        // The operator lifts the pause after review, through the admin API.
+        let request = |path: &str| -> Result<_> {
+            Ok(signed_request(
+                Method::POST,
+                path,
+                serde_json::to_vec(&json!({
+                    "scopes": ["quotes", "settlement"],
+                    "reason": "INC-9: the treasury was replaced and reviewed",
+                }))?,
+                "admin/v1",
+                &SigningKey::from_bytes(&ADMIN_KEY),
+                Utc::now().timestamp(),
+            ))
+        };
+        let account = &fixture.account.public_id;
+        let response = fixture
+            .app
+            .clone()
+            .oneshot(request(&format!("/v1/admin/accounts/{account}/resume"))?)
+            .await?;
+        ensure!(response.status() == StatusCode::OK);
+        let body: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 1_048_576).await?)?;
+        ensure!(body["paused_scopes"] == json!([]), "{body}");
+        let (status, body) = fixture.quote(&fixture.live_key, 1).await?;
+        ensure!(status == StatusCode::OK, "{body}");
+        Ok(())
     })
     .await
 }
@@ -589,204 +569,198 @@ async fn a_daily_rescreen_pauses_quotes_and_settlement_of_an_account_with_a_sanc
 /// are credited. Each change is audited and announced as `treasury.updated`.
 #[tokio::test]
 async fn crediting_pauses_per_treasury_and_resumes() -> Result<()> {
-    with_database(|database| {
-        Box::pin(async move {
-            let fixture = Fixture::new(&database.app_pool, Contracts::None).await?;
-            let old = PrivateKeySigner::random();
-            let new = PrivateKeySigner::random();
-            let (_, old_treasury) = fixture.prove(&fixture.live_key, 1, &old).await?;
-            let old_id = old_treasury["id"].as_str().context("id")?.to_owned();
-            ensure!(old_treasury["crediting_paused"] == false);
-            let (_, old_quote) = fixture.quote(&fixture.live_key, 1).await?;
-            fixture.prove(&fixture.live_key, 1, &new).await?;
-            let later = Utc::now() + TIME_LOCK + Duration::hours(1);
-            ensure!(apply_due(&fixture.pool, &fixture.route_set()?, &Clear, later).await? == 1);
-            let (_, new_quote) = fixture.quote(&fixture.live_key, 1).await?;
-            ensure!(new_quote["treasury"] == format!("{:#x}", new.address()));
-            let to_old = fixture.confirmed_deposit(&old_quote, 1).await?;
-            let to_new = fixture.confirmed_deposit(&new_quote, 2).await?;
-            let step = fixture.screen_step()?;
-            let outcome = |deposit: uuid::Uuid| {
-                let step = &step;
-                let pool = &fixture.pool;
-                async move {
-                    let deposit = db::get_deposit(pool, deposit).await?.context("deposit")?;
-                    anyhow::Ok(step.run(&deposit).await)
+    with_database(async |database| {
+        let fixture = Fixture::new(&database.app_pool, Contracts::None).await?;
+        let old = PrivateKeySigner::random();
+        let new = PrivateKeySigner::random();
+        let (_, old_treasury) = fixture.prove(&fixture.live_key, 1, &old).await?;
+        let old_id = old_treasury["id"].as_str().context("id")?.to_owned();
+        ensure!(old_treasury["crediting_paused"] == false);
+        let (_, old_quote) = fixture.quote(&fixture.live_key, 1).await?;
+        fixture.prove(&fixture.live_key, 1, &new).await?;
+        let later = Utc::now() + TIME_LOCK + Duration::hours(1);
+        ensure!(apply_due(&fixture.pool, &fixture.route_set()?, &Clear, later).await? == 1);
+        let (_, new_quote) = fixture.quote(&fixture.live_key, 1).await?;
+        ensure!(new_quote["treasury"] == format!("{:#x}", new.address()));
+        let to_old = fixture.confirmed_deposit(&old_quote, 1).await?;
+        let to_new = fixture.confirmed_deposit(&new_quote, 2).await?;
+        let step = fixture.screen_step()?;
+        let outcome = |deposit: uuid::Uuid| {
+            let step = &step;
+            let pool = &fixture.pool;
+            async move {
+                let deposit = db::get_deposit(pool, deposit).await?.context("deposit")?;
+                anyhow::Ok(step.run(&deposit).await)
+            }
+        };
+        let held = |result: &StepResult| {
+            result.outcome
+                == StepOutcome::Wait {
+                    reason: WaitReason::Paused,
                 }
-            };
-            let held = |result: &StepResult| {
-                result.outcome
-                    == StepOutcome::Wait {
-                        reason: WaitReason::Paused,
-                    }
-                    && result.events.is_empty()
-            };
-            ensure!(outcome(to_old).await?.outcome == StepOutcome::Advance);
+                && result.events.is_empty()
+        };
+        ensure!(outcome(to_old).await?.outcome == StepOutcome::Advance);
 
-            // The merchant pauses the former treasury; only its forwarders are held.
-            let pause = format!("/v1/treasuries/{old_id}/pause");
-            let (status, paused) = fixture.post(&fixture.live_key, &pause, Value::Null).await?;
-            ensure!(status == StatusCode::OK, "{paused}");
-            ensure!(paused["status"] == "replaced" && paused["crediting_paused"] == true);
-            ensure!(paused["crediting_paused_by"] == json!(["merchant"]));
-            let result = outcome(to_old).await?;
-            ensure!(held(&result), "{:?}", result.outcome);
-            ensure!(result.evidence["pause_scopes"]["treasury"] == json!(["settlement"]));
-            ensure!(outcome(to_new).await?.outcome == StepOutcome::Advance);
-            let updated = fixture.event_data("treasury.updated").await?;
-            let notice = updated.last().context("treasury.updated")?;
-            ensure!(notice["object"]["crediting_paused_by"] == json!(["merchant"]));
-            ensure!(
-                notice["previous_attributes"]
-                    == json!({"crediting_paused": false, "crediting_paused_by": []}),
-                "{notice}"
-            );
-            // Pausing again changes nothing and announces nothing.
-            let notices = updated.len();
-            let (status, _) = fixture.post(&fixture.live_key, &pause, Value::Null).await?;
-            ensure!(status == StatusCode::OK);
-            ensure!(fixture.event_data("treasury.updated").await?.len() == notices);
+        // The merchant pauses the former treasury; only its forwarders are held.
+        let pause = format!("/v1/treasuries/{old_id}/pause");
+        let (status, paused) = fixture.post(&fixture.live_key, &pause, Value::Null).await?;
+        ensure!(status == StatusCode::OK, "{paused}");
+        ensure!(paused["status"] == "replaced" && paused["crediting_paused"] == true);
+        ensure!(paused["crediting_paused_by"] == json!(["merchant"]));
+        let result = outcome(to_old).await?;
+        ensure!(held(&result), "{:?}", result.outcome);
+        ensure!(result.evidence["pause_scopes"]["treasury"] == json!(["settlement"]));
+        ensure!(outcome(to_new).await?.outcome == StepOutcome::Advance);
+        let updated = fixture.event_data("treasury.updated").await?;
+        let notice = updated.last().context("treasury.updated")?;
+        ensure!(notice["object"]["crediting_paused_by"] == json!(["merchant"]));
+        ensure!(
+            notice["previous_attributes"]
+                == json!({"crediting_paused": false, "crediting_paused_by": []}),
+            "{notice}"
+        );
+        // Pausing again changes nothing and announces nothing.
+        let notices = updated.len();
+        let (status, _) = fixture.post(&fixture.live_key, &pause, Value::Null).await?;
+        ensure!(status == StatusCode::OK);
+        ensure!(fixture.event_data("treasury.updated").await?.len() == notices);
 
-            // The operator pauses it too; the merchant's resume does not lift the operator's.
-            let account = &fixture.account.public_id;
-            let admin = |action: &str| -> Result<_> {
-                Ok(signed_request(
-                    Method::POST,
-                    &format!("/v1/admin/accounts/{account}/treasuries/{old_id}/{action}"),
-                    serde_json::to_vec(&json!({"reason": "INC-12: former treasury compromised"}))?,
-                    "admin/v1",
-                    &SigningKey::from_bytes(&ADMIN_KEY),
-                    Utc::now().timestamp(),
-                ))
-            };
-            let response = fixture.app.clone().oneshot(admin("pause")?).await?;
-            ensure!(response.status() == StatusCode::OK);
-            let body: Value =
-                serde_json::from_slice(&to_bytes(response.into_body(), 1_048_576).await?)?;
-            ensure!(
-                body["crediting_paused_by"] == json!(["merchant", "operator"]),
-                "{body}"
-            );
-            let (status, resumed) = fixture
-                .post(
-                    &fixture.live_key,
-                    &format!("/v1/treasuries/{old_id}/resume"),
-                    Value::Null,
-                )
-                .await?;
-            ensure!(status == StatusCode::OK, "{resumed}");
-            ensure!(resumed["crediting_paused_by"] == json!(["operator"]));
-            ensure!(held(&outcome(to_old).await?));
-
-            // Once the operator resumes too, the held deposit is credited.
-            let response = fixture.app.clone().oneshot(admin("resume")?).await?;
-            ensure!(response.status() == StatusCode::OK);
-            let result = outcome(to_old).await?;
-            ensure!(result.outcome == StepOutcome::Advance);
-            ensure!(
-                result
-                    .events
-                    .iter()
-                    .any(|event| event.event_type == "deposit.credited")
-            );
-            let audited: Vec<(String, String)> = sqlx::query_as(
-                "SELECT actor_type, reason FROM audit \
-                 WHERE account_id = $1 AND action = 'treasury.updated' ORDER BY created_at",
+        // The operator pauses it too; the merchant's resume does not lift the operator's.
+        let account = &fixture.account.public_id;
+        let admin = |action: &str| -> Result<_> {
+            Ok(signed_request(
+                Method::POST,
+                &format!("/v1/admin/accounts/{account}/treasuries/{old_id}/{action}"),
+                serde_json::to_vec(&json!({"reason": "INC-12: former treasury compromised"}))?,
+                "admin/v1",
+                &SigningKey::from_bytes(&ADMIN_KEY),
+                Utc::now().timestamp(),
+            ))
+        };
+        let response = fixture.app.clone().oneshot(admin("pause")?).await?;
+        ensure!(response.status() == StatusCode::OK);
+        let body: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 1_048_576).await?)?;
+        ensure!(
+            body["crediting_paused_by"] == json!(["merchant", "operator"]),
+            "{body}"
+        );
+        let (status, resumed) = fixture
+            .post(
+                &fixture.live_key,
+                &format!("/v1/treasuries/{old_id}/resume"),
+                Value::Null,
             )
-            .bind(fixture.account.id)
-            .fetch_all(&fixture.pool)
             .await?;
-            let admin_rows = audited
+        ensure!(status == StatusCode::OK, "{resumed}");
+        ensure!(resumed["crediting_paused_by"] == json!(["operator"]));
+        ensure!(held(&outcome(to_old).await?));
+
+        // Once the operator resumes too, the held deposit is credited.
+        let response = fixture.app.clone().oneshot(admin("resume")?).await?;
+        ensure!(response.status() == StatusCode::OK);
+        let result = outcome(to_old).await?;
+        ensure!(result.outcome == StepOutcome::Advance);
+        ensure!(
+            result
+                .events
                 .iter()
-                .filter(|(actor, reason)| actor == "admin" && reason.starts_with("INC-12"))
-                .count();
-            ensure!(admin_rows == 2, "{audited:?}");
-            // Another account cannot reach the treasury.
-            let other = fixture.other_account().await?;
-            let (status, _) = fixture.post(&other, &pause, Value::Null).await?;
-            ensure!(status == StatusCode::NOT_FOUND);
-            Ok(())
-        })
+                .any(|event| event.event_type == "deposit.credited")
+        );
+        let audited: Vec<(String, String)> = sqlx::query_as(
+            "SELECT actor_type, reason FROM audit \
+                 WHERE account_id = $1 AND action = 'treasury.updated' ORDER BY created_at",
+        )
+        .bind(fixture.account.id)
+        .fetch_all(&fixture.pool)
+        .await?;
+        let admin_rows = audited
+            .iter()
+            .filter(|(actor, reason)| actor == "admin" && reason.starts_with("INC-12"))
+            .count();
+        ensure!(admin_rows == 2, "{audited:?}");
+        // Another account cannot reach the treasury.
+        let other = fixture.other_account().await?;
+        let (status, _) = fixture.post(&other, &pause, Value::Null).await?;
+        ensure!(status == StatusCode::NOT_FOUND);
+        Ok(())
     })
     .await
 }
 
 #[tokio::test]
 async fn test_mode_changes_apply_at_once() -> Result<()> {
-    with_database(|database| {
-        Box::pin(async move {
-            let fixture = Fixture::new(&database.app_pool, Contracts::None).await?;
-            let first = PrivateKeySigner::random();
-            let next = PrivateKeySigner::random();
-            let (_, body) = fixture.prove(&fixture.test_key, SEPOLIA, &first).await?;
-            ensure!(
-                body["status"] == "active" && body["livemode"] == false,
-                "{body}"
-            );
-            let before = fixture.deposit_address(&fixture.test_key, "team-1").await?;
-            let (status, body) = fixture.prove(&fixture.test_key, SEPOLIA, &next).await?;
-            ensure!(
-                status == StatusCode::OK && body["status"] == "active",
-                "{body}"
-            );
-            let after = fixture.deposit_address(&fixture.test_key, "team-1").await?;
-            ensure!(after["id"] == before["id"] && after["address"] != before["address"]);
-            ensure!(networks(&after)?[0]["treasury"] == format!("{:#x}", next.address()));
-            let events = fixture.events("treasury.created").await?;
-            ensure!(events.len() == 2 && events.iter().all(|(_, livemode, _)| !livemode));
-            let replaced = fixture.events("treasury.updated").await?;
-            ensure!(replaced.len() == 1 && !replaced[0].1);
-            // A test key does not reach live chains.
-            let (status, body) = fixture
-                .post(
-                    &fixture.test_key,
-                    "/v1/treasuries/challenge",
-                    json!({"chain_id": 1, "address": format!("{:#x}", first.address())}),
-                )
-                .await?;
-            ensure!(status == StatusCode::BAD_REQUEST && body["error"]["param"] == "chain_id");
-            Ok(())
-        })
+    with_database(async |database| {
+        let fixture = Fixture::new(&database.app_pool, Contracts::None).await?;
+        let first = PrivateKeySigner::random();
+        let next = PrivateKeySigner::random();
+        let (_, body) = fixture.prove(&fixture.test_key, SEPOLIA, &first).await?;
+        ensure!(
+            body["status"] == "active" && body["livemode"] == false,
+            "{body}"
+        );
+        let before = fixture.deposit_address(&fixture.test_key, "team-1").await?;
+        let (status, body) = fixture.prove(&fixture.test_key, SEPOLIA, &next).await?;
+        ensure!(
+            status == StatusCode::OK && body["status"] == "active",
+            "{body}"
+        );
+        let after = fixture.deposit_address(&fixture.test_key, "team-1").await?;
+        ensure!(after["id"] == before["id"] && after["address"] != before["address"]);
+        ensure!(networks(&after)?[0]["treasury"] == format!("{:#x}", next.address()));
+        let events = fixture.events("treasury.created").await?;
+        ensure!(events.len() == 2 && events.iter().all(|(_, livemode, _)| !livemode));
+        let replaced = fixture.events("treasury.updated").await?;
+        ensure!(replaced.len() == 1 && !replaced[0].1);
+        // A test key does not reach live chains.
+        let (status, body) = fixture
+            .post(
+                &fixture.test_key,
+                "/v1/treasuries/challenge",
+                json!({"chain_id": 1, "address": format!("{:#x}", first.address())}),
+            )
+            .await?;
+        ensure!(status == StatusCode::BAD_REQUEST && body["error"]["param"] == "chain_id");
+        Ok(())
     })
     .await
 }
 
 #[tokio::test]
 async fn treasuries_of_another_account_or_mode_are_not_found() -> Result<()> {
-    with_database(|database| {
-        Box::pin(async move {
-            let fixture = Fixture::new(&database.app_pool, Contracts::None).await?;
-            fixture
-                .prove(&fixture.live_key, 1, &PrivateKeySigner::random())
+    with_database(async |database| {
+        let fixture = Fixture::new(&database.app_pool, Contracts::None).await?;
+        fixture
+            .prove(&fixture.live_key, 1, &PrivateKeySigner::random())
+            .await?;
+        let (_, pending) = fixture
+            .prove(&fixture.live_key, 1, &PrivateKeySigner::random())
+            .await?;
+        let id = pending["id"].as_str().context("id")?;
+        let other = fixture.other_account().await?;
+        for key in [&other, &fixture.test_key] {
+            let (status, _) = fixture
+                .request(
+                    Method::GET,
+                    &format!("/v1/treasuries/{id}"),
+                    key,
+                    Value::Null,
+                )
                 .await?;
-            let (_, pending) = fixture
-                .prove(&fixture.live_key, 1, &PrivateKeySigner::random())
+            ensure!(status == StatusCode::NOT_FOUND);
+            let (status, _) = fixture
+                .post(key, &format!("/v1/treasuries/{id}/cancel"), Value::Null)
                 .await?;
-            let id = pending["id"].as_str().context("id")?;
-            let other = fixture.other_account().await?;
-            for key in [&other, &fixture.test_key] {
-                let (status, _) = fixture
-                    .request(
-                        Method::GET,
-                        &format!("/v1/treasuries/{id}"),
-                        key,
-                        Value::Null,
-                    )
-                    .await?;
-                ensure!(status == StatusCode::NOT_FOUND);
-                let (status, _) = fixture
-                    .post(key, &format!("/v1/treasuries/{id}/cancel"), Value::Null)
-                    .await?;
-                ensure!(status == StatusCode::NOT_FOUND);
-                let (_, list) = fixture
-                    .request(Method::GET, "/v1/treasuries", key, Value::Null)
-                    .await?;
-                ensure!(list["data"] == json!([]), "{list}");
-            }
-            let (_, list) = fixture.get("/v1/treasuries?status=pending").await?;
-            ensure!(list["data"].as_array().map(Vec::len) == Some(1), "{list}");
-            Ok(())
-        })
+            ensure!(status == StatusCode::NOT_FOUND);
+            let (_, list) = fixture
+                .request(Method::GET, "/v1/treasuries", key, Value::Null)
+                .await?;
+            ensure!(list["data"] == json!([]), "{list}");
+        }
+        let (_, list) = fixture.get("/v1/treasuries?status=pending").await?;
+        ensure!(list["data"].as_array().map(Vec::len) == Some(1), "{list}");
+        Ok(())
     })
     .await
 }
@@ -866,11 +840,8 @@ async fn real_safe_v1_4_1_owners_prove_a_treasury_as_the_safe_sdk_signs() -> Res
     let Some(anvil) = Anvil::start_if_available(&[]).await? else {
         return Ok(());
     };
-    let Some(database) = TestDatabase::create().await? else {
-        return Ok(());
-    };
     let anvil = &anvil;
-    let result = async {
+    support::with_database(async |database| {
         let client = Arc::new(EvmClient::new(&anvil.rpc_url)?);
         let contracts = EvmContractSignatures::new(
             database.app_pool.clone(),
@@ -992,10 +963,8 @@ async fn real_safe_v1_4_1_owners_prove_a_treasury_as_the_safe_sdk_signs() -> Res
             refused_proof(status, &body, "treasury_not_deployed")?;
         }
         Ok(())
-    }
-    .await;
-    let cleanup = database.cleanup().await;
-    result.and(cleanup)
+    })
+    .await
 }
 
 /// Safe v1.4.1 deployed on Anvil from the vendored sources.
@@ -1666,7 +1635,7 @@ impl ContractSignatures for NoContracts {
 
 #[tokio::test]
 async fn activated_list_rescreens_current_and_pending_before_timelock() -> Result<()> {
-    with_database(|db|Box::pin(async move {
+    with_database(async |db| {
         let fixture=Fixture::new(&db.app_pool,Contracts::None).await?;
         let first=PrivateKeySigner::random();
         let next=PrivateKeySigner::random();
@@ -1688,5 +1657,5 @@ async fn activated_list_rescreens_current_and_pending_before_timelock() -> Resul
         ensure!(scopes.contains(&"quotes".to_owned()) && scopes.contains(&"settlement".to_owned()));
         ensure!(fixture.events("treasury.canceled").await?.len()==1);
         Ok(())
-    })).await
+    }).await
 }

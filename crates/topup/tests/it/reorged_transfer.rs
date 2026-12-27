@@ -48,179 +48,167 @@ const BLOCK_TIME: DateTime<Utc> = DateTime::UNIX_EPOCH;
 
 #[tokio::test]
 async fn a_changed_amount_reverses_the_deposit_and_credits_the_new_transfer_once() -> Result<()> {
-    run(|chain| {
-        Box::pin(async move {
-            let old = chain.credit_first(chain.recipient).await?;
+    run(async |chain| {
+        let old = chain.credit_first(chain.recipient).await?;
 
-            // The router's transaction is re-included one block later against other state: the
-            // same receipt position now pays 90.
-            let _new = chain.reorg(transfer(chain.recipient, 11, 0xbb, 90));
+        // The router's transaction is re-included one block later against other state: the
+        // same receipt position now pays 90.
+        let _new = chain.reorg(transfer(chain.recipient, 11, 0xbb, 90));
 
-            // The finalized scanner and the reconciler read the new transfer while the old deposit
-            // still holds the position: nothing is recorded.
-            ensure!(chain.finalized_scan().await? == 0);
+        // The finalized scanner and the reconciler read the new transfer while the old deposit
+        // still holds the position: nothing is recorded.
+        ensure!(chain.finalized_scan().await? == 0);
 
-            // At finality the watch reverses the old deposit and records the new transfer.
-            let stats = chain.watch().await?;
-            ensure!(stats.reversed == 1, "{stats:?}");
-            let successor = chain.successor(chain.recipient_id, 90).await?;
-            chain.settle().await?;
-            chain
-                .assert_replaced(old, successor, chain.recipient_id, 90)
-                .await?;
+        // At finality the watch reverses the old deposit and records the new transfer.
+        let stats = chain.watch().await?;
+        ensure!(stats.reversed == 1, "{stats:?}");
+        let successor = chain.successor(chain.recipient_id, 90).await?;
+        chain.settle().await?;
+        chain
+            .assert_replaced(old, successor, chain.recipient_id, 90)
+            .await?;
 
-            // Read again, the transfer is a duplicate of the new deposit.
-            ensure!(chain.watch().await?.reversed == 0);
-            chain
-                .assert_replaced(old, successor, chain.recipient_id, 90)
-                .await
-        })
+        // Read again, the transfer is a duplicate of the new deposit.
+        ensure!(chain.watch().await?.reversed == 0);
+        chain
+            .assert_replaced(old, successor, chain.recipient_id, 90)
+            .await
     })
     .await
 }
 
 #[tokio::test]
 async fn a_recipient_moved_to_another_issued_address_is_credited_there_once() -> Result<()> {
-    run(|chain| {
-        Box::pin(async move {
-            let old = chain.credit_first(chain.recipient).await?;
-            let _new = chain.reorg(transfer(chain.other, 11, 0xbb, 100));
+    run(async |chain| {
+        let old = chain.credit_first(chain.recipient).await?;
+        let _new = chain.reorg(transfer(chain.other, 11, 0xbb, 100));
 
-            // The watch reaches finality before the scanners reach the new block.
-            let stats = chain.watch().await?;
-            ensure!(stats.reversed == 1, "{stats:?}");
-            let successor = chain.successor(chain.other_id, 100).await?;
-            ensure!(chain.finalized_scan().await? == 0);
-            chain.settle().await?;
-            chain
-                .assert_replaced(old, successor, chain.other_id, 100)
-                .await
-        })
+        // The watch reaches finality before the scanners reach the new block.
+        let stats = chain.watch().await?;
+        ensure!(stats.reversed == 1, "{stats:?}");
+        let successor = chain.successor(chain.other_id, 100).await?;
+        ensure!(chain.finalized_scan().await? == 0);
+        chain.settle().await?;
+        chain
+            .assert_replaced(old, successor, chain.other_id, 100)
+            .await
     })
     .await
 }
 
 #[tokio::test]
 async fn an_unchanged_re_inclusion_keeps_its_deposit() -> Result<()> {
-    run(|chain| {
-        Box::pin(async move {
-            let old = chain.credit_first(chain.recipient).await?;
-            let new = chain.reorg(transfer(chain.recipient, 11, 0xbb, 100));
+    run(async |chain| {
+        let old = chain.credit_first(chain.recipient).await?;
+        let new = chain.reorg(transfer(chain.recipient, 11, 0xbb, 100));
 
-            ensure!(chain.finalized_scan().await? == 0);
-            let stats = chain.watch().await?;
-            ensure!(stats.finalized == 1 && stats.reversed == 0, "{stats:?}");
-            chain.settle().await?;
+        ensure!(chain.finalized_scan().await? == 0);
+        let stats = chain.watch().await?;
+        ensure!(stats.finalized == 1 && stats.reversed == 0, "{stats:?}");
+        chain.settle().await?;
 
-            let deposit = chain.deposit(old).await?;
-            ensure!(deposit.state == DepositState::Credited);
-            ensure!(deposit.final_at.is_some());
-            ensure!(
-                deposit.block_hash == new.block_hash,
-                "the evidence follows the new block"
-            );
-            ensure!(chain.count("SELECT count(*) FROM deposits").await? == 1);
-            ensure!(chain.events("deposit.credited").await? == vec![credited_event_id(old)]);
-            ensure!(chain.events("deposit.reversed").await?.is_empty());
-            Ok(())
-        })
+        let deposit = chain.deposit(old).await?;
+        ensure!(deposit.state == DepositState::Credited);
+        ensure!(deposit.final_at.is_some());
+        ensure!(
+            deposit.block_hash == new.block_hash,
+            "the evidence follows the new block"
+        );
+        ensure!(chain.count("SELECT count(*) FROM deposits").await? == 1);
+        ensure!(chain.events("deposit.credited").await? == vec![credited_event_id(old)]);
+        ensure!(chain.events("deposit.reversed").await?.is_empty());
+        Ok(())
     })
     .await
 }
 
 #[tokio::test]
 async fn a_successor_of_an_unsupported_token_is_rejected_once() -> Result<()> {
-    run(|chain| {
-        Box::pin(async move {
-            let old = chain.credit_first(chain.recipient).await?;
-            // The swap now pays out another token, which has no route.
-            let _new = chain.reorg(TransferLog {
-                token: OTHER_TOKEN,
-                ..transfer(chain.recipient, 11, 0xbb, 100)
-            });
+    run(async |chain| {
+        let old = chain.credit_first(chain.recipient).await?;
+        // The swap now pays out another token, which has no route.
+        let _new = chain.reorg(TransferLog {
+            token: OTHER_TOKEN,
+            ..transfer(chain.recipient, 11, 0xbb, 100)
+        });
 
-            ensure!(chain.watch().await?.reversed == 1);
-            let successor = deposit_revision_id(CHAIN_ID, TX, 0, 1);
-            let rejected = chain.deposit(successor).await?;
-            ensure!(rejected.state == DepositState::Rejected);
-            ensure!(rejected.reason == Some(RejectReason::UnsupportedAsset));
-            ensure!(rejected.asset_contract == OTHER_TOKEN && rejected.route.is_none());
+        ensure!(chain.watch().await?.reversed == 1);
+        let successor = deposit_revision_id(CHAIN_ID, TX, 0, 1);
+        let rejected = chain.deposit(successor).await?;
+        ensure!(rejected.state == DepositState::Rejected);
+        ensure!(rejected.reason == Some(RejectReason::UnsupportedAsset));
+        ensure!(rejected.asset_contract == OTHER_TOKEN && rejected.route.is_none());
 
-            // Read again by the scanners, the transfer is a duplicate.
-            ensure!(chain.finalized_scan().await? == 0);
-            chain.settle().await?;
-            ensure!(chain.count("SELECT count(*) FROM deposits").await? == 2);
-            ensure!(
-                chain.events("deposit.rejected").await?
-                    == vec![event_id("deposit.rejected", successor)]
-            );
-            ensure!(chain.events("deposit.reversed").await? == vec![reversed_event_id(old)]);
-            ensure!(chain.events("deposit.credited").await? == vec![credited_event_id(old)]);
-            Ok(())
-        })
+        // Read again by the scanners, the transfer is a duplicate.
+        ensure!(chain.finalized_scan().await? == 0);
+        chain.settle().await?;
+        ensure!(chain.count("SELECT count(*) FROM deposits").await? == 2);
+        ensure!(
+            chain.events("deposit.rejected").await?
+                == vec![event_id("deposit.rejected", successor)]
+        );
+        ensure!(chain.events("deposit.reversed").await? == vec![reversed_event_id(old)]);
+        ensure!(chain.events("deposit.credited").await? == vec![credited_event_id(old)]);
+        Ok(())
     })
     .await
 }
 
 #[tokio::test]
 async fn a_transfer_moved_to_an_address_not_issued_leaves_no_successor() -> Result<()> {
-    run(|chain| {
-        Box::pin(async move {
-            let old = chain.credit_first(chain.recipient).await?;
-            let stale = transfer(chain.recipient, 10, 0xaa, 100);
-            chain.reorg(transfer(Address::repeat_byte(0x99), 11, 0xbb, 100));
+    run(async |chain| {
+        let old = chain.credit_first(chain.recipient).await?;
+        let stale = transfer(chain.recipient, 10, 0xaa, 100);
+        chain.reorg(transfer(Address::repeat_byte(0x99), 11, 0xbb, 100));
 
-            ensure!(chain.watch().await?.reversed == 1);
-            let evidence = chain.reversal_evidence(old).await?;
-            ensure!(
-                evidence["result"] == "transfer_changed_at_finality",
-                "{evidence}"
-            );
-            ensure!(evidence.get("successor_deposit_id").is_none(), "{evidence}");
+        ensure!(chain.watch().await?.reversed == 1);
+        let evidence = chain.reversal_evidence(old).await?;
+        ensure!(
+            evidence["result"] == "transfer_changed_at_finality",
+            "{evidence}"
+        );
+        ensure!(evidence.get("successor_deposit_id").is_none(), "{evidence}");
 
-            // A provider still serving the orphaned block gives the per-block scan the old
-            // transfer: the position is final, so the read is stale and records nothing.
-            ensure!(chain.fast_scan(&stale).await? == 0);
-            ensure!(chain.finalized_scan().await? == 0);
-            ensure!(chain.watch().await?.reversed == 0);
-            chain.settle().await?;
-            ensure!(chain.count("SELECT count(*) FROM deposits").await? == 1);
-            ensure!(chain.deposit(old).await?.state == DepositState::Reversed);
-            ensure!(chain.snapshot("deposit.reversed", old).await?["replaced_by"].is_null());
-            Ok(())
-        })
+        // A provider still serving the orphaned block gives the per-block scan the old
+        // transfer: the position is final, so the read is stale and records nothing.
+        ensure!(chain.fast_scan(&stale).await? == 0);
+        ensure!(chain.finalized_scan().await? == 0);
+        ensure!(chain.watch().await?.reversed == 0);
+        chain.settle().await?;
+        ensure!(chain.count("SELECT count(*) FROM deposits").await? == 1);
+        ensure!(chain.deposit(old).await?.state == DepositState::Reversed);
+        ensure!(chain.snapshot("deposit.reversed", old).await?["replaced_by"].is_null());
+        Ok(())
     })
     .await
 }
 
 #[tokio::test]
 async fn a_successor_that_still_pays_the_quote_takes_it_over() -> Result<()> {
-    run(|chain| {
-        Box::pin(async move {
-            chain.open_quote(100).await?;
-            let old = chain.credit_first(chain.recipient).await?;
-            ensure!(chain.quote_consumed_by().await? == ("consumed".to_owned(), Some(old)));
-            // The quote's window closes before the deposit is final.
-            chain.close_quote_window().await?;
+    run(async |chain| {
+        chain.open_quote(100).await?;
+        let old = chain.credit_first(chain.recipient).await?;
+        ensure!(chain.quote_consumed_by().await? == ("consumed".to_owned(), Some(old)));
+        // The quote's window closes before the deposit is final.
+        chain.close_quote_window().await?;
 
-            // The router pays the same amount to the same address, from another pool.
-            chain.reorg(TransferLog {
-                from: Address::repeat_byte(0x67),
-                ..transfer(chain.recipient, 11, 0xbb, 100)
-            });
-            ensure!(chain.watch().await?.reversed == 1);
-            let successor = chain.successor(chain.recipient_id, 100).await?;
-            ensure!(chain.quote_consumed_by().await? == ("consumed".to_owned(), Some(successor)));
-            chain.settle().await?;
+        // The router pays the same amount to the same address, from another pool.
+        chain.reorg(TransferLog {
+            from: Address::repeat_byte(0x67),
+            ..transfer(chain.recipient, 11, 0xbb, 100)
+        });
+        ensure!(chain.watch().await?.reversed == 1);
+        let successor = chain.successor(chain.recipient_id, 100).await?;
+        ensure!(chain.quote_consumed_by().await? == ("consumed".to_owned(), Some(successor)));
+        chain.settle().await?;
 
-            chain
-                .assert_replaced(old, successor, chain.recipient_id, 100)
-                .await?;
-            ensure!(chain.deposit(successor).await?.price_source.as_deref() == Some("lock"));
-            ensure!(chain.quote_consumed_by().await? == ("consumed".to_owned(), Some(successor)));
-            ensure!(chain.events("quote.expired").await?.is_empty());
-            Ok(())
-        })
+        chain
+            .assert_replaced(old, successor, chain.recipient_id, 100)
+            .await?;
+        ensure!(chain.deposit(successor).await?.price_source.as_deref() == Some("lock"));
+        ensure!(chain.quote_consumed_by().await? == ("consumed".to_owned(), Some(successor)));
+        ensure!(chain.events("quote.expired").await?.is_empty());
+        Ok(())
     })
     .await
 }
@@ -356,18 +344,13 @@ impl ChainReader for ScriptedChain {
 
 async fn run<S>(scenario: S) -> Result<()>
 where
-    S: for<'a> FnOnce(&'a Scenario) -> support::TestFuture<'a>,
+    S: AsyncFnOnce(&Scenario) -> Result<()>,
 {
-    let Some(database) = TestDatabase::create().await? else {
-        return Ok(());
-    };
-    let result = async {
-        let scenario_chain = Scenario::setup(&database).await?;
+    support::with_database(async |database| {
+        let scenario_chain = Scenario::setup(database).await?;
         scenario(&scenario_chain).await
-    }
-    .await;
-    let cleanup = database.cleanup().await;
-    result.and(cleanup)
+    })
+    .await
 }
 
 struct Scenario {

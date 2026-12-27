@@ -89,7 +89,7 @@ async fn absent_rpc(
 #[tokio::test]
 async fn absent_confirm_and_watcher_share_one_schedule_for_twenty_four_hours() -> Result<()> {
     for (watcher_due_at_first, previously_final) in [(false, false), (true, false), (true, true)] {
-        with_database(|context| Box::pin(async move {
+        with_database(async |context| {
             let pool = &context.app_pool;
             let seed = seed_account(pool, 30).await?;
             let id = insert_deposit(pool, seed, 30).await?;
@@ -184,7 +184,7 @@ async fn absent_confirm_and_watcher_share_one_schedule_for_twenty_four_hours() -
             cancellation.cancel();
             server.await??;
             result
-        })).await?;
+        }).await?;
     }
     Ok(())
 }
@@ -192,7 +192,7 @@ async fn absent_confirm_and_watcher_share_one_schedule_for_twenty_four_hours() -
 #[tokio::test]
 async fn positive_reincluded_provisional_transfer_returns_to_confirm_without_extra_watcher_reads()
 -> Result<()> {
-    with_database(|context| Box::pin(async move {
+    with_database(async |context| {
         let pool = &context.app_pool;
         let seed = seed_account(pool, 32).await?;
         let id = insert_deposit(pool, seed, 32).await?;
@@ -218,14 +218,14 @@ async fn positive_reincluded_provisional_transfer_returns_to_confirm_without_ext
         let stored = db::get_deposit(pool, id).await?.context("confirmed")?;
         ensure!(stored.state == DepositState::Confirmed && stored.amount_atomic == deposit.amount_atomic && stored.block_hash == b256(99) && stored.final_at.is_some());
         Ok(())
-    })).await
+    }).await
 }
 
 #[tokio::test]
 async fn watcher_resolution_wakes_confirm_immediately_without_clearing_entry_history() -> Result<()>
 {
     for was_unresolved in [false, true] {
-        with_database(|context| Box::pin(async move {
+        with_database(async |context| {
             let pool = &context.app_pool;
             let seed = seed_account(pool, 31).await?;
             let id = insert_deposit(pool, seed, 31).await?;
@@ -245,206 +245,191 @@ async fn watcher_resolution_wakes_confirm_immediately_without_clearing_entry_his
             let entry: Option<DateTime<Utc>> = sqlx::query_scalar("SELECT first_unresolved_at FROM deposits WHERE id=$1").bind(id).fetch_one(pool).await?;
             ensure!(entry == was_unresolved.then_some(now - Duration::hours(7)));
             Ok(())
-        })).await?;
+        }).await?;
     }
     Ok(())
 }
 
 #[tokio::test]
 async fn two_pumps_racing_on_one_deposit_apply_exactly_one_transition() -> Result<()> {
-    with_database(|context| {
-        Box::pin(async move {
-            let seed = seed_account(&context.app_pool, 1).await?;
-            let id = insert_deposit(&context.app_pool, seed, 1).await?;
-            let control = Arc::new(StepControl::default());
-            let steps = blocking_steps(Arc::clone(&control), StepOutcome::Advance);
-            let pump = test_pump(&context.app_pool, steps, PumpConfig::default(), 0)?;
+    with_database(async |context| {
+        let seed = seed_account(&context.app_pool, 1).await?;
+        let id = insert_deposit(&context.app_pool, seed, 1).await?;
+        let control = Arc::new(StepControl::default());
+        let steps = blocking_steps(Arc::clone(&control), StepOutcome::Advance);
+        let pump = test_pump(&context.app_pool, steps, PumpConfig::default(), 0)?;
 
-            let first_pump = pump.clone();
-            let first = tokio::spawn(async move { first_pump.run_once().await });
-            control.wait_started().await?;
-            let second = pump.run_once().await?;
-            ensure!(second == RunOnceResult::Idle);
-            control.release();
-            ensure!(
-                first.await.context("first pump task")??
-                    == RunOnceResult::Applied { deposit_id: id }
-            );
-            ensure!(transition_count(&context.app_pool, id).await? == 1);
-            Ok(())
-        })
+        let first_pump = pump.clone();
+        let first = tokio::spawn(async move { first_pump.run_once().await });
+        control.wait_started().await?;
+        let second = pump.run_once().await?;
+        ensure!(second == RunOnceResult::Idle);
+        control.release();
+        ensure!(
+            first.await.context("first pump task")?? == RunOnceResult::Applied { deposit_id: id }
+        );
+        ensure!(transition_count(&context.app_pool, id).await? == 1);
+        Ok(())
     })
     .await
 }
 
 #[tokio::test]
 async fn late_step_result_is_stale_after_the_lease_is_reclaimed() -> Result<()> {
-    with_database(|context| {
-        Box::pin(async move {
-            let seed = seed_account(&context.app_pool, 2).await?;
-            let id = insert_deposit(&context.app_pool, seed, 2).await?;
-            let control = Arc::new(StepControl::default());
-            let slow = test_pump(
-                &context.app_pool,
-                blocking_steps(Arc::clone(&control), StepOutcome::Advance),
-                PumpConfig::default(),
-                0,
-            )?;
-            let slow_task = tokio::spawn(async move { slow.run_once().await });
-            control.wait_started().await?;
+    with_database(async |context| {
+        let seed = seed_account(&context.app_pool, 2).await?;
+        let id = insert_deposit(&context.app_pool, seed, 2).await?;
+        let control = Arc::new(StepControl::default());
+        let slow = test_pump(
+            &context.app_pool,
+            blocking_steps(Arc::clone(&control), StepOutcome::Advance),
+            PumpConfig::default(),
+            0,
+        )?;
+        let slow_task = tokio::spawn(async move { slow.run_once().await });
+        control.wait_started().await?;
 
-            sqlx::query(
-                "UPDATE deposits SET lease_until = now() - interval '1 second' WHERE id = $1",
-            )
+        sqlx::query("UPDATE deposits SET lease_until = now() - interval '1 second' WHERE id = $1")
             .bind(id)
             .execute(&context.app_pool)
             .await?;
-            let fast = test_pump(
-                &context.app_pool,
-                static_steps(StepOutcome::Advance),
-                PumpConfig::default(),
-                0,
-            )?;
-            ensure!(fast.run_once().await? == RunOnceResult::Applied { deposit_id: id });
-            control.release();
-            ensure!(
-                slow_task.await.context("slow pump task")??
-                    == RunOnceResult::Stale { deposit_id: id }
-            );
-            ensure!(transition_count(&context.app_pool, id).await? == 1);
-            let stored = db::get_deposit(&context.app_pool, id)
-                .await?
-                .context("deposit must exist")?;
-            ensure!(stored.state == DepositState::Confirmed);
-            Ok(())
-        })
+        let fast = test_pump(
+            &context.app_pool,
+            static_steps(StepOutcome::Advance),
+            PumpConfig::default(),
+            0,
+        )?;
+        ensure!(fast.run_once().await? == RunOnceResult::Applied { deposit_id: id });
+        control.release();
+        ensure!(
+            slow_task.await.context("slow pump task")?? == RunOnceResult::Stale { deposit_id: id }
+        );
+        ensure!(transition_count(&context.app_pool, id).await? == 1);
+        let stored = db::get_deposit(&context.app_pool, id)
+            .await?
+            .context("deposit must exist")?;
+        ensure!(stored.state == DepositState::Confirmed);
+        Ok(())
     })
     .await
 }
 
 #[tokio::test]
 async fn a_dead_workers_lease_expires_and_the_deposit_is_reclaimed() -> Result<()> {
-    with_database(|context| {
-        Box::pin(async move {
-            let seed = seed_account(&context.app_pool, 3).await?;
-            let id = insert_deposit(&context.app_pool, seed, 3).await?;
-            let dead_worker_lease = Uuid::new_v4();
-            let claimed = db::claim_deposit(&context.app_pool, dead_worker_lease)
-                .await?
-                .context("dead worker should claim the deposit")?;
-            ensure!(claimed.id == id);
+    with_database(async |context| {
+        let seed = seed_account(&context.app_pool, 3).await?;
+        let id = insert_deposit(&context.app_pool, seed, 3).await?;
+        let dead_worker_lease = Uuid::new_v4();
+        let claimed = db::claim_deposit(&context.app_pool, dead_worker_lease)
+            .await?
+            .context("dead worker should claim the deposit")?;
+        ensure!(claimed.id == id);
 
-            let second = test_pump(
-                &context.app_pool,
-                static_steps(StepOutcome::Wait {
-                    reason: WaitReason::Paused,
-                }),
-                PumpConfig {
-                    wait_interval: StdDuration::from_secs(5),
-                    ..PumpConfig::default()
-                },
-                0,
-            )?;
-            ensure!(second.run_once().await? == RunOnceResult::Idle);
+        let second = test_pump(
+            &context.app_pool,
+            static_steps(StepOutcome::Wait {
+                reason: WaitReason::Paused,
+            }),
+            PumpConfig {
+                wait_interval: StdDuration::from_secs(5),
+                ..PumpConfig::default()
+            },
+            0,
+        )?;
+        ensure!(second.run_once().await? == RunOnceResult::Idle);
 
-            sqlx::query(
-                "UPDATE deposits SET lease_until = now() - interval '1 second' WHERE id = $1",
-            )
+        sqlx::query("UPDATE deposits SET lease_until = now() - interval '1 second' WHERE id = $1")
             .bind(id)
             .execute(&context.app_pool)
             .await?;
-            ensure!(second.run_once().await? == RunOnceResult::Applied { deposit_id: id });
-            ensure!(transition_count(&context.app_pool, id).await? == 1);
-            ensure!(
-                db::get_deposit(&context.app_pool, id)
-                    .await?
-                    .context("deposit must exist")?
-                    .attempt
-                    == 0
-            );
-            Ok(())
-        })
+        ensure!(second.run_once().await? == RunOnceResult::Applied { deposit_id: id });
+        ensure!(transition_count(&context.app_pool, id).await? == 1);
+        ensure!(
+            db::get_deposit(&context.app_pool, id)
+                .await?
+                .context("deposit must exist")?
+                .attempt
+                == 0
+        );
+        Ok(())
     })
     .await
 }
 
 #[tokio::test]
 async fn step_evidence_and_events_commit_with_the_transition() -> Result<()> {
-    with_database(|context| {
-        Box::pin(async move {
-            let seed = seed_account(&context.app_pool, 9).await?;
-            let id = insert_deposit(&context.app_pool, seed, 13).await?;
-            let event_id = Uuid::new_v4();
-            let result = StepResult {
-                outcome: StepOutcome::Advance,
-                evidence: json!({"provider": "test", "confirmed": true}),
-                events: vec![OutboxEvent {
-                    id: event_id,
-                    event_type: "deposit.credited".to_owned(),
-                    account_id: seed.account_id,
-                    livemode: true,
-                    object: EventObject::Deposit(id),
-                    next_attempt_at: Utc::now(),
-                    actor: topup::db::SYSTEM_ACTOR.to_owned(),
-                    request: None,
-                    signing_key_version: None,
-                }],
-                effects: TransitionEffects {
-                    mark_final: false,
-                    first_unresolved: false,
-                    confirmation_evidence: None,
-                    dual_verified: false,
-                    sanctions_hit: false,
-                    canonical_evidence: None,
-                    valuation: Some(StoredValuation {
-                        valuation_at: Utc::now(),
-                        price_scaled: 12_345_678,
-                        price_source: "spot".to_owned(),
-                        credit_minor: MinorAmount::new(1_234),
-                        quote: json!({"primary": {"source": "test"}}),
-                    }),
-                    lock_consumption: None,
-                },
-            };
-            let pump = test_pump(
-                &context.app_pool,
-                result_steps(result),
-                PumpConfig::default(),
-                0,
-            )?;
+    with_database(async |context| {
+        let seed = seed_account(&context.app_pool, 9).await?;
+        let id = insert_deposit(&context.app_pool, seed, 13).await?;
+        let event_id = Uuid::new_v4();
+        let result = StepResult {
+            outcome: StepOutcome::Advance,
+            evidence: json!({"provider": "test", "confirmed": true}),
+            events: vec![OutboxEvent {
+                id: event_id,
+                event_type: "deposit.credited".to_owned(),
+                account_id: seed.account_id,
+                livemode: true,
+                object: EventObject::Deposit(id),
+                next_attempt_at: Utc::now(),
+                actor: topup::db::SYSTEM_ACTOR.to_owned(),
+                request: None,
+                signing_key_version: None,
+            }],
+            effects: TransitionEffects {
+                mark_final: false,
+                first_unresolved: false,
+                confirmation_evidence: None,
+                dual_verified: false,
+                sanctions_hit: false,
+                canonical_evidence: None,
+                valuation: Some(StoredValuation {
+                    valuation_at: Utc::now(),
+                    price_scaled: 12_345_678,
+                    price_source: "spot".to_owned(),
+                    credit_minor: MinorAmount::new(1_234),
+                    quote: json!({"primary": {"source": "test"}}),
+                }),
+                lock_consumption: None,
+            },
+        };
+        let pump = test_pump(
+            &context.app_pool,
+            result_steps(result),
+            PumpConfig::default(),
+            0,
+        )?;
 
-            ensure!(pump.run_once().await? == RunOnceResult::Applied { deposit_id: id });
-            let evidence: serde_json::Value =
-                sqlx::query("SELECT evidence FROM transitions WHERE deposit_id = $1")
-                    .bind(id)
-                    .fetch_one(&context.app_pool)
-                    .await?
-                    .try_get(0)?;
-            ensure!(evidence == json!({"provider": "test", "confirmed": true}));
-            let event_count: i64 = sqlx::query("SELECT count(*) FROM events WHERE id = $1")
-                .bind(event_id)
+        ensure!(pump.run_once().await? == RunOnceResult::Applied { deposit_id: id });
+        let evidence: serde_json::Value =
+            sqlx::query("SELECT evidence FROM transitions WHERE deposit_id = $1")
+                .bind(id)
                 .fetch_one(&context.app_pool)
                 .await?
                 .try_get(0)?;
-            ensure!(event_count == 1);
-            let stored = db::get_deposit(&context.app_pool, id)
-                .await?
-                .context("deposit")?;
-            ensure!(stored.state == DepositState::Confirmed);
-            ensure!(stored.price_scaled == Some(12_345_678));
-            ensure!(stored.price_source.as_deref() == Some("spot"));
-            ensure!(stored.credit_minor == Some(MinorAmount::new(1_234)));
-            ensure!(stored.quote == Some(json!({"primary": {"source": "test"}})));
-            Ok(())
-        })
+        ensure!(evidence == json!({"provider": "test", "confirmed": true}));
+        let event_count: i64 = sqlx::query("SELECT count(*) FROM events WHERE id = $1")
+            .bind(event_id)
+            .fetch_one(&context.app_pool)
+            .await?
+            .try_get(0)?;
+        ensure!(event_count == 1);
+        let stored = db::get_deposit(&context.app_pool, id)
+            .await?
+            .context("deposit")?;
+        ensure!(stored.state == DepositState::Confirmed);
+        ensure!(stored.price_scaled == Some(12_345_678));
+        ensure!(stored.price_source.as_deref() == Some("spot"));
+        ensure!(stored.credit_minor == Some(MinorAmount::new(1_234)));
+        ensure!(stored.quote == Some(json!({"primary": {"source": "test"}})));
+        Ok(())
     })
     .await
 }
 
 #[tokio::test]
 async fn two_pumps_consume_one_rate_lock_only_once() -> Result<()> {
-    with_database(|context| {
-        Box::pin(async move {
+    with_database(async |context| {
             let seed = seed_account(&context.app_pool, 14).await?;
             let first_id = insert_deposit(&context.app_pool, seed, 14).await?;
             let second_id = insert_deposit(&context.app_pool, seed, 15).await?;
@@ -547,14 +532,12 @@ async fn two_pumps_consume_one_rate_lock_only_once() -> Result<()> {
             ensure!(lock_status == "consumed" && !reserved);
             Ok(())
         })
-    })
     .await
 }
 
 #[tokio::test]
 async fn confirm_uses_lock_only_within_amount_and_time_tolerance() -> Result<()> {
-    with_database(|context| {
-        Box::pin(async move {
+    with_database(async |context| {
             let cases = [
                 ("within", 19_u8, 1_010_u64, 900_i64, -10_i64, "lock", 777_u64, true),
                 ("under", 20, 989, 900, -10, "spot", 98, false),
@@ -644,14 +627,12 @@ async fn confirm_uses_lock_only_within_amount_and_time_tolerance() -> Result<()>
             }
             Ok(())
         })
-    })
     .await
 }
 
 #[tokio::test]
 async fn in_window_payment_finalized_after_the_window_never_emits_expired() -> Result<()> {
-    with_database(|context| {
-        Box::pin(async move {
+    with_database(async |context| {
             let seed = seed_account(&context.app_pool, 23).await?;
             let deposit_id = insert_deposit(&context.app_pool, seed, 23).await?;
             let expires_at = Utc::now() - Duration::seconds(1);
@@ -720,17 +701,15 @@ async fn in_window_payment_finalized_after_the_window_never_emits_expired() -> R
             ensure!(expired_events == 0);
             Ok(())
         })
-    })
     .await
 }
 
 #[tokio::test]
 async fn cancelled_lock_payment_is_credited_at_spot() -> Result<()> {
-    with_database(|context| {
-        Box::pin(async move {
-            let seed = seed_account(&context.app_pool, 18).await?;
-            sqlx::query(
-                r#"
+    with_database(async |context| {
+        let seed = seed_account(&context.app_pool, 18).await?;
+        sqlx::query(
+            r#"
                 UPDATE quotes
                 SET route = 'phala-cloud-ethereum-pha-usd', amount_atomic = 1000,
                     price_scaled = 9000000, credit_minor = 777,
@@ -738,227 +717,215 @@ async fn cancelled_lock_payment_is_credited_at_spot() -> Result<()> {
                     closed_at = now()
                 WHERE id = (SELECT quote_id FROM addresses WHERE id = $1)
                 "#,
-            )
-            .bind(seed.address_id)
-            .execute(&context.app_pool)
-            .await?;
-            let deposit_id = insert_deposit(&context.app_pool, seed, 18).await?;
-            let deposit = db::get_deposit(&context.app_pool, deposit_id)
-                .await?
-                .context("cancelled-lock deposit")?;
-            let pump = test_pump(
+        )
+        .bind(seed.address_id)
+        .execute(&context.app_pool)
+        .await?;
+        let deposit_id = insert_deposit(&context.app_pool, seed, 18).await?;
+        let deposit = db::get_deposit(&context.app_pool, deposit_id)
+            .await?
+            .context("cancelled-lock deposit")?;
+        let pump = test_pump(
+            &context.app_pool,
+            confirm_steps(
                 &context.app_pool,
-                confirm_steps(
-                    &context.app_pool,
-                    vec![transfer_log(&deposit, evm_address(18))],
-                    None,
-                ),
-                PumpConfig::default(),
-                0,
-            )?;
-            ensure!(pump.run_once().await? == RunOnceResult::Applied { deposit_id });
-            let stored = db::get_deposit(&context.app_pool, deposit_id)
-                .await?
-                .context("confirmed cancelled-lock deposit")?;
-            ensure!(stored.price_source.as_deref() == Some("spot"));
-            ensure!(stored.credit_minor == Some(MinorAmount::new(100)));
-            Ok(())
-        })
+                vec![transfer_log(&deposit, evm_address(18))],
+                None,
+            ),
+            PumpConfig::default(),
+            0,
+        )?;
+        ensure!(pump.run_once().await? == RunOnceResult::Applied { deposit_id });
+        let stored = db::get_deposit(&context.app_pool, deposit_id)
+            .await?
+            .context("confirmed cancelled-lock deposit")?;
+        ensure!(stored.price_source.as_deref() == Some("spot"));
+        ensure!(stored.credit_minor == Some(MinorAmount::new(100)));
+        Ok(())
     })
     .await
 }
 
 #[tokio::test]
 async fn step_timeout_is_persisted_as_a_retry() -> Result<()> {
-    with_database(|context| {
-        Box::pin(async move {
-            let seed = seed_account(&context.app_pool, 7).await?;
-            let id = insert_deposit(&context.app_pool, seed, 10).await?;
-            let steps = StepSet::new(
-                Box::new(SlowStep),
-                Box::new(StaticStep(step_result(StepOutcome::Advance))),
-            );
-            let pump = test_pump(
-                &context.app_pool,
-                steps,
-                PumpConfig {
-                    step_timeout: StdDuration::from_millis(10),
-                    ..PumpConfig::default()
-                },
-                u64::MAX,
-            )?;
-            ensure!(pump.run_once().await? == RunOnceResult::Applied { deposit_id: id });
-            let stored = db::get_deposit(&context.app_pool, id)
-                .await?
-                .context("deposit must exist")?;
-            ensure!(stored.state == DepositState::Detected && stored.attempt == 1);
-            Ok(())
-        })
+    with_database(async |context| {
+        let seed = seed_account(&context.app_pool, 7).await?;
+        let id = insert_deposit(&context.app_pool, seed, 10).await?;
+        let steps = StepSet::new(
+            Box::new(SlowStep),
+            Box::new(StaticStep(step_result(StepOutcome::Advance))),
+        );
+        let pump = test_pump(
+            &context.app_pool,
+            steps,
+            PumpConfig {
+                step_timeout: StdDuration::from_millis(10),
+                ..PumpConfig::default()
+            },
+            u64::MAX,
+        )?;
+        ensure!(pump.run_once().await? == RunOnceResult::Applied { deposit_id: id });
+        let stored = db::get_deposit(&context.app_pool, id)
+            .await?
+            .context("deposit must exist")?;
+        ensure!(stored.state == DepositState::Detected && stored.attempt == 1);
+        Ok(())
     })
     .await
 }
 
 #[tokio::test]
 async fn retry_wait_and_advance_maintain_attempt_and_schedule_contracts() -> Result<()> {
-    with_database(|context| {
-        Box::pin(async move {
-            let seed = seed_account(&context.app_pool, 4).await?;
+    with_database(async |context| {
+        let seed = seed_account(&context.app_pool, 4).await?;
 
-            let retry_id = insert_deposit(&context.app_pool, seed, 4).await?;
-            sqlx::query("UPDATE deposits SET attempt = 2 WHERE id = $1")
-                .bind(retry_id)
-                .execute(&context.app_pool)
-                .await?;
-            let before_retry = Utc::now();
-            let retry_pump = test_pump(
-                &context.app_pool,
-                static_steps(StepOutcome::Retry {
-                    error: RetryError::Transient,
-                }),
-                PumpConfig::default(),
-                0,
-            )?;
-            retry_pump.run_once().await?;
-            let retry = db::get_deposit(&context.app_pool, retry_id)
-                .await?
-                .context("retry deposit")?;
-            ensure!(retry.attempt == 3 && retry.state == DepositState::Detected);
-            ensure!(retry.next_attempt_at >= before_retry + Duration::seconds(120));
-            ensure!(retry.next_attempt_at <= Utc::now() + Duration::seconds(121));
+        let retry_id = insert_deposit(&context.app_pool, seed, 4).await?;
+        sqlx::query("UPDATE deposits SET attempt = 2 WHERE id = $1")
+            .bind(retry_id)
+            .execute(&context.app_pool)
+            .await?;
+        let before_retry = Utc::now();
+        let retry_pump = test_pump(
+            &context.app_pool,
+            static_steps(StepOutcome::Retry {
+                error: RetryError::Transient,
+            }),
+            PumpConfig::default(),
+            0,
+        )?;
+        retry_pump.run_once().await?;
+        let retry = db::get_deposit(&context.app_pool, retry_id)
+            .await?
+            .context("retry deposit")?;
+        ensure!(retry.attempt == 3 && retry.state == DepositState::Detected);
+        ensure!(retry.next_attempt_at >= before_retry + Duration::seconds(120));
+        ensure!(retry.next_attempt_at <= Utc::now() + Duration::seconds(121));
 
-            let wait_id = insert_deposit(&context.app_pool, seed, 5).await?;
-            sqlx::query("UPDATE deposits SET attempt = 2 WHERE id = $1")
-                .bind(wait_id)
-                .execute(&context.app_pool)
-                .await?;
-            let before_wait = Utc::now();
-            let wait_pump = test_pump(
-                &context.app_pool,
-                static_steps(StepOutcome::Wait {
-                    reason: WaitReason::Paused,
-                }),
-                PumpConfig {
-                    wait_interval: StdDuration::from_secs(5),
-                    ..PumpConfig::default()
-                },
-                0,
-            )?;
-            wait_pump.run_once().await?;
-            let wait = db::get_deposit(&context.app_pool, wait_id)
-                .await?
-                .context("wait deposit")?;
-            ensure!(wait.attempt == 2 && wait.state == DepositState::Detected);
-            ensure!(wait.next_attempt_at >= before_wait + Duration::seconds(5));
-            ensure!(wait.next_attempt_at <= Utc::now() + Duration::seconds(6));
+        let wait_id = insert_deposit(&context.app_pool, seed, 5).await?;
+        sqlx::query("UPDATE deposits SET attempt = 2 WHERE id = $1")
+            .bind(wait_id)
+            .execute(&context.app_pool)
+            .await?;
+        let before_wait = Utc::now();
+        let wait_pump = test_pump(
+            &context.app_pool,
+            static_steps(StepOutcome::Wait {
+                reason: WaitReason::Paused,
+            }),
+            PumpConfig {
+                wait_interval: StdDuration::from_secs(5),
+                ..PumpConfig::default()
+            },
+            0,
+        )?;
+        wait_pump.run_once().await?;
+        let wait = db::get_deposit(&context.app_pool, wait_id)
+            .await?
+            .context("wait deposit")?;
+        ensure!(wait.attempt == 2 && wait.state == DepositState::Detected);
+        ensure!(wait.next_attempt_at >= before_wait + Duration::seconds(5));
+        ensure!(wait.next_attempt_at <= Utc::now() + Duration::seconds(6));
 
-            let advance_id = insert_deposit(&context.app_pool, seed, 6).await?;
-            sqlx::query("UPDATE deposits SET attempt = 2 WHERE id = $1")
-                .bind(advance_id)
-                .execute(&context.app_pool)
-                .await?;
-            let advance_pump = test_pump(
-                &context.app_pool,
-                static_steps(StepOutcome::Advance),
-                PumpConfig::default(),
-                0,
-            )?;
-            advance_pump.run_once().await?;
-            let advance = db::get_deposit(&context.app_pool, advance_id)
-                .await?
-                .context("advance deposit")?;
-            ensure!(advance.attempt == 0 && advance.state == DepositState::Confirmed);
-            ensure!(advance.next_attempt_at <= Utc::now());
-            Ok(())
-        })
+        let advance_id = insert_deposit(&context.app_pool, seed, 6).await?;
+        sqlx::query("UPDATE deposits SET attempt = 2 WHERE id = $1")
+            .bind(advance_id)
+            .execute(&context.app_pool)
+            .await?;
+        let advance_pump = test_pump(
+            &context.app_pool,
+            static_steps(StepOutcome::Advance),
+            PumpConfig::default(),
+            0,
+        )?;
+        advance_pump.run_once().await?;
+        let advance = db::get_deposit(&context.app_pool, advance_id)
+            .await?
+            .context("advance deposit")?;
+        ensure!(advance.attempt == 0 && advance.state == DepositState::Confirmed);
+        ensure!(advance.next_attempt_at <= Utc::now());
+        Ok(())
     })
     .await
 }
 
 #[tokio::test]
 async fn graceful_shutdown_finishes_in_flight_work_and_claims_nothing_else() -> Result<()> {
-    with_database(|context| {
-        Box::pin(async move {
-            let seed = seed_account(&context.app_pool, 5).await?;
-            let first_id = insert_deposit(&context.app_pool, seed, 7).await?;
-            let second_id = insert_deposit(&context.app_pool, seed, 8).await?;
-            let control = Arc::new(StepControl::default());
-            let pump = test_pump(
-                &context.app_pool,
-                blocking_steps(
-                    Arc::clone(&control),
-                    StepOutcome::Wait {
-                        reason: WaitReason::Paused,
-                    },
-                ),
-                PumpConfig {
-                    wait_interval: StdDuration::from_secs(5),
-                    idle_poll_interval: StdDuration::from_millis(10),
-                    ..PumpConfig::default()
+    with_database(async |context| {
+        let seed = seed_account(&context.app_pool, 5).await?;
+        let first_id = insert_deposit(&context.app_pool, seed, 7).await?;
+        let second_id = insert_deposit(&context.app_pool, seed, 8).await?;
+        let control = Arc::new(StepControl::default());
+        let pump = test_pump(
+            &context.app_pool,
+            blocking_steps(
+                Arc::clone(&control),
+                StepOutcome::Wait {
+                    reason: WaitReason::Paused,
                 },
-                0,
-            )?;
-            let cancellation = CancellationToken::new();
-            let worker_cancellation = cancellation.clone();
-            let worker = tokio::spawn(async move {
-                pump.run(worker_cancellation).await;
-            });
-            control.wait_started().await?;
-            cancellation.cancel();
-            control.release();
-            tokio::time::timeout(StdDuration::from_secs(2), worker)
-                .await
-                .context("pump did not stop")?
-                .context("pump task failed")?;
+            ),
+            PumpConfig {
+                wait_interval: StdDuration::from_secs(5),
+                idle_poll_interval: StdDuration::from_millis(10),
+                ..PumpConfig::default()
+            },
+            0,
+        )?;
+        let cancellation = CancellationToken::new();
+        let worker_cancellation = cancellation.clone();
+        let worker = tokio::spawn(async move {
+            pump.run(worker_cancellation).await;
+        });
+        control.wait_started().await?;
+        cancellation.cancel();
+        control.release();
+        tokio::time::timeout(StdDuration::from_secs(2), worker)
+            .await
+            .context("pump did not stop")?
+            .context("pump task failed")?;
 
-            ensure!(total_transition_count(&context.app_pool).await? == 1);
-            let claimed = control.claimed_ids();
-            ensure!(claimed.len() == 1);
-            let claimed_id = claimed[0];
-            ensure!(claimed_id == first_id || claimed_id == second_id);
-            let untouched_id = if claimed_id == first_id {
-                second_id
-            } else {
-                first_id
-            };
-            let untouched = db::get_deposit(&context.app_pool, untouched_id)
-                .await?
-                .context("untouched deposit")?;
-            ensure!(untouched.lease_token.is_none());
-            ensure!(transition_count(&context.app_pool, untouched_id).await? == 0);
-            Ok(())
-        })
+        ensure!(total_transition_count(&context.app_pool).await? == 1);
+        let claimed = control.claimed_ids();
+        ensure!(claimed.len() == 1);
+        let claimed_id = claimed[0];
+        ensure!(claimed_id == first_id || claimed_id == second_id);
+        let untouched_id = if claimed_id == first_id {
+            second_id
+        } else {
+            first_id
+        };
+        let untouched = db::get_deposit(&context.app_pool, untouched_id)
+            .await?
+            .context("untouched deposit")?;
+        ensure!(untouched.lease_token.is_none());
+        ensure!(transition_count(&context.app_pool, untouched_id).await? == 0);
+        Ok(())
     })
     .await
 }
 
 #[tokio::test]
 async fn age_alert_uses_the_route_threshold_of_the_current_state() -> Result<()> {
-    with_database(|context| {
-        Box::pin(async move {
-            let seed = seed_account(&context.app_pool, 6).await?;
-            let id = insert_deposit(&context.app_pool, seed, 9).await?;
-            sqlx::query(
-                "UPDATE deposits SET created_at = now() - interval '2 hours' WHERE id = $1",
-            )
+    with_database(async |context| {
+        let seed = seed_account(&context.app_pool, 6).await?;
+        let id = insert_deposit(&context.app_pool, seed, 9).await?;
+        sqlx::query("UPDATE deposits SET created_at = now() - interval '2 hours' WHERE id = $1")
             .bind(id)
             .execute(&context.app_pool)
             .await?;
-            let yaml = include_str!("../fixtures/phala-cloud-pha.yaml");
-            let mut route: RouteFile = serde_saphyr::from_str(yaml)?;
-            route.alerts.stuck_after_s.detected = 1;
-            route.alerts.stuck_after_s.confirmed = 3 * 60 * 60;
-            let config = AgeAlertConfig::from_routes(&[route])?;
-            let alerter =
-                AgeAlerter::new(context.app_pool.clone(), config, StdDuration::from_secs(60));
-            ensure!(alerter.scan_once().await? == 1);
+        let yaml = include_str!("../fixtures/phala-cloud-pha.yaml");
+        let mut route: RouteFile = serde_saphyr::from_str(yaml)?;
+        route.alerts.stuck_after_s.detected = 1;
+        route.alerts.stuck_after_s.confirmed = 3 * 60 * 60;
+        let config = AgeAlertConfig::from_routes(&[route])?;
+        let alerter = AgeAlerter::new(context.app_pool.clone(), config, StdDuration::from_secs(60));
+        ensure!(alerter.scan_once().await? == 1);
 
-            sqlx::query("UPDATE deposits SET state = 'confirmed' WHERE id = $1")
-                .bind(id)
-                .execute(&context.app_pool)
-                .await?;
-            ensure!(alerter.scan_once().await? == 0);
-            Ok(())
-        })
+        sqlx::query("UPDATE deposits SET state = 'confirmed' WHERE id = $1")
+            .bind(id)
+            .execute(&context.app_pool)
+            .await?;
+        ensure!(alerter.scan_once().await? == 0);
+        Ok(())
     })
     .await
 }
@@ -974,47 +941,44 @@ async fn frozen_chain_allows_pump_waits_and_retries_but_refuses_advances() -> Re
         },
         StepOutcome::Advance,
     ] {
-        with_database(|d| {
-            Box::pin(async move {
-                let seed = seed_account(&d.app_pool, 79).await?;
-                let id = insert_deposit(&d.app_pool, seed, 79).await?;
-                let control = Arc::new(StepControl::default());
-                let pump = Pump::new(
-                    d.app_pool.clone(),
-                    Arc::new(RouteSet::default()),
-                    Arc::new(blocking_steps(control.clone(), outcome)),
-                    PumpConfig::default(),
-                )?;
-                let freeze = async {
-                    control.wait_started().await?;
-                    db::chain_reads::freeze(&d.app_pool, 1, "lock-order-test").await?;
-                    control.release();
-                    Ok::<_, anyhow::Error>(())
-                };
-                let (result, frozen) = tokio::join!(pump.run_once(), freeze);
-                frozen?;
-                if outcome == StepOutcome::Advance {
-                    ensure!(result.is_err(), "frozen chain admitted an advance");
-                    ensure!(transition_count(&d.app_pool, id).await? == 0);
-                } else {
-                    ensure!(result? == RunOnceResult::Applied { deposit_id: id });
-                    let leased: bool = sqlx::query_scalar(
-                        "SELECT lease_token IS NOT NULL FROM deposits WHERE id=$1",
-                    )
-                    .bind(id)
-                    .fetch_one(&d.app_pool)
-                    .await?;
-                    ensure!(!leased, "frozen wait/retry retained the lease");
-                }
-                ensure!(
-                    db::get_deposit(&d.app_pool, id)
-                        .await?
-                        .context("deposit")?
-                        .state
-                        == DepositState::Detected
-                );
-                Ok(())
-            })
+        with_database(async |d| {
+            let seed = seed_account(&d.app_pool, 79).await?;
+            let id = insert_deposit(&d.app_pool, seed, 79).await?;
+            let control = Arc::new(StepControl::default());
+            let pump = Pump::new(
+                d.app_pool.clone(),
+                Arc::new(RouteSet::default()),
+                Arc::new(blocking_steps(control.clone(), outcome)),
+                PumpConfig::default(),
+            )?;
+            let freeze = async {
+                control.wait_started().await?;
+                db::chain_reads::freeze(&d.app_pool, 1, "lock-order-test").await?;
+                control.release();
+                Ok::<_, anyhow::Error>(())
+            };
+            let (result, frozen) = tokio::join!(pump.run_once(), freeze);
+            frozen?;
+            if outcome == StepOutcome::Advance {
+                ensure!(result.is_err(), "frozen chain admitted an advance");
+                ensure!(transition_count(&d.app_pool, id).await? == 0);
+            } else {
+                ensure!(result? == RunOnceResult::Applied { deposit_id: id });
+                let leased: bool =
+                    sqlx::query_scalar("SELECT lease_token IS NOT NULL FROM deposits WHERE id=$1")
+                        .bind(id)
+                        .fetch_one(&d.app_pool)
+                        .await?;
+                ensure!(!leased, "frozen wait/retry retained the lease");
+            }
+            ensure!(
+                db::get_deposit(&d.app_pool, id)
+                    .await?
+                    .context("deposit")?
+                    .state
+                    == DepositState::Detected
+            );
+            Ok(())
         })
         .await?;
     }
@@ -1025,7 +989,7 @@ async fn frozen_chain_allows_pump_waits_and_retries_but_refuses_advances() -> Re
 // observes pg_locks on its own connection, so the interleaving needs no timing sleeps.
 #[tokio::test]
 async fn pump_and_coverage_take_chain_lock_before_deposit_rows() -> Result<()> {
-    with_database(|d| Box::pin(async move {
+    with_database(async |d| {
         let seed = seed_account(&d.app_pool, 80).await?;
         let id = insert_deposit(&d.app_pool, seed, 80).await?;
         let pump_pool = sqlx::postgres::PgPoolOptions::new().max_connections(1)
@@ -1070,7 +1034,7 @@ async fn pump_and_coverage_take_chain_lock_before_deposit_rows() -> Result<()> {
         }).await.context("pump/coverage lock order timed out")?;
         pump_pool.close().await;
         result
-    })).await
+    }).await
 }
 
 #[derive(Clone)]
@@ -1443,7 +1407,7 @@ fn b256(byte: u8) -> B256 {
 
 #[tokio::test]
 async fn canonical_time_selects_the_quote_and_overlap_refuses_credit() -> Result<()> {
-    with_database(|database| Box::pin(async move {
+    with_database(async |database| {
         for (number, canonical_inside) in [(70, true), (71, false)] {
             let seed = seed_account(&database.app_pool, number).await?;
             let id = insert_deposit(&database.app_pool, seed, number).await?;
@@ -1491,5 +1455,5 @@ async fn canonical_time_selects_the_quote_and_overlap_refuses_credit() -> Result
             .bind(id).fetch_one(&database.app_pool).await?;
         ensure!(evidence["error"]=="overlapping_quote_windows");
         Ok(())
-    })).await
+    }).await
 }

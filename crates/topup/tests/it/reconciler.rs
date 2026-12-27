@@ -129,7 +129,7 @@ struct Seed {
 
 #[tokio::test]
 async fn post_restore_refuses_to_preempt_a_running_lease_owner() -> Result<()> {
-    with_database(|pool| async move {
+    with_database(async |pool| {
         let route = route()?;
         let seed = seed_identity(&pool, &route, 45).await?;
         let deposit_id = seed_deposit(
@@ -173,7 +173,7 @@ async fn post_restore_refuses_to_preempt_a_running_lease_owner() -> Result<()> {
 
 #[tokio::test]
 async fn losing_the_lease_owner_connection_stops_guarded_pumps() -> Result<()> {
-    with_database(|pool| async move {
+    with_database(async |pool| {
         let shutdown = CancellationToken::new();
         let lock = hold_lease_owner_lock(&pool).await?;
         let watch = tokio::spawn(lock.watch(StdDuration::from_millis(50), shutdown.clone()));
@@ -210,7 +210,7 @@ async fn losing_the_lease_owner_connection_stops_guarded_pumps() -> Result<()> {
 /// Shutdown retains the lock until tasks end, even if its backend dies after cancellation.
 #[tokio::test]
 async fn losing_the_lock_connection_during_shutdown_does_not_hang_cleanup() -> Result<()> {
-    with_database(|pool| async move {
+    with_database(async |pool| {
         let shutdown = CancellationToken::new();
         let lock = hold_lease_owner_lock(&pool).await?;
         let watch = tokio::spawn(lock.watch(StdDuration::from_millis(50), shutdown.clone()));
@@ -237,7 +237,7 @@ async fn losing_the_lock_connection_during_shutdown_does_not_hang_cleanup() -> R
 
 #[tokio::test]
 async fn checks_are_independent_and_a_failed_round_recovers() -> Result<()> {
-    with_database(|pool| async move {
+    with_database(async |pool| {
         let route = route()?;
         let seed = seed_identity(&pool, &route, 61).await?;
         let mispriced_id = seed_deposit(
@@ -290,7 +290,7 @@ async fn checks_are_independent_and_a_failed_round_recovers() -> Result<()> {
 /// Pre-issuance state is an immutable opening, while later unexplained changes still freeze.
 #[tokio::test]
 async fn custody_opening_accepts_prefunding_and_detects_post_issuance_anomalies() -> Result<()> {
-    with_database(|pool| async move {
+    with_database(async |pool| {
         let route = route()?;
         let seed = seed_identity(&pool, &route, 121).await?;
         sqlx::query("UPDATE addresses SET created_block=101 WHERE id=$1")
@@ -341,7 +341,7 @@ async fn custody_opening_accepts_prefunding_and_detects_post_issuance_anomalies(
 #[tracing_test::traced_test]
 async fn custody_opening_disagreement_and_unavailability_fail_closed_without_baselining_today()
 -> Result<()> {
-    with_database(|pool| async move {
+    with_database(async |pool| {
         let route = route()?;
         let seed = seed_identity(&pool, &route, 122).await?;
         sqlx::query("UPDATE addresses SET created_block=101 WHERE id=$1")
@@ -435,7 +435,7 @@ async fn custody_opening_disagreement_and_unavailability_fail_closed_without_bas
 #[tokio::test]
 async fn custody_opening_background_capture_batches_addresses_and_obeys_durable_backoff()
 -> Result<()> {
-    with_database(|pool| async move {
+    with_database(async |pool| {
         let route = route()?;
         let first = seed_identity(&pool, &route, 123).await?;
         let second = seed_identity(&pool, &route, 124).await?;
@@ -489,7 +489,7 @@ async fn custody_opening_background_capture_batches_addresses_and_obeys_durable_
 
 #[tokio::test]
 async fn custody_is_checked_per_forwarder_at_the_indexed_finalized_block() -> Result<()> {
-    with_database(|pool| async move {
+    with_database(async |pool| {
         let route = route()?;
         let token = route.asset.contract;
         let swept = seed_identity(&pool, &route, 71).await?;
@@ -737,7 +737,7 @@ async fn custody_sweep_covers_all_forwarders_and_batches_each_route_on_both_prov
             "result": Bytes::from(aggregate3Call::abi_encode_returns(&results))}))
     }
 
-    with_database(|pool| async move {
+    with_database(async |pool| {
         let first = route()?;
         let seed = seed_identity(&pool, &first, 1).await?;
         // More than one aggregate, plus an address deliberately left behind coverage.
@@ -794,7 +794,7 @@ async fn custody_sweep_covers_all_forwarders_and_batches_each_route_on_both_prov
 #[tokio::test]
 #[tracing_test::traced_test]
 async fn custody_alerts_on_overdue_unsettled_exclusions_with_a_route_count() -> Result<()> {
-    with_database(|pool| async move {
+    with_database(async |pool| {
         let route = route()?;
         let first = seed_identity(&pool, &route, 91).await?;
         let second = seed_identity(&pool, &route, 92).await?;
@@ -849,7 +849,7 @@ async fn custody_alerts_on_overdue_unsettled_exclusions_with_a_route_count() -> 
 
 #[tokio::test]
 async fn custody_requires_full_dual_balance_agreement_even_when_read_matches() -> Result<()> {
-    with_database(|pool| async move {
+    with_database(async |pool| {
         let route = route()?;
         let first = seed_identity(&pool, &route, 81).await?;
         let second = seed_identity(&pool, &route, 82).await?;
@@ -944,7 +944,7 @@ async fn custody_requires_full_dual_balance_agreement_even_when_read_matches() -
 /// Local derivations are cached only while the stored inputs remain unchanged.
 #[tokio::test]
 async fn local_derivation_detects_a_changed_database_address_and_freezes() -> Result<()> {
-    with_database(|pool| async move {
+    with_database(async |pool| {
         let route = route()?;
         let seed = seed_identity(&pool, &route, 92).await?;
         // No RPC adapter is available: this check must depend only on reviewed contract data.
@@ -979,7 +979,7 @@ async fn local_derivation_detects_a_changed_database_address_and_freezes() -> Re
 
 #[tokio::test]
 async fn only_chain_checks_freeze_and_findings_are_idempotent() -> Result<()> {
-    with_database(|pool| async move {
+    with_database(async |pool| {
         let route = route()?;
         let seed = seed_identity(&pool, &route, 91).await?;
         seed_deposit(
@@ -1106,7 +1106,7 @@ impl ChainReader for UnreachableReader {
 
 #[tokio::test]
 async fn frozen_chain_gates_startup_pumps_and_scanner() -> Result<()> {
-    with_database(|pool| async move {
+    with_database(async |pool| {
         let route = route()?;
         let seed = seed_identity(&pool, &route, 101).await?;
         let deposit_id = seed_deposit(
@@ -1165,7 +1165,7 @@ async fn frozen_chain_gates_startup_pumps_and_scanner() -> Result<()> {
 
 #[tokio::test]
 async fn application_role_cannot_rewrite_findings_or_blocks() -> Result<()> {
-    with_database(|pool| async move {
+    with_database(async |pool| {
         let checks = [
             ("reconciliation_findings", "SELECT", true),
             ("reconciliation_findings", "INSERT", true),
@@ -1229,7 +1229,7 @@ async fn application_role_cannot_rewrite_findings_or_blocks() -> Result<()> {
 
 #[tokio::test]
 async fn loop_respects_cancellation() -> Result<()> {
-    with_database(|pool| async move {
+    with_database(async |pool| {
         let route = route()?;
         let seed = seed_identity(&pool, &route, 82).await?;
         seed_deposit(
@@ -1285,7 +1285,7 @@ async fn stalled_checkpoint_still_runs_full_custody_at_the_configured_interval()
 }
 
 async fn custody_with_stalled_checkpoint(interval: StdDuration) -> Result<()> {
-    with_database(|pool| async move {
+    with_database(async |pool| {
         let route = route()?;
         let seed = seed_identity(&pool, &route, 86).await?;
         seed_deposit(&pool, &route, &seed,
@@ -1344,7 +1344,7 @@ async fn custody_with_stalled_checkpoint(interval: StdDuration) -> Result<()> {
 
 #[tokio::test]
 async fn loop_publishes_failed_checks_for_the_daily_report() -> Result<()> {
-    with_database(|pool| async move {
+    with_database(async |pool| {
         let route = route()?;
         let seed = seed_identity(&pool, &route, 81).await?;
         let chain = Arc::new(MockChain::at(150));
@@ -1383,18 +1383,12 @@ async fn loop_publishes_failed_checks_for_the_daily_report() -> Result<()> {
     .await
 }
 
-async fn with_database<F, Fut>(test: F) -> Result<()>
-where
-    F: FnOnce(PgPool) -> Fut,
-    Fut: std::future::Future<Output = Result<()>>,
-{
-    let Some(context) = TestDatabase::create().await? else {
-        return Ok(());
-    };
-    seed::initialize_dual_chain(&context.app_pool, CHAIN_ID).await?;
-    let result = test(context.app_pool.clone()).await;
-    let cleanup = context.cleanup().await;
-    result.and(cleanup)
+async fn with_database(test: impl AsyncFnOnce(PgPool) -> Result<()>) -> Result<()> {
+    support::with_database(async |database| {
+        seed::initialize_dual_chain(&database.app_pool, CHAIN_ID).await?;
+        test(database.app_pool.clone()).await
+    })
+    .await
 }
 
 fn route() -> Result<RouteFile> {
@@ -1645,7 +1639,7 @@ fn route_set(route: RouteFile) -> Result<Arc<topup::routes::RouteSet>> {
 /// payment to the old cancelled quote on the final page is still recorded.
 #[tokio::test]
 async fn scale_rounds_are_bounded_and_eventually_cover_old_addresses_and_deposits() -> Result<()> {
-    support::with_database(|database| Box::pin(async move {
+    support::with_database(async |database| {
         let pool=database.app_pool.clone();
         seed::initialize_dual_chain(&pool, CHAIN_ID).await?;
         let route=route()?;
@@ -1709,12 +1703,12 @@ async fn scale_rounds_are_bounded_and_eventually_cover_old_addresses_and_deposit
         ensure!(custody_started.elapsed()<StdDuration::from_secs(5));
         println!("SCALE custody_round={:?}",custody_started.elapsed());
         Ok(())
-    })).await
+    }).await
 }
 
 #[tokio::test]
 async fn post_restore_ignores_the_legacy_deposit_cursor() -> Result<()> {
-    with_database(|pool| async move {
+    with_database(async |pool| {
         let route = route()?;
         seed_identity(&pool, &route, 1).await?;
         scanned_through(&pool, 5).await?;
@@ -1741,45 +1735,43 @@ async fn custody_at_fifty_thousand_addresses_keeps_set_based_sql_and_round_durat
     let counts = Arc::new(Mutex::new(Vec::new()));
     for count in [1_000, 50_000] {
         let counts = counts.clone();
-        support::with_database(|d| {
-            Box::pin(async move {
-                let pool = &d.app_pool;
-                seed::initialize_dual_chain(pool, CHAIN_ID).await?;
-                let route = route()?;
-                let template = seed_identity(pool, &route, 1).await?;
-                seed::clone_addresses(pool, template.address_id, count - 1).await?;
-                scanned_through(pool, 140).await?;
-                let read = Arc::new(MockChain::at(150));
-                let verify = Arc::new(MockChain::at(150));
-                let reconciler = reconciler(pool, route, read.clone())?.with_verifiers(
-                    BTreeMap::from([(CHAIN_ID, verify.clone() as Arc<dyn ReconciliationChain>)]),
+        support::with_database(async |d| {
+            let pool = &d.app_pool;
+            seed::initialize_dual_chain(pool, CHAIN_ID).await?;
+            let route = route()?;
+            let template = seed_identity(pool, &route, 1).await?;
+            seed::clone_addresses(pool, template.address_id, count - 1).await?;
+            scanned_through(pool, 140).await?;
+            let read = Arc::new(MockChain::at(150));
+            let verify = Arc::new(MockChain::at(150));
+            let reconciler = reconciler(pool, route, read.clone())?.with_verifiers(BTreeMap::from(
+                [(CHAIN_ID, verify.clone() as Arc<dyn ReconciliationChain>)],
+            ));
+            let queries = support::queries::Queries::default();
+            let start = std::time::Instant::now();
+            let findings = tokio::time::timeout(
+                StdDuration::from_secs(30),
+                reconciler
+                    .check(CheckName::CustodyBalance)
+                    .with_subscriber(queries.subscriber()),
+            )
+            .await
+            .context("50k custody exceeded 30 seconds")??;
+            ensure!(findings.is_empty());
+            for chain in [&read, &verify] {
+                let reads = chain.balance_reads.lock().unwrap();
+                ensure!(
+                    reads.len() == 1 && reads[0].1.len() == count,
+                    "custody did not inspect the complete vector"
                 );
-                let queries = support::queries::Queries::default();
-                let start = std::time::Instant::now();
-                let findings = tokio::time::timeout(
-                    StdDuration::from_secs(30),
-                    reconciler
-                        .check(CheckName::CustodyBalance)
-                        .with_subscriber(queries.subscriber()),
-                )
-                .await
-                .context("50k custody exceeded 30 seconds")??;
-                ensure!(findings.is_empty());
-                for chain in [&read, &verify] {
-                    let reads = chain.balance_reads.lock().unwrap();
-                    ensure!(
-                        reads.len() == 1 && reads[0].1.len() == count,
-                        "custody did not inspect the complete vector"
-                    );
-                }
-                eprintln!(
-                    "custody addresses={count} statements={} elapsed_ms={}",
-                    queries.count(),
-                    start.elapsed().as_millis()
-                );
-                counts.lock().unwrap().push(queries.count());
-                Ok(())
-            })
+            }
+            eprintln!(
+                "custody addresses={count} statements={} elapsed_ms={}",
+                queries.count(),
+                start.elapsed().as_millis()
+            );
+            counts.lock().unwrap().push(queries.count());
+            Ok(())
         })
         .await?;
     }

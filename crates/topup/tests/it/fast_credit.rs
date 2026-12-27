@@ -77,125 +77,116 @@ const OP_STACK: Network = Network {
 
 #[tokio::test]
 async fn cold_payment_skips_fast_discovery_but_hourly_coverage_credits_it() -> Result<()> {
-    run(&[], |chain| {
-        Box::pin(async move {
-            sqlx::query("UPDATE quotes SET created_at=now()-interval '2 days' WHERE address_id=$1")
-                .bind(chain.address_id)
-                .execute(&chain.pool)
-                .await?;
-            let tx = chain.pay(AMOUNT)?;
-            chain.anvil.mine(1)?;
-            ensure!(
-                chain.scan().await? == 0,
-                "cold payment entered the fast path"
-            );
-            ensure!(chain.count("SELECT count(*) FROM deposits").await? == 0);
-            chain.anvil.mine(FINALITY_DEPTH + 2)?;
-            topup::checkpoint::advance(&chain.pool, chain.chain_id, &chain.reader, &chain.reader)
-                .await?;
-            let covered =
-                coverage_once(&chain.pool, &chain.reader, &chain.reader, &chain.routes).await?;
-            ensure!(covered.inserted == 1);
-            chain.settle().await?;
-            ensure!(chain.deposit(tx).await?.state == DepositState::Credited);
-            let verified: bool = sqlx::query_scalar(
-                "SELECT dual_verified_at IS NOT NULL FROM deposits WHERE address_id=$1",
-            )
+    run(&[], async |chain| {
+        sqlx::query("UPDATE quotes SET created_at=now()-interval '2 days' WHERE address_id=$1")
             .bind(chain.address_id)
-            .fetch_one(&chain.pool)
+            .execute(&chain.pool)
             .await?;
-            ensure!(verified);
-            ensure!(chain.events("deposit.credited").await?.len() == 1);
-            Ok(())
-        })
+        let tx = chain.pay(AMOUNT)?;
+        chain.anvil.mine(1)?;
+        ensure!(
+            chain.scan().await? == 0,
+            "cold payment entered the fast path"
+        );
+        ensure!(chain.count("SELECT count(*) FROM deposits").await? == 0);
+        chain.anvil.mine(FINALITY_DEPTH + 2)?;
+        topup::checkpoint::advance(&chain.pool, chain.chain_id, &chain.reader, &chain.reader)
+            .await?;
+        let covered =
+            coverage_once(&chain.pool, &chain.reader, &chain.reader, &chain.routes).await?;
+        ensure!(covered.inserted == 1);
+        chain.settle().await?;
+        ensure!(chain.deposit(tx).await?.state == DepositState::Credited);
+        let verified: bool = sqlx::query_scalar(
+            "SELECT dual_verified_at IS NOT NULL FROM deposits WHERE address_id=$1",
+        )
+        .bind(chain.address_id)
+        .fetch_one(&chain.pool)
+        .await?;
+        ensure!(verified);
+        ensure!(chain.events("deposit.credited").await?.len() == 1);
+        Ok(())
     })
     .await
 }
 
 #[tokio::test]
 async fn a_depth_one_reorg_before_credit_changes_nothing() -> Result<()> {
-    run(&[], |chain| {
-        Box::pin(async move {
-            let tx = chain.pay(AMOUNT)?;
-            // Depth 1: not credited yet.
-            ensure!(chain.scan().await? == 0, "a depth-1 transfer was recorded");
-            let raw = chain.raw_transaction(tx)?;
-            chain.reorg(1, &[(&raw, 0)])?;
-            let (_, reorged_hash) = chain.receipt_block(tx)?.context("re-mined receipt")?;
-            chain.anvil.mine(1)?;
+    run(&[], async |chain| {
+        let tx = chain.pay(AMOUNT)?;
+        // Depth 1: not credited yet.
+        ensure!(chain.scan().await? == 0, "a depth-1 transfer was recorded");
+        let raw = chain.raw_transaction(tx)?;
+        chain.reorg(1, &[(&raw, 0)])?;
+        let (_, reorged_hash) = chain.receipt_block(tx)?.context("re-mined receipt")?;
+        chain.anvil.mine(1)?;
 
-            ensure!(chain.scan().await? == 1);
-            chain.settle().await?;
-            let deposit = chain.deposit(tx).await?;
-            ensure!(deposit.state == DepositState::Credited);
-            ensure!(
-                deposit.block_hash == reorged_hash,
-                "evidence is the re-mined block"
-            );
-            ensure!(chain.count("SELECT count(*) FROM deposits").await? == 1);
-            ensure!(chain.events("deposit.credited").await? == vec![credited_event_id(deposit.id)]);
-            ensure!(chain.events("deposit.reversed").await?.is_empty());
-            Ok(())
-        })
+        ensure!(chain.scan().await? == 1);
+        chain.settle().await?;
+        let deposit = chain.deposit(tx).await?;
+        ensure!(deposit.state == DepositState::Credited);
+        ensure!(
+            deposit.block_hash == reorged_hash,
+            "evidence is the re-mined block"
+        );
+        ensure!(chain.count("SELECT count(*) FROM deposits").await? == 1);
+        ensure!(chain.events("deposit.credited").await? == vec![credited_event_id(deposit.id)]);
+        ensure!(chain.events("deposit.reversed").await?.is_empty());
+        Ok(())
     })
     .await
 }
 
 #[tokio::test]
 async fn a_re_included_transaction_keeps_its_deposit_and_is_followed_not_reversed() -> Result<()> {
-    run(&[], |chain| {
-        Box::pin(async move {
-            let tx = chain.pay(AMOUNT)?;
-            chain.anvil.mine(1)?;
-            ensure!(chain.scan().await? == 1);
-            chain.settle().await?;
-            let credited = chain.deposit(tx).await?;
-            ensure!(credited.state == DepositState::Credited);
-            ensure!(credited.final_at.is_none(), "a depth-2 credit is not final");
+    run(&[], async |chain| {
+        let tx = chain.pay(AMOUNT)?;
+        chain.anvil.mine(1)?;
+        ensure!(chain.scan().await? == 1);
+        chain.settle().await?;
+        let credited = chain.deposit(tx).await?;
+        ensure!(credited.state == DepositState::Credited);
+        ensure!(credited.final_at.is_none(), "a depth-2 credit is not final");
 
-            // The transaction moves one block later, behind another sender's transfer in the
-            // same block, so its block-wide log index changes and its receipt position does not.
-            let raw = chain.raw_transaction(tx)?;
-            let shift = chain.other_transfer_raw()?;
-            chain.reorg(2, &[(&shift, 1), (&raw, 1)])?;
-            let (block_number, block_hash) =
-                chain.receipt_block(tx)?.context("re-included receipt")?;
-            ensure!(block_number == credited.block_number + 1);
+        // The transaction moves one block later, behind another sender's transfer in the
+        // same block, so its block-wide log index changes and its receipt position does not.
+        let raw = chain.raw_transaction(tx)?;
+        let shift = chain.other_transfer_raw()?;
+        chain.reorg(2, &[(&shift, 1), (&raw, 1)])?;
+        let (block_number, block_hash) = chain.receipt_block(tx)?.context("re-included receipt")?;
+        ensure!(block_number == credited.block_number + 1);
 
-            // Nothing is read before the recorded block is final.
-            let stats = chain.watch().await?;
-            ensure!(stats.watched == 0, "{stats:?}");
+        // Nothing is read before the recorded block is final.
+        let stats = chain.watch().await?;
+        ensure!(stats.watched == 0, "{stats:?}");
 
-            // At finality one receipt per provider shows the transfer in its new, final block.
-            chain.anvil.mine(FINALITY_DEPTH + 2)?;
-            let stats = chain.watch().await?;
-            ensure!(stats.finalized == 1 && stats.reversed == 0, "{stats:?}");
-            let final_deposit = chain.deposit(tx).await?;
-            ensure!(final_deposit.id == credited.id);
-            ensure!(final_deposit.final_at.is_some());
-            ensure!(final_deposit.state == DepositState::Credited);
-            ensure!(
-                final_deposit.block_number == block_number
-                    && final_deposit.block_hash == block_hash
-            );
-            ensure!(final_deposit.receipt_log_index == 0);
-            ensure!(
-                final_deposit.log_index != credited.log_index,
-                "the re-mined block puts another log first"
-            );
-            ensure!(chain.count("SELECT count(*) FROM deposits").await? == 1);
-            ensure!(chain.events("deposit.reversed").await?.is_empty());
-            ensure!(chain.events("deposit.credited").await?.len() == 1);
-            Ok(())
-        })
+        // At finality one receipt per provider shows the transfer in its new, final block.
+        chain.anvil.mine(FINALITY_DEPTH + 2)?;
+        let stats = chain.watch().await?;
+        ensure!(stats.finalized == 1 && stats.reversed == 0, "{stats:?}");
+        let final_deposit = chain.deposit(tx).await?;
+        ensure!(final_deposit.id == credited.id);
+        ensure!(final_deposit.final_at.is_some());
+        ensure!(final_deposit.state == DepositState::Credited);
+        ensure!(
+            final_deposit.block_number == block_number && final_deposit.block_hash == block_hash
+        );
+        ensure!(final_deposit.receipt_log_index == 0);
+        ensure!(
+            final_deposit.log_index != credited.log_index,
+            "the re-mined block puts another log first"
+        );
+        ensure!(chain.count("SELECT count(*) FROM deposits").await? == 1);
+        ensure!(chain.events("deposit.reversed").await?.is_empty());
+        ensure!(chain.events("deposit.credited").await?.len() == 1);
+        Ok(())
     })
     .await
 }
 
 #[tokio::test]
 async fn a_transaction_replaced_with_the_same_nonce_is_reversed_once() -> Result<()> {
-    run(&[], |chain| {
-        Box::pin(async move {
+    run(&[], async |chain| {
             let nonce = chain.payer_nonce()?;
             let tx = chain.pay(AMOUNT)?;
             chain.anvil.mine(1)?;
@@ -306,7 +297,6 @@ async fn a_transaction_replaced_with_the_same_nonce_is_reversed_once() -> Result
             ensure!(chain.events("deposit.reversed").await?.len() == 1);
             Ok(())
         })
-    })
     .await
 }
 
@@ -314,153 +304,147 @@ async fn a_transaction_replaced_with_the_same_nonce_is_reversed_once() -> Result
 /// after that payment is reversed shows the payment still standing.
 #[tokio::test]
 async fn the_payers_view_credits_the_shown_payment_and_drops_a_reversed_one() -> Result<()> {
-    run(&[], |chain| {
-        Box::pin(async move {
-            // Two partial payments, each credited at spot: the payer's, then another sender's,
-            // with gas to spare for when it is re-mined without the first one before it.
-            let nonce = chain.payer_nonce()?;
-            let first = chain.pay(300)?;
-            let second = send(
-                &chain.anvil,
-                OTHER_KEY,
-                &[
-                    "--gas-limit",
-                    "100000",
-                    &format!("{:#x}", chain.token),
-                    "transfer(address,uint256)",
-                    &format!("{:#x}", chain.address),
-                    "400",
-                ],
-            )?;
-            let second: B256 = serde_json::from_slice::<Value>(&second.stdout)?["transactionHash"]
-                .as_str()
-                .context("transaction hash")?
-                .parse()?;
-            chain.anvil.mine(1)?;
-            ensure!(chain.scan().await? == 2);
-            chain.settle().await?;
-            let credit = |deposit: &db::Deposit| deposit.credit_minor.map(|credit| credit.value());
-            let (first_deposit, second_deposit) =
-                (chain.deposit(first).await?, chain.deposit(second).await?);
-            for deposit in [&first_deposit, &second_deposit] {
-                ensure!(deposit.state == DepositState::Credited);
-                ensure!(deposit.price_source.as_deref() == Some("spot"));
-            }
-            let (first_credit, second_credit) = (credit(&first_deposit), credit(&second_deposit));
-            ensure!(
-                first_credit.is_some() && second_credit.is_some() && first_credit != second_credit
-            );
-            let view = chain.client_quote().await?;
-            ensure!(
-                view["payment_status"] == "credited"
-                    && view["amount"] == 90
-                    && view["amount_credited"].as_u64() == first_credit
-                    && view["typical_credit_seconds"] == 30,
-                "{view}"
-            );
+    run(&[], async |chain| {
+        // Two partial payments, each credited at spot: the payer's, then another sender's,
+        // with gas to spare for when it is re-mined without the first one before it.
+        let nonce = chain.payer_nonce()?;
+        let first = chain.pay(300)?;
+        let second = send(
+            &chain.anvil,
+            OTHER_KEY,
+            &[
+                "--gas-limit",
+                "100000",
+                &format!("{:#x}", chain.token),
+                "transfer(address,uint256)",
+                &format!("{:#x}", chain.address),
+                "400",
+            ],
+        )?;
+        let second: B256 = serde_json::from_slice::<Value>(&second.stdout)?["transactionHash"]
+            .as_str()
+            .context("transaction hash")?
+            .parse()?;
+        chain.anvil.mine(1)?;
+        ensure!(chain.scan().await? == 2);
+        chain.settle().await?;
+        let credit = |deposit: &db::Deposit| deposit.credit_minor.map(|credit| credit.value());
+        let (first_deposit, second_deposit) =
+            (chain.deposit(first).await?, chain.deposit(second).await?);
+        for deposit in [&first_deposit, &second_deposit] {
+            ensure!(deposit.state == DepositState::Credited);
+            ensure!(deposit.price_source.as_deref() == Some("spot"));
+        }
+        let (first_credit, second_credit) = (credit(&first_deposit), credit(&second_deposit));
+        ensure!(first_credit.is_some() && second_credit.is_some() && first_credit != second_credit);
+        let view = chain.client_quote().await?;
+        ensure!(
+            view["payment_status"] == "credited"
+                && view["amount"] == 90
+                && view["amount_credited"].as_u64() == first_credit
+                && view["typical_credit_seconds"] == 30,
+            "{view}"
+        );
 
-            // The payer's nonce is spent on another transaction; the other sender's payment is
-            // re-mined. At finality the first deposit is reversed and the second one stands.
-            let raw = chain.raw_transaction(second)?;
-            let replacement = chain.payer_replacement(nonce)?;
-            chain.reorg(3, &[(&replacement, 0), (&raw, 1)])?;
-            ensure!(chain.receipt_block(first)?.is_none());
-            ensure!(chain.receipt_block(second)?.is_some());
-            chain.anvil.mine(FINALITY_DEPTH + 2)?;
-            chain.record_known_replacement(&replacement).await?;
-            let stats = chain.watch().await?;
-            ensure!(stats.reversed == 1 && stats.finalized == 1, "{stats:?}");
-            ensure!(chain.deposit(first).await?.state == DepositState::Reversed);
-            ensure!(chain.deposit(second).await?.state == DepositState::Credited);
-            let view = chain.client_quote().await?;
-            ensure!(
-                view["payment_status"] == "credited"
-                    && view["amount_credited"].as_u64() == second_credit,
-                "{view}"
-            );
-            Ok(())
-        })
+        // The payer's nonce is spent on another transaction; the other sender's payment is
+        // re-mined. At finality the first deposit is reversed and the second one stands.
+        let raw = chain.raw_transaction(second)?;
+        let replacement = chain.payer_replacement(nonce)?;
+        chain.reorg(3, &[(&replacement, 0), (&raw, 1)])?;
+        ensure!(chain.receipt_block(first)?.is_none());
+        ensure!(chain.receipt_block(second)?.is_some());
+        chain.anvil.mine(FINALITY_DEPTH + 2)?;
+        chain.record_known_replacement(&replacement).await?;
+        let stats = chain.watch().await?;
+        ensure!(stats.reversed == 1 && stats.finalized == 1, "{stats:?}");
+        ensure!(chain.deposit(first).await?.state == DepositState::Reversed);
+        ensure!(chain.deposit(second).await?.state == DepositState::Credited);
+        let view = chain.client_quote().await?;
+        ensure!(
+            view["payment_status"] == "credited"
+                && view["amount_credited"].as_u64() == second_credit,
+            "{view}"
+        );
+        Ok(())
     })
     .await
 }
 
 #[tokio::test]
 async fn payments_to_active_and_retired_deposit_addresses_are_credited_at_spot() -> Result<()> {
-    run(&[], |chain| {
-        Box::pin(async move {
-            let (account, customer) = seed::create_account_and_customer(
-                &chain.pool,
-                &NewAccount {
-                    livemode: false,
-                    ..NewAccount::named("deposit-address-merchant")
-                },
-                "team-da",
-            )
-            .await?;
-            seed::accept_routes(&chain.pool, account.id, false, &[&chain.route]).await?;
-            seed::set_treasury(
-                &chain.pool,
-                account.id,
-                false,
-                chain.route.chain.chain_id,
-                seed::FIXTURE_TREASURY,
-            )
-            .await?;
-            let chains = [deposit_addresses::ChainContracts::of(&chain.route, 1000)];
-            let (retired, created) =
-                deposit_addresses::create(&chain.pool, &account, &customer, &chains, None).await?;
-            ensure!(created);
-            let active = deposit_addresses::rotate(
-                &chain.pool,
-                &account,
-                Scope::new(account.id, false),
-                &Actor::system("test"),
-                retired.id,
-                &chains,
-            )
-            .await?;
-            let [retired_network] = retired.networks.as_slice() else {
-                bail!("one network: {:?}", retired.networks);
-            };
-            let [active_network] = active.networks.as_slice() else {
-                bail!("one network: {:?}", active.networks);
-            };
+    run(&[], async |chain| {
+        let (account, customer) = seed::create_account_and_customer(
+            &chain.pool,
+            &NewAccount {
+                livemode: false,
+                ..NewAccount::named("deposit-address-merchant")
+            },
+            "team-da",
+        )
+        .await?;
+        seed::accept_routes(&chain.pool, account.id, false, &[&chain.route]).await?;
+        seed::set_treasury(
+            &chain.pool,
+            account.id,
+            false,
+            chain.route.chain.chain_id,
+            seed::FIXTURE_TREASURY,
+        )
+        .await?;
+        let chains = [deposit_addresses::ChainContracts::of(&chain.route, 1000)];
+        let (retired, created) =
+            deposit_addresses::create(&chain.pool, &account, &customer, &chains, None).await?;
+        ensure!(created);
+        let active = deposit_addresses::rotate(
+            &chain.pool,
+            &account,
+            Scope::new(account.id, false),
+            &Actor::system("test"),
+            retired.id,
+            &chains,
+        )
+        .await?;
+        let [retired_network] = retired.networks.as_slice() else {
+            bail!("one network: {:?}", retired.networks);
+        };
+        let [active_network] = active.networks.as_slice() else {
+            bail!("one network: {:?}", active.networks);
+        };
 
-            let to_retired = chain.pay_to(retired_network.address, AMOUNT)?;
-            let to_active = chain.pay_to(active_network.address, AMOUNT)?;
-            chain.anvil.mine(1)?;
-            // Hourly dual coverage includes unquoted active and retired deposit addresses.
-            ensure!(chain.scan().await? == 0, "unquoted addresses start cold");
-            chain.anvil.mine(FINALITY_DEPTH + 2)?;
-            topup::checkpoint::advance(&chain.pool, chain.chain_id, &chain.reader, &chain.reader)
-                .await?;
+        let to_retired = chain.pay_to(retired_network.address, AMOUNT)?;
+        let to_active = chain.pay_to(active_network.address, AMOUNT)?;
+        chain.anvil.mine(1)?;
+        // Hourly dual coverage includes unquoted active and retired deposit addresses.
+        ensure!(chain.scan().await? == 0, "unquoted addresses start cold");
+        chain.anvil.mine(FINALITY_DEPTH + 2)?;
+        topup::checkpoint::advance(&chain.pool, chain.chain_id, &chain.reader, &chain.reader)
+            .await?;
+        ensure!(
+            coverage_once(&chain.pool, &chain.reader, &chain.reader, &chain.routes)
+                .await?
+                .inserted
+                == 2
+        );
+        chain.settle().await?;
+        for (tx, network) in [(to_retired, retired_network), (to_active, active_network)] {
+            let deposit = chain.deposit(tx).await?;
             ensure!(
-                coverage_once(&chain.pool, &chain.reader, &chain.reader, &chain.routes)
-                    .await?
-                    .inserted
-                    == 2
+                deposit.state == DepositState::Credited,
+                "{:?}",
+                deposit.state
             );
-            chain.settle().await?;
-            for (tx, network) in [(to_retired, retired_network), (to_active, active_network)] {
-                let deposit = chain.deposit(tx).await?;
-                ensure!(
-                    deposit.state == DepositState::Credited,
-                    "{:?}",
-                    deposit.state
-                );
-                ensure!(deposit.price_source.as_deref() == Some("spot"));
-                ensure!(deposit.address_id == network.address_id);
-                ensure!(deposit.customer_id == customer.id);
-                ensure!(deposit.account_id == account.id && !deposit.livemode);
-                ensure!(
-                    chain
-                        .events("deposit.credited")
-                        .await?
-                        .contains(&credited_event_id(deposit.id))
-                );
-            }
-            Ok(())
-        })
+            ensure!(deposit.price_source.as_deref() == Some("spot"));
+            ensure!(deposit.address_id == network.address_id);
+            ensure!(deposit.customer_id == customer.id);
+            ensure!(deposit.account_id == account.id && !deposit.livemode);
+            ensure!(
+                chain
+                    .events("deposit.credited")
+                    .await?
+                    .contains(&credited_event_id(deposit.id))
+            );
+        }
+        Ok(())
     })
     .await
 }
@@ -468,98 +452,90 @@ async fn payments_to_active_and_retired_deposit_addresses_are_credited_at_spot()
 #[tokio::test]
 async fn a_treasury_change_moves_the_chains_address_and_the_old_address_still_credits() -> Result<()>
 {
-    run(&[], |chain| {
-        Box::pin(async move {
-            let (account, customer) = seed::create_account_and_customer(
-                &chain.pool,
-                &NewAccount {
-                    livemode: false,
-                    ..NewAccount::named("treasury-change-merchant")
-                },
-                "team-tc",
-            )
-            .await?;
-            seed::accept_routes(&chain.pool, account.id, false, &[&chain.route]).await?;
-            let chain_id = chain.route.chain.chain_id;
-            seed::set_treasury(
-                &chain.pool,
-                account.id,
-                false,
-                chain_id,
-                seed::FIXTURE_TREASURY,
-            )
-            .await?;
-            let chains = [deposit_addresses::ChainContracts::of(&chain.route, 1000)];
-            let (before, _) =
-                deposit_addresses::create(&chain.pool, &account, &customer, &chains, None).await?;
-            let [old_network] = before.networks.as_slice() else {
-                bail!("one network: {:?}", before.networks);
-            };
+    run(&[], async |chain| {
+        let (account, customer) = seed::create_account_and_customer(
+            &chain.pool,
+            &NewAccount {
+                livemode: false,
+                ..NewAccount::named("treasury-change-merchant")
+            },
+            "team-tc",
+        )
+        .await?;
+        seed::accept_routes(&chain.pool, account.id, false, &[&chain.route]).await?;
+        let chain_id = chain.route.chain.chain_id;
+        seed::set_treasury(
+            &chain.pool,
+            account.id,
+            false,
+            chain_id,
+            seed::FIXTURE_TREASURY,
+        )
+        .await?;
+        let chains = [deposit_addresses::ChainContracts::of(&chain.route, 1000)];
+        let (before, _) =
+            deposit_addresses::create(&chain.pool, &account, &customer, &chains, None).await?;
+        let [old_network] = before.networks.as_slice() else {
+            bail!("one network: {:?}", before.networks);
+        };
 
-            // The change applies through the time-lock worker's path: the chain's network of
-            // every deposit address moves to a forwarder over the new treasury.
-            let new_treasury = Address::repeat_byte(0x7e);
-            seed::schedule_treasury(
-                &chain.pool,
-                account.id,
-                false,
-                chain_id,
-                new_treasury,
-                Utc::now(),
-            )
-            .await?;
-            let routes = RouteSet::new(vec![chain.route.clone()]).map_err(anyhow::Error::msg)?;
-            ensure!(
-                topup::treasuries::apply_due(
-                    &chain.pool,
-                    &routes,
-                    &support::ClearScreener,
-                    Utc::now()
-                )
+        // The change applies through the time-lock worker's path: the chain's network of
+        // every deposit address moves to a forwarder over the new treasury.
+        let new_treasury = Address::repeat_byte(0x7e);
+        seed::schedule_treasury(
+            &chain.pool,
+            account.id,
+            false,
+            chain_id,
+            new_treasury,
+            Utc::now(),
+        )
+        .await?;
+        let routes = RouteSet::new(vec![chain.route.clone()]).map_err(anyhow::Error::msg)?;
+        ensure!(
+            topup::treasuries::apply_due(&chain.pool, &routes, &support::ClearScreener, Utc::now())
                 .await?
-                    == 1
-            );
-            let after =
-                deposit_addresses::get(&chain.pool, Scope::new(account.id, false), before.id)
-                    .await?
-                    .context("deposit address")?;
-            let [new_network] = after.networks.as_slice() else {
-                bail!("one network: {:?}", after.networks);
-            };
-            ensure!(new_network.treasury == new_treasury);
-            ensure!(new_network.address != old_network.address);
+                == 1
+        );
+        let after = deposit_addresses::get(&chain.pool, Scope::new(account.id, false), before.id)
+            .await?
+            .context("deposit address")?;
+        let [new_network] = after.networks.as_slice() else {
+            bail!("one network: {:?}", after.networks);
+        };
+        ensure!(new_network.treasury == new_treasury);
+        ensure!(new_network.address != old_network.address);
 
-            // Both are watched: a payment to the superseded address is still credited, and its
-            // funds reach the old treasury, its forwarder's clone argument.
-            let to_old = chain.pay_to(old_network.address, AMOUNT)?;
-            let to_new = chain.pay_to(new_network.address, AMOUNT)?;
-            chain.anvil.mine(1)?;
-            ensure!(chain.scan().await? == 0, "unquoted addresses start cold");
-            chain.anvil.mine(FINALITY_DEPTH + 2)?;
-            topup::checkpoint::advance(&chain.pool, chain.chain_id, &chain.reader, &chain.reader)
-                .await?;
+        // Both are watched: a payment to the superseded address is still credited, and its
+        // funds reach the old treasury, its forwarder's clone argument.
+        let to_old = chain.pay_to(old_network.address, AMOUNT)?;
+        let to_new = chain.pay_to(new_network.address, AMOUNT)?;
+        chain.anvil.mine(1)?;
+        ensure!(chain.scan().await? == 0, "unquoted addresses start cold");
+        chain.anvil.mine(FINALITY_DEPTH + 2)?;
+        topup::checkpoint::advance(&chain.pool, chain.chain_id, &chain.reader, &chain.reader)
+            .await?;
+        ensure!(
+            coverage_once(&chain.pool, &chain.reader, &chain.reader, &chain.routes)
+                .await?
+                .inserted
+                == 2
+        );
+        chain.settle().await?;
+        for (tx, network) in [(to_old, old_network), (to_new, new_network)] {
+            let deposit = chain.deposit(tx).await?;
             ensure!(
-                coverage_once(&chain.pool, &chain.reader, &chain.reader, &chain.routes)
-                    .await?
-                    .inserted
-                    == 2
+                deposit.state == DepositState::Credited,
+                "{:?}",
+                deposit.state
             );
-            chain.settle().await?;
-            for (tx, network) in [(to_old, old_network), (to_new, new_network)] {
-                let deposit = chain.deposit(tx).await?;
-                ensure!(
-                    deposit.state == DepositState::Credited,
-                    "{:?}",
-                    deposit.state
-                );
-                ensure!(deposit.address_id == network.address_id);
-                let address = db::get_address(&chain.pool, network.address_id)
-                    .await?
-                    .context("address row")?;
-                ensure!(address.treasury == network.treasury);
-            }
-            Ok(())
-        })
+            ensure!(deposit.address_id == network.address_id);
+            let address = db::get_address(&chain.pool, network.address_id)
+                .await?
+                .context("address row")?;
+            ensure!(address.treasury == network.treasury);
+        }
+        Ok(())
     })
     .await
 }
@@ -577,36 +553,34 @@ async fn a_lagging_provider_b_delays_the_credit_until_it_reaches_the_depth() -> 
                 lag: Arc::clone(&lagging),
             })
         },
-        |chain| {
-            Box::pin(async move {
-                let tx = chain.pay(AMOUNT)?;
-                chain.anvil.mine(1)?;
-                ensure!(chain.scan().await? == 1);
-                let id = chain.deposit(tx).await?.id;
-                ensure!(chain.pump.run_once().await? == RunOnceResult::Applied { deposit_id: id });
-                let waiting = chain.deposit(tx).await?;
-                ensure!(waiting.state == DepositState::Detected);
-                let evidence: Value = sqlx::query_scalar(
-                    "SELECT evidence FROM transitions WHERE deposit_id = $1 \
+        async |chain| {
+            let tx = chain.pay(AMOUNT)?;
+            chain.anvil.mine(1)?;
+            ensure!(chain.scan().await? == 1);
+            let id = chain.deposit(tx).await?.id;
+            ensure!(chain.pump.run_once().await? == RunOnceResult::Applied { deposit_id: id });
+            let waiting = chain.deposit(tx).await?;
+            ensure!(waiting.state == DepositState::Detected);
+            let evidence: Value = sqlx::query_scalar(
+                "SELECT evidence FROM transitions WHERE deposit_id = $1 \
                      ORDER BY created_at DESC LIMIT 1",
-                )
-                .bind(id)
-                .fetch_one(&chain.pool)
-                .await?;
-                ensure!(evidence["result"] == "not_confirmed", "{evidence}");
-                // The fixed first position follows the estimated depth anchor by four seconds.
-                let deadline: chrono::DateTime<Utc> =
-                    sqlx::query_scalar("SELECT confirm_deadline_at FROM deposits WHERE id=$1")
-                        .bind(id)
-                        .fetch_one(&chain.pool)
-                        .await?;
-                ensure!(waiting.next_attempt_at == deadline - chrono::Duration::seconds(120));
+            )
+            .bind(id)
+            .fetch_one(&chain.pool)
+            .await?;
+            ensure!(evidence["result"] == "not_confirmed", "{evidence}");
+            // The fixed first position follows the estimated depth anchor by four seconds.
+            let deadline: chrono::DateTime<Utc> =
+                sqlx::query_scalar("SELECT confirm_deadline_at FROM deposits WHERE id=$1")
+                    .bind(id)
+                    .fetch_one(&chain.pool)
+                    .await?;
+            ensure!(waiting.next_attempt_at == deadline - chrono::Duration::seconds(120));
 
-                lag.store(0, Ordering::SeqCst);
-                chain.settle().await?;
-                ensure!(chain.deposit(tx).await?.state == DepositState::Credited);
-                Ok(())
-            })
+            lag.store(0, Ordering::SeqCst);
+            chain.settle().await?;
+            ensure!(chain.deposit(tx).await?.state == DepositState::Credited);
+            Ok(())
         },
     )
     .await
@@ -615,76 +589,71 @@ async fn a_lagging_provider_b_delays_the_credit_until_it_reaches_the_depth() -> 
 #[tokio::test]
 async fn an_op_stack_unsafe_head_reorg_reverses_the_credit_and_credits_the_replacement()
 -> Result<()> {
-    run_on(OP_STACK, &[], |chain| {
-        Box::pin(async move {
-            let Confirmations::Depth(depth) = OP_STACK.confirmations else {
-                bail!("the OP-stack default is a depth");
-            };
-            let nonce = chain.payer_nonce()?;
-            let tx = chain.pay(AMOUNT)?;
-            chain.anvil.mine(depth - 2)?;
-            ensure!(
-                chain.scan().await? == 0,
-                "recorded one block short of the depth"
-            );
-            chain.anvil.mine(1)?;
-            ensure!(chain.scan().await? == 1);
-            chain.settle().await?;
-            let credited = chain.deposit(tx).await?;
-            ensure!(credited.state == DepositState::Credited);
-            ensure!(credited.final_at.is_none());
-            chain
-                .assert_above_safe_and_finalized(credited.block_number)
-                .await?;
+    run_on(OP_STACK, &[], async |chain| {
+        let Confirmations::Depth(depth) = OP_STACK.confirmations else {
+            bail!("the OP-stack default is a depth");
+        };
+        let nonce = chain.payer_nonce()?;
+        let tx = chain.pay(AMOUNT)?;
+        chain.anvil.mine(depth - 2)?;
+        ensure!(
+            chain.scan().await? == 0,
+            "recorded one block short of the depth"
+        );
+        chain.anvil.mine(1)?;
+        ensure!(chain.scan().await? == 1);
+        chain.settle().await?;
+        let credited = chain.deposit(tx).await?;
+        ensure!(credited.state == DepositState::Credited);
+        ensure!(credited.final_at.is_none());
+        chain
+            .assert_above_safe_and_finalized(credited.block_number)
+            .await?;
 
-            // The unsafe blocks from the payment's on are replaced: the payer's nonce now pays the
-            // address from another transaction, in the payment's block.
-            let replacement = chain.payer_replacement_to(nonce, chain.address, AMOUNT)?;
-            chain.reorg(depth, &[(&replacement, 0)])?;
-            ensure!(chain.receipt_block(tx)?.is_none());
-            let (replacement_block, _) = chain
-                .receipt_block(replacement_hash(&replacement)?)?
-                .context("replacement receipt")?;
-            ensure!(replacement_block == credited.block_number);
-            chain.anvil.mine(1)?;
-            ensure!(chain.scan().await? == 0, "below the head loop's cursor");
-            let stats = chain.watch().await?;
-            ensure!(stats.watched == 0, "{stats:?}");
-            ensure!(chain.deposit(tx).await?.state == DepositState::Credited);
+        // The unsafe blocks from the payment's on are replaced: the payer's nonce now pays the
+        // address from another transaction, in the payment's block.
+        let replacement = chain.payer_replacement_to(nonce, chain.address, AMOUNT)?;
+        chain.reorg(depth, &[(&replacement, 0)])?;
+        ensure!(chain.receipt_block(tx)?.is_none());
+        let (replacement_block, _) = chain
+            .receipt_block(replacement_hash(&replacement)?)?
+            .context("replacement receipt")?;
+        ensure!(replacement_block == credited.block_number);
+        chain.anvil.mine(1)?;
+        ensure!(chain.scan().await? == 0, "below the head loop's cursor");
+        let stats = chain.watch().await?;
+        ensure!(stats.watched == 0, "{stats:?}");
+        ensure!(chain.deposit(tx).await?.state == DepositState::Credited);
 
-            chain.anvil.mine(FINALITY_DEPTH + depth)?;
-            chain.record_known_replacement(&replacement).await?;
-            let stats = chain.watch().await?;
-            ensure!(stats.reversed == 1, "{stats:?}");
-            ensure!(chain.deposit(tx).await?.state == DepositState::Reversed);
-            ensure!(
-                chain.events("deposit.reversed").await? == vec![reversed_event_id(credited.id)]
-            );
+        chain.anvil.mine(FINALITY_DEPTH + depth)?;
+        chain.record_known_replacement(&replacement).await?;
+        let stats = chain.watch().await?;
+        ensure!(stats.reversed == 1, "{stats:?}");
+        ensure!(chain.deposit(tx).await?.state == DepositState::Reversed);
+        ensure!(chain.events("deposit.reversed").await? == vec![reversed_event_id(credited.id)]);
 
-            topup::checkpoint::advance(&chain.pool, chain.chain_id, &chain.reader, &chain.reader)
-                .await?;
-            let stats =
-                coverage_once(&chain.pool, &chain.reader, &chain.reader, &chain.routes).await?;
-            ensure!(
-                stats.inserted == 0,
-                "known replacement must be idempotent: {stats:?}"
-            );
-            chain.settle().await?;
-            let successor = replacement_hash(&replacement)?;
-            ensure!(chain.deposit(successor).await?.state == DepositState::Credited);
-            ensure!(
-                chain.events("deposit.credited").await?.len() == 2
-                    && chain.events("deposit.reversed").await?.len() == 1
-            );
-            // Normal Depth confirmation consumes its own receipt evidence; the watcher then
-            // verifies terminal evidence once, at the reserved due time.
-            let stats = chain.watch().await?;
-            ensure!(stats.finalized == 1 && stats.reversed == 0, "{stats:?}");
-            ensure!(chain.watch().await?.watched == 0);
-            ensure!(chain.deposit(successor).await?.final_at.is_some());
-            ensure!(chain.events("deposit.reversed").await?.len() == 1);
-            Ok(())
-        })
+        topup::checkpoint::advance(&chain.pool, chain.chain_id, &chain.reader, &chain.reader)
+            .await?;
+        let stats = coverage_once(&chain.pool, &chain.reader, &chain.reader, &chain.routes).await?;
+        ensure!(
+            stats.inserted == 0,
+            "known replacement must be idempotent: {stats:?}"
+        );
+        chain.settle().await?;
+        let successor = replacement_hash(&replacement)?;
+        ensure!(chain.deposit(successor).await?.state == DepositState::Credited);
+        ensure!(
+            chain.events("deposit.credited").await?.len() == 2
+                && chain.events("deposit.reversed").await?.len() == 1
+        );
+        // Normal Depth confirmation consumes its own receipt evidence; the watcher then
+        // verifies terminal evidence once, at the reserved due time.
+        let stats = chain.watch().await?;
+        ensure!(stats.finalized == 1 && stats.reversed == 0, "{stats:?}");
+        ensure!(chain.watch().await?.watched == 0);
+        ensure!(chain.deposit(successor).await?.final_at.is_some());
+        ensure!(chain.events("deposit.reversed").await?.len() == 1);
+        Ok(())
     })
     .await
 }
@@ -702,69 +671,67 @@ async fn an_op_stack_payment_removed_without_its_nonce_spent_stays_pending_and_a
     let genesis = (Utc::now() - chrono::Duration::hours(2))
         .timestamp()
         .to_string();
-    run_on(OP_STACK, &["--timestamp", &genesis], |chain| {
-        Box::pin(async move {
-            let Confirmations::Depth(depth) = OP_STACK.confirmations else {
-                bail!("the OP-stack default is a depth");
-            };
-            let tx = chain.pay(AMOUNT)?;
-            chain.anvil.mine(depth - 1)?;
-            ensure!(chain.scan().await? == 1);
-            chain.settle().await?;
-            let credited = chain.deposit(tx).await?;
-            ensure!(credited.state == DepositState::Credited);
-            let credit = credited
-                .credit_minor
-                .context("a credited deposit has its credit")?
-                .value();
-            chain
-                .assert_above_safe_and_finalized(credited.block_number)
-                .await?;
-            let exposure = || async {
-                Ok::<_, anyhow::Error>(
-                    db::unfinalized_credit(
-                        &chain.pool,
-                        credited.account_id,
-                        credited.livemode,
-                        Uuid::nil(),
-                    )
-                    .await?
-                    .credited,
+    run_on(OP_STACK, &["--timestamp", &genesis], async |chain| {
+        let Confirmations::Depth(depth) = OP_STACK.confirmations else {
+            bail!("the OP-stack default is a depth");
+        };
+        let tx = chain.pay(AMOUNT)?;
+        chain.anvil.mine(depth - 1)?;
+        ensure!(chain.scan().await? == 1);
+        chain.settle().await?;
+        let credited = chain.deposit(tx).await?;
+        ensure!(credited.state == DepositState::Credited);
+        let credit = credited
+            .credit_minor
+            .context("a credited deposit has its credit")?
+            .value();
+        chain
+            .assert_above_safe_and_finalized(credited.block_number)
+            .await?;
+        let exposure = || async {
+            Ok::<_, anyhow::Error>(
+                db::unfinalized_credit(
+                    &chain.pool,
+                    credited.account_id,
+                    credited.livemode,
+                    Uuid::nil(),
                 )
-            };
-            ensure!(exposure().await? == credit);
+                .await?
+                .credited,
+            )
+        };
+        ensure!(exposure().await? == credit);
 
-            // The unsafe blocks from the payment's on are replaced by empty ones: the transaction
-            // is gone, and the payer's nonce is not spent.
-            let nonce = chain.payer_nonce()?;
-            chain.reorg(depth, &[])?;
-            ensure!(chain.receipt_block(tx)?.is_none());
-            ensure!(
-                chain.payer_nonce()? == nonce - 1,
-                "the payer's nonce is unspent"
-            );
+        // The unsafe blocks from the payment's on are replaced by empty ones: the transaction
+        // is gone, and the payer's nonce is not spent.
+        let nonce = chain.payer_nonce()?;
+        chain.reorg(depth, &[])?;
+        ensure!(chain.receipt_block(tx)?.is_none());
+        ensure!(
+            chain.payer_nonce()? == nonce - 1,
+            "the payer's nonce is unspent"
+        );
 
-            chain.anvil.mine(FINALITY_DEPTH + depth)?;
-            let finalized = chain.reader.finalized_head().await?.number;
-            ensure!(
-                finalized > credited.block_number,
-                "past the payment's height"
-            );
-            let stats = chain.watch().await?;
-            ensure!(
-                stats.watched == 1 && stats.reversed == 0 && stats.finalized == 0,
-                "{stats:?}"
-            );
-            let pending = chain.deposit(tx).await?;
-            ensure!(pending.state == DepositState::Credited && pending.final_at.is_none());
-            ensure!(chain.events("deposit.reversed").await?.is_empty());
-            ensure!(
-                exposure().await? == credit,
-                "the credit still holds the cap"
-            );
-            ensure!(logs_contain("TopupDepositPendingAfterReorg"));
-            Ok(())
-        })
+        chain.anvil.mine(FINALITY_DEPTH + depth)?;
+        let finalized = chain.reader.finalized_head().await?.number;
+        ensure!(
+            finalized > credited.block_number,
+            "past the payment's height"
+        );
+        let stats = chain.watch().await?;
+        ensure!(
+            stats.watched == 1 && stats.reversed == 0 && stats.finalized == 0,
+            "{stats:?}"
+        );
+        let pending = chain.deposit(tx).await?;
+        ensure!(pending.state == DepositState::Credited && pending.final_at.is_none());
+        ensure!(chain.events("deposit.reversed").await?.is_empty());
+        ensure!(
+            exposure().await? == credit,
+            "the credit still holds the cap"
+        );
+        ensure!(logs_contain("TopupDepositPendingAfterReorg"));
+        Ok(())
     })
     .await
 }
@@ -777,37 +744,35 @@ fn replacement_hash(raw: &str) -> Result<B256> {
 
 #[tokio::test]
 async fn a_newly_issued_address_is_scanned_from_the_next_block_without_a_gap() -> Result<()> {
-    run(&[], |chain| {
-        Box::pin(async move {
-            chain.head_scan().await?;
-            chain.anvil.mine(2)?;
-            chain.head_scan().await?;
-            // An address issued now, with no open quote, is paid in the next block.
-            let (address_id, address) =
-                issue_address(&chain.pool, chain.chain_id, chain.customer_id, 0x6b).await?;
-            let tx = chain.pay_to(address, AMOUNT)?;
-            chain.anvil.mine(1)?;
-            let third = chain.head_scan().await?;
-            ensure!(third.inserted == 1, "{third:?}");
-            let deposit = chain.deposit(tx).await?;
-            ensure!(deposit.address_id == address_id);
-            ensure!(deposit.state == DepositState::Detected);
-            Ok(())
-        })
+    run(&[], async |chain| {
+        chain.head_scan().await?;
+        chain.anvil.mine(2)?;
+        chain.head_scan().await?;
+        // An address issued now, with no open quote, is paid in the next block.
+        let (address_id, address) =
+            issue_address(&chain.pool, chain.chain_id, chain.customer_id, 0x6b).await?;
+        let tx = chain.pay_to(address, AMOUNT)?;
+        chain.anvil.mine(1)?;
+        let third = chain.head_scan().await?;
+        ensure!(third.inserted == 1, "{third:?}");
+        let deposit = chain.deposit(tx).await?;
+        ensure!(deposit.address_id == address_id);
+        ensure!(deposit.state == DepositState::Detected);
+        Ok(())
     })
     .await
 }
 
 async fn run<S>(anvil_args: &[&str], scenario: S) -> Result<()>
 where
-    S: for<'a> FnOnce(&'a FastChain) -> support::TestFuture<'a>,
+    S: AsyncFnOnce(&FastChain) -> Result<()>,
 {
     run_on(L1, anvil_args, scenario).await
 }
 
 async fn run_on<S>(network: Network, anvil_args: &[&str], scenario: S) -> Result<()>
 where
-    S: for<'a> FnOnce(&'a FastChain) -> support::TestFuture<'a>,
+    S: AsyncFnOnce(&FastChain) -> Result<()>,
 {
     run_with(network, anvil_args, reader, scenario).await
 }
@@ -821,23 +786,17 @@ async fn run_with<B, F, S>(
 where
     B: ChainReader + Send + Sync + 'static,
     F: Fn(&str) -> Result<B>,
-    S: for<'a> FnOnce(&'a FastChain) -> support::TestFuture<'a>,
+    S: AsyncFnOnce(&FastChain) -> Result<()>,
 {
-    let Some(database) = TestDatabase::create().await? else {
-        return Ok(());
-    };
     let Some(anvil) = Anvil::start_on_chain_if_available(network.chain_id, anvil_args).await?
     else {
-        database.cleanup().await?;
         return Ok(());
     };
-    let result = async {
-        let chain = FastChain::setup(&database, network, anvil, secondary).await?;
+    support::with_database(async |database| {
+        let chain = FastChain::setup(database, network, anvil, secondary).await?;
         scenario(&chain).await
-    }
-    .await;
-    let cleanup = database.cleanup().await;
-    result.and(cleanup)
+    })
+    .await
 }
 
 struct FastChain {
@@ -1484,124 +1443,117 @@ impl topup::locks::QuoteProvider for FixedQuotePrice {
 
 #[tokio::test]
 async fn wallet_paid_fixed_address_uses_one_lock_then_spot_and_requote_cuts_window() -> Result<()> {
-    run(&[], |chain| {
-        Box::pin(async move {
-            let customer = db::get_customer(&chain.pool, chain.customer_id)
+    run(&[], async |chain| {
+        let customer = db::get_customer(&chain.pool, chain.customer_id)
+            .await?
+            .context("customer")?;
+        let account = db::get_account(&chain.pool, customer.account_id)
+            .await?
+            .context("account")?;
+        let key = topup::client_secret::ClientSecretKey::ephemeral();
+        let prices: Arc<dyn topup::locks::QuoteProvider> = Arc::new(FixedQuotePrice);
+        let metadata =
+            std::collections::BTreeMap::from([("order_id".to_owned(), "fixed-wallet".to_owned())]);
+        seed::set_treasury(
+            &chain.pool,
+            account.id,
+            false,
+            chain.route.chain.chain_id,
+            seed::FIXTURE_TREASURY,
+        )
+        .await?;
+        let (first, _) = topup::locks::create(
+            &chain.pool,
+            &prices,
+            &key,
+            &account,
+            &customer,
+            &chain.route,
+            1000,
+            topup_core::money::MinorAmount::new(90),
+            &metadata,
+        )
+        .await?;
+        ensure!(first.deposit_address_id.is_some());
+        run_checked(
+            "cast",
+            &[
+                "rpc",
+                "--rpc-url",
+                &chain.anvil.rpc_url,
+                "evm_setNextBlockTimestamp",
+                &(first.window_start.timestamp() + 1).to_string(),
+            ],
+            None,
+        )?;
+        let amount = u64::try_from(first.amount_atomic.value())?;
+        let tx = chain.pay_to(first.address, amount)?;
+        chain.anvil.mine(1)?;
+        ensure!(chain.scan().await? == 1);
+        chain.settle().await?;
+        let paid = chain.deposit(tx).await?;
+        ensure!(
+            paid.state == DepositState::Credited && paid.price_source.as_deref() == Some("lock")
+        );
+        let stored: (Option<Uuid>, Value) =
+            sqlx::query_as("SELECT quote_id,metadata FROM deposits WHERE id=$1")
+                .bind(paid.id)
+                .fetch_one(&chain.pool)
+                .await?;
+        ensure!(stored.0 == Some(first.id) && stored.1["order_id"] == "fixed-wallet");
+        // The same wallet pays the same address and amount again; only the first uses the lock.
+        let tx2 = chain.pay_to(first.address, amount)?;
+        chain.anvil.mine(1)?;
+        ensure!(chain.scan().await? == 1);
+        chain.settle().await?;
+        let second = chain.deposit(tx2).await?;
+        ensure!(
+            second.state == DepositState::Credited
+                && second.price_source.as_deref() == Some("spot")
+        );
+        let associated: Option<Uuid> =
+            sqlx::query_scalar("SELECT quote_id FROM deposits WHERE id=$1")
+                .bind(second.id)
+                .fetch_one(&chain.pool)
+                .await?;
+        ensure!(associated.is_none());
+        let (replacement, _) = topup::locks::create(
+            &chain.pool,
+            &prices,
+            &key,
+            &account,
+            &customer,
+            &chain.route,
+            1000,
+            topup_core::money::MinorAmount::new(90),
+            &metadata,
+        )
+        .await?;
+        ensure!(replacement.address == first.address && replacement.address_id == first.address_id);
+        let previous = topup::locks::get(&chain.pool, Scope::new(account.id, false), first.id)
+            .await?
+            .context("previous quote")?;
+        ensure!(
+            previous.replaced_by == Some(replacement.id)
+                && previous.expires_at == replacement.window_start
+        );
+        let reconciler = topup::reconciler::Reconciler::with_dependencies(
+            chain.pool.clone(),
+            Arc::new(RouteSet::new(vec![chain.route.clone()]).map_err(anyhow::Error::msg)?),
+            std::collections::BTreeMap::from([(
+                chain.chain_id,
+                Arc::new(reader(&chain.anvil.rpc_url)?)
+                    as Arc<dyn topup::reconciler::ReconciliationChain>,
+            )]),
+        );
+        ensure!(
+            reconciler
+                .check(topup::reconciler::CheckName::CreditRecomputation)
                 .await?
-                .context("customer")?;
-            let account = db::get_account(&chain.pool, customer.account_id)
-                .await?
-                .context("account")?;
-            let key = topup::client_secret::ClientSecretKey::ephemeral();
-            let prices: Arc<dyn topup::locks::QuoteProvider> = Arc::new(FixedQuotePrice);
-            let metadata = std::collections::BTreeMap::from([(
-                "order_id".to_owned(),
-                "fixed-wallet".to_owned(),
-            )]);
-            seed::set_treasury(
-                &chain.pool,
-                account.id,
-                false,
-                chain.route.chain.chain_id,
-                seed::FIXTURE_TREASURY,
-            )
-            .await?;
-            let (first, _) = topup::locks::create(
-                &chain.pool,
-                &prices,
-                &key,
-                &account,
-                &customer,
-                &chain.route,
-                1000,
-                topup_core::money::MinorAmount::new(90),
-                &metadata,
-            )
-            .await?;
-            ensure!(first.deposit_address_id.is_some());
-            run_checked(
-                "cast",
-                &[
-                    "rpc",
-                    "--rpc-url",
-                    &chain.anvil.rpc_url,
-                    "evm_setNextBlockTimestamp",
-                    &(first.window_start.timestamp() + 1).to_string(),
-                ],
-                None,
-            )?;
-            let amount = u64::try_from(first.amount_atomic.value())?;
-            let tx = chain.pay_to(first.address, amount)?;
-            chain.anvil.mine(1)?;
-            ensure!(chain.scan().await? == 1);
-            chain.settle().await?;
-            let paid = chain.deposit(tx).await?;
-            ensure!(
-                paid.state == DepositState::Credited
-                    && paid.price_source.as_deref() == Some("lock")
-            );
-            let stored: (Option<Uuid>, Value) =
-                sqlx::query_as("SELECT quote_id,metadata FROM deposits WHERE id=$1")
-                    .bind(paid.id)
-                    .fetch_one(&chain.pool)
-                    .await?;
-            ensure!(stored.0 == Some(first.id) && stored.1["order_id"] == "fixed-wallet");
-            // The same wallet pays the same address and amount again; only the first uses the lock.
-            let tx2 = chain.pay_to(first.address, amount)?;
-            chain.anvil.mine(1)?;
-            ensure!(chain.scan().await? == 1);
-            chain.settle().await?;
-            let second = chain.deposit(tx2).await?;
-            ensure!(
-                second.state == DepositState::Credited
-                    && second.price_source.as_deref() == Some("spot")
-            );
-            let associated: Option<Uuid> =
-                sqlx::query_scalar("SELECT quote_id FROM deposits WHERE id=$1")
-                    .bind(second.id)
-                    .fetch_one(&chain.pool)
-                    .await?;
-            ensure!(associated.is_none());
-            let (replacement, _) = topup::locks::create(
-                &chain.pool,
-                &prices,
-                &key,
-                &account,
-                &customer,
-                &chain.route,
-                1000,
-                topup_core::money::MinorAmount::new(90),
-                &metadata,
-            )
-            .await?;
-            ensure!(
-                replacement.address == first.address && replacement.address_id == first.address_id
-            );
-            let previous = topup::locks::get(&chain.pool, Scope::new(account.id, false), first.id)
-                .await?
-                .context("previous quote")?;
-            ensure!(
-                previous.replaced_by == Some(replacement.id)
-                    && previous.expires_at == replacement.window_start
-            );
-            let reconciler = topup::reconciler::Reconciler::with_dependencies(
-                chain.pool.clone(),
-                Arc::new(RouteSet::new(vec![chain.route.clone()]).map_err(anyhow::Error::msg)?),
-                std::collections::BTreeMap::from([(
-                    chain.chain_id,
-                    Arc::new(reader(&chain.anvil.rpc_url)?)
-                        as Arc<dyn topup::reconciler::ReconciliationChain>,
-                )]),
-            );
-            ensure!(
-                reconciler
-                    .check(topup::reconciler::CheckName::CreditRecomputation)
-                    .await?
-                    .is_empty()
-            );
-            // The payer's old page exposes the replacement while retaining the consumed payment.
-            Ok(())
-        })
+                .is_empty()
+        );
+        // The payer's old page exposes the replacement while retaining the consumed payment.
+        Ok(())
     })
     .await
 }

@@ -41,262 +41,255 @@ impl SanctionsSource for MockSanctionsSource {
 
 #[tokio::test]
 async fn postgres_pump_persists_screening_transitions_pauses_and_outbox() -> Result<()> {
-    with_database(|context| {
-        Box::pin(async move {
-            let seed = seed_account(&context.app_pool).await?;
-            let block_number = 123;
-            let sanctioned = Address::repeat_byte(0x22);
-            let clear_id = insert_confirmed(
-                &context.app_pool,
-                seed,
-                1,
-                Address::repeat_byte(0x11),
-                block_number,
-            )
-            .await?;
-            let sanctioned_id =
-                insert_confirmed(&context.app_pool, seed, 2, sanctioned, block_number).await?;
-            let step = mock_screen_step(&context.app_pool, sanctioned)?;
-            let clear = db::get_deposit(&context.app_pool, clear_id)
-                .await?
-                .context("clear deposit")?;
+    with_database(async |context| {
+        let seed = seed_account(&context.app_pool).await?;
+        let block_number = 123;
+        let sanctioned = Address::repeat_byte(0x22);
+        let clear_id = insert_confirmed(
+            &context.app_pool,
+            seed,
+            1,
+            Address::repeat_byte(0x11),
+            block_number,
+        )
+        .await?;
+        let sanctioned_id =
+            insert_confirmed(&context.app_pool, seed, 2, sanctioned, block_number).await?;
+        let step = mock_screen_step(&context.app_pool, sanctioned)?;
+        let clear = db::get_deposit(&context.app_pool, clear_id)
+            .await?
+            .context("clear deposit")?;
 
-            set_route_pauses(&context.app_pool, &["settlement"]).await?;
-            let route_wait = step.run(&clear).await;
-            ensure!(
-                route_wait.outcome
-                    == StepOutcome::Wait {
-                        reason: WaitReason::Paused,
-                    }
-            );
-            ensure!(route_wait.evidence["pause_scopes"]["customer"] == serde_json::json!([]));
-            ensure!(route_wait.evidence["pause_scopes"]["account"] == serde_json::json!([]));
-            ensure!(
-                route_wait.evidence["pause_scopes"]["route"] == serde_json::json!(["settlement"])
-            );
+        set_route_pauses(&context.app_pool, &["settlement"]).await?;
+        let route_wait = step.run(&clear).await;
+        ensure!(
+            route_wait.outcome
+                == StepOutcome::Wait {
+                    reason: WaitReason::Paused,
+                }
+        );
+        ensure!(route_wait.evidence["pause_scopes"]["customer"] == serde_json::json!([]));
+        ensure!(route_wait.evidence["pause_scopes"]["account"] == serde_json::json!([]));
+        ensure!(route_wait.evidence["pause_scopes"]["route"] == serde_json::json!(["settlement"]));
 
-            set_route_pauses(&context.app_pool, &[]).await?;
-            let resumed = step.run(&clear).await;
-            ensure!(resumed.outcome == StepOutcome::Advance);
+        set_route_pauses(&context.app_pool, &[]).await?;
+        let resumed = step.run(&clear).await;
+        ensure!(resumed.outcome == StepOutcome::Advance);
 
-            set_route_pauses(&context.app_pool, &["refunds"]).await?;
-            let unrelated_pause = step.run(&clear).await;
-            ensure!(unrelated_pause.outcome == StepOutcome::Advance);
-            ensure!(
-                unrelated_pause.evidence["pause_scopes"]["route"] == serde_json::json!(["refunds"])
-            );
-            set_route_pauses(&context.app_pool, &[]).await?;
+        set_route_pauses(&context.app_pool, &["refunds"]).await?;
+        let unrelated_pause = step.run(&clear).await;
+        ensure!(unrelated_pause.outcome == StepOutcome::Advance);
+        ensure!(
+            unrelated_pause.evidence["pause_scopes"]["route"] == serde_json::json!(["refunds"])
+        );
+        set_route_pauses(&context.app_pool, &[]).await?;
 
-            let pump = Pump::new(
-                context.app_pool.clone(),
-                Arc::default(),
-                Arc::new(wait_steps().with_confirmed(Box::new(step))),
-                PumpConfig::default(),
-            )?;
-            let mut applied = Vec::new();
-            for _ in 0..2 {
-                let RunOnceResult::Applied { deposit_id } = pump.run_once().await? else {
-                    anyhow::bail!("screen pump did not apply a due deposit");
-                };
-                applied.push(deposit_id);
-            }
-            applied.sort_unstable();
-            let mut expected = vec![clear_id, sanctioned_id];
-            expected.sort_unstable();
-            ensure!(applied == expected);
+        let pump = Pump::new(
+            context.app_pool.clone(),
+            Arc::default(),
+            Arc::new(wait_steps().with_confirmed(Box::new(step))),
+            PumpConfig::default(),
+        )?;
+        let mut applied = Vec::new();
+        for _ in 0..2 {
+            let RunOnceResult::Applied { deposit_id } = pump.run_once().await? else {
+                anyhow::bail!("screen pump did not apply a due deposit");
+            };
+            applied.push(deposit_id);
+        }
+        applied.sort_unstable();
+        let mut expected = vec![clear_id, sanctioned_id];
+        expected.sort_unstable();
+        ensure!(applied == expected);
 
-            let clear = db::get_deposit(&context.app_pool, clear_id)
-                .await?
-                .context("clear deposit after pump")?;
-            ensure!(clear.state == DepositState::Credited);
-            let rejected = db::get_deposit(&context.app_pool, sanctioned_id)
-                .await?
-                .context("rejected deposit after pump")?;
-            ensure!(rejected.state == DepositState::Rejected);
-            ensure!(rejected.reason == Some(RejectReason::Sanctioned));
+        let clear = db::get_deposit(&context.app_pool, clear_id)
+            .await?
+            .context("clear deposit after pump")?;
+        ensure!(clear.state == DepositState::Credited);
+        let rejected = db::get_deposit(&context.app_pool, sanctioned_id)
+            .await?
+            .context("rejected deposit after pump")?;
+        ensure!(rejected.state == DepositState::Rejected);
+        ensure!(rejected.reason == Some(RejectReason::Sanctioned));
 
-            let clear_evidence = transition_evidence(&context.app_pool, clear_id).await?;
-            ensure!(clear_evidence["sanctions"] == "clear");
-            ensure!(clear_evidence.get("block_number").is_none());
-            ensure!(clear_evidence["pause_scopes"]["route"] == serde_json::json!([]));
-            let rejected_evidence = transition_evidence(&context.app_pool, sanctioned_id).await?;
-            ensure!(rejected_evidence["sanctions"] == "sanctioned");
-            ensure!(rejected_evidence.get("oracle").is_none());
+        let clear_evidence = transition_evidence(&context.app_pool, clear_id).await?;
+        ensure!(clear_evidence["sanctions"] == "clear");
+        ensure!(clear_evidence.get("block_number").is_none());
+        ensure!(clear_evidence["pause_scopes"]["route"] == serde_json::json!([]));
+        let rejected_evidence = transition_evidence(&context.app_pool, sanctioned_id).await?;
+        ensure!(rejected_evidence["sanctions"] == "sanctioned");
+        ensure!(rejected_evidence.get("oracle").is_none());
 
-            // Each event names its account, mode, and deposit; its data, the deposit's API
-            // representation, is rendered in the transaction that records the transition.
-            for (deposit, event_type, id) in [
-                (
-                    sanctioned_id,
-                    "deposit.rejected",
-                    event_id("deposit.rejected", sanctioned_id),
-                ),
-                (clear_id, "deposit.credited", credited_event_id(clear_id)),
-            ] {
-                let event = sqlx::query(
-                    "SELECT id, type AS event_type, account_id, livemode, object_type, \
+        // Each event names its account, mode, and deposit; its data, the deposit's API
+        // representation, is rendered in the transaction that records the transition.
+        for (deposit, event_type, id) in [
+            (
+                sanctioned_id,
+                "deposit.rejected",
+                event_id("deposit.rejected", sanctioned_id),
+            ),
+            (clear_id, "deposit.credited", credited_event_id(clear_id)),
+        ] {
+            let event = sqlx::query(
+                "SELECT id, type AS event_type, account_id, livemode, object_type, \
                      data AS payload FROM events WHERE object_id = $1",
-                )
-                .bind(deposit)
-                .fetch_one(&context.app_pool)
-                .await?;
-                ensure!(event.try_get::<Uuid, _>("id")? == id);
-                ensure!(event.try_get::<String, _>("event_type")? == event_type);
-                ensure!(event.try_get::<Uuid, _>("account_id")? == seed.account_id);
-                ensure!(event.try_get::<bool, _>("livemode")?);
-                ensure!(
-                    event
-                        .try_get::<Option<String>, _>("object_type")?
-                        .as_deref()
-                        == Some("deposit")
-                );
-                // The deposit as the transition left it, rendered with it.
-                let payload = event.try_get::<Value, _>("payload")?;
-                let status = if event_type == "deposit.rejected" {
-                    "rejected"
-                } else {
-                    "credited"
-                };
-                ensure!(payload["object"]["status"] == status, "{payload}");
-                ensure!(payload["object"]["object"] == "deposit", "{payload}");
-            }
-            Ok(())
-        })
+            )
+            .bind(deposit)
+            .fetch_one(&context.app_pool)
+            .await?;
+            ensure!(event.try_get::<Uuid, _>("id")? == id);
+            ensure!(event.try_get::<String, _>("event_type")? == event_type);
+            ensure!(event.try_get::<Uuid, _>("account_id")? == seed.account_id);
+            ensure!(event.try_get::<bool, _>("livemode")?);
+            ensure!(
+                event
+                    .try_get::<Option<String>, _>("object_type")?
+                    .as_deref()
+                    == Some("deposit")
+            );
+            // The deposit as the transition left it, rendered with it.
+            let payload = event.try_get::<Value, _>("payload")?;
+            let status = if event_type == "deposit.rejected" {
+                "rejected"
+            } else {
+                "credited"
+            };
+            ensure!(payload["object"]["status"] == status, "{payload}");
+            ensure!(payload["object"]["object"] == "deposit", "{payload}");
+        }
+        Ok(())
     })
     .await
 }
 
 #[tokio::test]
 async fn credit_past_the_unfinalized_cap_waits_for_finality() -> Result<()> {
-    with_database(|context| {
-        Box::pin(async move {
-            let pool = &context.app_pool;
-            let seed = seed_account(pool).await?;
-            // Each deposit credits 37 cents; the account takes 50 before finality.
-            sqlx::query("UPDATE accounts SET max_unfinalized_credit = 50 WHERE id = $1")
-                .bind(seed.account_id)
-                .execute(pool)
-                .await?;
-            let first = insert_confirmed(pool, seed, 1, Address::repeat_byte(0x11), 123).await?;
-            let second = insert_confirmed(pool, seed, 2, Address::repeat_byte(0x12), 123).await?;
-            sqlx::query("UPDATE deposits SET final_at = NULL")
-                .execute(pool)
-                .await?;
-            let step = mock_screen_step(pool, Address::repeat_byte(0x22))?;
-            let state = |id| async move {
-                Ok::<_, anyhow::Error>(db::get_deposit(pool, id).await?.context("deposit")?.state)
-            };
-
-            let pump = Pump::new(
-                pool.clone(),
-                Arc::default(),
-                Arc::new(wait_steps().with_confirmed(Box::new(step))),
-                PumpConfig::default(),
-            )?;
-
-            // While crediting of the addresses' treasury is paused, deposits stay pending and
-            // take none of the cap.
-            let (livemode, treasury): (bool, String) =
-                sqlx::query_as("SELECT livemode, treasury FROM addresses WHERE id = $1")
-                    .bind(seed.address_id)
-                    .fetch_one(pool)
-                    .await?;
-            seed::set_treasury(pool, seed.account_id, livemode, 31_337, treasury.parse()?).await?;
-            let set_paused = |paused: &'static str| async move {
-                sqlx::query(
-                    "UPDATE treasuries SET crediting_paused_by = $2::text[] \
-                     WHERE account_id = $1 AND replaced_at IS NULL",
-                )
-                .bind(seed.account_id)
-                .bind(paused)
-                .execute(pool)
-                .await?;
-                sqlx::query("UPDATE deposits SET next_attempt_at = now() - interval '1 hour'")
-                    .execute(pool)
-                    .await?;
-                anyhow::Ok(())
-            };
-            set_paused("{merchant}").await?;
-            for _ in 0..2 {
-                ensure!(matches!(
-                    pump.run_once().await?,
-                    RunOnceResult::Applied { .. }
-                ));
-            }
-            ensure!(state(first).await? == DepositState::Confirmed);
-            ensure!(state(second).await? == DepositState::Confirmed);
-            let exposure =
-                db::unfinalized_credit(pool, seed.account_id, livemode, Uuid::nil()).await?;
-            ensure!(exposure.credited == 0 && exposure.cap == 50, "{exposure:?}");
-            set_paused("{}").await?;
-
-            // Resumed, the first fits under the cap and is credited before finality.
-            ensure!(pump.run_once().await? == RunOnceResult::Applied { deposit_id: first });
-            ensure!(state(first).await? == DepositState::Credited);
-
-            // The second would take the unfinalized credit to 74: it waits, still confirmed.
-            let step = mock_screen_step(pool, Address::repeat_byte(0x22))?;
-            let capped = step
-                .run(&db::get_deposit(pool, second).await?.context("second")?)
-                .await;
-            ensure!(
-                capped.outcome
-                    == StepOutcome::Wait {
-                        reason: WaitReason::UnfinalizedCreditCap,
-                    }
-            );
-            ensure!(capped.evidence["unfinalized_credit_minor"] == 37);
-            ensure!(capped.evidence["max_unfinalized_credit"] == 50);
-
-            // A step that checked the cap before a concurrent credit still cannot pass it: the
-            // commit re-checks under the account's lock and the deposit waits instead.
-            let racing = Pump::new(
-                pool.clone(),
-                Arc::default(),
-                Arc::new(wait_steps().with_confirmed(Box::new(AlwaysCredit))),
-                PumpConfig::default(),
-            )?;
-            ensure!(racing.run_once().await? == RunOnceResult::Applied { deposit_id: second });
-            ensure!(state(second).await? == DepositState::Confirmed);
-            let evidence: Value = sqlx::query_scalar(
-                "SELECT evidence FROM transitions WHERE deposit_id = $1 ORDER BY created_at DESC \
-                 LIMIT 1",
-            )
-            .bind(second)
-            .fetch_one(pool)
-            .await?;
-            ensure!(evidence["reason"] == "unfinalized_credit_cap", "{evidence}");
-            let due: bool = sqlx::query_scalar(
-                "SELECT next_attempt_at > now() + interval '30 seconds' FROM deposits \
-                 WHERE id = $1",
-            )
-            .bind(second)
-            .fetch_one(pool)
-            .await?;
-            ensure!(due, "a capped deposit is retried after the wait interval");
-            ensure!(
-                sqlx::query_scalar::<_, i64>(
-                    "SELECT count(*) FROM events WHERE type = 'deposit.credited' \
-                     AND object_id = $1"
-                )
-                .bind(second)
-                .fetch_one(pool)
-                .await?
-                    == 0
-            );
-
-            // Once final it is credited whatever the unfinalized credit.
-            sqlx::query(
-                "UPDATE deposits SET final_at = now(), next_attempt_at = now() - interval '1 hour' \
-                 WHERE id = $1",
-            )
-            .bind(second)
+    with_database(async |context| {
+        let pool = &context.app_pool;
+        let seed = seed_account(pool).await?;
+        // Each deposit credits 37 cents; the account takes 50 before finality.
+        sqlx::query("UPDATE accounts SET max_unfinalized_credit = 50 WHERE id = $1")
+            .bind(seed.account_id)
             .execute(pool)
             .await?;
-            ensure!(pump.run_once().await? == RunOnceResult::Applied { deposit_id: second });
-            ensure!(state(second).await? == DepositState::Credited);
-            Ok(())
-        })
+        let first = insert_confirmed(pool, seed, 1, Address::repeat_byte(0x11), 123).await?;
+        let second = insert_confirmed(pool, seed, 2, Address::repeat_byte(0x12), 123).await?;
+        sqlx::query("UPDATE deposits SET final_at = NULL")
+            .execute(pool)
+            .await?;
+        let step = mock_screen_step(pool, Address::repeat_byte(0x22))?;
+        let state = |id| async move {
+            Ok::<_, anyhow::Error>(db::get_deposit(pool, id).await?.context("deposit")?.state)
+        };
+
+        let pump = Pump::new(
+            pool.clone(),
+            Arc::default(),
+            Arc::new(wait_steps().with_confirmed(Box::new(step))),
+            PumpConfig::default(),
+        )?;
+
+        // While crediting of the addresses' treasury is paused, deposits stay pending and
+        // take none of the cap.
+        let (livemode, treasury): (bool, String) =
+            sqlx::query_as("SELECT livemode, treasury FROM addresses WHERE id = $1")
+                .bind(seed.address_id)
+                .fetch_one(pool)
+                .await?;
+        seed::set_treasury(pool, seed.account_id, livemode, 31_337, treasury.parse()?).await?;
+        let set_paused = |paused: &'static str| async move {
+            sqlx::query(
+                "UPDATE treasuries SET crediting_paused_by = $2::text[] \
+                     WHERE account_id = $1 AND replaced_at IS NULL",
+            )
+            .bind(seed.account_id)
+            .bind(paused)
+            .execute(pool)
+            .await?;
+            sqlx::query("UPDATE deposits SET next_attempt_at = now() - interval '1 hour'")
+                .execute(pool)
+                .await?;
+            anyhow::Ok(())
+        };
+        set_paused("{merchant}").await?;
+        for _ in 0..2 {
+            ensure!(matches!(
+                pump.run_once().await?,
+                RunOnceResult::Applied { .. }
+            ));
+        }
+        ensure!(state(first).await? == DepositState::Confirmed);
+        ensure!(state(second).await? == DepositState::Confirmed);
+        let exposure = db::unfinalized_credit(pool, seed.account_id, livemode, Uuid::nil()).await?;
+        ensure!(exposure.credited == 0 && exposure.cap == 50, "{exposure:?}");
+        set_paused("{}").await?;
+
+        // Resumed, the first fits under the cap and is credited before finality.
+        ensure!(pump.run_once().await? == RunOnceResult::Applied { deposit_id: first });
+        ensure!(state(first).await? == DepositState::Credited);
+
+        // The second would take the unfinalized credit to 74: it waits, still confirmed.
+        let step = mock_screen_step(pool, Address::repeat_byte(0x22))?;
+        let capped = step
+            .run(&db::get_deposit(pool, second).await?.context("second")?)
+            .await;
+        ensure!(
+            capped.outcome
+                == StepOutcome::Wait {
+                    reason: WaitReason::UnfinalizedCreditCap,
+                }
+        );
+        ensure!(capped.evidence["unfinalized_credit_minor"] == 37);
+        ensure!(capped.evidence["max_unfinalized_credit"] == 50);
+
+        // A step that checked the cap before a concurrent credit still cannot pass it: the
+        // commit re-checks under the account's lock and the deposit waits instead.
+        let racing = Pump::new(
+            pool.clone(),
+            Arc::default(),
+            Arc::new(wait_steps().with_confirmed(Box::new(AlwaysCredit))),
+            PumpConfig::default(),
+        )?;
+        ensure!(racing.run_once().await? == RunOnceResult::Applied { deposit_id: second });
+        ensure!(state(second).await? == DepositState::Confirmed);
+        let evidence: Value = sqlx::query_scalar(
+            "SELECT evidence FROM transitions WHERE deposit_id = $1 ORDER BY created_at DESC \
+                 LIMIT 1",
+        )
+        .bind(second)
+        .fetch_one(pool)
+        .await?;
+        ensure!(evidence["reason"] == "unfinalized_credit_cap", "{evidence}");
+        let due: bool = sqlx::query_scalar(
+            "SELECT next_attempt_at > now() + interval '30 seconds' FROM deposits \
+                 WHERE id = $1",
+        )
+        .bind(second)
+        .fetch_one(pool)
+        .await?;
+        ensure!(due, "a capped deposit is retried after the wait interval");
+        ensure!(
+            sqlx::query_scalar::<_, i64>(
+                "SELECT count(*) FROM events WHERE type = 'deposit.credited' \
+                     AND object_id = $1"
+            )
+            .bind(second)
+            .fetch_one(pool)
+            .await?
+                == 0
+        );
+
+        // Once final it is credited whatever the unfinalized credit.
+        sqlx::query(
+            "UPDATE deposits SET final_at = now(), next_attempt_at = now() - interval '1 hour' \
+                 WHERE id = $1",
+        )
+        .bind(second)
+        .execute(pool)
+        .await?;
+        ensure!(pump.run_once().await? == RunOnceResult::Applied { deposit_id: second });
+        ensure!(state(second).await? == DepositState::Credited);
+        Ok(())
     })
     .await
 }
@@ -483,56 +476,122 @@ async fn only_clear_credits_and_inconclusive_screening_holds_retries_and_alerts(
             topup_core::screening::SanctionsResult::new(self.0)
         }
     }
-    with_database(|database| Box::pin(async move {
-        let pool=&database.app_pool;
-        let seed=seed_account(pool).await?;
-        let route=screen_route("screen",Address::repeat_byte(9));
-        let alerter=topup::pump::AgeAlerter::new(pool.clone(),topup::pump::AgeAlertConfig::from_routes(std::slice::from_ref(&route))?,StdDuration::from_secs(1));
-        let mut number=0;let mut held=None;
-        for a in [SanctionsVerdict::Clear,SanctionsVerdict::Sanctioned,SanctionsVerdict::Uncertain] {
-                number+=1;
-                let id=insert_confirmed(pool,seed,number,Address::repeat_byte(number),123).await?;
-                let step=ScreenStep::new(pool.clone(),[ScreenRoute::new(route.clone(),Arc::new(Answers(a)))])?;
-                let pump=Pump::new(pool.clone(),Arc::default(),Arc::new(wait_steps().with_confirmed(Box::new(step))),PumpConfig::default())?;
-                let attempted_at=Utc::now();
-                ensure!(pump.run_once().await?==RunOnceResult::Applied {deposit_id:id});
-                let deposit=db::get_deposit(pool,id).await?.context("screened deposit")?;
-                let expected=match a {
-                    SanctionsVerdict::Clear=>DepositState::Credited,
-                    SanctionsVerdict::Sanctioned=>DepositState::Rejected,
-                    _=>DepositState::Confirmed,
-                };
-                ensure!(deposit.state==expected,"{a:?} -> {:?}",deposit.state);
-                let credits:i64=sqlx::query_scalar("SELECT count(*) FROM events WHERE object_id=$1 AND type='deposit.credited'").bind(id).fetch_one(pool).await?;
-                ensure!(credits==i64::from(expected==DepositState::Credited));
-                let evidence=transition_evidence(pool,id).await?;
-                ensure!(evidence.get("block_hash").is_none());
-                if expected==DepositState::Confirmed {
-                    ensure!(deposit.attempt>0 && deposit.next_attempt_at>=attempted_at);
-                    ensure!(evidence["sanctions_hold"]==true);
-                    ensure!(sqlx::query_scalar::<_,bool>("SELECT sanctions_hit_at IS NULL FROM deposits WHERE id=$1").bind(id).fetch_one(pool).await?);
-                    held=Some(id);
-                    sqlx::query("UPDATE deposits SET next_attempt_at=now()+interval '1 hour' WHERE id=$1").bind(id).execute(pool).await?;
-                }
+    with_database(async |database| {
+        let pool = &database.app_pool;
+        let seed = seed_account(pool).await?;
+        let route = screen_route("screen", Address::repeat_byte(9));
+        let alerter = topup::pump::AgeAlerter::new(
+            pool.clone(),
+            topup::pump::AgeAlertConfig::from_routes(std::slice::from_ref(&route))?,
+            StdDuration::from_secs(1),
+        );
+        let mut number = 0;
+        let mut held = None;
+        for a in [
+            SanctionsVerdict::Clear,
+            SanctionsVerdict::Sanctioned,
+            SanctionsVerdict::Uncertain,
+        ] {
+            number += 1;
+            let id =
+                insert_confirmed(pool, seed, number, Address::repeat_byte(number), 123).await?;
+            let step = ScreenStep::new(
+                pool.clone(),
+                [ScreenRoute::new(route.clone(), Arc::new(Answers(a)))],
+            )?;
+            let pump = Pump::new(
+                pool.clone(),
+                Arc::default(),
+                Arc::new(wait_steps().with_confirmed(Box::new(step))),
+                PumpConfig::default(),
+            )?;
+            let attempted_at = Utc::now();
+            ensure!(pump.run_once().await? == RunOnceResult::Applied { deposit_id: id });
+            let deposit = db::get_deposit(pool, id)
+                .await?
+                .context("screened deposit")?;
+            let expected = match a {
+                SanctionsVerdict::Clear => DepositState::Credited,
+                SanctionsVerdict::Sanctioned => DepositState::Rejected,
+                _ => DepositState::Confirmed,
+            };
+            ensure!(deposit.state == expected, "{a:?} -> {:?}", deposit.state);
+            let credits: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM events WHERE object_id=$1 AND type='deposit.credited'",
+            )
+            .bind(id)
+            .fetch_one(pool)
+            .await?;
+            ensure!(credits == i64::from(expected == DepositState::Credited));
+            let evidence = transition_evidence(pool, id).await?;
+            ensure!(evidence.get("block_hash").is_none());
+            if expected == DepositState::Confirmed {
+                ensure!(deposit.attempt > 0 && deposit.next_attempt_at >= attempted_at);
+                ensure!(evidence["sanctions_hold"] == true);
+                ensure!(
+                    sqlx::query_scalar::<_, bool>(
+                        "SELECT sanctions_hit_at IS NULL FROM deposits WHERE id=$1"
+                    )
+                    .bind(id)
+                    .fetch_one(pool)
+                    .await?
+                );
+                held = Some(id);
+                sqlx::query(
+                    "UPDATE deposits SET next_attempt_at=now()+interval '1 hour' WHERE id=$1",
+                )
+                .bind(id)
+                .execute(pool)
+                .await?;
+            }
         }
-        ensure!(alerter.scan_once().await?==0,"fresh sanctions holds must not alert yet");
-        let held=held.context("inconclusive case")?;
-        let window=i64::try_from(route.chain.confirmations.typical_credit_seconds(route.chain.chain_id))?;
-        sqlx::query("UPDATE deposits SET created_at=now()-($2::bigint+1)*interval '1 second' WHERE id=$1").bind(held).bind(window).execute(&database.owner_pool).await?;
-        ensure!(alerter.scan_once().await?==1);
+        ensure!(
+            alerter.scan_once().await? == 0,
+            "fresh sanctions holds must not alert yet"
+        );
+        let held = held.context("inconclusive case")?;
+        let window = i64::try_from(
+            route
+                .chain
+                .confirmations
+                .typical_credit_seconds(route.chain.chain_id),
+        )?;
+        sqlx::query(
+            "UPDATE deposits SET created_at=now()-($2::bigint+1)*interval '1 second' WHERE id=$1",
+        )
+        .bind(held)
+        .bind(window)
+        .execute(&database.owner_pool)
+        .await?;
+        ensure!(alerter.scan_once().await? == 1);
         ensure!(logs_contain("TopupSanctionsHold"));
-        let step=ScreenStep::new(pool.clone(),[ScreenRoute::new(route,Arc::new(Answers(SanctionsVerdict::Clear)))])?;
-        let pump=Pump::new(pool.clone(),Arc::default(),Arc::new(wait_steps().with_confirmed(Box::new(step))),PumpConfig::default())?;
-        sqlx::query("UPDATE deposits SET next_attempt_at=now()-interval '1 second' WHERE id=$1").bind(held).execute(pool).await?;
-        ensure!(pump.run_once().await?==RunOnceResult::Applied {deposit_id:held});
-        ensure!(db::get_deposit(pool,held).await?.unwrap().state==DepositState::Credited);
+        let step = ScreenStep::new(
+            pool.clone(),
+            [ScreenRoute::new(
+                route,
+                Arc::new(Answers(SanctionsVerdict::Clear)),
+            )],
+        )?;
+        let pump = Pump::new(
+            pool.clone(),
+            Arc::default(),
+            Arc::new(wait_steps().with_confirmed(Box::new(step))),
+            PumpConfig::default(),
+        )?;
+        sqlx::query("UPDATE deposits SET next_attempt_at=now()-interval '1 second' WHERE id=$1")
+            .bind(held)
+            .execute(pool)
+            .await?;
+        ensure!(pump.run_once().await? == RunOnceResult::Applied { deposit_id: held });
+        ensure!(db::get_deposit(pool, held).await?.unwrap().state == DepositState::Credited);
         Ok(())
-    })).await
+    })
+    .await
 }
 
 #[tokio::test]
 async fn local_list_stale_holds_and_latest_hit_rejects_with_event() -> Result<()> {
-    with_database(|db| Box::pin(async move {
+    with_database(async |db| {
         let seed=seed_account(&db.app_pool).await?;
         let sender=Address::repeat_byte(0xaa);
         let id=insert_confirmed(&db.app_pool,seed,80,sender,123).await?;
@@ -562,5 +621,5 @@ async fn local_list_stale_holds_and_latest_hit_rejects_with_event() -> Result<()
         ensure!(evidence["sanctions"]=="sanctioned" && evidence["provenance"]["snapshot_id"]==newest.to_string());
         ensure!(evidence.get("block_number").is_none());
         Ok(())
-    })).await
+    }).await
 }

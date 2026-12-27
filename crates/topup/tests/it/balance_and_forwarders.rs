@@ -35,118 +35,116 @@ const ADMIN_KEY: [u8; 32] = [49; 32];
 
 #[tokio::test]
 async fn balance_sweeps_and_sweepable_forwarders_follow_final_deposits_and_flushes() -> Result<()> {
-    with_database(|database| {
-        Box::pin(async move {
-            let pool = &database.app_pool;
-            let fixture = Fixture::new(pool).await?;
-            let token = format!("{:#x}", fixture.route.asset.contract);
-            // a: 100 final, 30 swept. b: 50 final, 20 not final yet. c: 10 final beside a
-            // sanctioned deposit of 5. d: reversed.
-            let a = fixture.address(1).await?;
-            let b = fixture.address(2).await?;
-            let c = fixture.address(3).await?;
-            let d = fixture.address(4).await?;
-            fixture
-                .deposit(&a, 1, 100, DepositState::Credited, None, true)
-                .await?;
-            fixture.flushed(&a, 30).await?;
-            fixture
-                .deposit(&b, 2, 50, DepositState::Credited, None, true)
-                .await?;
-            fixture
-                .deposit(&b, 3, 20, DepositState::Credited, None, false)
-                .await?;
-            fixture
-                .deposit(&c, 4, 10, DepositState::Credited, None, true)
-                .await?;
-            fixture
-                .deposit(
-                    &c,
-                    5,
-                    5,
-                    DepositState::Rejected,
-                    Some(RejectReason::Sanctioned),
-                    true,
-                )
-                .await?;
-            fixture
-                .deposit(&d, 6, 40, DepositState::Reversed, None, true)
-                .await?;
+    with_database(async |database| {
+        let pool = &database.app_pool;
+        let fixture = Fixture::new(pool).await?;
+        let token = format!("{:#x}", fixture.route.asset.contract);
+        // a: 100 final, 30 swept. b: 50 final, 20 not final yet. c: 10 final beside a
+        // sanctioned deposit of 5. d: reversed.
+        let a = fixture.address(1).await?;
+        let b = fixture.address(2).await?;
+        let c = fixture.address(3).await?;
+        let d = fixture.address(4).await?;
+        fixture
+            .deposit(&a, 1, 100, DepositState::Credited, None, true)
+            .await?;
+        fixture.flushed(&a, 30).await?;
+        fixture
+            .deposit(&b, 2, 50, DepositState::Credited, None, true)
+            .await?;
+        fixture
+            .deposit(&b, 3, 20, DepositState::Credited, None, false)
+            .await?;
+        fixture
+            .deposit(&c, 4, 10, DepositState::Credited, None, true)
+            .await?;
+        fixture
+            .deposit(
+                &c,
+                5,
+                5,
+                DepositState::Rejected,
+                Some(RejectReason::Sanctioned),
+                true,
+            )
+            .await?;
+        fixture
+            .deposit(&d, 6, 40, DepositState::Reversed, None, true)
+            .await?;
 
-            let (status, balance) = fixture.get("/v1/balance", Clear).await?;
-            ensure!(status == StatusCode::OK, "{balance}");
+        let (status, balance) = fixture.get("/v1/balance", Clear).await?;
+        ensure!(status == StatusCode::OK, "{balance}");
+        ensure!(
+            balance
+                == json!({
+                    "object": "balance", "livemode": true,
+                    "unswept": [{
+                        "chain_id": 1, "token": token, "asset": "pha",
+                        "amount_atomic": "155", "final_amount_atomic": "135",
+                    }],
+                }),
+            "{balance}"
+        );
+        let (_, test_mode) = fixture
+            .get_with("/v1/balance", Clear, &fixture.test_key)
+            .await?;
+        ensure!(test_mode["unswept"] == json!([]));
+
+        // The sweep is the finalized Flushed event, and it marks the deposit before it swept.
+        let (status, sweeps) = fixture.get("/v1/sweeps", Clear).await?;
+        ensure!(status == StatusCode::OK, "{sweeps}");
+        let sweep = &sweeps["data"][0];
+        ensure!(
+            sweeps["data"].as_array().map(Vec::len) == Some(1),
+            "{sweeps}"
+        );
+        ensure!(sweep["object"] == "sweep" && sweep["amount_atomic"] == "30");
+        ensure!(sweep["id"].as_str().is_some_and(|id| id.starts_with("sw_")));
+        ensure!(sweep["forwarder"] == format!("fwd_{}", a.id.simple()));
+        ensure!(sweep["address"] == format!("{:#x}", a.address));
+        ensure!(sweep["token"] == token && sweep["asset"] == "pha");
+        ensure!(sweep["treasury"] == format!("{:#x}", seed::FIXTURE_TREASURY));
+        for (path, count) in [
+            (format!("/v1/sweeps?forwarder=fwd_{}", b.id.simple()), 0),
+            ("/v1/sweeps?chain_id=10".to_owned(), 0),
+            (format!("/v1/sweeps?token={token}"), 1),
+        ] {
+            let (_, page) = fixture.get(&path, Clear).await?;
             ensure!(
-                balance
-                    == json!({
-                        "object": "balance", "livemode": true,
-                        "unswept": [{
-                            "chain_id": 1, "token": token, "asset": "pha",
-                            "amount_atomic": "155", "final_amount_atomic": "135",
-                        }],
-                    }),
-                "{balance}"
+                page["data"].as_array().map(Vec::len) == Some(count),
+                "{path}"
             );
-            let (_, test_mode) = fixture
-                .get_with("/v1/balance", Clear, &fixture.test_key)
-                .await?;
-            ensure!(test_mode["unswept"] == json!([]));
+        }
+        let (_, deposits) = fixture.get("/v1/deposits", Clear).await?;
+        for deposit in deposits["data"].as_array().context("data")? {
+            let swept = deposit["address"] == format!("{:#x}", a.address);
+            ensure!(deposit["swept"] == swept, "{deposit}");
+        }
 
-            // The sweep is the finalized Flushed event, and it marks the deposit before it swept.
-            let (status, sweeps) = fixture.get("/v1/sweeps", Clear).await?;
-            ensure!(status == StatusCode::OK, "{sweeps}");
-            let sweep = &sweeps["data"][0];
-            ensure!(
-                sweeps["data"].as_array().map(Vec::len) == Some(1),
-                "{sweeps}"
-            );
-            ensure!(sweep["object"] == "sweep" && sweep["amount_atomic"] == "30");
-            ensure!(sweep["id"].as_str().is_some_and(|id| id.starts_with("sw_")));
-            ensure!(sweep["forwarder"] == format!("fwd_{}", a.id.simple()));
-            ensure!(sweep["address"] == format!("{:#x}", a.address));
-            ensure!(sweep["token"] == token && sweep["asset"] == "pha");
-            ensure!(sweep["treasury"] == format!("{:#x}", seed::FIXTURE_TREASURY));
-            for (path, count) in [
-                (format!("/v1/sweeps?forwarder=fwd_{}", b.id.simple()), 0),
-                ("/v1/sweeps?chain_id=10".to_owned(), 0),
-                (format!("/v1/sweeps?token={token}"), 1),
-            ] {
-                let (_, page) = fixture.get(&path, Clear).await?;
-                ensure!(
-                    page["data"].as_array().map(Vec::len) == Some(count),
-                    "{path}"
-                );
-            }
-            let (_, deposits) = fixture.get("/v1/deposits", Clear).await?;
-            for deposit in deposits["data"].as_array().context("data")? {
-                let swept = deposit["address"] == format!("{:#x}", a.address);
-                ensure!(deposit["swept"] == swept, "{deposit}");
-            }
-
-            // Sweepable forwarders: final unswept, never sanctioned, only to a clear treasury.
-            let sweepable = format!("/v1/forwarders?sweepable={token}");
-            let (status, page) = fixture.get(&sweepable, Clear).await?;
-            ensure!(status == StatusCode::OK, "{page}");
-            let mut listed: Vec<&str> = page["data"]
-                .as_array()
-                .context("data")?
-                .iter()
-                .filter_map(|forwarder| forwarder["id"].as_str())
-                .collect();
-            listed.sort_unstable();
-            let mut expected = vec![
-                format!("fwd_{}", a.id.simple()),
-                format!("fwd_{}", b.id.simple()),
-            ];
-            expected.sort();
-            ensure!(listed == expected, "{page}");
-            let (_, sanctioned) = fixture.get(&sweepable, Sanctioned).await?;
-            ensure!(sanctioned["data"] == json!([]));
-            let (status, _) = fixture.get(&sweepable, Unavailable).await?;
-            ensure!(status == StatusCode::SERVICE_UNAVAILABLE);
-            let (status, _) = fixture.get("/v1/forwarders?sweepable=nope", Clear).await?;
-            ensure!(status == StatusCode::BAD_REQUEST);
-            Ok(())
-        })
+        // Sweepable forwarders: final unswept, never sanctioned, only to a clear treasury.
+        let sweepable = format!("/v1/forwarders?sweepable={token}");
+        let (status, page) = fixture.get(&sweepable, Clear).await?;
+        ensure!(status == StatusCode::OK, "{page}");
+        let mut listed: Vec<&str> = page["data"]
+            .as_array()
+            .context("data")?
+            .iter()
+            .filter_map(|forwarder| forwarder["id"].as_str())
+            .collect();
+        listed.sort_unstable();
+        let mut expected = vec![
+            format!("fwd_{}", a.id.simple()),
+            format!("fwd_{}", b.id.simple()),
+        ];
+        expected.sort();
+        ensure!(listed == expected, "{page}");
+        let (_, sanctioned) = fixture.get(&sweepable, Sanctioned).await?;
+        ensure!(sanctioned["data"] == json!([]));
+        let (status, _) = fixture.get(&sweepable, Unavailable).await?;
+        ensure!(status == StatusCode::SERVICE_UNAVAILABLE);
+        let (status, _) = fixture.get("/v1/forwarders?sweepable=nope", Clear).await?;
+        ensure!(status == StatusCode::BAD_REQUEST);
+        Ok(())
     })
     .await
 }
@@ -154,7 +152,7 @@ async fn balance_sweeps_and_sweepable_forwarders_follow_final_deposits_and_flush
 #[tokio::test]
 async fn ignored_amounts_preserve_balances_and_sweep_selection_after_a_full_flush() -> Result<()> {
     for later_routed in [false, true] {
-        with_database(|database| Box::pin(async move {
+        with_database(async |database| {
             let mut fixture = Fixture::new(&database.app_pool).await?;
             let address = fixture.address(1).await?;
             let token = if later_routed { Address::repeat_byte(0x82) } else { fixture.route.asset.contract };
@@ -197,134 +195,130 @@ async fn ignored_amounts_preserve_balances_and_sweep_selection_after_a_full_flus
                 .find(|r|r["route"]==fixture.route.route).context("routed balance report")?;
             ensure!(route["unflushed_balance_atomic"]=="10","{report}");
             Ok(())
-        })).await?;
+        }).await?;
     }
     Ok(())
 }
 
 #[tokio::test]
 async fn the_forwarder_export_names_every_derivation_and_pages() -> Result<()> {
-    with_database(|database| {
-        Box::pin(async move {
-            let pool = &database.app_pool;
-            let fixture = Fixture::new(pool).await?;
-            let mut issued = Vec::new();
-            for number in 1..=3 {
-                issued.push(fixture.address(number).await?);
+    with_database(async |database| {
+        let pool = &database.app_pool;
+        let fixture = Fixture::new(pool).await?;
+        let mut issued = Vec::new();
+        for number in 1..=3 {
+            issued.push(fixture.address(number).await?);
+        }
+        let mut seen = Vec::new();
+        let mut cursor: Option<String> = None;
+        loop {
+            let path = match &cursor {
+                Some(id) => format!("/v1/forwarders?limit=2&starting_after={id}"),
+                None => "/v1/forwarders?limit=2".to_owned(),
+            };
+            let (status, page) = fixture.get(&path, Clear).await?;
+            ensure!(status == StatusCode::OK, "{page}");
+            let data = page["data"].as_array().context("data")?;
+            seen.extend(data.iter().cloned());
+            cursor = data
+                .last()
+                .and_then(|last| last["id"].as_str())
+                .map(str::to_owned);
+            if page["has_more"] != true {
+                break;
             }
-            let mut seen = Vec::new();
-            let mut cursor: Option<String> = None;
-            loop {
-                let path = match &cursor {
-                    Some(id) => format!("/v1/forwarders?limit=2&starting_after={id}"),
-                    None => "/v1/forwarders?limit=2".to_owned(),
-                };
-                let (status, page) = fixture.get(&path, Clear).await?;
-                ensure!(status == StatusCode::OK, "{page}");
-                let data = page["data"].as_array().context("data")?;
-                seen.extend(data.iter().cloned());
-                cursor = data
-                    .last()
-                    .and_then(|last| last["id"].as_str())
-                    .map(str::to_owned);
-                if page["has_more"] != true {
-                    break;
-                }
-            }
-            ensure!(seen.len() == 3, "{seen:?}");
-            let factory = format!("{:#x}", fixture.route.chain.contracts.forwarder_factory);
-            for forwarder in &seen {
-                let matching = issued
-                    .iter()
-                    .find(|issued| forwarder["id"] == format!("fwd_{}", issued.id.simple()))
-                    .context("an issued forwarder")?;
-                ensure!(
-                    *forwarder
-                        == json!({
-                            "id": forwarder["id"], "object": "forwarder", "livemode": true,
-                            "chain_id": 1, "address": format!("{:#x}", matching.address),
-                            "factory": factory, "salt": format!("{:#x}", matching.salt),
-                            "treasury": format!("{:#x}", seed::FIXTURE_TREASURY),
-                            "quote": forwarder["quote"], "deposit_address": null,
-                            "superseded_at": null,
-                        }),
-                    "{forwarder}"
-                );
-                ensure!(
-                    forwarder["quote"]
-                        .as_str()
-                        .is_some_and(|id| id.starts_with("qt_"))
-                );
-            }
-            // Pages do not overlap, and a page before a cursor comes back in order.
-            let mut ids: Vec<&str> = seen.iter().filter_map(|a| a["id"].as_str()).collect();
-            let last = ids.last().copied().context("last")?.to_owned();
-            ids.dedup();
-            ensure!(ids.len() == 3);
-            let (_, before) = fixture
-                .get(&format!("/v1/forwarders?ending_before={last}"), Clear)
-                .await?;
-            let before: Vec<&str> = before["data"]
-                .as_array()
-                .context("data")?
+        }
+        ensure!(seen.len() == 3, "{seen:?}");
+        let factory = format!("{:#x}", fixture.route.chain.contracts.forwarder_factory);
+        for forwarder in &seen {
+            let matching = issued
                 .iter()
-                .filter_map(|a| a["id"].as_str())
-                .collect();
-            ensure!(before == ids[..2], "{before:?}");
-            let (_, test_mode) = fixture
-                .get_with("/v1/forwarders", Clear, &fixture.test_key)
-                .await?;
-            ensure!(test_mode["data"] == json!([]));
-            let (status, _) = fixture.get("/v1/forwarders?limit=0", Clear).await?;
-            ensure!(status == StatusCode::BAD_REQUEST);
-            Ok(())
-        })
+                .find(|issued| forwarder["id"] == format!("fwd_{}", issued.id.simple()))
+                .context("an issued forwarder")?;
+            ensure!(
+                *forwarder
+                    == json!({
+                        "id": forwarder["id"], "object": "forwarder", "livemode": true,
+                        "chain_id": 1, "address": format!("{:#x}", matching.address),
+                        "factory": factory, "salt": format!("{:#x}", matching.salt),
+                        "treasury": format!("{:#x}", seed::FIXTURE_TREASURY),
+                        "quote": forwarder["quote"], "deposit_address": null,
+                        "superseded_at": null,
+                    }),
+                "{forwarder}"
+            );
+            ensure!(
+                forwarder["quote"]
+                    .as_str()
+                    .is_some_and(|id| id.starts_with("qt_"))
+            );
+        }
+        // Pages do not overlap, and a page before a cursor comes back in order.
+        let mut ids: Vec<&str> = seen.iter().filter_map(|a| a["id"].as_str()).collect();
+        let last = ids.last().copied().context("last")?.to_owned();
+        ids.dedup();
+        ensure!(ids.len() == 3);
+        let (_, before) = fixture
+            .get(&format!("/v1/forwarders?ending_before={last}"), Clear)
+            .await?;
+        let before: Vec<&str> = before["data"]
+            .as_array()
+            .context("data")?
+            .iter()
+            .filter_map(|a| a["id"].as_str())
+            .collect();
+        ensure!(before == ids[..2], "{before:?}");
+        let (_, test_mode) = fixture
+            .get_with("/v1/forwarders", Clear, &fixture.test_key)
+            .await?;
+        ensure!(test_mode["data"] == json!([]));
+        let (status, _) = fixture.get("/v1/forwarders?limit=0", Clear).await?;
+        ensure!(status == StatusCode::BAD_REQUEST);
+        Ok(())
     })
     .await
 }
 
 #[tokio::test]
 async fn the_operator_reads_a_deposit_as_its_account_does_with_admin_internals() -> Result<()> {
-    with_database(|database| {
-        Box::pin(async move {
-            let pool = &database.app_pool;
-            let fixture = Fixture::new(pool).await?;
-            let a = fixture.address(1).await?;
-            fixture
-                .deposit(&a, 1, 100, DepositState::Detected, None, false)
-                .await?;
-            let (_, deposits) = fixture.get("/v1/deposits", Clear).await?;
-            let merchant = deposits["data"][0].clone();
-            ensure!(merchant["status"] == "pending" && merchant.get("admin").is_none());
-            let id = merchant["id"].as_str().context("id")?;
-            let response = fixture
-                .app(Arc::new(Clear))?
-                .oneshot(signed_request(
-                    Method::GET,
-                    &format!("/v1/admin/deposits/{id}"),
-                    Vec::new(),
-                    "admin/v1",
-                    &SigningKey::from_bytes(&ADMIN_KEY),
-                    Utc::now().timestamp(),
-                ))
-                .await?;
-            ensure!(response.status() == StatusCode::OK);
-            let mut operator: Value =
-                serde_json::from_slice(&to_bytes(response.into_body(), 1_048_576).await?)?;
-            let admin = operator
-                .as_object_mut()
-                .and_then(|object| object.remove("admin"))
-                .context("admin")?;
-            ensure!(operator == merchant, "{operator} != {merchant}");
-            ensure!(admin["state"] == "detected" && admin["route"] == fixture.route.route);
-            ensure!(
-                admin["account"]
-                    .as_str()
-                    .is_some_and(|id| id.starts_with("acct_"))
-            );
-            ensure!(admin["transitions"] == json!([]) && admin["events"] == json!([]));
-            Ok(())
-        })
+    with_database(async |database| {
+        let pool = &database.app_pool;
+        let fixture = Fixture::new(pool).await?;
+        let a = fixture.address(1).await?;
+        fixture
+            .deposit(&a, 1, 100, DepositState::Detected, None, false)
+            .await?;
+        let (_, deposits) = fixture.get("/v1/deposits", Clear).await?;
+        let merchant = deposits["data"][0].clone();
+        ensure!(merchant["status"] == "pending" && merchant.get("admin").is_none());
+        let id = merchant["id"].as_str().context("id")?;
+        let response = fixture
+            .app(Arc::new(Clear))?
+            .oneshot(signed_request(
+                Method::GET,
+                &format!("/v1/admin/deposits/{id}"),
+                Vec::new(),
+                "admin/v1",
+                &SigningKey::from_bytes(&ADMIN_KEY),
+                Utc::now().timestamp(),
+            ))
+            .await?;
+        ensure!(response.status() == StatusCode::OK);
+        let mut operator: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 1_048_576).await?)?;
+        let admin = operator
+            .as_object_mut()
+            .and_then(|object| object.remove("admin"))
+            .context("admin")?;
+        ensure!(operator == merchant, "{operator} != {merchant}");
+        ensure!(admin["state"] == "detected" && admin["route"] == fixture.route.route);
+        ensure!(
+            admin["account"]
+                .as_str()
+                .is_some_and(|id| id.starts_with("acct_"))
+        );
+        ensure!(admin["transitions"] == json!([]) && admin["events"] == json!([]));
+        Ok(())
     })
     .await
 }

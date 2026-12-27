@@ -88,8 +88,7 @@ async fn dual_contract_check_detects_route_build_and_multicall_mismatches() -> R
 /// Both service modes reject a cutover that must still be completed by 0.9.x.
 #[tokio::test]
 async fn run_refuses_an_incomplete_payment_settings_cutover() -> Result<()> {
-    support::with_database(|database| {
-        Box::pin(async move {
+    support::with_database(async |database| {
             sqlx::query("UPDATE payment_settings_cutover SET recording_resumed_at = NULL")
                 .execute(&database.owner_pool)
                 .await?;
@@ -126,7 +125,6 @@ async fn run_refuses_an_incomplete_payment_settings_cutover() -> Result<()> {
             }
             Ok(())
         })
-    })
     .await
 }
 
@@ -135,8 +133,7 @@ async fn run_refuses_an_incomplete_payment_settings_cutover() -> Result<()> {
 #[cfg(feature = "test-support")]
 #[tokio::test]
 async fn recording_starts_immediately_on_a_migrated_database() -> Result<()> {
-    support::with_database(|database| {
-        Box::pin(async move {
+    support::with_database(async |database| {
             let Some(anvil) = Anvil::start_if_available(&[]).await? else {
                 return Ok(());
             };
@@ -208,7 +205,6 @@ async fn recording_starts_immediately_on_a_migrated_database() -> Result<()> {
             drop(fixture);
             result
         })
-    })
     .await
 }
 

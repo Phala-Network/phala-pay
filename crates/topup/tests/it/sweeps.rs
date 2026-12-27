@@ -41,340 +41,329 @@ const FINALITY_DEPTH: u64 = 64;
 
 #[tokio::test]
 async fn a_third_partys_flush_marks_deposits_swept_only_after_finality() -> Result<()> {
-    run(|chain| {
-        Box::pin(async move {
-            let paid = chain.seed_address(1).await?;
-            let unsettled = chain.seed_address(2).await?;
-            chain.pay(paid.forwarder)?;
-            chain.pay(unsettled.forwarder)?;
-            chain.finalize()?;
-            chain.scan().await?;
-            let paid_deposit = chain.deposit_of(&paid).await?;
-            let unsettled_deposit = chain.deposit_of(&unsettled).await?;
-            // Credited as the pump would; only the first has reached finality.
-            chain.credit(paid_deposit, true).await?;
-            chain.credit(unsettled_deposit, false).await?;
+    run(async |chain| {
+        let paid = chain.seed_address(1).await?;
+        let unsettled = chain.seed_address(2).await?;
+        chain.pay(paid.forwarder)?;
+        chain.pay(unsettled.forwarder)?;
+        chain.finalize()?;
+        chain.scan().await?;
+        let paid_deposit = chain.deposit_of(&paid).await?;
+        let unsettled_deposit = chain.deposit_of(&unsettled).await?;
+        // Credited as the pump would; only the first has reached finality.
+        chain.credit(paid_deposit, true).await?;
+        chain.credit(unsettled_deposit, false).await?;
 
-            // Anyone may sweep: the merchant's wallet, a script, or a stranger paying the gas.
-            chain.flush(&[paid.salt, unsettled.salt])?;
-            let stats = chain.scan().await?;
-            ensure!(
-                stats.factory.flushed == 0,
-                "an unfinalized flush was indexed"
-            );
-            ensure!(chain.state(paid_deposit).await? == "credited");
-            ensure!(chain.count("SELECT count(*) FROM flushed").await? == 0);
+        // Anyone may sweep: the merchant's wallet, a script, or a stranger paying the gas.
+        chain.flush(&[paid.salt, unsettled.salt])?;
+        let stats = chain.scan().await?;
+        ensure!(
+            stats.factory.flushed == 0,
+            "an unfinalized flush was indexed"
+        );
+        ensure!(chain.state(paid_deposit).await? == "credited");
+        ensure!(chain.count("SELECT count(*) FROM flushed").await? == 0);
 
-            chain.finalize()?;
-            let stats = chain.scan().await?;
-            ensure!(stats.factory.created == 2, "{:?}", stats.factory);
-            ensure!(stats.factory.flushed == 2, "{:?}", stats.factory);
-            ensure!(stats.factory.swept == 1, "{:?}", stats.factory);
-            ensure!(chain.state(paid_deposit).await? == "swept");
-            // A deposit that could still be reversed stays credited until it is final.
-            ensure!(chain.state(unsettled_deposit).await? == "credited");
-            let evidence: serde_json::Value = sqlx::query_scalar(
-                "SELECT evidence FROM transitions WHERE deposit_id = $1 AND to_state = 'swept'",
-            )
-            .bind(paid_deposit)
-            .fetch_one(chain.pool())
+        chain.finalize()?;
+        let stats = chain.scan().await?;
+        ensure!(stats.factory.created == 2, "{:?}", stats.factory);
+        ensure!(stats.factory.flushed == 2, "{:?}", stats.factory);
+        ensure!(stats.factory.swept == 1, "{:?}", stats.factory);
+        ensure!(chain.state(paid_deposit).await? == "swept");
+        // A deposit that could still be reversed stays credited until it is final.
+        ensure!(chain.state(unsettled_deposit).await? == "credited");
+        let evidence: serde_json::Value = sqlx::query_scalar(
+            "SELECT evidence FROM transitions WHERE deposit_id = $1 AND to_state = 'swept'",
+        )
+        .bind(paid_deposit)
+        .fetch_one(chain.pool())
+        .await?;
+        ensure!(evidence["source"] == "finalized_flushed", "{evidence}");
+        let deployed: Option<i64> =
+            sqlx::query_scalar("SELECT deployed_block FROM addresses WHERE id = $1")
+                .bind(paid.id)
+                .fetch_one(chain.pool())
+                .await?;
+        ensure!(deployed.is_some());
+
+        // Once the finality watch settles it, the repair pass sweeps it with the same rule.
+        sqlx::query("UPDATE deposits SET final_at = now() WHERE id = $1")
+            .bind(unsettled_deposit)
+            .execute(chain.pool())
             .await?;
-            ensure!(evidence["source"] == "finalized_flushed", "{evidence}");
-            let deployed: Option<i64> =
-                sqlx::query_scalar("SELECT deployed_block FROM addresses WHERE id = $1")
-                    .bind(paid.id)
-                    .fetch_one(chain.pool())
-                    .await?;
-            ensure!(deployed.is_some());
+        let repaired = chain
+            .reconciler()
+            .check(CheckName::MissingFlushLink)
+            .await?;
+        ensure!(repaired.len() == 1 && repaired[0].repair_applied);
+        ensure!(chain.state(unsettled_deposit).await? == "swept");
 
-            // Once the finality watch settles it, the repair pass sweeps it with the same rule.
-            sqlx::query("UPDATE deposits SET final_at = now() WHERE id = $1")
-                .bind(unsettled_deposit)
-                .execute(chain.pool())
-                .await?;
-            let repaired = chain
+        // Each forwarder's balance is its deposits minus its finalized sweeps.
+        ensure!(
+            chain
                 .reconciler()
-                .check(CheckName::MissingFlushLink)
-                .await?;
-            ensure!(repaired.len() == 1 && repaired[0].repair_applied);
-            ensure!(chain.state(unsettled_deposit).await? == "swept");
-
-            // Each forwarder's balance is its deposits minus its finalized sweeps.
-            ensure!(
-                chain
-                    .reconciler()
-                    .check(CheckName::CustodyBalance)
-                    .await?
-                    .is_empty()
-            );
-            ensure!(!chain_is_blocked(chain.pool(), CHAIN_ID).await?);
-            Ok(())
-        })
+                .check(CheckName::CustodyBalance)
+                .await?
+                .is_empty()
+        );
+        ensure!(!chain_is_blocked(chain.pool(), CHAIN_ID).await?);
+        Ok(())
     })
     .await
 }
 
 #[tokio::test]
 async fn the_pump_leaves_a_credited_deposit_to_its_finalized_sweep() -> Result<()> {
-    run(|chain| {
-        Box::pin(async move {
-            let paid = chain.seed_address(1).await?;
-            chain.pay(paid.forwarder)?;
-            chain.finalize()?;
-            chain.scan().await?;
-            let deposit = chain.deposit_of(&paid).await?;
-            chain.credit(deposit, true).await?;
-            let transitions = "SELECT count(*) FROM transitions";
-            let before = chain.count(transitions).await?;
+    run(async |chain| {
+        let paid = chain.seed_address(1).await?;
+        chain.pay(paid.forwarder)?;
+        chain.finalize()?;
+        chain.scan().await?;
+        let deposit = chain.deposit_of(&paid).await?;
+        chain.credit(deposit, true).await?;
+        let transitions = "SELECT count(*) FROM transitions";
+        let before = chain.count(transitions).await?;
 
-            // A due credited deposit is not claimed, so waiting for its sweep writes nothing.
-            let calls = Arc::new(AtomicUsize::new(0));
-            let step = || Box::new(CountingStep(Arc::clone(&calls))) as Box<dyn Step>;
-            let pump = Pump::new(
-                chain.pool().clone(),
-                Arc::default(),
-                Arc::new(StepSet::new(step(), step())),
-                PumpConfig::default(),
-            )?;
-            ensure!(pump.run_once().await? == RunOnceResult::Idle);
-            ensure!(calls.load(Ordering::SeqCst) == 0);
-            ensure!(chain.count(transitions).await? == before);
+        // A due credited deposit is not claimed, so waiting for its sweep writes nothing.
+        let calls = Arc::new(AtomicUsize::new(0));
+        let step = || Box::new(CountingStep(Arc::clone(&calls))) as Box<dyn Step>;
+        let pump = Pump::new(
+            chain.pool().clone(),
+            Arc::default(),
+            Arc::new(StepSet::new(step(), step())),
+            PumpConfig::default(),
+        )?;
+        ensure!(pump.run_once().await? == RunOnceResult::Idle);
+        ensure!(calls.load(Ordering::SeqCst) == 0);
+        ensure!(chain.count(transitions).await? == before);
 
-            // The finalized `Flushed` event alone sweeps it, with one transition.
-            chain.flush(&[paid.salt])?;
-            chain.finalize()?;
-            chain.scan().await?;
-            ensure!(chain.state(deposit).await? == "swept");
-            let written: Vec<(String, String)> = sqlx::query_as(
-                "SELECT from_state, to_state FROM transitions WHERE deposit_id = $1",
-            )
-            .bind(deposit)
-            .fetch_all(chain.pool())
-            .await?;
-            ensure!(
-                written == [("credited".to_owned(), "swept".to_owned())],
-                "{written:?}"
-            );
-            ensure!(chain.count(transitions).await? == before + 1);
-            Ok(())
-        })
+        // The finalized `Flushed` event alone sweeps it, with one transition.
+        chain.flush(&[paid.salt])?;
+        chain.finalize()?;
+        chain.scan().await?;
+        ensure!(chain.state(deposit).await? == "swept");
+        let written: Vec<(String, String)> =
+            sqlx::query_as("SELECT from_state, to_state FROM transitions WHERE deposit_id = $1")
+                .bind(deposit)
+                .fetch_all(chain.pool())
+                .await?;
+        ensure!(
+            written == [("credited".to_owned(), "swept".to_owned())],
+            "{written:?}"
+        );
+        ensure!(chain.count(transitions).await? == before + 1);
+        Ok(())
     })
     .await
 }
 
 #[tokio::test]
 async fn a_failing_target_is_reported_and_leaves_its_deposits_unswept() -> Result<()> {
-    run(|chain| {
-        Box::pin(async move {
-            let blocked = chain.seed_address(3).await?;
-            let open = chain.seed_address(4).await?;
-            chain.pay(blocked.forwarder)?;
-            chain.pay(open.forwarder)?;
-            chain.finalize()?;
-            chain.scan().await?;
-            let blocked_deposit = chain.deposit_of(&blocked).await?;
-            let open_deposit = chain.deposit_of(&open).await?;
-            chain.credit(blocked_deposit, true).await?;
-            chain.credit(open_deposit, true).await?;
+    run(async |chain| {
+        let blocked = chain.seed_address(3).await?;
+        let open = chain.seed_address(4).await?;
+        chain.pay(blocked.forwarder)?;
+        chain.pay(open.forwarder)?;
+        chain.finalize()?;
+        chain.scan().await?;
+        let blocked_deposit = chain.deposit_of(&blocked).await?;
+        let open_deposit = chain.deposit_of(&open).await?;
+        chain.credit(blocked_deposit, true).await?;
+        chain.credit(open_deposit, true).await?;
 
-            // The token refuses transfers from one forwarder, as an issuer blacklist would.
-            chain.send(
-                chain.token,
-                ANVIL_PRIVATE_KEY,
-                "setBlockedForwarder(address)",
-                &[&format!("{:#x}", blocked.forwarder)],
-            )?;
-            chain.flush(&[blocked.salt, open.salt])?;
-            chain.finalize()?;
-            let stats = chain.scan().await?;
-            ensure!(stats.factory.failed == 1, "{:?}", stats.factory);
-            ensure!(stats.factory.flushed == 1, "{:?}", stats.factory);
+        // The token refuses transfers from one forwarder, as an issuer blacklist would.
+        chain.send(
+            chain.token,
+            ANVIL_PRIVATE_KEY,
+            "setBlockedForwarder(address)",
+            &[&format!("{:#x}", blocked.forwarder)],
+        )?;
+        chain.flush(&[blocked.salt, open.salt])?;
+        chain.finalize()?;
+        let stats = chain.scan().await?;
+        ensure!(stats.factory.failed == 1, "{:?}", stats.factory);
+        ensure!(stats.factory.flushed == 1, "{:?}", stats.factory);
 
-            let failures: Vec<(Uuid, String, String)> = sqlx::query_as(
-                "SELECT address_id, token, reason FROM flush_failures ORDER BY log_index",
-            )
-            .fetch_all(chain.pool())
-            .await?;
-            ensure!(failures.len() == 1);
-            ensure!(failures[0].0 == blocked.id);
-            ensure!(failures[0].1 == format!("{:#x}", chain.token));
-            // `BlockedForwarder(address)` revert data, as the factory copied it.
-            ensure!(failures[0].2.len() == 2 + 2 * (4 + 32), "{}", failures[0].2);
-            ensure!(chain.state(blocked_deposit).await? == "credited");
-            ensure!(chain.state(open_deposit).await? == "swept");
+        let failures: Vec<(Uuid, String, String)> = sqlx::query_as(
+            "SELECT address_id, token, reason FROM flush_failures ORDER BY log_index",
+        )
+        .fetch_all(chain.pool())
+        .await?;
+        ensure!(failures.len() == 1);
+        ensure!(failures[0].0 == blocked.id);
+        ensure!(failures[0].1 == format!("{:#x}", chain.token));
+        // `BlockedForwarder(address)` revert data, as the factory copied it.
+        ensure!(failures[0].2.len() == 2 + 2 * (4 + 32), "{}", failures[0].2);
+        ensure!(chain.state(blocked_deposit).await? == "credited");
+        ensure!(chain.state(open_deposit).await? == "swept");
 
-            // The failed forwarder still holds its deposit, so the books balance.
-            ensure!(
-                chain
-                    .reconciler()
-                    .check(CheckName::CustodyBalance)
-                    .await?
-                    .is_empty()
-            );
-            Ok(())
-        })
+        // The failed forwarder still holds its deposit, so the books balance.
+        ensure!(
+            chain
+                .reconciler()
+                .check(CheckName::CustodyBalance)
+                .await?
+                .is_empty()
+        );
+        Ok(())
     })
     .await
 }
 
 #[tokio::test]
 async fn factory_events_for_unknown_pairs_are_ignored() -> Result<()> {
-    run(|chain| {
-        Box::pin(async move {
-            let known = chain.seed_address(5).await?;
-            // Someone funds and flushes forwarders the service never issued: another salt of our
-            // treasury, and our salt for another treasury.
-            let stranger = B256::repeat_byte(0xee);
-            let stranger_forwarder = forwarder_address(
-                chain.factory,
-                chain.implementation,
-                FIXTURE_TREASURY,
-                stranger,
-            );
-            let other_treasury = Address::repeat_byte(0x42);
-            let foreign = forwarder_address(
-                chain.factory,
-                chain.implementation,
-                other_treasury,
-                known.salt,
-            );
-            chain.pay(stranger_forwarder)?;
-            chain.pay(foreign)?;
-            chain.flush(&[stranger])?;
-            chain.flush_to(other_treasury, &[known.salt])?;
-            chain.finalize()?;
-            let stats = chain.scan().await?;
-            ensure!(
-                stats.factory == db::FactoryCommit::default(),
-                "{:?}",
-                stats.factory
-            );
-            ensure!(chain.count("SELECT count(*) FROM flushed").await? == 0);
-            ensure!(chain.count("SELECT count(*) FROM deposits").await? == 0);
-            ensure!(
-                chain
-                    .count("SELECT count(*) FROM addresses WHERE deployed_block IS NOT NULL")
-                    .await?
-                    == 0
-            );
+    run(async |chain| {
+        let known = chain.seed_address(5).await?;
+        // Someone funds and flushes forwarders the service never issued: another salt of our
+        // treasury, and our salt for another treasury.
+        let stranger = B256::repeat_byte(0xee);
+        let stranger_forwarder = forwarder_address(
+            chain.factory,
+            chain.implementation,
+            FIXTURE_TREASURY,
+            stranger,
+        );
+        let other_treasury = Address::repeat_byte(0x42);
+        let foreign = forwarder_address(
+            chain.factory,
+            chain.implementation,
+            other_treasury,
+            known.salt,
+        );
+        chain.pay(stranger_forwarder)?;
+        chain.pay(foreign)?;
+        chain.flush(&[stranger])?;
+        chain.flush_to(other_treasury, &[known.salt])?;
+        chain.finalize()?;
+        let stats = chain.scan().await?;
+        ensure!(
+            stats.factory == db::FactoryCommit::default(),
+            "{:?}",
+            stats.factory
+        );
+        ensure!(chain.count("SELECT count(*) FROM flushed").await? == 0);
+        ensure!(chain.count("SELECT count(*) FROM deposits").await? == 0);
+        ensure!(
+            chain
+                .count("SELECT count(*) FROM addresses WHERE deployed_block IS NOT NULL")
+                .await?
+                == 0
+        );
 
-            // The pair, not the forwarder alone, decides: an event naming a known forwarder with
-            // another treasury is not the known address's.
-            let spoofed = |event| FactoryLog {
-                tx_hash: B256::repeat_byte(0x11),
-                log_index: 0,
-                block_number: 1,
-                block_hash: B256::repeat_byte(0x22),
-                event,
-            };
-            let commit = db::commit_factory_logs(
-                chain.pool(),
-                CHAIN_ID,
-                &[
-                    spoofed(FactoryEvent::ForwarderCreated(DecodedForwarderCreated {
+        // The pair, not the forwarder alone, decides: an event naming a known forwarder with
+        // another treasury is not the known address's.
+        let spoofed = |event| FactoryLog {
+            tx_hash: B256::repeat_byte(0x11),
+            log_index: 0,
+            block_number: 1,
+            block_hash: B256::repeat_byte(0x22),
+            event,
+        };
+        let commit = db::commit_factory_logs(
+            chain.pool(),
+            CHAIN_ID,
+            &[
+                spoofed(FactoryEvent::ForwarderCreated(DecodedForwarderCreated {
+                    salt: known.salt,
+                    forwarder: known.forwarder,
+                    treasury: other_treasury,
+                })),
+                FactoryLog {
+                    log_index: 1,
+                    ..spoofed(FactoryEvent::Flushed(DecodedFlushed {
                         salt: known.salt,
                         forwarder: known.forwarder,
+                        token: chain.token,
                         treasury: other_treasury,
-                    })),
-                    FactoryLog {
-                        log_index: 1,
-                        ..spoofed(FactoryEvent::Flushed(DecodedFlushed {
-                            salt: known.salt,
-                            forwarder: known.forwarder,
-                            token: chain.token,
-                            treasury: other_treasury,
-                            amount: U256::from(AMOUNT),
-                        }))
-                    },
-                    FactoryLog {
-                        log_index: 2,
-                        ..spoofed(FactoryEvent::FlushFailed(DecodedFlushFailed {
-                            salt: stranger,
-                            forwarder: stranger_forwarder,
-                            token: chain.token,
-                            reason: Bytes::new(),
-                        }))
-                    },
-                ],
-            )
-            .await?;
-            ensure!(commit == db::FactoryCommit::default(), "{commit:?}");
-            ensure!(chain.count("SELECT count(*) FROM flush_failures").await? == 0);
-            Ok(())
-        })
+                        amount: U256::from(AMOUNT),
+                    }))
+                },
+                FactoryLog {
+                    log_index: 2,
+                    ..spoofed(FactoryEvent::FlushFailed(DecodedFlushFailed {
+                        salt: stranger,
+                        forwarder: stranger_forwarder,
+                        token: chain.token,
+                        reason: Bytes::new(),
+                    }))
+                },
+            ],
+        )
+        .await?;
+        ensure!(commit == db::FactoryCommit::default(), "{commit:?}");
+        ensure!(chain.count("SELECT count(*) FROM flush_failures").await? == 0);
+        Ok(())
     })
     .await
 }
 
 #[tokio::test]
 async fn a_forwarder_mismatch_freezes_crediting_on_the_chain() -> Result<()> {
-    run(|chain| {
-        Box::pin(async move {
-            let first = chain.seed_address(6).await?;
-            let second = chain.seed_address(7).await?;
-            chain.pay(first.forwarder)?;
-            chain.pay(second.forwarder)?;
-            chain.finalize()?;
-            chain.scan().await?;
-            let first_deposit = chain.deposit_of(&first).await?;
-            let second_deposit = chain.deposit_of(&second).await?;
-            sqlx::query("UPDATE deposits SET final_at = now()")
-                .execute(chain.pool())
-                .await?;
-            ensure!(
-                chain
-                    .reconciler()
-                    .check(CheckName::CustodyBalance)
-                    .await?
-                    .is_empty()
-            );
-
-            // The ledger loses track of part of a deposit: the forwarder holds more than it says.
-            sqlx::query("UPDATE deposits SET amount_atomic = amount_atomic - 1 WHERE id = $1")
-                .bind(first_deposit)
-                .execute(chain.pool())
-                .await?;
-            let findings = chain.reconciler().check(CheckName::CustodyBalance).await?;
-            ensure!(findings.len() == 1, "{findings:?}");
-            ensure!(findings[0].subjects["address_id"] == first.id.to_string());
-            ensure!(findings[0].expected["deposits_atomic"] == json!((AMOUNT - 1).to_string()));
-            ensure!(findings[0].observed["balance_atomic"] == json!(AMOUNT.to_string()));
-            ensure!(chain_is_blocked(chain.pool(), CHAIN_ID).await?);
-
-            // Crediting stops: the pump runs no step for the chain's deposits...
-            sqlx::query("UPDATE deposits SET state='confirmed'")
-                .execute(chain.pool())
-                .await?;
-            let calls = Arc::new(AtomicUsize::new(0));
-            let step = || Box::new(CountingStep(Arc::clone(&calls))) as Box<dyn Step>;
-            let pump = Pump::new(
-                chain.pool().clone(),
-                Arc::default(),
-                Arc::new(StepSet::new(step(), step())),
-                PumpConfig::default(),
-            )?;
-            let RunOnceResult::Applied { deposit_id } = pump.run_once().await? else {
-                anyhow::bail!("the pump claimed no deposit");
-            };
-            ensure!(deposit_id == first_deposit || deposit_id == second_deposit);
-            ensure!(calls.load(Ordering::SeqCst) == 0);
-            let reason: Option<String> = sqlx::query_scalar(
-                "SELECT evidence->>'reason' FROM transitions WHERE deposit_id = $1 \
-                 ORDER BY created_at DESC LIMIT 1",
-            )
-            .bind(deposit_id)
-            .fetch_one(chain.pool())
+    run(async |chain| {
+        let first = chain.seed_address(6).await?;
+        let second = chain.seed_address(7).await?;
+        chain.pay(first.forwarder)?;
+        chain.pay(second.forwarder)?;
+        chain.finalize()?;
+        chain.scan().await?;
+        let first_deposit = chain.deposit_of(&first).await?;
+        let second_deposit = chain.deposit_of(&second).await?;
+        sqlx::query("UPDATE deposits SET final_at = now()")
+            .execute(chain.pool())
             .await?;
-            ensure!(reason.as_deref() == Some("chain_frozen"));
+        ensure!(
+            chain
+                .reconciler()
+                .check(CheckName::CustodyBalance)
+                .await?
+                .is_empty()
+        );
 
-            // ...and the scanner records nothing new until an operator lifts the freeze.
-            let third = chain.seed_address(8).await?;
-            chain.pay(third.forwarder)?;
-            chain.finalize()?;
-            ensure!(chain.scan().await.is_err(), "frozen chain accepted a scan");
-            ensure!(chain.count("SELECT count(*) FROM deposits").await? == 2);
-            Ok(())
-        })
+        // The ledger loses track of part of a deposit: the forwarder holds more than it says.
+        sqlx::query("UPDATE deposits SET amount_atomic = amount_atomic - 1 WHERE id = $1")
+            .bind(first_deposit)
+            .execute(chain.pool())
+            .await?;
+        let findings = chain.reconciler().check(CheckName::CustodyBalance).await?;
+        ensure!(findings.len() == 1, "{findings:?}");
+        ensure!(findings[0].subjects["address_id"] == first.id.to_string());
+        ensure!(findings[0].expected["deposits_atomic"] == json!((AMOUNT - 1).to_string()));
+        ensure!(findings[0].observed["balance_atomic"] == json!(AMOUNT.to_string()));
+        ensure!(chain_is_blocked(chain.pool(), CHAIN_ID).await?);
+
+        // Crediting stops: the pump runs no step for the chain's deposits...
+        sqlx::query("UPDATE deposits SET state='confirmed'")
+            .execute(chain.pool())
+            .await?;
+        let calls = Arc::new(AtomicUsize::new(0));
+        let step = || Box::new(CountingStep(Arc::clone(&calls))) as Box<dyn Step>;
+        let pump = Pump::new(
+            chain.pool().clone(),
+            Arc::default(),
+            Arc::new(StepSet::new(step(), step())),
+            PumpConfig::default(),
+        )?;
+        let RunOnceResult::Applied { deposit_id } = pump.run_once().await? else {
+            anyhow::bail!("the pump claimed no deposit");
+        };
+        ensure!(deposit_id == first_deposit || deposit_id == second_deposit);
+        ensure!(calls.load(Ordering::SeqCst) == 0);
+        let reason: Option<String> = sqlx::query_scalar(
+            "SELECT evidence->>'reason' FROM transitions WHERE deposit_id = $1 \
+                 ORDER BY created_at DESC LIMIT 1",
+        )
+        .bind(deposit_id)
+        .fetch_one(chain.pool())
+        .await?;
+        ensure!(reason.as_deref() == Some("chain_frozen"));
+
+        // ...and the scanner records nothing new until an operator lifts the freeze.
+        let third = chain.seed_address(8).await?;
+        chain.pay(third.forwarder)?;
+        chain.finalize()?;
+        ensure!(chain.scan().await.is_err(), "frozen chain accepted a scan");
+        ensure!(chain.count("SELECT count(*) FROM deposits").await? == 2);
+        Ok(())
     })
     .await
 }
@@ -619,16 +608,14 @@ fn call(rpc_url: &str, contract: Address, signature: &str) -> Result<String> {
 
 async fn run<F>(test: F) -> Result<()>
 where
-    F: for<'a> FnOnce(&'a Chain<'a>) -> support::TestFuture<'a> + 'static,
+    F: AsyncFnOnce(&Chain<'_>) -> Result<()>,
 {
     let Some(anvil) = Anvil::start_if_available(&[]).await? else {
         return Ok(());
     };
-    support::with_database(|database| {
-        Box::pin(async move {
-            let chain = Chain::start(database, anvil).await?;
-            test(&chain).await
-        })
+    support::with_database(async |database| {
+        let chain = Chain::start(database, anvil).await?;
+        test(&chain).await
     })
     .await
 }

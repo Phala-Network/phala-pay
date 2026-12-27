@@ -54,15 +54,12 @@ impl QuoteProvider for FixedQuote {
 
 #[tokio::test]
 async fn pending_transfers_are_display_only_until_final() -> Result<()> {
-    with_database(|database| {
-        Box::pin(async move {
-            // 32-slot epochs keep transfers above `finalized` for 64 blocks.
-            let Some(anvil) = Anvil::start_if_available(&["--slots-in-an-epoch", "32"]).await?
-            else {
-                return Ok(());
-            };
-            run_scenario(database, &anvil).await
-        })
+    with_database(async |database| {
+        // 32-slot epochs keep transfers above `finalized` for 64 blocks.
+        let Some(anvil) = Anvil::start_if_available(&["--slots-in-an-epoch", "32"]).await? else {
+            return Ok(());
+        };
+        run_scenario(database, &anvil).await
     })
     .await
 }
@@ -379,7 +376,7 @@ async fn run_scenario(database: &TestDatabase, anvil: &Anvil) -> Result<()> {
 
 #[tokio::test]
 async fn a_lagging_head_leaves_pending_rows_above_it() -> Result<()> {
-    with_database(|database| Box::pin(run_lagging_head_scenario(&database.app_pool))).await
+    with_database(async |database| run_lagging_head_scenario(&database.app_pool).await).await
 }
 
 async fn run_lagging_head_scenario(pool: &sqlx::PgPool) -> Result<()> {

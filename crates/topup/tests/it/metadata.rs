@@ -130,10 +130,7 @@ fn ensure_invalid(status: StatusCode, answer: &Value, param: &str) -> Result<()>
 
 #[tokio::test]
 async fn metadata_is_set_merged_unset_and_copied_from_deposit_address() -> Result<()> {
-    let Some(database) = TestDatabase::create().await? else {
-        return Ok(());
-    };
-    let result = async {
+    support::with_database(async |database| {
         let pool = &database.app_pool;
         seed::initialize_dual_chain(pool, 1).await?;
         let account = seed::create_account(
@@ -466,10 +463,8 @@ async fn metadata_is_set_merged_unset_and_copied_from_deposit_address() -> Resul
             }
         }
         Ok(())
-    }
-    .await;
-    let cleanup = database.cleanup().await;
-    result.and(cleanup)
+    })
+    .await
 }
 
 fn router(pool: &sqlx::PgPool, route: &RouteFile) -> Result<axum::Router> {

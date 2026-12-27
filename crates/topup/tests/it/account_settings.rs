@@ -24,8 +24,7 @@ const TEST_CHAIN: u64 = 11_155_111;
 
 #[tokio::test]
 async fn a_new_account_accepts_nothing_until_it_configures_its_payment_settings() -> Result<()> {
-    with_database(|database| {
-        Box::pin(async move {
+    with_database(async |database| {
             let pool = &database.app_pool;
             let fixture = Fixture::new(pool).await?;
             let (status, settings) = fixture
@@ -111,14 +110,12 @@ async fn a_new_account_accepts_nothing_until_it_configures_its_payment_settings(
             ensure!(fixture.quote_error().await? == "asset_not_accepted");
             Ok(())
         })
-    })
     .await
 }
 
 #[tokio::test]
 async fn payment_settings_are_validated_against_the_catalog_and_its_bounds() -> Result<()> {
-    with_database(|database| {
-        Box::pin(async move {
+    with_database(async |database| {
             let pool = &database.app_pool;
             let fixture = Fixture::new(pool).await?;
             let asset = |extra: Value| {
@@ -226,91 +223,86 @@ async fn payment_settings_are_validated_against_the_catalog_and_its_bounds() -> 
             ensure!(settings["status"] == "unconfigured", "nothing was written: {settings}");
             Ok(())
         })
-    })
     .await
 }
 
 #[tokio::test]
 async fn a_chain_is_offered_only_with_both_its_settings_and_a_treasury() -> Result<()> {
-    with_database(|database| {
-        Box::pin(async move {
-            let pool = &database.app_pool;
-            let fixture = Fixture::new(pool).await?;
-            // The test mode's chain is configured, but has no treasury yet.
-            let test_key = seed::create_api_key(pool, fixture.account.id, false).await?;
-            let (status, settings) = fixture
-                .request_with(
-                    &test_key,
-                    Method::POST,
-                    "/v1/payment_settings",
-                    json!({"chains": [{"chain_id": TEST_CHAIN, "assets": [{"asset": "pha"}]}]}),
-                )
-                .await?;
-            ensure!(status == StatusCode::OK, "{settings}");
-            ensure!(settings["livemode"] == false);
-            ensure!(
-                settings["available"][0]["status"] == "treasury_not_set",
-                "{settings}"
-            );
-            let (_, config) = fixture
-                .request_with(&test_key, Method::GET, "/v1/config", Value::Null)
-                .await?;
-            ensure!(config["assets"] == json!([]), "{config}");
-            let (status, body) = fixture
-                .request_with(
-                    &test_key,
-                    Method::POST,
-                    "/v1/quotes",
-                    json!({"client_reference_id": "team-42", "amount": 1000, "currency": "usd",
-                           "chain_id": TEST_CHAIN, "asset": "pha"}),
-                )
-                .await?;
-            ensure!(status == StatusCode::BAD_REQUEST, "{body}");
-            ensure!(body["error"]["code"] == "treasury_not_set", "{body}");
-
-            // With a treasury the chain is active; the live mode's settings are untouched.
-            seed::set_treasury(
-                pool,
-                fixture.account.id,
-                false,
-                TEST_CHAIN,
-                seed::FIXTURE_TREASURY,
+    with_database(async |database| {
+        let pool = &database.app_pool;
+        let fixture = Fixture::new(pool).await?;
+        // The test mode's chain is configured, but has no treasury yet.
+        let test_key = seed::create_api_key(pool, fixture.account.id, false).await?;
+        let (status, settings) = fixture
+            .request_with(
+                &test_key,
+                Method::POST,
+                "/v1/payment_settings",
+                json!({"chains": [{"chain_id": TEST_CHAIN, "assets": [{"asset": "pha"}]}]}),
             )
             .await?;
-            let (_, settings) = fixture
-                .request_with(&test_key, Method::GET, "/v1/payment_settings", Value::Null)
-                .await?;
-            ensure!(settings["available"][0]["status"] == "active", "{settings}");
-            let (_, config) = fixture
-                .request_with(&test_key, Method::GET, "/v1/config", Value::Null)
-                .await?;
-            ensure!(config["assets"][0]["chain_id"] == TEST_CHAIN, "{config}");
-            ensure!(fixture.config_assets().await?.is_empty());
-            Ok(())
-        })
+        ensure!(status == StatusCode::OK, "{settings}");
+        ensure!(settings["livemode"] == false);
+        ensure!(
+            settings["available"][0]["status"] == "treasury_not_set",
+            "{settings}"
+        );
+        let (_, config) = fixture
+            .request_with(&test_key, Method::GET, "/v1/config", Value::Null)
+            .await?;
+        ensure!(config["assets"] == json!([]), "{config}");
+        let (status, body) = fixture
+            .request_with(
+                &test_key,
+                Method::POST,
+                "/v1/quotes",
+                json!({"client_reference_id": "team-42", "amount": 1000, "currency": "usd",
+                           "chain_id": TEST_CHAIN, "asset": "pha"}),
+            )
+            .await?;
+        ensure!(status == StatusCode::BAD_REQUEST, "{body}");
+        ensure!(body["error"]["code"] == "treasury_not_set", "{body}");
+
+        // With a treasury the chain is active; the live mode's settings are untouched.
+        seed::set_treasury(
+            pool,
+            fixture.account.id,
+            false,
+            TEST_CHAIN,
+            seed::FIXTURE_TREASURY,
+        )
+        .await?;
+        let (_, settings) = fixture
+            .request_with(&test_key, Method::GET, "/v1/payment_settings", Value::Null)
+            .await?;
+        ensure!(settings["available"][0]["status"] == "active", "{settings}");
+        let (_, config) = fixture
+            .request_with(&test_key, Method::GET, "/v1/config", Value::Null)
+            .await?;
+        ensure!(config["assets"][0]["chain_id"] == TEST_CHAIN, "{config}");
+        ensure!(fixture.config_assets().await?.is_empty());
+        Ok(())
     })
     .await
 }
 
 #[tokio::test]
 async fn the_account_has_no_confirmation_policies_any_more() -> Result<()> {
-    with_database(|database| {
-        Box::pin(async move {
-            let fixture = Fixture::new(&database.app_pool).await?;
-            let (status, account) = fixture
-                .request(Method::GET, "/v1/account", Value::Null)
-                .await?;
-            ensure!(status == StatusCode::OK, "{account}");
-            ensure!(account.get("confirmation_policies").is_none(), "{account}");
-            let (status, body) = fixture
-                .post(
-                    "/v1/account",
-                    json!({"confirmation_policies": [{"chain_id": 1, "confirmations": "12"}]}),
-                )
-                .await?;
-            ensure!(status == StatusCode::NOT_FOUND, "{body}");
-            Ok(())
-        })
+    with_database(async |database| {
+        let fixture = Fixture::new(&database.app_pool).await?;
+        let (status, account) = fixture
+            .request(Method::GET, "/v1/account", Value::Null)
+            .await?;
+        ensure!(status == StatusCode::OK, "{account}");
+        ensure!(account.get("confirmation_policies").is_none(), "{account}");
+        let (status, body) = fixture
+            .post(
+                "/v1/account",
+                json!({"confirmation_policies": [{"chain_id": 1, "confirmations": "12"}]}),
+            )
+            .await?;
+        ensure!(status == StatusCode::NOT_FOUND, "{body}");
+        Ok(())
     })
     .await
 }
@@ -318,75 +310,67 @@ async fn the_account_has_no_confirmation_policies_any_more() -> Result<()> {
 /// Historical legacy revisions continue to govern bound deposits after the account changes.
 #[tokio::test]
 async fn legacy_revisions_keep_the_terms_of_their_bound_deposits() -> Result<()> {
-    with_database(|database| {
-        Box::pin(async move {
-            let pool = &database.app_pool;
-            let fixture = Fixture::new(pool).await?;
-            sqlx::query("UPDATE accounts SET contact = $2, due_diligence = $3 WHERE id = $1")
-                .bind(fixture.account.id)
-                .bind(json!({"name": "Merchant", "email": "security@merchant.example"}))
-                .bind(
-                    json!({"reference": "DD-1", "reviewed_at": "2026-10-01", "reviewed_by": "ops"}),
-                )
-                .execute(&database.owner_pool)
-                .await?;
-            let route = fixture
-                .routes
-                .current_in(true)
-                .next()
-                .context("live route")?;
-            let (_, deposit) = seed_payment(pool, fixture.account.id, route, 0x35).await?;
-            let mut document =
-                topup::payment_config::Document::accepting_all(&fixture.routes, true);
-            document
-                .chains
-                .first_mut()
-                .context("accepted chain")?
-                .confirmations = Some(topup_core::route::Confirmations::Depth(12));
-            let legacy = uuid::Uuid::new_v4();
-            sqlx::query(
-                "INSERT INTO payment_settings_revisions \
-                 (id, account_id, livemode, kind, document, created_by) \
-                 VALUES ($1, $2, true, 'legacy', $3, 'system')",
-            )
-            .bind(legacy)
+    with_database(async |database| {
+        let pool = &database.app_pool;
+        let fixture = Fixture::new(pool).await?;
+        sqlx::query("UPDATE accounts SET contact = $2, due_diligence = $3 WHERE id = $1")
             .bind(fixture.account.id)
-            .bind(sqlx::types::Json(&document))
+            .bind(json!({"name": "Merchant", "email": "security@merchant.example"}))
+            .bind(json!({"reference": "DD-1", "reviewed_at": "2026-10-01", "reviewed_by": "ops"}))
             .execute(&database.owner_pool)
             .await?;
-            sqlx::query("UPDATE deposits SET settings_revision_id = $2 WHERE id = $1")
-                .bind(deposit)
-                .bind(legacy)
-                .execute(&database.owner_pool)
-                .await?;
-            fixture.accept_the_live_route().await?;
-            let mut connection = pool.acquire().await?;
-            let binding = topup::payment_config::deposit_binding(&mut connection, deposit).await?;
-            ensure!(
-                binding
-                    == topup::payment_config::Binding::Revision {
-                        id: legacy,
-                        document
-                    }
-            );
-            let terms =
-                topup::payment_config::deposit_terms(&mut connection, &fixture.routes, deposit)
-                    .await?
-                    .context("the legacy revision accepts the deposit")?;
-            ensure!(terms.confirmations == topup_core::route::Confirmations::Depth(12));
-            let path = format!("/v1/admin/accounts/{}", fixture.account.public_id);
-            let (status, account) = fixture.admin(Method::GET, &path, Value::Null).await?;
-            ensure!(status == StatusCode::OK, "{account}");
-            let settings = account["payment_settings"]
-                .as_object()
-                .context("payment settings")?;
-            ensure!(
-                settings.len() == 2
-                    && settings.contains_key("live")
-                    && settings.contains_key("test")
-            );
-            Ok(())
-        })
+        let route = fixture
+            .routes
+            .current_in(true)
+            .next()
+            .context("live route")?;
+        let (_, deposit) = seed_payment(pool, fixture.account.id, route, 0x35).await?;
+        let mut document = topup::payment_config::Document::accepting_all(&fixture.routes, true);
+        document
+            .chains
+            .first_mut()
+            .context("accepted chain")?
+            .confirmations = Some(topup_core::route::Confirmations::Depth(12));
+        let legacy = uuid::Uuid::new_v4();
+        sqlx::query(
+            "INSERT INTO payment_settings_revisions \
+                 (id, account_id, livemode, kind, document, created_by) \
+                 VALUES ($1, $2, true, 'legacy', $3, 'system')",
+        )
+        .bind(legacy)
+        .bind(fixture.account.id)
+        .bind(sqlx::types::Json(&document))
+        .execute(&database.owner_pool)
+        .await?;
+        sqlx::query("UPDATE deposits SET settings_revision_id = $2 WHERE id = $1")
+            .bind(deposit)
+            .bind(legacy)
+            .execute(&database.owner_pool)
+            .await?;
+        fixture.accept_the_live_route().await?;
+        let mut connection = pool.acquire().await?;
+        let binding = topup::payment_config::deposit_binding(&mut connection, deposit).await?;
+        ensure!(
+            binding
+                == topup::payment_config::Binding::Revision {
+                    id: legacy,
+                    document
+                }
+        );
+        let terms = topup::payment_config::deposit_terms(&mut connection, &fixture.routes, deposit)
+            .await?
+            .context("the legacy revision accepts the deposit")?;
+        ensure!(terms.confirmations == topup_core::route::Confirmations::Depth(12));
+        let path = format!("/v1/admin/accounts/{}", fixture.account.public_id);
+        let (status, account) = fixture.admin(Method::GET, &path, Value::Null).await?;
+        ensure!(status == StatusCode::OK, "{account}");
+        let settings = account["payment_settings"]
+            .as_object()
+            .context("payment settings")?;
+        ensure!(
+            settings.len() == 2 && settings.contains_key("live") && settings.contains_key("test")
+        );
+        Ok(())
     })
     .await
 }
@@ -395,68 +379,66 @@ async fn legacy_revisions_keep_the_terms_of_their_bound_deposits() -> Result<()>
 /// first's commit and then reads the revision it wrote (design §4, §7).
 #[tokio::test]
 async fn concurrent_payment_settings_writes_apply_one_after_the_other() -> Result<()> {
-    with_database(|database| {
-        Box::pin(async move {
-            let pool = &database.app_pool;
-            let fixture = Fixture::new(pool).await?;
-            let scope = topup::tenancy::Scope::new(fixture.account.id, true);
-            // Queue two real POSTs behind a recorder's state lock, in a known order.
-            let mut recorder = pool.begin().await?;
-            topup::payment_config::load_for_share(&mut recorder, scope).await?;
-            let post = |document: Value| {
-                let app = fixture.app.clone();
-                let key = fixture.live_key.clone();
-                tokio::spawn(async move {
-                    let response = app
-                        .oneshot(merchant_request(
-                            Method::POST,
-                            "/v1/payment_settings",
-                            serde_json::to_vec(&document)?,
-                            &key,
-                        ))
-                        .await?;
-                    let status = response.status();
-                    let bytes = to_bytes(response.into_body(), 1_048_576).await?;
-                    anyhow::Ok((status, serde_json::from_slice::<Value>(&bytes)?))
-                })
-            };
-            let first = post(json!({"chains": [{"chain_id": 1,
+    with_database(async |database| {
+        let pool = &database.app_pool;
+        let fixture = Fixture::new(pool).await?;
+        let scope = topup::tenancy::Scope::new(fixture.account.id, true);
+        // Queue two real POSTs behind a recorder's state lock, in a known order.
+        let mut recorder = pool.begin().await?;
+        topup::payment_config::load_for_share(&mut recorder, scope).await?;
+        let post = |document: Value| {
+            let app = fixture.app.clone();
+            let key = fixture.live_key.clone();
+            tokio::spawn(async move {
+                let response = app
+                    .oneshot(merchant_request(
+                        Method::POST,
+                        "/v1/payment_settings",
+                        serde_json::to_vec(&document)?,
+                        &key,
+                    ))
+                    .await?;
+                let status = response.status();
+                let bytes = to_bytes(response.into_body(), 1_048_576).await?;
+                anyhow::Ok((status, serde_json::from_slice::<Value>(&bytes)?))
+            })
+        };
+        let first = post(json!({"chains": [{"chain_id": 1,
                                                  "assets": [{"asset": "pha"}]}]}));
-            wait_for_settings_writers(&database.owner_pool, 1).await?;
-            let second = post(json!({"chains": []}));
-            wait_for_settings_writers(&database.owner_pool, 2).await?;
-            recorder.commit().await?;
-            let (status, settings) =
-                tokio::time::timeout(std::time::Duration::from_secs(5), first).await???;
-            ensure!(status == StatusCode::OK, "{settings}");
-            ensure!(settings["chains"][0]["chain_id"] == 1, "{settings}");
-            let (status, settings) =
-                tokio::time::timeout(std::time::Duration::from_secs(5), second).await???;
-            ensure!(status == StatusCode::OK, "{settings}");
-            ensure!(settings["chains"] == json!([]), "{settings}");
-            let (_, current) = fixture
-                .request(Method::GET, "/v1/payment_settings", Value::Null)
-                .await?;
-            ensure!(current["revision"] == settings["revision"], "{current}");
-            ensure!(current["chains"] == json!([]), "{current}");
-            let events: i64 = sqlx::query_scalar(
-                "SELECT count(*) FROM events WHERE account_id = $1 AND livemode \
+        wait_for_settings_writers(&database.owner_pool, 1).await?;
+        let second = post(json!({"chains": []}));
+        wait_for_settings_writers(&database.owner_pool, 2).await?;
+        recorder.commit().await?;
+        let (status, settings) =
+            tokio::time::timeout(std::time::Duration::from_secs(5), first).await???;
+        ensure!(status == StatusCode::OK, "{settings}");
+        ensure!(settings["chains"][0]["chain_id"] == 1, "{settings}");
+        let (status, settings) =
+            tokio::time::timeout(std::time::Duration::from_secs(5), second).await???;
+        ensure!(status == StatusCode::OK, "{settings}");
+        ensure!(settings["chains"] == json!([]), "{settings}");
+        let (_, current) = fixture
+            .request(Method::GET, "/v1/payment_settings", Value::Null)
+            .await?;
+        ensure!(current["revision"] == settings["revision"], "{current}");
+        ensure!(current["chains"] == json!([]), "{current}");
+        let events: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM events WHERE account_id = $1 AND livemode \
                  AND type = 'payment_settings.updated'",
-            )
-            .bind(fixture.account.id)
-            .fetch_one(pool)
-            .await?;
-            ensure!(events == 2);
-            let written: i64 = sqlx::query_scalar(
-                "SELECT count(*) FROM payment_settings_revisions \
+        )
+        .bind(fixture.account.id)
+        .fetch_one(pool)
+        .await?;
+        ensure!(events == 2);
+        let written: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM payment_settings_revisions \
                  WHERE account_id = $1 AND livemode AND kind = 'configured'",
-            )
-            .bind(fixture.account.id)
-            .fetch_one(pool)
-            .await?;
-            ensure!(written == 2);
-            Ok(())
-        })
+        )
+        .bind(fixture.account.id)
+        .fetch_one(pool)
+        .await?;
+        ensure!(written == 2);
+        Ok(())
     })
     .await
 }
@@ -485,42 +467,39 @@ async fn wait_for_settings_writers(pool: &sqlx::PgPool, count: i64) -> Result<()
 /// now (design §8).
 #[tokio::test]
 async fn a_quote_shows_the_terms_it_was_issued_with_after_the_floor_rises() -> Result<()> {
-    with_database(|database| {
-        Box::pin(async move {
-            let pool = &database.app_pool;
-            let (account, live_key) = Fixture::seed_account(pool).await?;
-            let issued = live_route(1, "2", "")?;
-            let (address_id, _) = seed_payment(pool, account.id, &issued, 0x31).await?;
-            let quote: uuid::Uuid =
-                sqlx::query_scalar("SELECT quote_id FROM addresses WHERE id = $1")
-                    .bind(address_id)
-                    .fetch_one(pool)
-                    .await?;
-            sqlx::query("UPDATE quotes SET terms = $2 WHERE id = $1")
-                .bind(quote)
-                .bind(serde_json::to_value(
-                    topup::payment_config::Terms::defaults(&issued),
-                )?)
-                .execute(&database.owner_pool)
-                .await?;
-            // The operator now credits the chain at five confirmations.
-            let fixture = Fixture::for_account(
-                pool,
-                account,
-                live_key,
-                Fixture::catalog(vec![live_route(1, "5", "")?])?,
-            )?;
-            let (status, object) = fixture
-                .request(
-                    Method::GET,
-                    &format!("/v1/quotes/{}", topup::locks::quote_id(quote)),
-                    Value::Null,
-                )
-                .await?;
-            ensure!(status == StatusCode::OK, "{object}");
-            ensure!(object["terms"]["confirmations"] == "2", "{object}");
-            Ok(())
-        })
+    with_database(async |database| {
+        let pool = &database.app_pool;
+        let (account, live_key) = Fixture::seed_account(pool).await?;
+        let issued = live_route(1, "2", "")?;
+        let (address_id, _) = seed_payment(pool, account.id, &issued, 0x31).await?;
+        let quote: uuid::Uuid = sqlx::query_scalar("SELECT quote_id FROM addresses WHERE id = $1")
+            .bind(address_id)
+            .fetch_one(pool)
+            .await?;
+        sqlx::query("UPDATE quotes SET terms = $2 WHERE id = $1")
+            .bind(quote)
+            .bind(serde_json::to_value(
+                topup::payment_config::Terms::defaults(&issued),
+            )?)
+            .execute(&database.owner_pool)
+            .await?;
+        // The operator now credits the chain at five confirmations.
+        let fixture = Fixture::for_account(
+            pool,
+            account,
+            live_key,
+            Fixture::catalog(vec![live_route(1, "5", "")?])?,
+        )?;
+        let (status, object) = fixture
+            .request(
+                Method::GET,
+                &format!("/v1/quotes/{}", topup::locks::quote_id(quote)),
+                Value::Null,
+            )
+            .await?;
+        ensure!(status == StatusCode::OK, "{object}");
+        ensure!(object["terms"]["confirmations"] == "2", "{object}");
+        Ok(())
     })
     .await
 }
@@ -531,162 +510,156 @@ async fn a_quote_shows_the_terms_it_was_issued_with_after_the_floor_rises() -> R
 /// and the pair whose terms the new bound breaks is disabled and reported.
 #[tokio::test]
 async fn the_operator_tightens_the_floor_and_a_bound_in_a_new_route_version() -> Result<()> {
-    with_database(|database| {
-        Box::pin(async move {
-            let pool = &database.app_pool;
-            let (account, live_key) = Fixture::seed_account(pool).await?;
-            let v1 = live_route(
-                1,
-                "2",
-                "merchant:\n  min_amount: { default: 100 }\n  \
+    with_database(async |database| {
+        let pool = &database.app_pool;
+        let (account, live_key) = Fixture::seed_account(pool).await?;
+        let v1 = live_route(
+            1,
+            "2",
+            "merchant:\n  min_amount: { default: 100 }\n  \
                  min_deposit_atomic: { default: \"20000000000000000000\", \
                  max: \"1000000000000000000000\" }\n  \
                  max_deposit_atomic: { default: \"200000000000000000000000\" }\n  \
                  min_refund_atomic: { default: \"20\" }\n",
-            )?;
-            let v2 = live_route(
-                2,
-                "5",
-                "merchant:\n  min_amount: { default: 100 }\n  \
+        )?;
+        let v2 = live_route(
+            2,
+            "5",
+            "merchant:\n  min_amount: { default: 100 }\n  \
                  min_deposit_atomic: { default: \"20000000000000000000\", \
                  max: \"1000000000000000000000\" }\n  \
                  max_deposit_atomic: { default: \"100000000000000000000\", \
                  max: \"100000000000000000000\" }\n  \
                  min_refund_atomic: { default: \"20\" }\n",
-            )?;
-            let before = Fixture::for_account(
-                pool,
-                account.clone(),
-                live_key.clone(),
-                Fixture::catalog(vec![v1.clone()])?,
-            )?;
-            let (status, settings) = before
-                .post(
-                    "/v1/payment_settings",
-                    json!({"chains": [{"chain_id": 1, "confirmations": "3", "assets": [
+        )?;
+        let before = Fixture::for_account(
+            pool,
+            account.clone(),
+            live_key.clone(),
+            Fixture::catalog(vec![v1.clone()])?,
+        )?;
+        let (status, settings) = before
+            .post(
+                "/v1/payment_settings",
+                json!({"chains": [{"chain_id": 1, "confirmations": "3", "assets": [
                         {"asset": "pha", "min_deposit_atomic": "500000000000000000000"}]}]}),
-                )
-                .await?;
-            ensure!(status == StatusCode::OK, "{settings}");
-            let (_, deposit) = seed_payment(pool, account.id, &v1, 0x32).await?;
+            )
+            .await?;
+        ensure!(status == StatusCode::OK, "{settings}");
+        let (_, deposit) = seed_payment(pool, account.id, &v1, 0x32).await?;
 
-            let after = Fixture::for_account(
-                pool,
-                account.clone(),
-                live_key,
-                Fixture::catalog(vec![v1.clone(), v2.clone()])?,
-            )?;
-            let floor = after.routes.chain(1).context("chain 1")?.confirmations;
-            ensure!(floor == topup_core::route::Confirmations::Depth(5));
-            let mut connection = pool.acquire().await?;
-            let binding = topup::payment_config::deposit_binding(&mut connection, deposit).await?;
-            ensure!(binding.confirmations(1) == Some(topup_core::route::Confirmations::Depth(3)));
-            ensure!(
-                topup::payment_config::required_confirmations(floor, binding.confirmations(1))
-                    == topup_core::route::Confirmations::Depth(5)
-            );
-            // The deposit keeps its version's terms: v1 accepts its merchant's minimum.
-            let terms =
-                topup::payment_config::deposit_terms(&mut connection, &after.routes, deposit)
-                    .await?
-                    .context("the deposit's version accepts it")?;
-            ensure!(terms.max_deposit_atomic == v1.merchant.max_deposit_atomic.default);
+        let after = Fixture::for_account(
+            pool,
+            account.clone(),
+            live_key,
+            Fixture::catalog(vec![v1.clone(), v2.clone()])?,
+        )?;
+        let floor = after.routes.chain(1).context("chain 1")?.confirmations;
+        ensure!(floor == topup_core::route::Confirmations::Depth(5));
+        let mut connection = pool.acquire().await?;
+        let binding = topup::payment_config::deposit_binding(&mut connection, deposit).await?;
+        ensure!(binding.confirmations(1) == Some(topup_core::route::Confirmations::Depth(3)));
+        ensure!(
+            topup::payment_config::required_confirmations(floor, binding.confirmations(1))
+                == topup_core::route::Confirmations::Depth(5)
+        );
+        // The deposit keeps its version's terms: v1 accepts its merchant's minimum.
+        let terms = topup::payment_config::deposit_terms(&mut connection, &after.routes, deposit)
+            .await?
+            .context("the deposit's version accepts it")?;
+        ensure!(terms.max_deposit_atomic == v1.merchant.max_deposit_atomic.default);
 
-            let (status, settings) = after
-                .request(Method::GET, "/v1/payment_settings", Value::Null)
-                .await?;
-            ensure!(status == StatusCode::OK, "{settings}");
-            ensure!(
-                settings["available"][0]["confirmations"]["floor"] == "5",
-                "{settings}"
-            );
-            ensure!(
-                settings["available"][0]["assets"][0]["enabled"] == false,
-                "{settings}"
-            );
-            ensure!(after.config_assets().await?.is_empty());
-            let invalid = topup::payment_config::invalid_pairs(pool, &after.routes).await?;
-            ensure!(
-                invalid
-                    .iter()
-                    .any(|(id, livemode, route, _)| *id == account.id
-                        && *livemode
-                        && *route == v2.route),
-                "{invalid:?}"
-            );
-            // A requirement below the new floor is refused.
-            let (status, refused) = after
-                .post(
-                    "/v1/payment_settings",
-                    json!({"chains": [{"chain_id": 1, "confirmations": "3",
+        let (status, settings) = after
+            .request(Method::GET, "/v1/payment_settings", Value::Null)
+            .await?;
+        ensure!(status == StatusCode::OK, "{settings}");
+        ensure!(
+            settings["available"][0]["confirmations"]["floor"] == "5",
+            "{settings}"
+        );
+        ensure!(
+            settings["available"][0]["assets"][0]["enabled"] == false,
+            "{settings}"
+        );
+        ensure!(after.config_assets().await?.is_empty());
+        let invalid = topup::payment_config::invalid_pairs(pool, &after.routes).await?;
+        ensure!(
+            invalid
+                .iter()
+                .any(|(id, livemode, route, _)| *id == account.id
+                    && *livemode
+                    && *route == v2.route),
+            "{invalid:?}"
+        );
+        // A requirement below the new floor is refused.
+        let (status, refused) = after
+            .post(
+                "/v1/payment_settings",
+                json!({"chains": [{"chain_id": 1, "confirmations": "3",
                                        "assets": [{"asset": "pha"}]}]}),
-                )
-                .await?;
-            ensure!(status == StatusCode::BAD_REQUEST, "{refused}");
-            ensure!(
-                refused["error"]["param"] == "chains[0][confirmations]",
-                "{refused}"
-            );
-            Ok(())
-        })
+            )
+            .await?;
+        ensure!(status == StatusCode::BAD_REQUEST, "{refused}");
+        ensure!(
+            refused["error"]["param"] == "chains[0][confirmations]",
+            "{refused}"
+        );
+        Ok(())
     })
     .await
 }
 
 #[tokio::test]
 async fn a_merchant_pauses_its_own_quotes_and_never_lifts_the_operators_pause() -> Result<()> {
-    with_database(|database| {
-        Box::pin(async move {
-            let pool = &database.app_pool;
-            let fixture = Fixture::new(pool).await?;
-            fixture.accept_the_live_route().await?;
-            let (status, account) = fixture
-                .post("/v1/account/pause", json!({"scopes": ["quotes"]}))
-                .await?;
-            ensure!(status == StatusCode::OK, "{account}");
-            ensure!(account["paused_scopes"] == json!(["quotes"]), "{account}");
-            ensure!(fixture.quote_error().await? == "paused");
+    with_database(async |database| {
+        let pool = &database.app_pool;
+        let fixture = Fixture::new(pool).await?;
+        fixture.accept_the_live_route().await?;
+        let (status, account) = fixture
+            .post("/v1/account/pause", json!({"scopes": ["quotes"]}))
+            .await?;
+        ensure!(status == StatusCode::OK, "{account}");
+        ensure!(account["paused_scopes"] == json!(["quotes"]), "{account}");
+        ensure!(fixture.quote_error().await? == "paused");
+        let (status, body) = fixture
+            .post(
+                "/v1/deposit_addresses",
+                json!({"client_reference_id": "team-42"}),
+            )
+            .await?;
+        ensure!(status == StatusCode::BAD_REQUEST && body["error"]["code"] == "paused");
+
+        // The operator pauses too; the merchant's resume lifts only its own pause.
+        seed::set_account_paused_scopes(pool, fixture.account.id, &["quotes".to_owned()]).await?;
+        let (status, account) = fixture
+            .post("/v1/account/resume", json!({"scopes": ["quotes"]}))
+            .await?;
+        ensure!(status == StatusCode::OK, "{account}");
+        ensure!(account["paused_scopes"] == json!(["quotes"]), "{account}");
+        ensure!(fixture.quote_error().await? == "paused");
+        let own: Vec<String> =
+            sqlx::query_scalar("SELECT self_paused_scopes FROM accounts WHERE id = $1")
+                .bind(fixture.account.id)
+                .fetch_one(pool)
+                .await
+                .map(|scopes: Vec<String>| scopes)?;
+        ensure!(own.is_empty());
+        seed::set_account_paused_scopes(pool, fixture.account.id, &[]).await?;
+        ensure!(fixture.quote_error().await? != "paused");
+
+        // Only `quotes` is the merchant's to pause.
+        for scopes in [
+            json!(["settlement"]),
+            json!([]),
+            json!(["quotes", "refunds"]),
+        ] {
             let (status, body) = fixture
-                .post(
-                    "/v1/deposit_addresses",
-                    json!({"client_reference_id": "team-42"}),
-                )
+                .post("/v1/account/pause", json!({"scopes": scopes}))
                 .await?;
-            ensure!(status == StatusCode::BAD_REQUEST && body["error"]["code"] == "paused");
-
-            // The operator pauses too; the merchant's resume lifts only its own pause.
-            seed::set_account_paused_scopes(pool, fixture.account.id, &["quotes".to_owned()])
-                .await?;
-            let (status, account) = fixture
-                .post("/v1/account/resume", json!({"scopes": ["quotes"]}))
-                .await?;
-            ensure!(status == StatusCode::OK, "{account}");
-            ensure!(account["paused_scopes"] == json!(["quotes"]), "{account}");
-            ensure!(fixture.quote_error().await? == "paused");
-            let own: Vec<String> =
-                sqlx::query_scalar("SELECT self_paused_scopes FROM accounts WHERE id = $1")
-                    .bind(fixture.account.id)
-                    .fetch_one(pool)
-                    .await
-                    .map(|scopes: Vec<String>| scopes)?;
-            ensure!(own.is_empty());
-            seed::set_account_paused_scopes(pool, fixture.account.id, &[]).await?;
-            ensure!(fixture.quote_error().await? != "paused");
-
-            // Only `quotes` is the merchant's to pause.
-            for scopes in [
-                json!(["settlement"]),
-                json!([]),
-                json!(["quotes", "refunds"]),
-            ] {
-                let (status, body) = fixture
-                    .post("/v1/account/pause", json!({"scopes": scopes}))
-                    .await?;
-                ensure!(status == StatusCode::BAD_REQUEST, "{body}");
-                ensure!(body["error"]["param"] == "scopes");
-            }
-            Ok(())
-        })
+            ensure!(status == StatusCode::BAD_REQUEST, "{body}");
+            ensure!(body["error"]["param"] == "scopes");
+        }
+        Ok(())
     })
     .await
 }

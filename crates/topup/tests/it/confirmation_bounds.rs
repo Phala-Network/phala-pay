@@ -316,124 +316,120 @@ async fn coverage_method_counts_match_normal_and_catchup_budget() -> Result<()> 
     // Normal coverage reaches the checkpoint and reuses its header; catch-up needs
     // both its intermediate end and the lagging addresses' common-boundary header.
     for (checkpoint, windows, headers) in [(3_000, 1, 0), (40_000, 7, 2)] {
-        with_database(|d| {
-            Box::pin(async move {
-                let pool = &d.app_pool;
-                let f = fixture(pool, Confirmations::Depth(2), 1).await?;
-                let customer_id: Uuid =
-                    sqlx::query_scalar("SELECT customer_id FROM deposits WHERE id=$1")
-                        .bind(f.id)
-                        .fetch_one(pool)
-                        .await?;
-                let lagging = seed::insert_address(
-                    pool,
-                    &NewAddress {
-                        id: Uuid::new_v4(),
-                        customer_id,
-                        chain_id: 1,
-                        route: f.route.route.clone(),
-                        salt: hash(2),
-                        address: Address::repeat_byte(3),
-                    },
-                )
-                .await?;
-                sqlx::query(
-                    "UPDATE addresses SET created_block=CASE WHEN id=$1 THEN 1 ELSE 100 END",
-                )
-                .bind(lagging.id)
-                .execute(pool)
-                .await?;
-                db::chain_reads::initialize_coverage(
-                    pool,
-                    1,
-                    db::chain_reads::Boundary {
-                        number: 99,
-                        hash: hash(99),
-                        time: f.log.block_time,
-                    },
-                )
-                .await?;
-                sqlx::query("UPDATE addresses SET dual_covered_through=99 WHERE id<>$1")
-                    .bind(lagging.id)
-                    .execute(pool)
-                    .await?;
-                db::chain_reads::advance_checkpoint(
-                    pool,
-                    1,
-                    db::chain_reads::Boundary {
-                        number: checkpoint,
-                        hash: hash(checkpoint),
-                        time: f.log.block_time,
-                    },
-                )
-                .await?;
-                let state = Rpc {
-                    chain: 1,
-                    methods: Arc::new([AtomicU64::new(0), AtomicU64::new(0)]),
-                    heads: Arc::new([AtomicU64::new(checkpoint), AtomicU64::new(checkpoint)]),
-                    checks: Arc::new(Mutex::new([Vec::new(), Vec::new()])),
-                    clock: Arc::new(AtomicU64::new(0)),
-                    head_time: 0,
-                    head_fault: Arc::new(Mutex::new([0; 2])),
-                    transfer: Arc::new(Mutex::new([Some(f.log.clone()), Some(f.log.clone())])),
-                };
-                let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
-                let addr = listener.local_addr()?;
-                let cancel = CancellationToken::new();
-                let shutdown = cancel.clone();
-                let app = axum::Router::new()
-                    .route("/{endpoint}", axum::routing::post(rpc))
-                    .with_state(state.clone());
-                let server = tokio::spawn(async move {
-                    axum::serve(listener, app)
-                        .with_graceful_shutdown(shutdown.cancelled_owned())
-                        .await
-                });
-                let result = async {
-                    let reader = |e| -> Result<_> {
-                        Ok(FinalizedReader::new(Arc::new(EvmClient::new(&format!(
-                            "http://{addr}/{e}"
-                        ))?)))
-                    };
-                    let read = reader(0)?;
-                    let verify = reader(1)?;
-                    let chains = topup::scanner::chain_routes(
-                        &RouteSet::new(vec![f.route.clone()]).map_err(anyhow::Error::msg)?,
-                    );
-                    topup::scanner::coverage_once(pool, &read, &verify, &chains[0]).await?;
-                    // Two recipient sets, each split into ceil(L/3000) windows with one
-                    // Transfer and one factory query. Headers use the actual boundaries;
-                    // the retained RPC.md allowance is two. This omitted unmarked deposit
-                    // additionally needs one receipt, header and transaction per endpoint.
-                    let expected = headers + 2 * 2 * windows + 3;
-                    for (endpoint, count) in state.methods.iter().enumerate() {
-                        ensure!(
-                            count.load(Ordering::SeqCst) == expected,
-                            "checkpoint {checkpoint} endpoint {endpoint}: expected {expected}, got {}",
-                            count.load(Ordering::SeqCst)
-                        );
-                    }
-                    let marked: bool = sqlx::query_scalar(
-                        "SELECT dual_verified_at IS NOT NULL FROM deposits WHERE id=$1",
-                    )
+        with_database(async |d| {
+            let pool = &d.app_pool;
+            let f = fixture(pool, Confirmations::Depth(2), 1).await?;
+            let customer_id: Uuid =
+                sqlx::query_scalar("SELECT customer_id FROM deposits WHERE id=$1")
                     .bind(f.id)
                     .fetch_one(pool)
                     .await?;
+            let lagging = seed::insert_address(
+                pool,
+                &NewAddress {
+                    id: Uuid::new_v4(),
+                    customer_id,
+                    chain_id: 1,
+                    route: f.route.route.clone(),
+                    salt: hash(2),
+                    address: Address::repeat_byte(3),
+                },
+            )
+            .await?;
+            sqlx::query("UPDATE addresses SET created_block=CASE WHEN id=$1 THEN 1 ELSE 100 END")
+                .bind(lagging.id)
+                .execute(pool)
+                .await?;
+            db::chain_reads::initialize_coverage(
+                pool,
+                1,
+                db::chain_reads::Boundary {
+                    number: 99,
+                    hash: hash(99),
+                    time: f.log.block_time,
+                },
+            )
+            .await?;
+            sqlx::query("UPDATE addresses SET dual_covered_through=99 WHERE id<>$1")
+                .bind(lagging.id)
+                .execute(pool)
+                .await?;
+            db::chain_reads::advance_checkpoint(
+                pool,
+                1,
+                db::chain_reads::Boundary {
+                    number: checkpoint,
+                    hash: hash(checkpoint),
+                    time: f.log.block_time,
+                },
+            )
+            .await?;
+            let state = Rpc {
+                chain: 1,
+                methods: Arc::new([AtomicU64::new(0), AtomicU64::new(0)]),
+                heads: Arc::new([AtomicU64::new(checkpoint), AtomicU64::new(checkpoint)]),
+                checks: Arc::new(Mutex::new([Vec::new(), Vec::new()])),
+                clock: Arc::new(AtomicU64::new(0)),
+                head_time: 0,
+                head_fault: Arc::new(Mutex::new([0; 2])),
+                transfer: Arc::new(Mutex::new([Some(f.log.clone()), Some(f.log.clone())])),
+            };
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+            let addr = listener.local_addr()?;
+            let cancel = CancellationToken::new();
+            let shutdown = cancel.clone();
+            let app = axum::Router::new()
+                .route("/{endpoint}", axum::routing::post(rpc))
+                .with_state(state.clone());
+            let server = tokio::spawn(async move {
+                axum::serve(listener, app)
+                    .with_graceful_shutdown(shutdown.cancelled_owned())
+                    .await
+            });
+            let result = async {
+                let reader = |e| -> Result<_> {
+                    Ok(FinalizedReader::new(Arc::new(EvmClient::new(&format!(
+                        "http://{addr}/{e}"
+                    ))?)))
+                };
+                let read = reader(0)?;
+                let verify = reader(1)?;
+                let chains = topup::scanner::chain_routes(
+                    &RouteSet::new(vec![f.route.clone()]).map_err(anyhow::Error::msg)?,
+                );
+                topup::scanner::coverage_once(pool, &read, &verify, &chains[0]).await?;
+                // Two recipient sets, each split into ceil(L/3000) windows with one
+                // Transfer and one factory query. Headers use the actual boundaries;
+                // the retained RPC.md allowance is two. This omitted unmarked deposit
+                // additionally needs one receipt, header and transaction per endpoint.
+                let expected = headers + 2 * 2 * windows + 3;
+                for (endpoint, count) in state.methods.iter().enumerate() {
                     ensure!(
-                        marked,
-                        "in-range deposit omitted by both logs was not verified"
+                        count.load(Ordering::SeqCst) == expected,
+                        "checkpoint {checkpoint} endpoint {endpoint}: expected {expected}, got {}",
+                        count.load(Ordering::SeqCst)
                     );
-                    ensure!(
-                        state.checks.lock().unwrap().iter().all(Vec::is_empty),
-                        "coverage repeated checkpoint head probes"
-                    );
-                    Ok::<_, anyhow::Error>(())
                 }
-                .await;
-                cancel.cancel();
-                server.await??;
-                result
-            })
+                let marked: bool = sqlx::query_scalar(
+                    "SELECT dual_verified_at IS NOT NULL FROM deposits WHERE id=$1",
+                )
+                .bind(f.id)
+                .fetch_one(pool)
+                .await?;
+                ensure!(
+                    marked,
+                    "in-range deposit omitted by both logs was not verified"
+                );
+                ensure!(
+                    state.checks.lock().unwrap().iter().all(Vec::is_empty),
+                    "coverage repeated checkpoint head probes"
+                );
+                Ok::<_, anyhow::Error>(())
+            }
+            .await;
+            cancel.cancel();
+            server.await??;
+            result
         })
         .await?;
     }
@@ -507,7 +503,7 @@ async fn normal_modes_and_slow_lane_have_hard_method_bounds() -> Result<()> {
         (Confirmations::Safe, 3, 10),
         (Confirmations::Finalized, 7, 10),
     ] {
-        with_database(|ctx|Box::pin(async move {
+        with_database(async |ctx| {
             let p=&ctx.app_pool;let chain=if policy==Confirmations::Safe {8453} else {1};let f=fixture(p,policy,chain).await?;
             run_fixture(p,&f,async |pump,watch,r,_| {
                 let mut now=f.due;
@@ -558,7 +554,7 @@ async fn normal_modes_and_slow_lane_have_hard_method_bounds() -> Result<()> {
                 println!("{policy:?}: normal {normal}, first L day {first_day}, hourly day {carried}; actual methods {total:?}, first terminal {terminal}");
                 Ok(())
             }).await
-        })).await?;
+        }).await?;
     }
     Ok(())
 }
@@ -566,22 +562,20 @@ async fn normal_modes_and_slow_lane_have_hard_method_bounds() -> Result<()> {
 /// The fixture's better head is block 99, 24 s old: block 300 is due 201 blocks of 200 ms after it.
 #[tokio::test]
 async fn base_depth_wait_is_estimated_in_200_ms_blocks() -> Result<()> {
-    with_database(|ctx| {
-        Box::pin(async move {
-            let p = &ctx.app_pool;
-            let f = fixture(p, Confirmations::Depth(201), 8453).await?;
-            run_fixture(p, &f, async |pump, _, r, _| {
-                set_clock(&r, f.due);
-                pump.run_once_at(f.due).await?;
-                let wait = due(p, f.id).await? - f.due;
-                ensure!(
-                    wait == Duration::milliseconds(16_200 + 4_000),
-                    "waits {wait}"
-                );
-                Ok(())
-            })
-            .await
+    with_database(async |ctx| {
+        let p = &ctx.app_pool;
+        let f = fixture(p, Confirmations::Depth(201), 8453).await?;
+        run_fixture(p, &f, async |pump, _, r, _| {
+            set_clock(&r, f.due);
+            pump.run_once_at(f.due).await?;
+            let wait = due(p, f.id).await? - f.due;
+            ensure!(
+                wait == Duration::milliseconds(16_200 + 4_000),
+                "waits {wait}"
+            );
+            Ok(())
         })
+        .await
     })
     .await
 }
@@ -593,56 +587,54 @@ async fn base_lag_recovers_in_normal_window_without_s_and_normal_method_bounds()
         (Confirmations::Safe, 3, 10),
         (Confirmations::Finalized, 7, 10),
     ] {
-        with_database(|ctx| {
-            Box::pin(async move {
-                let p = &ctx.app_pool;
-                let f = fixture(p, policy, 8453).await?;
-                run_fixture(p, &f, async |pump, watch, r, _| {
-                    let mut now = f.due;
-                    for index in 0..probes {
-                        if index == probes - 1 {
-                            for h in r.heads.iter() {
-                                h.store(200, Ordering::SeqCst);
-                            }
-                        }
-                        set_clock(&r, now);
-                        pump.run_once_at(now).await?;
-                        if index < probes - 1 {
-                            now = due(p, f.id).await?;
+        with_database(async |ctx| {
+            let p = &ctx.app_pool;
+            let f = fixture(p, policy, 8453).await?;
+            run_fixture(p, &f, async |pump, watch, r, _| {
+                let mut now = f.due;
+                for index in 0..probes {
+                    if index == probes - 1 {
+                        for h in r.heads.iter() {
+                            h.store(200, Ordering::SeqCst);
                         }
                     }
-                    let stored = db::get_deposit(p, f.id).await?.context("deposit")?;
-                    ensure!(
-                        stored.state == DepositState::Confirmed,
-                        "normal did not confirm: {stored:?}"
-                    );
-                    let entries: (Option<DateTime<Utc>>, Option<DateTime<Utc>>) = sqlx::query_as(
-                        "SELECT first_unresolved_at,first_slow_at FROM deposits WHERE id=$1",
-                    )
-                    .bind(f.id)
-                    .fetch_one(p)
+                    set_clock(&r, now);
+                    pump.run_once_at(now).await?;
+                    if index < probes - 1 {
+                        now = due(p, f.id).await?;
+                    }
+                }
+                let stored = db::get_deposit(p, f.id).await?.context("deposit")?;
+                ensure!(
+                    stored.state == DepositState::Confirmed,
+                    "normal did not confirm: {stored:?}"
+                );
+                let entries: (Option<DateTime<Utc>>, Option<DateTime<Utc>>) = sqlx::query_as(
+                    "SELECT first_unresolved_at,first_slow_at FROM deposits WHERE id=$1",
+                )
+                .bind(f.id)
+                .fetch_one(p)
+                .await?;
+                ensure!(entries == (None, None));
+                db::chain_reads::advance_checkpoint(
+                    p,
+                    8453,
+                    db::chain_reads::Boundary {
+                        number: 200,
+                        hash: hash(200),
+                        time: now,
+                    },
+                )
+                .await?;
+                watch
+                    .watch_once_at(8453, now + Duration::seconds(60))
                     .await?;
-                    ensure!(entries == (None, None));
-                    db::chain_reads::advance_checkpoint(
-                        p,
-                        8453,
-                        db::chain_reads::Boundary {
-                            number: 200,
-                            hash: hash(200),
-                            time: now,
-                        },
-                    )
-                    .await?;
-                    watch
-                        .watch_once_at(8453, now + Duration::seconds(60))
-                        .await?;
-                    let actual = counts(&r);
-                    ensure!(actual.into_iter().all(|n| n <= limit));
-                    println!("normal {policy:?}: actual methods {actual:?}, limit {limit}");
-                    Ok(())
-                })
-                .await
+                let actual = counts(&r);
+                ensure!(actual.into_iter().all(|n| n <= limit));
+                println!("normal {policy:?}: actual methods {actual:?}, limit {limit}");
+                Ok(())
             })
+            .await
         })
         .await?;
     }
@@ -652,97 +644,93 @@ async fn base_lag_recovers_in_normal_window_without_s_and_normal_method_bounds()
 #[tokio::test]
 async fn receipt_anomalies_and_price_failure_keep_watcher_ownership_and_one_quota() -> Result<()> {
     for anomaly in ["missing", "disagreement", "changed", "price"] {
-        with_database(|ctx| {
-            Box::pin(async move {
-                let p = &ctx.app_pool;
-                let f = fixture(p, Confirmations::Depth(2), 1).await?;
-                run_fixture(p, &f, async |pump, watch, r, fail| {
-                    for head in r.heads.iter() {
-                        head.store(200, Ordering::SeqCst);
+        with_database(async |ctx| {
+            let p = &ctx.app_pool;
+            let f = fixture(p, Confirmations::Depth(2), 1).await?;
+            run_fixture(p, &f, async |pump, watch, r, fail| {
+                for head in r.heads.iter() {
+                    head.store(200, Ordering::SeqCst);
+                }
+                match anomaly {
+                    "missing" => *r.transfer.lock().expect("fixture") = [None, None],
+                    "disagreement" => {
+                        r.transfer.lock().expect("fixture")[1]
+                            .as_mut()
+                            .expect("transfer")
+                            .amount = AtomicAmount::new(U256::from(2000))
                     }
-                    match anomaly {
-                        "missing" => *r.transfer.lock().expect("fixture") = [None, None],
-                        "disagreement" => {
-                            r.transfer.lock().expect("fixture")[1]
-                                .as_mut()
-                                .expect("transfer")
-                                .amount = AtomicAmount::new(U256::from(2000))
+                    "changed" => {
+                        for l in r.transfer.lock().expect("fixture").iter_mut().flatten() {
+                            l.amount = AtomicAmount::new(U256::from(2000));
                         }
-                        "changed" => {
-                            for l in r.transfer.lock().expect("fixture").iter_mut().flatten() {
-                                l.amount = AtomicAmount::new(U256::from(2000));
-                            }
-                        }
-                        "price" => fail.store(1, Ordering::SeqCst),
-                        _ => unreachable!(),
                     }
-                    pump.run_once_at(f.due).await?;
-                    let entry: Option<DateTime<Utc>> =
-                        sqlx::query_scalar("SELECT first_unresolved_at FROM deposits WHERE id=$1")
-                            .bind(f.id)
-                            .fetch_one(p)
-                            .await?;
-                    ensure!(entry == Some(f.due), "{anomaly} did not enter S");
-                    ensure!(
-                        pump.run_once_at(f.due + Duration::minutes(10)).await?
-                            == topup::pump::RunOnceResult::Idle
-                    );
-                    // Reappearance above the checkpoint remains S; it never hands back to the pump.
-                    *r.transfer.lock().expect("fixture") =
-                        [Some(f.log.clone()), Some(f.log.clone())];
-                    db::chain_reads::advance_checkpoint(
-                        p,
-                        1,
-                        db::chain_reads::Boundary {
-                            number: 90,
-                            hash: hash(90),
-                            time: f.due,
-                        },
-                    )
-                    .await?;
-                    let next = due(p, f.id).await?;
-                    set_clock(&r, next);
-                    ensure!(watch.watch_once_at(1, next).await?.watched == 1);
-                    ensure!(
-                        pump.run_once_at(next + Duration::seconds(2)).await?
-                            == topup::pump::RunOnceResult::Idle
-                    );
-                    fail.store(1, Ordering::SeqCst);
-                    db::chain_reads::advance_checkpoint(
-                        p,
-                        1,
-                        db::chain_reads::Boundary {
-                            number: 200,
-                            hash: hash(200),
-                            time: next,
-                        },
-                    )
-                    .await?;
-                    let next = due(p, f.id).await?;
-                    set_clock(&r, next);
-                    watch.watch_once_at(1, next).await?;
-                    let stored = db::get_deposit(p, f.id).await?.context("price retry")?;
-                    ensure!(stored.final_at.is_some() && stored.state == DepositState::Detected);
-                    let before = counts(&r);
-                    fail.store(0, Ordering::SeqCst);
-                    set_clock(&r, stored.next_attempt_at);
-                    pump.run_once_at(stored.next_attempt_at).await?;
-                    ensure!(counts(&r) == before, "price retry re-read receipt");
-                    ensure!(
-                        db::get_deposit(p, f.id).await?.context("confirmed")?.state
-                            == DepositState::Confirmed
-                    );
-                    let quota: i32 = sqlx::query_scalar(
-                        "SELECT confirm_receipt_checks FROM deposits WHERE id=$1",
-                    )
-                    .bind(f.id)
-                    .fetch_one(p)
-                    .await?;
-                    ensure!(quota == 1);
-                    Ok(())
-                })
-                .await
+                    "price" => fail.store(1, Ordering::SeqCst),
+                    _ => unreachable!(),
+                }
+                pump.run_once_at(f.due).await?;
+                let entry: Option<DateTime<Utc>> =
+                    sqlx::query_scalar("SELECT first_unresolved_at FROM deposits WHERE id=$1")
+                        .bind(f.id)
+                        .fetch_one(p)
+                        .await?;
+                ensure!(entry == Some(f.due), "{anomaly} did not enter S");
+                ensure!(
+                    pump.run_once_at(f.due + Duration::minutes(10)).await?
+                        == topup::pump::RunOnceResult::Idle
+                );
+                // Reappearance above the checkpoint remains S; it never hands back to the pump.
+                *r.transfer.lock().expect("fixture") = [Some(f.log.clone()), Some(f.log.clone())];
+                db::chain_reads::advance_checkpoint(
+                    p,
+                    1,
+                    db::chain_reads::Boundary {
+                        number: 90,
+                        hash: hash(90),
+                        time: f.due,
+                    },
+                )
+                .await?;
+                let next = due(p, f.id).await?;
+                set_clock(&r, next);
+                ensure!(watch.watch_once_at(1, next).await?.watched == 1);
+                ensure!(
+                    pump.run_once_at(next + Duration::seconds(2)).await?
+                        == topup::pump::RunOnceResult::Idle
+                );
+                fail.store(1, Ordering::SeqCst);
+                db::chain_reads::advance_checkpoint(
+                    p,
+                    1,
+                    db::chain_reads::Boundary {
+                        number: 200,
+                        hash: hash(200),
+                        time: next,
+                    },
+                )
+                .await?;
+                let next = due(p, f.id).await?;
+                set_clock(&r, next);
+                watch.watch_once_at(1, next).await?;
+                let stored = db::get_deposit(p, f.id).await?.context("price retry")?;
+                ensure!(stored.final_at.is_some() && stored.state == DepositState::Detected);
+                let before = counts(&r);
+                fail.store(0, Ordering::SeqCst);
+                set_clock(&r, stored.next_attempt_at);
+                pump.run_once_at(stored.next_attempt_at).await?;
+                ensure!(counts(&r) == before, "price retry re-read receipt");
+                ensure!(
+                    db::get_deposit(p, f.id).await?.context("confirmed")?.state
+                        == DepositState::Confirmed
+                );
+                let quota: i32 =
+                    sqlx::query_scalar("SELECT confirm_receipt_checks FROM deposits WHERE id=$1")
+                        .bind(f.id)
+                        .fetch_one(p)
+                        .await?;
+                ensure!(quota == 1);
+                Ok(())
             })
+            .await
         })
         .await?;
     }
@@ -751,7 +739,7 @@ async fn receipt_anomalies_and_price_failure_keep_watcher_ownership_and_one_quot
 
 #[tokio::test]
 async fn missed_positions_restart_crash_and_stale_claims_never_reset_budgets() -> Result<()> {
-    with_database(|ctx|Box::pin(async move {
+    with_database(async |ctx| {
         use db::confirmation::{self, Reader};
         let p=&ctx.app_pool;let f=fixture(p,Confirmations::Depth(2),1).await?;
         let token=Uuid::new_v4();
@@ -784,112 +772,104 @@ async fn missed_positions_restart_crash_and_stale_claims_never_reset_budgets() -
         ensure!(admitted.is_some(),"crash permanently excluded detected row");
         let history:(i32,i32,DateTime<Utc>)=sqlx::query_as("SELECT confirm_head_checks,confirm_receipt_checks,confirm_deadline_at FROM deposits WHERE id=$1").bind(f.id).fetch_one(p).await?;
         ensure!(history==(6,1,f.due+Duration::seconds(124)));Ok(())
-    })).await
+    }).await
 }
 
 #[tokio::test]
 async fn ineligible_claim_rolls_back_before_pool_releases_connection() -> Result<()> {
-    with_database(|ctx| {
-        Box::pin(async move {
-            use db::confirmation::{self, Reader};
+    with_database(async |ctx| {
+        use db::confirmation::{self, Reader};
 
-            let p = &ctx.app_pool;
-            let f = fixture(p, Confirmations::Depth(2), 1).await?;
-            sqlx::query(
-                "UPDATE deposits SET confirm_receipt_checks=1, finality_check_at=$2 WHERE id=$1",
-            )
-            .bind(f.id)
-            .bind(f.due)
-            .execute(p)
-            .await?;
+        let p = &ctx.app_pool;
+        let f = fixture(p, Confirmations::Depth(2), 1).await?;
+        sqlx::query(
+            "UPDATE deposits SET confirm_receipt_checks=1, finality_check_at=$2 WHERE id=$1",
+        )
+        .bind(f.id)
+        .bind(f.due)
+        .execute(p)
+        .await?;
 
-            let release_seen = Arc::new(Notify::new());
-            let release_gate = Arc::new(Notify::new());
-            let release_count = Arc::new(AtomicU64::new(0));
-            let wait_timeout = std::time::Duration::from_secs(30);
-            let delayed = PgPoolOptions::new()
-                .max_connections(2)
-                .acquire_timeout(std::time::Duration::from_secs(10))
-                // after_release runs before SQLx flushes a dropped transaction's queued ROLLBACK.
-                .after_release({
+        let release_seen = Arc::new(Notify::new());
+        let release_gate = Arc::new(Notify::new());
+        let release_count = Arc::new(AtomicU64::new(0));
+        let wait_timeout = std::time::Duration::from_secs(30);
+        let delayed = PgPoolOptions::new()
+            .max_connections(2)
+            .acquire_timeout(std::time::Duration::from_secs(10))
+            // after_release runs before SQLx flushes a dropped transaction's queued ROLLBACK.
+            .after_release({
+                let release_seen = Arc::clone(&release_seen);
+                let release_gate = Arc::clone(&release_gate);
+                let release_count = Arc::clone(&release_count);
+                move |_connection, _meta| {
                     let release_seen = Arc::clone(&release_seen);
                     let release_gate = Arc::clone(&release_gate);
                     let release_count = Arc::clone(&release_count);
-                    move |_connection, _meta| {
-                        let release_seen = Arc::clone(&release_seen);
-                        let release_gate = Arc::clone(&release_gate);
-                        let release_count = Arc::clone(&release_count);
-                        Box::pin(async move {
-                            if release_count.fetch_add(1, Ordering::SeqCst) == 0 {
-                                release_seen.notify_one();
-                                tokio::time::timeout(wait_timeout, release_gate.notified())
-                                    .await
-                                    .map_err(|_| {
-                                        sqlx::Error::Protocol(
-                                            "timed out waiting for release gate".to_owned(),
-                                        )
-                                    })?;
-                            }
-                            Ok(true)
-                        })
-                    }
-                })
-                .connect(&ctx.app_url)
-                .await?;
+                    Box::pin(async move {
+                        if release_count.fetch_add(1, Ordering::SeqCst) == 0 {
+                            release_seen.notify_one();
+                            tokio::time::timeout(wait_timeout, release_gate.notified())
+                                .await
+                                .map_err(|_| {
+                                    sqlx::Error::Protocol(
+                                        "timed out waiting for release gate".to_owned(),
+                                    )
+                                })?;
+                        }
+                        Ok(true)
+                    })
+                }
+            })
+            .connect(&ctx.app_url)
+            .await?;
 
-            let result: Result<()> = async {
-                let pool = delayed.clone();
-                let first_release = release_seen.notified();
-                let claim = tokio::spawn(async move {
-                    confirmation::claim_read(
-                        &pool,
-                        f.id,
-                        Uuid::new_v4(),
-                        Reader::Confirm(Confirmations::Depth(2)),
-                        f.due,
-                    )
-                    .await
-                });
-                tokio::time::timeout(wait_timeout, first_release)
-                    .await
-                    .context("timed out waiting for first connection release")?;
-                ensure!(
-                    tokio::time::timeout(wait_timeout, claim)
-                        .await
-                        .context("timed out waiting for ineligible claim")???
-                        .is_none(),
-                    "ineligible claim unexpectedly admitted"
-                );
-
-                let watcher = tokio::time::timeout(
-                    wait_timeout,
-                    confirmation::claim_read(
-                        &delayed,
-                        f.id,
-                        Uuid::new_v4(),
-                        Reader::Watcher,
-                        f.due,
-                    ),
+        let result: Result<()> = async {
+            let pool = delayed.clone();
+            let first_release = release_seen.notified();
+            let claim = tokio::spawn(async move {
+                confirmation::claim_read(
+                    &pool,
+                    f.id,
+                    Uuid::new_v4(),
+                    Reader::Confirm(Confirmations::Depth(2)),
+                    f.due,
                 )
                 .await
-                .context("timed out waiting for watcher claim")??;
-                ensure!(watcher.is_some(), "watcher skipped a released row lock");
-                Ok(())
-            }
-            .await;
-            release_gate.notify_one();
-            tokio::time::timeout(wait_timeout, delayed.close())
+            });
+            tokio::time::timeout(wait_timeout, first_release)
                 .await
-                .context("timed out closing delayed pool")?;
-            result
-        })
+                .context("timed out waiting for first connection release")?;
+            ensure!(
+                tokio::time::timeout(wait_timeout, claim)
+                    .await
+                    .context("timed out waiting for ineligible claim")???
+                    .is_none(),
+                "ineligible claim unexpectedly admitted"
+            );
+
+            let watcher = tokio::time::timeout(
+                wait_timeout,
+                confirmation::claim_read(&delayed, f.id, Uuid::new_v4(), Reader::Watcher, f.due),
+            )
+            .await
+            .context("timed out waiting for watcher claim")??;
+            ensure!(watcher.is_some(), "watcher skipped a released row lock");
+            Ok(())
+        }
+        .await;
+        release_gate.notify_one();
+        tokio::time::timeout(wait_timeout, delayed.close())
+            .await
+            .context("timed out closing delayed pool")?;
+        result
     })
     .await
 }
 
 #[tokio::test]
 async fn slow_gauges_are_db_derived_once_only_and_keep_resolved_entries() -> Result<()> {
-    with_database(|ctx|Box::pin(async move {
+    with_database(async |ctx| {
         let p=&ctx.app_pool;let first=fixture(p,Confirmations::Depth(2),1).await?;
         sqlx::query("UPDATE deposits SET first_slow_at=$2,confirm_head_checks=6 WHERE id=$1").bind(first.id).bind(first.due).execute(p).await?;
         let count=async |now| -> Result<(u64,u64)> {
@@ -917,12 +897,12 @@ async fn slow_gauges_are_db_derived_once_only_and_keep_resolved_entries() -> Res
         // Fresh metric collectors read the same DB after all worker objects have gone.
         ensure!(count(now).await?==(1,2));
         ensure!(count(first.due+Duration::days(1)).await?==(1,0),"24h boundary not strict");Ok(())
-    })).await
+    }).await
 }
 
 #[tokio::test]
 async fn nonterminal_price_failure_then_reorg_reverses_with_atomic_successor() -> Result<()> {
-    with_database(|ctx|Box::pin(async move {
+    with_database(async |ctx| {
         let p=&ctx.app_pool;let f=fixture(p,Confirmations::Depth(2),1).await?;
         sqlx::query("UPDATE quotes SET exposure_reserved=true WHERE id=(SELECT a.quote_id FROM addresses a JOIN deposits d ON d.address_id=a.id WHERE d.id=$1)").bind(f.id).execute(p).await?;
         let customer:Uuid=sqlx::query_scalar("SELECT customer_id FROM deposits WHERE id=$1").bind(f.id).fetch_one(p).await?;
@@ -951,13 +931,13 @@ async fn nonterminal_price_failure_then_reorg_reverses_with_atomic_successor() -
             ensure!(db::get_deposit(p,successor).await?.context("confirmed successor")?.state==DepositState::Confirmed);
             Ok(())
         }).await
-    })).await
+    }).await
 }
 
 #[tokio::test]
 async fn watcher_changed_identity_never_confirms_or_values_original() -> Result<()> {
     for field in ["token", "from", "amount"] {
-        with_database(|ctx| Box::pin(async move {
+        with_database(async |ctx| {
             let p = &ctx.app_pool;
             let f = fixture(p, Confirmations::Depth(2), 1).await?;
             sqlx::query("UPDATE deposits SET first_unresolved_at=$2,confirm_receipt_checks=1,finality_check_at=$2 WHERE id=$1")
@@ -991,7 +971,7 @@ async fn watcher_changed_identity_never_confirms_or_values_original() -> Result<
                 ensure!(handed == 0, "changed {field} handed to confirm");
                 Ok(())
             }).await
-        })).await?;
+        }).await?;
     }
     Ok(())
 }
@@ -1000,7 +980,7 @@ async fn watcher_changed_identity_never_confirms_or_values_original() -> Result<
 async fn old_terminal_proof_is_retired_on_s_and_only_fresh_watcher_evidence_is_reused() -> Result<()>
 {
     for legacy in [false, true] {
-        with_database(|ctx| Box::pin(async move {
+        with_database(async |ctx| {
         let p = &ctx.app_pool;
         let mut f = fixture(p, Confirmations::Depth(2), 1).await?;
         // The controlled scheduling clock is in the past so DB-created proofs are fresh.
@@ -1063,14 +1043,14 @@ async fn old_terminal_proof_is_retired_on_s_and_only_fresh_watcher_evidence_is_r
             ensure!(sqlx::query_scalar::<_, Option<DateTime<Utc>>>("SELECT first_unresolved_at FROM deposits WHERE id=$1").bind(f.id).fetch_one(p).await? == entry);
             Ok(())
         }).await
-    })).await?;
+    }).await?;
     }
     Ok(())
 }
 
 #[tokio::test]
 async fn terminal_proof_freshness_boundary_is_inclusive() -> Result<()> {
-    with_database(|ctx| Box::pin(async move {
+    with_database(async |ctx| {
         let p = &ctx.app_pool;
         let f = fixture(p, Confirmations::Depth(2), 1).await?;
         sqlx::query("UPDATE deposits SET first_unresolved_at=$2 WHERE id=$1")
@@ -1089,75 +1069,73 @@ async fn terminal_proof_freshness_boundary_is_inclusive() -> Result<()> {
             ensure!(present == fresh, "freshness boundary");
         }
         Ok(())
-    })).await
+    }).await
 }
 
 #[tokio::test]
 async fn terminal_price_retry_keeps_the_normal_method_ceiling() -> Result<()> {
-    with_database(|ctx| {
-        Box::pin(async move {
-            let p = &ctx.app_pool;
-            let f = fixture(p, Confirmations::Finalized, 1).await?;
-            run_fixture(p, &f, async |pump, watch, r, fail| {
-                fail.store(1, Ordering::SeqCst);
-                let ready_at = f.due + Duration::seconds(6 * 384);
-                for position in 0..7 {
-                    let now = f.due + Duration::seconds(position * 384);
-                    if position == 6 {
-                        for h in r.heads.iter() {
-                            h.store(200, Ordering::SeqCst);
-                        }
+    with_database(async |ctx| {
+        let p = &ctx.app_pool;
+        let f = fixture(p, Confirmations::Finalized, 1).await?;
+        run_fixture(p, &f, async |pump, watch, r, fail| {
+            fail.store(1, Ordering::SeqCst);
+            let ready_at = f.due + Duration::seconds(6 * 384);
+            for position in 0..7 {
+                let now = f.due + Duration::seconds(position * 384);
+                if position == 6 {
+                    for h in r.heads.iter() {
+                        h.store(200, Ordering::SeqCst);
                     }
-                    set_clock(&r, now);
-                    pump.run_once_at(now).await?;
                 }
-                let stored = db::get_deposit(p, f.id).await?.context("price retry")?;
-                ensure!(stored.state == DepositState::Detected && stored.final_at.is_some());
-                db::chain_reads::advance_checkpoint(
-                    p,
-                    1,
-                    db::chain_reads::Boundary {
-                        number: 200,
-                        hash: hash(200),
-                        time: f.due,
-                    },
-                )
-                .await?;
-                let before = counts(&r);
-                ensure!(before == [10, 10] && before.iter().all(|n| *n <= 10));
-                let reference = terminal_reference(p, f.id).await?;
-                for elapsed in [60, 600, 21_600, 86_400] {
-                    let now = ready_at + Duration::seconds(elapsed);
-                    set_clock(&r, now);
-                    ensure!(
-                        watch.watch_once_at(1, now).await?.watched == 0,
-                        "normal terminal proof handed to watcher"
-                    );
-                    pump.run_once_at(now).await?;
-                    ensure!(
-                        counts(&r) == before,
-                        "normal terminal price retry added RPC"
-                    );
-                    ensure!(
-                        terminal_reference(p, f.id).await? == reference,
-                        "price retry replaced its proof or marker"
-                    );
-                }
-                fail.store(0, Ordering::SeqCst);
-                let retry = db::get_deposit(p, f.id)
-                    .await?
-                    .context("retry")?
-                    .next_attempt_at;
-                pump.run_once_at(retry).await?;
+                set_clock(&r, now);
+                pump.run_once_at(now).await?;
+            }
+            let stored = db::get_deposit(p, f.id).await?.context("price retry")?;
+            ensure!(stored.state == DepositState::Detected && stored.final_at.is_some());
+            db::chain_reads::advance_checkpoint(
+                p,
+                1,
+                db::chain_reads::Boundary {
+                    number: 200,
+                    hash: hash(200),
+                    time: f.due,
+                },
+            )
+            .await?;
+            let before = counts(&r);
+            ensure!(before == [10, 10] && before.iter().all(|n| *n <= 10));
+            let reference = terminal_reference(p, f.id).await?;
+            for elapsed in [60, 600, 21_600, 86_400] {
+                let now = ready_at + Duration::seconds(elapsed);
+                set_clock(&r, now);
                 ensure!(
-                    counts(&r) == before
-                        && db::get_deposit(p, f.id).await?.context("confirmed")?.state
-                            == DepositState::Confirmed
+                    watch.watch_once_at(1, now).await?.watched == 0,
+                    "normal terminal proof handed to watcher"
                 );
-                Ok(())
-            })
-            .await
+                pump.run_once_at(now).await?;
+                ensure!(
+                    counts(&r) == before,
+                    "normal terminal price retry added RPC"
+                );
+                ensure!(
+                    terminal_reference(p, f.id).await? == reference,
+                    "price retry replaced its proof or marker"
+                );
+            }
+            fail.store(0, Ordering::SeqCst);
+            let retry = db::get_deposit(p, f.id)
+                .await?
+                .context("retry")?
+                .next_attempt_at;
+            pump.run_once_at(retry).await?;
+            ensure!(
+                counts(&r) == before
+                    && db::get_deposit(p, f.id).await?.context("confirmed")?.state
+                        == DepositState::Confirmed
+            );
+            Ok(())
         })
+        .await
     })
     .await
 }
@@ -1165,83 +1143,79 @@ async fn terminal_price_retry_keeps_the_normal_method_ceiling() -> Result<()> {
 #[tokio::test]
 async fn n_minus_one_final_marker_requires_one_fresh_watcher_proof_then_zero_retry_reads()
 -> Result<()> {
-    with_database(|ctx| {
-        Box::pin(async move {
-            let p = &ctx.app_pool;
-            let f = fixture(p, Confirmations::Finalized, 1).await?;
-            run_fixture(p, &f, async |pump, watch, r, fail| {
-                for h in r.heads.iter() {
-                    h.store(200, Ordering::SeqCst);
-                }
-                fail.store(1, Ordering::SeqCst);
-                pump.run_once_at(f.due).await?;
-                let original = terminal_reference(p, f.id).await?;
-                // This is the N-1 write: it does not know or set the new reference column.
-                sqlx::query(
-                    "UPDATE deposits SET final_at=final_at+interval '1 second' WHERE id=$1",
-                )
+    with_database(async |ctx| {
+        let p = &ctx.app_pool;
+        let f = fixture(p, Confirmations::Finalized, 1).await?;
+        run_fixture(p, &f, async |pump, watch, r, fail| {
+            for h in r.heads.iter() {
+                h.store(200, Ordering::SeqCst);
+            }
+            fail.store(1, Ordering::SeqCst);
+            pump.run_once_at(f.due).await?;
+            let original = terminal_reference(p, f.id).await?;
+            // This is the N-1 write: it does not know or set the new reference column.
+            sqlx::query("UPDATE deposits SET final_at=final_at+interval '1 second' WHERE id=$1")
                 .bind(f.id)
                 .execute(p)
                 .await?;
-                let cached: Option<Value> =
-                    sqlx::query_scalar("SELECT confirmation_terminal_evidence($1)")
-                        .bind(f.id)
-                        .fetch_one(p)
-                        .await?;
-                ensure!(
-                    cached.is_none(),
-                    "N-1 marker retained the new path's old proof"
-                );
-                let next = due(p, f.id).await?;
-                ensure!(pump.run_once_at(next).await? == topup::pump::RunOnceResult::Idle);
-                db::chain_reads::advance_checkpoint(
-                    p,
-                    1,
-                    db::chain_reads::Boundary {
-                        number: 200,
-                        hash: hash(200),
-                        time: next,
-                    },
-                )
-                .await?;
-                let before = counts(&r);
-                set_clock(&r, next);
-                ensure!(watch.watch_once_at(1, next).await?.finalized == 1);
-                ensure!(
-                    counts(&r) == before.map(|n| n + 3),
-                    "legacy marker needs exactly one full watcher read"
-                );
-                let fresh = terminal_reference(p, f.id).await?;
-                ensure!(fresh.0 != original.0);
-                let before = counts(&r);
-                for elapsed in [60, 600, 21_600, 86_400] {
-                    let now = next + Duration::seconds(elapsed);
-                    ensure!(watch.watch_once_at(1, now).await?.watched == 0);
-                    pump.run_once_at(now).await?;
-                    ensure!(counts(&r) == before && terminal_reference(p, f.id).await? == fresh);
-                }
-                fail.store(0, Ordering::SeqCst);
-                let retry = db::get_deposit(p, f.id)
-                    .await?
-                    .context("retry")?
-                    .next_attempt_at;
-                pump.run_once_at(retry).await?;
-                ensure!(
-                    counts(&r) == before
-                        && db::get_deposit(p, f.id).await?.context("confirmed")?.state
-                            == DepositState::Confirmed
-                );
-                Ok(())
-            })
-            .await
+            let cached: Option<Value> =
+                sqlx::query_scalar("SELECT confirmation_terminal_evidence($1)")
+                    .bind(f.id)
+                    .fetch_one(p)
+                    .await?;
+            ensure!(
+                cached.is_none(),
+                "N-1 marker retained the new path's old proof"
+            );
+            let next = due(p, f.id).await?;
+            ensure!(pump.run_once_at(next).await? == topup::pump::RunOnceResult::Idle);
+            db::chain_reads::advance_checkpoint(
+                p,
+                1,
+                db::chain_reads::Boundary {
+                    number: 200,
+                    hash: hash(200),
+                    time: next,
+                },
+            )
+            .await?;
+            let before = counts(&r);
+            set_clock(&r, next);
+            ensure!(watch.watch_once_at(1, next).await?.finalized == 1);
+            ensure!(
+                counts(&r) == before.map(|n| n + 3),
+                "legacy marker needs exactly one full watcher read"
+            );
+            let fresh = terminal_reference(p, f.id).await?;
+            ensure!(fresh.0 != original.0);
+            let before = counts(&r);
+            for elapsed in [60, 600, 21_600, 86_400] {
+                let now = next + Duration::seconds(elapsed);
+                ensure!(watch.watch_once_at(1, now).await?.watched == 0);
+                pump.run_once_at(now).await?;
+                ensure!(counts(&r) == before && terminal_reference(p, f.id).await? == fresh);
+            }
+            fail.store(0, Ordering::SeqCst);
+            let retry = db::get_deposit(p, f.id)
+                .await?
+                .context("retry")?
+                .next_attempt_at;
+            pump.run_once_at(retry).await?;
+            ensure!(
+                counts(&r) == before
+                    && db::get_deposit(p, f.id).await?.context("confirmed")?.state
+                        == DepositState::Confirmed
+            );
+            Ok(())
         })
+        .await
     })
     .await
 }
 
 #[tokio::test]
 async fn terminal_reference_requires_new_schema_and_complete_terminal_identity() -> Result<()> {
-    with_database(|ctx| Box::pin(async move {
+    with_database(async |ctx| {
         let p=&ctx.app_pool;let f=fixture(p,Confirmations::Finalized,1).await?;
         for missing in ["version","terminal","to","token","from","amount","tx_from","tx_nonce","valid"] {
             for endpoint in 0..2 {
@@ -1260,14 +1234,14 @@ async fn terminal_reference_requires_new_schema_and_complete_terminal_identity()
             }
         }
         Ok(())
-    })).await
+    }).await
 }
 
 #[tokio::test]
 async fn confirmation_boundary_conflict_freezes_even_when_peer_errors() -> Result<()> {
     for coverage in [false, true] {
         for conflict_endpoint in 0..2 {
-            with_database(|ctx| Box::pin(async move {
+            with_database(async |ctx| {
                 let p = &ctx.app_pool;
                 let f = fixture(p, Confirmations::Finalized, 1).await?;
                 let boundary = db::chain_reads::Boundary {number:200,hash:hash(200),time:f.due};
@@ -1296,7 +1270,7 @@ async fn confirmation_boundary_conflict_freezes_even_when_peer_errors() -> Resul
                     ensure!(counts(&r)[conflict_endpoint] == 1 && counts(&r)[1-conflict_endpoint] >= 1);
                     Ok(())
                 }).await
-            })).await?;
+            }).await?;
         }
     }
     Ok(())
@@ -1305,7 +1279,7 @@ async fn confirmation_boundary_conflict_freezes_even_when_peer_errors() -> Resul
 #[tokio::test]
 async fn held_terminal_evidence_survives_business_waits_without_further_chain_reads() -> Result<()>
 {
-    with_database(|ctx| Box::pin(async move {
+    with_database(async |ctx| {
         let p = &ctx.app_pool;
         let f = fixture(p,Confirmations::Finalized,1).await?;
         let restore = Uuid::new_v4();
@@ -1343,109 +1317,107 @@ async fn held_terminal_evidence_survives_business_waits_without_further_chain_re
                 .bind(f.id).fetch_one(p).await?;
             ensure!(events == 0);Ok(())
         }).await
-    })).await
+    }).await
 }
 
 #[tokio::test]
 async fn watcher_does_not_report_final_when_handoff_does_not_persist_terminal_evidence()
 -> Result<()> {
-    with_database(|ctx| {
-        Box::pin(async move {
-            let p = &ctx.app_pool;
-            let f = fixture(p, Confirmations::Finalized, 1).await?;
-            sqlx::query("UPDATE deposits SET final_at=$2 WHERE id=$1")
-                .bind(f.id)
-                .bind(f.due)
-                .execute(p)
-                .await?;
-            db::chain_reads::advance_checkpoint(
+    with_database(async |ctx| {
+        let p = &ctx.app_pool;
+        let f = fixture(p, Confirmations::Finalized, 1).await?;
+        sqlx::query("UPDATE deposits SET final_at=$2 WHERE id=$1")
+            .bind(f.id)
+            .bind(f.due)
+            .execute(p)
+            .await?;
+        db::chain_reads::advance_checkpoint(
+            p,
+            1,
+            db::chain_reads::Boundary {
+                number: 200,
+                hash: hash(200),
+                time: f.due,
+            },
+        )
+        .await?;
+        // A handler that returns a retry without evidence models a context-load failure.
+        run_fixture_with_step(p, &f, Some(Box::new(Paused)), async |pump, watch, r, _| {
+            let result = watch.watch_once_at(1, f.due).await?;
+            ensure!(result.watched == 1 && result.finalized == 0);
+            let proof: Option<Value> =
+                sqlx::query_scalar("SELECT confirmation_terminal_evidence($1)")
+                    .bind(f.id)
+                    .fetch_one(p)
+                    .await?;
+            ensure!(proof.is_none());
+            ensure!(counts(&r) == [3, 3]);
+            let entry: Option<DateTime<Utc>> =
+                sqlx::query_scalar("SELECT first_unresolved_at FROM deposits WHERE id=$1")
+                    .bind(f.id)
+                    .fetch_one(p)
+                    .await?;
+            ensure!(
+                entry == Some(f.due),
+                "failed handoff did not enter S atomically"
+            );
+            let gauges = topup::observability::metrics::render_chain_reads_at(
                 p,
-                1,
-                db::chain_reads::Boundary {
-                    number: 200,
-                    hash: hash(200),
-                    time: f.due,
-                },
+                &topup::routes::RouteSet::default(),
+                f.due,
             )
             .await?;
-            // A handler that returns a retry without evidence models a context-load failure.
-            run_fixture_with_step(p, &f, Some(Box::new(Paused)), async |pump, watch, r, _| {
-                let result = watch.watch_once_at(1, f.due).await?;
-                ensure!(result.watched == 1 && result.finalized == 0);
-                let proof: Option<Value> =
-                    sqlx::query_scalar("SELECT confirmation_terminal_evidence($1)")
-                        .bind(f.id)
-                        .fetch_one(p)
-                        .await?;
-                ensure!(proof.is_none());
-                ensure!(counts(&r) == [3, 3]);
-                let entry: Option<DateTime<Utc>> =
-                    sqlx::query_scalar("SELECT first_unresolved_at FROM deposits WHERE id=$1")
-                        .bind(f.id)
-                        .fetch_one(p)
-                        .await?;
+            ensure!(gauges.contains("topup_finality_unresolved{chain_id=\"1\"} 1"));
+            ensure!(gauges.contains("topup_finality_unresolved_entries_24h{chain_id=\"1\"} 1"));
+            let next = f.due + Duration::seconds(60);
+            ensure!(due(p, f.id).await? == next && pump_due(p, f.id).await? == next);
+            for elapsed in [0, 1, 30, 59] {
+                let now = f.due + Duration::seconds(elapsed);
+                set_clock(&r, now);
+                ensure!(watch.watch_once_at(1, now).await?.watched == 0);
+                ensure!(pump.run_once_at(now).await? == topup::pump::RunOnceResult::Idle);
                 ensure!(
-                    entry == Some(f.due),
-                    "failed handoff did not enter S atomically"
+                    counts(&r) == [3, 3],
+                    "failed handoff re-read within backoff"
                 );
-                let gauges = topup::observability::metrics::render_chain_reads_at(
-                    p,
-                    &topup::routes::RouteSet::default(),
-                    f.due,
-                )
-                .await?;
-                ensure!(gauges.contains("topup_finality_unresolved{chain_id=\"1\"} 1"));
-                ensure!(gauges.contains("topup_finality_unresolved_entries_24h{chain_id=\"1\"} 1"));
-                let next = f.due + Duration::seconds(60);
-                ensure!(due(p, f.id).await? == next && pump_due(p, f.id).await? == next);
-                for elapsed in [0, 1, 30, 59] {
-                    let now = f.due + Duration::seconds(elapsed);
-                    set_clock(&r, now);
-                    ensure!(watch.watch_once_at(1, now).await?.watched == 0);
-                    ensure!(pump.run_once_at(now).await? == topup::pump::RunOnceResult::Idle);
-                    ensure!(
-                        counts(&r) == [3, 3],
-                        "failed handoff re-read within backoff"
-                    );
-                }
-                set_clock(&r, next);
-                ensure!(watch.watch_once_at(1, next).await?.watched == 1);
-                // The fresh receipt and numbered canonical header are still required;
-                // this endpoint's signed origin is immutable and already cached.
+            }
+            set_clock(&r, next);
+            ensure!(watch.watch_once_at(1, next).await?.watched == 1);
+            // The fresh receipt and numbered canonical header are still required;
+            // this endpoint's signed origin is immutable and already cached.
+            ensure!(
+                counts(&r) == [5, 5],
+                "unexpected warm recheck calls: {:?}",
+                counts(&r)
+            );
+            let repeated: Option<DateTime<Utc>> =
+                sqlx::query_scalar("SELECT first_unresolved_at FROM deposits WHERE id=$1")
+                    .bind(f.id)
+                    .fetch_one(p)
+                    .await?;
+            ensure!(repeated == entry, "handoff recheck overwrote S history");
+            ensure!(due(p, f.id).await? == next + Duration::seconds(60));
+            // The failed handoff follows the same ten-minute phase boundary as all S.
+            let later = f.due + Duration::minutes(10);
+            set_clock(&r, later);
+            ensure!(watch.watch_once_at(1, later).await?.watched == 1);
+            ensure!(due(p, f.id).await? == later + Duration::minutes(10));
+            ensure!(pump_due(p, f.id).await? == later + Duration::minutes(10));
+            let before = counts(&r);
+            for elapsed in [1, 60, 599] {
+                let now = later + Duration::seconds(elapsed);
+                set_clock(&r, now);
+                ensure!(watch.watch_once_at(1, now).await?.watched == 0);
+                ensure!(pump.run_once_at(now).await? == topup::pump::RunOnceResult::Idle);
                 ensure!(
-                    counts(&r) == [5, 5],
-                    "unexpected warm recheck calls: {:?}",
-                    counts(&r)
+                    counts(&r) == before,
+                    "failed handoff bypassed ten-minute backoff"
                 );
-                let repeated: Option<DateTime<Utc>> =
-                    sqlx::query_scalar("SELECT first_unresolved_at FROM deposits WHERE id=$1")
-                        .bind(f.id)
-                        .fetch_one(p)
-                        .await?;
-                ensure!(repeated == entry, "handoff recheck overwrote S history");
-                ensure!(due(p, f.id).await? == next + Duration::seconds(60));
-                // The failed handoff follows the same ten-minute phase boundary as all S.
-                let later = f.due + Duration::minutes(10);
-                set_clock(&r, later);
-                ensure!(watch.watch_once_at(1, later).await?.watched == 1);
-                ensure!(due(p, f.id).await? == later + Duration::minutes(10));
-                ensure!(pump_due(p, f.id).await? == later + Duration::minutes(10));
-                let before = counts(&r);
-                for elapsed in [1, 60, 599] {
-                    let now = later + Duration::seconds(elapsed);
-                    set_clock(&r, now);
-                    ensure!(watch.watch_once_at(1, now).await?.watched == 0);
-                    ensure!(pump.run_once_at(now).await? == topup::pump::RunOnceResult::Idle);
-                    ensure!(
-                        counts(&r) == before,
-                        "failed handoff bypassed ten-minute backoff"
-                    );
-                }
+            }
 
-                Ok(())
-            })
-            .await
+            Ok(())
         })
+        .await
     })
     .await
 }
@@ -1478,60 +1450,58 @@ impl Step for ConcurrentTerminalWriter {
 
 #[tokio::test]
 async fn watcher_propagates_stale_handoff_even_when_another_writer_saved_a_proof() -> Result<()> {
-    with_database(|ctx| {
-        Box::pin(async move {
-            let p = &ctx.app_pool;
-            let f = fixture(p, Confirmations::Finalized, 1).await?;
-            sqlx::query("UPDATE deposits SET final_at=$2 WHERE id=$1")
-                .bind(f.id)
-                .bind(f.due)
-                .execute(p)
-                .await?;
-            db::chain_reads::advance_checkpoint(
-                p,
-                1,
-                db::chain_reads::Boundary {
-                    number: 200,
-                    hash: hash(200),
-                    time: f.due,
-                },
-            )
+    with_database(async |ctx| {
+        let p = &ctx.app_pool;
+        let f = fixture(p, Confirmations::Finalized, 1).await?;
+        sqlx::query("UPDATE deposits SET final_at=$2 WHERE id=$1")
+            .bind(f.id)
+            .bind(f.due)
+            .execute(p)
             .await?;
-            run_fixture_with_step(
-                p,
-                &f,
-                Some(Box::new(ConcurrentTerminalWriter(p.clone()))),
-                async |_, watch, r, _| {
-                    let result = watch.watch_once_at(1, f.due).await?;
-                    ensure!(
-                        result.watched == 1 && result.finalized == 0,
-                        "stale handoff reported Final"
-                    );
-                    ensure!(terminal_reference(p, f.id).await?.0 != Uuid::nil());
-                    let entry: Option<DateTime<Utc>> =
-                        sqlx::query_scalar("SELECT first_unresolved_at FROM deposits WHERE id=$1")
-                            .bind(f.id)
-                            .fetch_one(p)
-                            .await?;
-                    ensure!(entry.is_none(), "stale handoff changed newer S history");
-                    ensure!(
-                        due(p, f.id).await? == f.due + Duration::days(1),
-                        "stale handoff rescheduled newer version"
-                    );
-                    ensure!(
-                        db::get_deposit(p, f.id)
-                            .await?
-                            .context("newer deposit")?
-                            .next_attempt_at
-                            == f.due + Duration::days(1)
-                    );
+        db::chain_reads::advance_checkpoint(
+            p,
+            1,
+            db::chain_reads::Boundary {
+                number: 200,
+                hash: hash(200),
+                time: f.due,
+            },
+        )
+        .await?;
+        run_fixture_with_step(
+            p,
+            &f,
+            Some(Box::new(ConcurrentTerminalWriter(p.clone()))),
+            async |_, watch, r, _| {
+                let result = watch.watch_once_at(1, f.due).await?;
+                ensure!(
+                    result.watched == 1 && result.finalized == 0,
+                    "stale handoff reported Final"
+                );
+                ensure!(terminal_reference(p, f.id).await?.0 != Uuid::nil());
+                let entry: Option<DateTime<Utc>> =
+                    sqlx::query_scalar("SELECT first_unresolved_at FROM deposits WHERE id=$1")
+                        .bind(f.id)
+                        .fetch_one(p)
+                        .await?;
+                ensure!(entry.is_none(), "stale handoff changed newer S history");
+                ensure!(
+                    due(p, f.id).await? == f.due + Duration::days(1),
+                    "stale handoff rescheduled newer version"
+                );
+                ensure!(
+                    db::get_deposit(p, f.id)
+                        .await?
+                        .context("newer deposit")?
+                        .next_attempt_at
+                        == f.due + Duration::days(1)
+                );
 
-                    ensure!(counts(&r) == [3, 3]);
-                    Ok(())
-                },
-            )
-            .await
-        })
+                ensure!(counts(&r) == [3, 3]);
+                Ok(())
+            },
+        )
+        .await
     })
     .await
 }
@@ -1567,61 +1537,59 @@ impl Step for ConcurrentVersionWriter {
 #[tokio::test]
 async fn stale_watcher_handoff_does_not_change_newer_version_without_a_terminal_proof() -> Result<()>
 {
-    with_database(|ctx| {
-        Box::pin(async move {
-            let p = &ctx.app_pool;
-            let f = fixture(p, Confirmations::Finalized, 1).await?;
-            sqlx::query("UPDATE deposits SET final_at=$2 WHERE id=$1")
-                .bind(f.id)
-                .bind(f.due)
-                .execute(p)
-                .await?;
-            let version = db::get_deposit(p, f.id)
-                .await?
-                .context("original")?
-                .updated_at;
-            db::chain_reads::advance_checkpoint(
-                p,
-                1,
-                db::chain_reads::Boundary {
-                    number: 200,
-                    hash: hash(200),
-                    time: f.due,
-                },
-            )
+    with_database(async |ctx| {
+        let p = &ctx.app_pool;
+        let f = fixture(p, Confirmations::Finalized, 1).await?;
+        sqlx::query("UPDATE deposits SET final_at=$2 WHERE id=$1")
+            .bind(f.id)
+            .bind(f.due)
+            .execute(p)
             .await?;
-            run_fixture_with_step(
-                p,
-                &f,
-                Some(Box::new(ConcurrentVersionWriter(p.clone()))),
-                async |_, watch, r, _| {
-                    let result = watch.watch_once_at(1, f.due).await?;
-                    ensure!(result.watched == 1 && result.finalized == 0);
-                    let newer = db::get_deposit(p, f.id).await?.context("newer")?;
-                    let entry: Option<DateTime<Utc>> =
-                        sqlx::query_scalar("SELECT first_unresolved_at FROM deposits WHERE id=$1")
-                            .bind(f.id)
-                            .fetch_one(p)
-                            .await?;
-                    ensure!(entry.is_none(), "stale handoff wrote S on newer version");
-                    ensure!(
-                        newer.updated_at == version + Duration::seconds(1),
-                        "stale handoff changed newer version"
-                    );
-                    ensure!(
-                        newer.lease_token.is_some(),
-                        "stale watcher cleared newer version's lease"
-                    );
-                    ensure!(
-                        newer.next_attempt_at == f.due + Duration::days(1)
-                            && due(p, f.id).await? == newer.next_attempt_at
-                    );
-                    ensure!(counts(&r) == [3, 3]);
-                    Ok(())
-                },
-            )
-            .await
-        })
+        let version = db::get_deposit(p, f.id)
+            .await?
+            .context("original")?
+            .updated_at;
+        db::chain_reads::advance_checkpoint(
+            p,
+            1,
+            db::chain_reads::Boundary {
+                number: 200,
+                hash: hash(200),
+                time: f.due,
+            },
+        )
+        .await?;
+        run_fixture_with_step(
+            p,
+            &f,
+            Some(Box::new(ConcurrentVersionWriter(p.clone()))),
+            async |_, watch, r, _| {
+                let result = watch.watch_once_at(1, f.due).await?;
+                ensure!(result.watched == 1 && result.finalized == 0);
+                let newer = db::get_deposit(p, f.id).await?.context("newer")?;
+                let entry: Option<DateTime<Utc>> =
+                    sqlx::query_scalar("SELECT first_unresolved_at FROM deposits WHERE id=$1")
+                        .bind(f.id)
+                        .fetch_one(p)
+                        .await?;
+                ensure!(entry.is_none(), "stale handoff wrote S on newer version");
+                ensure!(
+                    newer.updated_at == version + Duration::seconds(1),
+                    "stale handoff changed newer version"
+                );
+                ensure!(
+                    newer.lease_token.is_some(),
+                    "stale watcher cleared newer version's lease"
+                );
+                ensure!(
+                    newer.next_attempt_at == f.due + Duration::days(1)
+                        && due(p, f.id).await? == newer.next_attempt_at
+                );
+                ensure!(counts(&r) == [3, 3]);
+                Ok(())
+            },
+        )
+        .await
     })
     .await
 }
