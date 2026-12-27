@@ -6,7 +6,8 @@ drills").
 
 - `controlled` forces a WAL switch, requires everything up to it back, and then loses a merchant's
   later changes, which the operator reconciles from the merchant's records (merchant.py).
-- `crash` kills PostgreSQL while it is being written to, and reports the observed loss.
+- `crash` kills PostgreSQL after a run of writes, without forcing a WAL switch, requires the first
+  write after the base backup back, and reports the observed loss.
 
 TOPUP_RESTORE_DRILL_ID (lowercase alphanumeric) names the run's Compose projects, so that a caller,
 the weekly workflow, can find and remove them itself.
@@ -47,7 +48,7 @@ from .stack import (
 ALLOWED_RPO_S = 60
 ALLOWED_RTO_S = 3600
 ARCHIVE_WINDOW_S = 30
-# What the crash drill's writer must commit, so that PostgreSQL is killed under real writes.
+# What the crash drill's writer must commit before PostgreSQL is killed.
 MIN_CRASH_SAMPLES = 5
 SAMPLE_TIMEOUT_S = 30
 # Services only the service variant runs (deploy/compose.service.yaml).
@@ -392,6 +393,13 @@ def check_restored_data(
             f"restored marker {restored_marker}, expected {loss.expected_marker}",
         )
         require(bytes_behind == 0, f"the restore is {bytes_behind} WAL bytes behind the switch")
+    else:
+        # The first marker's segment reached object storage before the loss. An older marker comes
+        # from the base backup alone, so no WAL archived after it was replayed.
+        require(
+            restored_marker >= loss.first_marker,
+            f"restored marker {restored_marker}, expected at least {loss.first_marker}",
+        )
     return {
         "restored_marker": restored_marker,
         "measured_rpo_seconds": f"{rpo:.6f}",
@@ -511,4 +519,5 @@ def main() -> None:
                 signal.signal(number, stop)
 
 
-main()
+if __name__ == "__main__":
+    main()

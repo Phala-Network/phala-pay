@@ -597,6 +597,7 @@ jobs:
           deploy/tests/phala-cvm-os-image.sh
           deploy/tests/dstack-verifier.sh
           PYTHONDONTWRITEBYTECODE=1 python3 deploy/tests/test_deploy_workflow.py
+          PYTHONDONTWRITEBYTECODE=1 python3 deploy/tests/test_restore_drill.py
           deploy/tests/attested-compose.sh
           deploy/tests/verify-attestation.sh
           deploy/tests/instance-pause.sh
