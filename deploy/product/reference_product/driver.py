@@ -188,7 +188,8 @@ def run_deposit(
 
     By default it pays the exact amount of a fresh quote and expects exactly the quoted credit
     at the quoted price. `pay_bps` pays that fraction of the quote instead, and
-    `pay_after_expiry` pays it after the quote's window; those deposits must be credited at spot.
+    `pay_after_expiry` pays it after the quote's window; those deposits must be credited at spot and
+    name no quote. `quote.expired` is not awaited: it follows the service's hourly check.
     `token` pays another token. `chain_id` is the configured chain to pay on, the first by
     default; the quote is in that chain's first test token. `until` is `credited` or `swept` for
     a credit, `rejected` for a rejection, or `refunded`: a rejection, then a refund to
@@ -248,23 +249,24 @@ def run_deposit(
             return
         at_quote_price = pay_bps == 10_000 and not pay_after_expiry
         states = {"credited", "swept"} if until == "credited" else {"swept"}
-        expired_ref = quote.id if pay_after_expiry else None
         deposit, view = _wait_for_account(
             api,
             team,
             timeout,
-            lambda view: _credited(view, address, states, expired_ref),
+            lambda view: _credited(view, address, states),
         )
         credited = _event(view, "deposit.credited", id=deposit.id)
         if credited["price_source"] != ("quote" if at_quote_price else "spot"):
             raise RuntimeError(f"deposit was valued at the {credited['price_source']} price")
-        if credited["client_reference_id"] != team or credited["quote"] != quote.id:
+        # A deposit names a quote only when it completed it.
+        completed = quote.id if at_quote_price else None
+        if credited["client_reference_id"] != team or credited["quote"] != completed:
             raise RuntimeError(f"deposit.credited names another account or quote: {credited}")
         expected = quote.amount if at_quote_price else deposit.amount
         if credited["amount"] != expected:
             raise RuntimeError("credited amount differs from the expected credit")
-        if deposit.quote != quote.id:
-            raise RuntimeError("deposit does not reference its quote")
+        if deposit.quote != completed:
+            raise RuntimeError(f"deposit names quote {deposit.quote}, not {completed}")
         credits = [(c["provider_order_id"], c["amount_minor"]) for c in view["credits"]]
         if credits != [(deposit.id, credited["amount"])]:
             raise RuntimeError(f"unexpected product ledger credits: {credits}")
@@ -347,18 +349,13 @@ def _event(view: dict[str, Any], event_type: str, **fields: str) -> dict[str, An
 
 
 def _credited(
-    view: dict[str, Any], address: str, states: set[str], expired_lock_ref: str | None
+    view: dict[str, Any], address: str, states: set[str]
 ) -> tuple[Deposit, dict[str, Any]] | None:
-    """Ready once the deposit is in `states` with its `deposit.credited` webhook (and
-    `quote.expired` for a late payment) recorded."""
+    """Ready once the deposit is in `states` with its `deposit.credited` webhook recorded."""
     deposit = _deposit_at(view, address)
     if deposit is None or ("swept" if deposit.swept else deposit.status) not in states:
         return None
     if _find_event(view, "deposit.credited", id=deposit.id) is None:
-        return None
-    if expired_lock_ref is not None and (
-        _find_event(view, "quote.expired", id=expired_lock_ref) is None
-    ):
         return None
     return deposit, view
 

@@ -1,6 +1,6 @@
-# The local chains of the CVM rehearsal and the restore drill, passed with `-f` before their own
-# overlays: an Anvil for each chain the committed routes use, and exchange answers for the PHA
-# price check. No public RPC or exchange is contacted. Only the Anvils publish a port, on loopback
+# The local chains of the CVM rehearsal, the restore drill, and the sandbox (which uses only Sepolia's),
+# passed with `-f` before their own overlays: an Anvil for each chain the committed routes use, and
+# exchange answers for PHA prices. No public RPC or exchange is contacted. Only the Anvils publish a port, on loopback
 # and assigned by Docker, so the contract scripts can deploy to them.
 x-anvil: &anvil
   image: ghcr.io/foundry-rs/foundry:v1.8.3@sha256:2e4287278639262de76db72477301d5d3212fa1b1cce710d7d148750a46ce9e7
@@ -15,8 +15,8 @@ x-anvil: &anvil
   restart: "no"
 
 services:
-  # One-second blocks with `finalized` eight blocks behind the head, as in the sandbox
-  # (deploy/sandbox/docker-compose.local.yml).
+  # One-second blocks with `finalized` eight blocks behind the head: fast, while a payment is still
+  # shown as `seen` before it is final.
   anvil:
     <<: *anvil
     command: ["--chain-id", "11155111", "--block-time", "1", "--slots-in-an-epoch", "4"]
