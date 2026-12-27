@@ -31,12 +31,10 @@ use super::models::{
     CreateRefundRequest, Deposit, DepositList, ExpandableDeposit, ExpandableQuote,
     MarkRefundPaidRequest, Refund, RefundList, UpdateMetadataRequest,
 };
+use super::pagination::{Page, PageParams, created_bound};
 use super::repository::{self, NewRefund};
 
 type ApiResult<T> = Result<T, ApiError>;
-
-const DEFAULT_LIMIT: i64 = 10;
-const MAX_LIMIT: i64 = 100;
 
 #[utoipa::path(
     get,
@@ -107,57 +105,31 @@ pub(crate) async fn list_deposits(
             .push(format!(" AND deposit.created_at {operator} "))
             .push_bind(*bound);
     }
-    let (cursor, before) = match (filters.starting_after, filters.ending_before) {
-        (Some(_), Some(_)) => {
-            return Err(ApiError::bad_request(
-                "starting_after and ending_before are mutually exclusive",
-            ));
-        }
-        (Some(id), None) => (Some((id, "starting_after")), false),
-        (None, Some(id)) => (Some((id, "ending_before")), true),
-        (None, None) => (None, false),
+    let page = filters.page;
+    let cursor = match page.cursor {
+        Some(id) => Some(
+            sqlx::query_as(
+                r#"
+                SELECT created_at, id
+                FROM deposits
+                WHERE id = $1 AND account_id = $2 AND livemode = $3
+                "#,
+            )
+            .bind(id)
+            .bind(merchant.scope.account_id())
+            .bind(merchant.scope.livemode())
+            .fetch_optional(&state.pool)
+            .await?
+            .ok_or_else(|| page.unknown_cursor("deposit"))?,
+        ),
+        None => None,
     };
-    if let Some((id, param)) = cursor {
-        let found: Option<(DateTime<Utc>, Uuid)> = sqlx::query_as(
-            r#"
-            SELECT created_at, id
-            FROM deposits
-            WHERE id = $1 AND account_id = $2 AND livemode = $3
-            "#,
-        )
-        .bind(id)
-        .bind(merchant.scope.account_id())
-        .bind(merchant.scope.livemode())
-        .fetch_optional(&state.pool)
-        .await?;
-        let (created_at, id) =
-            found.ok_or_else(|| ApiError::invalid_param(param, "no such deposit"))?;
-        builder
-            .push(if before {
-                " AND (deposit.created_at, deposit.id) > ("
-            } else {
-                " AND (deposit.created_at, deposit.id) < ("
-            })
-            .push_bind(created_at)
-            .push(", ")
-            .push_bind(id)
-            .push(")");
-    }
-    builder.push(if before {
-        " ORDER BY deposit.created_at ASC, deposit.id ASC LIMIT "
-    } else {
-        " ORDER BY deposit.created_at DESC, deposit.id DESC LIMIT "
-    });
-    builder.push_bind(filters.limit.saturating_add(1));
+    page.select(&mut builder, ["deposit.created_at", "deposit.id"], cursor);
     let mut rows = builder
         .build_query_as::<DepositRow>()
         .fetch_all(&state.pool)
         .await?;
-    let has_more = i64::try_from(rows.len()).map_err(|_| ApiError::internal())? > filters.limit;
-    rows.truncate(usize::try_from(filters.limit).map_err(|_| ApiError::internal())?);
-    if before {
-        rows.reverse();
-    }
+    let has_more = page.cut(&mut rows);
     let mut data = Vec::with_capacity(rows.len());
     for row in rows {
         let mut deposit = deposit_object(&state.routes, row)?;
@@ -388,9 +360,7 @@ pub(crate) async fn list_refunds(
         .push_bind(scope.account_id())
         .push(" AND refund.livemode = ")
         .push_bind(scope.livemode());
-    let mut limit = DEFAULT_LIMIT;
-    let mut starting_after = None;
-    let mut ending_before = None;
+    let mut page = PageParams::default();
     for (name, value) in query_pairs(query.as_deref()) {
         match name.as_str() {
             "deposit" => {
@@ -404,76 +374,31 @@ pub(crate) async fn list_refunds(
                 }
                 builder.push(" AND refund.status = ").push_bind(value);
             }
-            "limit" => {
-                limit = value
-                    .parse::<i64>()
-                    .ok()
-                    .filter(|limit| (1..=MAX_LIMIT).contains(limit))
-                    .ok_or_else(|| ApiError::invalid_param("limit", "limit must be 1 to 100"))?;
-            }
-            "starting_after" | "ending_before" => {
-                let id = ids::parse(ids::REFUND, &value)
-                    .ok_or_else(|| ApiError::invalid_param(name.clone(), "not a re_ id"))?;
-                if name == "starting_after" {
-                    starting_after = Some(id);
-                } else {
-                    ending_before = Some(id);
-                }
-            }
-            other => {
-                return Err(
-                    ApiError::unknown_param(format!("unknown parameter {other}")).with_param(other),
-                );
-            }
+            _ => page.parse(&name, &value, ids::REFUND)?,
         }
     }
-    let (cursor, before) = match (starting_after, ending_before) {
-        (Some(_), Some(_)) => {
-            return Err(ApiError::bad_request(
-                "starting_after and ending_before are mutually exclusive",
-            ));
-        }
-        (Some(id), None) => (Some((id, "starting_after")), false),
-        (None, Some(id)) => (Some((id, "ending_before")), true),
-        (None, None) => (None, false),
+    let page = page.page()?;
+    let cursor = match page.cursor {
+        Some(id) => Some(
+            sqlx::query_as(
+                "SELECT created_at, id FROM refunds \
+                 WHERE id = $1 AND account_id = $2 AND livemode = $3",
+            )
+            .bind(id)
+            .bind(scope.account_id())
+            .bind(scope.livemode())
+            .fetch_optional(&state.pool)
+            .await?
+            .ok_or_else(|| page.unknown_cursor("refund"))?,
+        ),
+        None => None,
     };
-    if let Some((id, param)) = cursor {
-        let created_at: DateTime<Utc> = sqlx::query_scalar(
-            "SELECT created_at FROM refunds WHERE id = $1 AND account_id = $2 AND livemode = $3",
-        )
-        .bind(id)
-        .bind(scope.account_id())
-        .bind(scope.livemode())
-        .fetch_optional(&state.pool)
-        .await?
-        .ok_or_else(|| ApiError::invalid_param(param, "no such refund"))?;
-        builder
-            .push(if before {
-                " AND (refund.created_at, refund.id) > ("
-            } else {
-                " AND (refund.created_at, refund.id) < ("
-            })
-            .push_bind(created_at)
-            .push(", ")
-            .push_bind(id)
-            .push(")");
-    }
-    builder
-        .push(if before {
-            " ORDER BY refund.created_at ASC, refund.id ASC LIMIT "
-        } else {
-            " ORDER BY refund.created_at DESC, refund.id DESC LIMIT "
-        })
-        .push_bind(limit.saturating_add(1));
+    page.select(&mut builder, ["refund.created_at", "refund.id"], cursor);
     let mut rows = builder
         .build_query_as::<RefundRow>()
         .fetch_all(&state.pool)
         .await?;
-    let has_more = i64::try_from(rows.len()).map_err(|_| ApiError::internal())? > limit;
-    rows.truncate(usize::try_from(limit).map_err(|_| ApiError::internal())?);
-    if before {
-        rows.reverse();
-    }
+    let has_more = page.cut(&mut rows);
     let data = rows
         .into_iter()
         .map(refund_object)
@@ -791,9 +716,7 @@ struct ListFilters {
     tx_hash: Option<String>,
     /// `created[gt|gte|lt|lte]` bounds, as SQL comparison operators.
     created: Vec<(&'static str, DateTime<Utc>)>,
-    limit: i64,
-    starting_after: Option<Uuid>,
-    ending_before: Option<Uuid>,
+    page: Page,
 }
 
 impl ListFilters {
@@ -805,10 +728,9 @@ impl ListFilters {
             states: None,
             tx_hash: None,
             created: Vec::new(),
-            limit: DEFAULT_LIMIT,
-            starting_after: None,
-            ending_before: None,
+            page: Page::default(),
         };
+        let mut page = PageParams::default();
         for (name, value) in pairs {
             match name.as_str() {
                 "client_reference_id" => filters.client_reference_id = Some(value.clone()),
@@ -838,37 +760,13 @@ impl ListFilters {
                     filters.tx_hash = Some(format!("{hash:#x}"));
                 }
                 "created[gt]" | "created[gte]" | "created[lt]" | "created[lte]" => {
-                    filters
-                        .created
-                        .extend(super::pagination::created_bound(name, value)?);
-                }
-                "limit" => {
-                    filters.limit = value
-                        .parse::<i64>()
-                        .ok()
-                        .filter(|limit| (1..=MAX_LIMIT).contains(limit))
-                        .ok_or_else(|| {
-                            ApiError::invalid_param("limit", "limit must be 1 to 100")
-                        })?;
-                }
-                "starting_after" | "ending_before" => {
-                    let id = ids::parse(ids::DEPOSIT, value)
-                        .ok_or_else(|| ApiError::invalid_param(name.clone(), "not a dep_ id"))?;
-                    if name == "starting_after" {
-                        filters.starting_after = Some(id);
-                    } else {
-                        filters.ending_before = Some(id);
-                    }
+                    filters.created.extend(created_bound(name, value)?);
                 }
                 "expand[]" | "expand" => {}
-                other => {
-                    return Err(
-                        ApiError::unknown_param(format!("unknown parameter {other}"))
-                            .with_param(other),
-                    );
-                }
+                _ => page.parse(name, value, ids::DEPOSIT)?,
             }
         }
+        filters.page = page.page()?;
         Ok(filters)
     }
 }
