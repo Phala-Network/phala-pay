@@ -1189,7 +1189,7 @@ test("fixed-address quotes credit once at lock, then spot, and a new quote close
     abi: erc20Abi, functionName: "transfer", args: [getAddress(initial.address), BigInt(first.amount_atomic)] });
   await chain.mine({ blocks: 2 });
   const secondDeposit = async () => {
-    const response = await page.request.get(`${env("SERVICE_URL")}/v1/deposits?tx_hash=${hash}`, { headers: { authorization: `Bearer ppay_rk_test_${"A".repeat(43)}000000` } });
+    const response = await page.request.get(`${env("SERVICE_URL")}/v1/deposits?tx_hash=${hash}`, { headers: { authorization: `Bearer ppay_rk_test_${"A".repeat(43)}3s89I1` } });
     expect(response.status()).toBe(200);
     const deposits = await response.json() as { data: { quote: string | null; price_source: string; tx_hash: string }[] };
     return deposits.data.find((deposit) => deposit.tx_hash === hash);
@@ -2212,7 +2212,7 @@ test("the demo's states move nothing on the page: one height in each state and o
   const sweepsPanel = await openTab(scenes, "Sweeps");
   const sweeps = sweepsPanel.getByRole("region", { name: "PHA on Sepolia testnet" });
   // The stand-in service takes any key of a restricted key's form, as the product sends.
-  const response = await fetch(`${env("SERVICE_URL")}/v1/balance`, { headers: { authorization: `Bearer ppay_rk_test_${"A".repeat(43)}000000` } });
+  const response = await fetch(`${env("SERVICE_URL")}/v1/balance`, { headers: { authorization: `Bearer ppay_rk_test_${"A".repeat(43)}3s89I1` } });
   expect(response.ok, "the service's balance").toBe(true);
   const balance = (await response.json()) as {
     unswept: { chain_id: number; token: string; final_amount_atomic: string }[];

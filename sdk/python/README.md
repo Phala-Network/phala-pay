@@ -15,7 +15,7 @@ uv add phala-pay        # or: pip install phala-pay
 
 ## Receipt helpers
 
-`topup_sdk` exports `transaction_url(chain_id, tx_hash)` and `address_url(chain_id, address)`
+`phala_pay` exports `transaction_url(chain_id, tx_hash)` and `address_url(chain_id, address)`
 (`None` for unknown chains or malformed hashes/addresses), plus `stripe_receipt_invoice`,
 `stripe_receipt_invoice_item`, and
 `stripe_receipt_credit_note`. These typed pure functions build Stripe parameters for a credited
@@ -119,7 +119,7 @@ Failures raise `ApiError` with the service's stable `code`, `error_type`, `param
 `DepositStatus`, `RefundStatus`, `TreasuryStatus`, `EventType`, …); the generated models keep
 statuses as `str`, so a value added later still parses.
 `PhalaPay(api_key, pins=pins)` requires a `phala_pay.Pins` object or its encoded `ppay_pins_v1.…`
-string in both live and test mode. `PhalaPay.from_env()` reads `PHALA_PAY_API_KEY` and
+string, which `encode_pins(pins)` returns, in both live and test mode. `PhalaPay.from_env()` reads `PHALA_PAY_API_KEY` and
 `PHALA_PAY_PINS`. Pins bind `api_base`, `account`, `livemode`, `factory`, `implementation`,
 `treasuries` (your proved treasury per chain), and `webhook_keys` (version/public-key pairs) from
 the verified attestation. The API key must match the pinned mode; an optional `api_base` override
@@ -130,14 +130,14 @@ Every open quote and every network of an active deposit address is recomputed fr
 never the response's `treasury`: a compromised service could return an attacker's treasury with
 its valid address. An address you cannot derive, or one naming another treasury than your pinned
 one of its chain, raises `AddressMismatchError`. Neither mode discovers trust from the service
-or falls back to an unpinned treasury. `topup_sdk.deposit_address(factory, implementation,
+or falls back to an unpinned treasury. `phala_pay.deposit_address(factory, implementation,
 treasury, account=, livemode=, client_reference_id=, version=)` recomputes any deposit address
 offline; pass the treasury of the network, since a chain whose treasury differs has its own address.
 
 **Sweeping.** Funds stay in the forwarders until you sweep them, with your own wallet or Safe:
 
 ```python
-from topup_sdk import flush_transactions, safe_batch, write_safe_batch
+from phala_pay import flush_transactions, safe_batch, write_safe_batch
 
 forwarders = list(pay.forwarders.list(chain_id=1, sweepable=PHA))  # never a sanctioned one
 calls = flush_transactions(forwarders, PHA)  # offline: one factory.flush per treasury
@@ -156,9 +156,14 @@ message with the Safe{Core} SDK and submit it with `pay.treasuries.create` (docs
 For metadata limits, merge semantics, and sensitive-data guidance, see
 [Metadata](../../docs/integration.md#14-metadata).
 
-Lower-level modules: `topup_sdk` (webhook and admin request signatures, address derivation,
-attestation, `TopupClient`) and `topup_client` (generated from `crates/topup/openapi.json`; do not
-edit). `uv run topup-sdk send-test-event --url … --seed-file test.seed --client-reference-id …` sends a
+Beside the client, `phala_pay` exports the pieces that need none: webhook and admin request
+signatures (`phala_pay.webhooks`, `phala_pay.signing`), address derivation (`phala_pay.addresses`),
+and attestation checks (`phala_pay.attestation`). `phala_pay.models` holds every API object, generated
+from `crates/topup/openapi.json`. Before you have pinned your webhook keys, `PhalaPay` also accepts
+`AddressPins`, the pins without them: `pay.attestation.retrieve(nonce)` then fetches the evidence that
+binds them, and webhook verification refuses every delivery until you use full `Pins`.
+
+`uv run phala-pay send-test-event --url … --seed-file test.seed --client-reference-id …` sends a
 signed test event, a duplicate, and a forged copy to a webhook receiver whose test instance pins
 that seed's public key. See `docs/integration.md` for the integration guide and the versioning
 and deprecation policy, `deploy/product/reference_product` for a complete product, and
@@ -243,7 +248,7 @@ service. Use `PhalaPay(api_key, pins=pins)` or `PhalaPay.from_env()` with `PHALA
 
 ### Requesting a quote check
 
-`pay.quotes.check(quote_id)` (or lower-level `TopupClient.check_quote(quote_id)`) requests an
+`pay.quotes.check(quote_id)` requests an
 immediate read-only address discovery pass. Its `received` acknowledgement is not a payment
 result; keep polling the quote or using normal credit webhooks. Only open, unexpired quotes
 qualify, with three checks/quote/rolling day, 15-second address spacing and a separate per-chain

@@ -36,6 +36,8 @@ version=v9.9.9 commit=$(git -C "$root" rev-parse HEAD)
 # The Python SDK of this commit's version, as Python spells it.
 sdk_version=$("$root/scripts/version.sh")
 sdk=phala-pay==${sdk_version/-rc./rc}
+# The stub uvx below stands in for that SDK, so check that this commit's has the command.
+grep -q '^phala-pay = ' "$root/sdk/python/pyproject.toml" || { echo "deploy: the SDK has no phala-pay command" >&2; exit 1; }
 fail() {
     echo "deploy: $*" >&2
     exit 1
@@ -105,9 +107,9 @@ case "$1" in info | pull) ;; *) exit 1 ;; esac
 STUB
 cat >"$bin/uvx" <<'STUB'
 #!/usr/bin/env bash
-# uvx --from phala-pay==VERSION topup-sdk keygen --keyid ID --seed-out FILE: the release's own SDK.
+# uvx --from phala-pay==VERSION phala-pay keygen --keyid ID --seed-out FILE: the release's own SDK.
 echo "uvx $*" >>"$STUB_LOG"
-[[ "$*" == "--from $STUB_SDK topup-sdk keygen --keyid admin/v1 --seed-out "* ]] || exit 1
+[[ "$*" == "--from $STUB_SDK phala-pay keygen --keyid admin/v1 --seed-out "* ]] || exit 1
 (umask 077 && echo "seed-never-printed" >"${@: -1}")
 echo '{"keyid": "admin/v1", "public_key": "23Y9wEJMOTySGV3UXmcTFnQsbigA9/cYTvmqdQxzmdo="}'
 STUB

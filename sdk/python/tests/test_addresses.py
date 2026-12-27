@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from topup_sdk.addresses import (
+from phala_pay.addresses import (
     deposit_address,
     deposit_address_salt,
     deposit_id,

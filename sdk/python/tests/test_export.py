@@ -1,4 +1,4 @@
-"""`export_account`: every list endpoint, paged through into one JSON file per resource."""
+"""`PhalaPay.export_account`: every list endpoint, paged through into one JSON file per resource."""
 
 from __future__ import annotations
 
@@ -7,11 +7,7 @@ from pathlib import Path
 
 import httpx
 
-from topup_sdk import TopupClient, export_account
-
-from ._support import CLIENT_ACCOUNT as ACCOUNT
-from ._support import CLIENT_API_KEY as API_KEY
-from ._support import EPOCH
+from ._support import ACCOUNT, EPOCH, pay
 from ._support import _client_deposit as _deposit
 
 LISTS = {
@@ -105,8 +101,8 @@ def _service(request: httpx.Request) -> httpx.Response:
 
 
 def test_every_resource_is_written_and_paged_through(tmp_path: Path) -> None:
-    client = TopupClient("https://service.test", API_KEY, transport=httpx.MockTransport(_service))
-    counts = export_account(client, tmp_path / "export")
+    with pay(_service) as client:
+        counts = client.export_account(tmp_path / "export")
     assert (counts["deposits"], counts["forwarders"], counts["account"]) == (2, 1, 1)
     assert counts["payment_settings"] == 1
     written = {path.name for path in (tmp_path / "export").iterdir()}

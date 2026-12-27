@@ -1,0 +1,11 @@
+# Generator configuration for src/phala_pay/_generated: the API's models only, since the SDK's
+# resources are its endpoints. Run `make generate`; never edit the output by hand.
+# templates/ overrides the generator's package `__init__`, which imports the client removed below.
+package_name_override: _generated
+# Post hooks run inside the generated package directory.
+post_hooks:
+  - "rm -r api client.py errors.py"
+  - "ruff check . --fix-only --quiet"
+  - "ruff format . --quiet"
+# Enums (the single-value `object` of each object, the error `type`) are `Literal` types.
+literal_enums: true

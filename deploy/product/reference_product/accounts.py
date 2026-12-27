@@ -15,10 +15,10 @@ from urllib.parse import parse_qs, urlsplit
 import httpx
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
-from topup_client.models import Quote
-from topup_sdk import ApiError, SignatureError, TopupClient, verify_request
-from topup_sdk.errors import ResponseValidationError, TransportError
-from topup_sdk.ids import DEPOSIT, QUOTE, object_id, parse_id
+from phala_pay import ApiError, PhalaPay, SignatureError, verify_request
+from phala_pay.errors import ResponseValidationError, TransportError
+from phala_pay.ids import DEPOSIT, QUOTE, object_id, parse_id
+from phala_pay.models import Quote
 
 from .config import DRIVER_KEYID, EVM_ADDRESS, MissingProductKeyError, ProductConfig
 from .fulfillment import Answer, parse_decimal
@@ -67,14 +67,14 @@ class AccountApi:
         ledger: ProductLedger,
         driver_key: Ed25519PublicKey,
         *,
-        client: TopupClient | None = None,
+        client: PhalaPay | None = None,
     ) -> None:
         """Borrow an injected client; otherwise lazily create and own the service client."""
         self.config = config
         self.ledger = ledger
         self.driver_key = driver_key
         self.accounts_path = urlsplit(config.public_url).path.rstrip("/") + "/accounts"
-        self._client: TopupClient | None = client
+        self._client: PhalaPay | None = client
         self._owns_client = client is None
         self._transport: DeadlineTransport | None = None
         self._client_lock = threading.Lock()
@@ -144,14 +144,16 @@ class AccountApi:
                 if self.ledger.team_suspended(team) is None:
                     return Answer(HTTPStatus.NOT_FOUND)
                 try:
-                    quote = self._service().get_quote(quote_id)
+                    quote = self._service().quotes.retrieve(quote_id)
                 except ApiError as error:
                     if error.status_code == HTTPStatus.NOT_FOUND:
                         return Answer(HTTPStatus.NOT_FOUND)
                     raise
                 if quote.client_reference_id != team:
                     return Answer(HTTPStatus.NOT_FOUND)
-                submission = self._service().submit_quote_transaction(quote_id, tx_hash)
+                submission = self._service().quotes.submit_transaction(
+                    quote_id, transaction_hash=tx_hash
+                )
                 return Answer(HTTPStatus.OK, submission.to_dict())
             if (
                 len(parts) == 4
@@ -170,13 +172,13 @@ class AccountApi:
                     raise ValueError("amount_atomic must be a positive decimal string")
                 if self.ledger.team_suspended(team) is None or not any(
                     item.id == deposit
-                    for item in self._service().list_deposits(client_reference_id=team)
+                    for item in self._service().deposits.list(client_reference_id=team)
                 ):
                     return Answer(HTTPStatus.NOT_FOUND)
-                refund = self._service().create_refund(
-                    deposit,
-                    destination,
-                    amount,
+                refund = self._service().refunds.create(
+                    deposit=deposit,
+                    destination_address=destination,
+                    amount_atomic=amount,
                     idempotency_key=verified.idempotency_key,
                 )
                 return Answer(HTTPStatus.OK, refund.to_dict())
@@ -220,7 +222,7 @@ class AccountApi:
     def _account_view(self, team: str) -> dict[str, Any]:
         deposits = list(
             islice(
-                self._service().list_deposits(client_reference_id=team, page_size=100),
+                self._service().deposits.list(client_reference_id=team, limit=100),
                 100,
             )
         )
@@ -250,7 +252,7 @@ class AccountApi:
             ],
         }
 
-    def _service(self) -> TopupClient:
+    def _service(self) -> PhalaPay:
         with self._client_lock:
             if self._client is None:
                 transport = DeadlineTransport()
@@ -305,7 +307,7 @@ def register_team(ledger: ProductLedger, team: str, *, suspended: bool = False) 
 
 def create_quote(
     config: ProductConfig,
-    client: TopupClient,
+    client: PhalaPay,
     ledger: ProductLedger,
     team: str,
     *,
@@ -323,9 +325,9 @@ def create_quote(
     customer's deposit-address version, and raises before returning an address it did not derive.
     """
     chain = config.chain(chain_id)
-    quote = client.create_quote(
-        team,
-        amount_minor,
+    quote = client.quotes.create(
+        client_reference_id=team,
+        amount=amount_minor,
         chain_id=chain.chain_id,
         asset=asset or chain.test_token.symbol.lower(),
         idempotency_key=idempotency_key,

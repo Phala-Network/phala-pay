@@ -764,8 +764,8 @@ pin_live_webhook_keys() {
   NONCE="$nonce" ACCOUNT_ID="$account_id" ATTESTATION_FILE="${prefix}-public-attestation.json" \
     uv run --project "$REPO_DIR/sdk/python" --locked python -c '
 import json, os
-from topup_client.models import AttestationResponse
-from topup_sdk import verify_attestation_binding
+from phala_pay import verify_attestation_binding
+from phala_pay.models import AttestationResponse
 with open(os.environ["ATTESTATION_FILE"]) as stream:
     response = AttestationResponse.from_dict(json.load(stream))
 verify_attestation_binding(
@@ -1108,8 +1108,8 @@ restore_drill() {
   NONCE="$NONCE" ACCOUNT_ID="$SMOKE_ACCOUNT_ID" ATTESTATION_FILE=restore-public-attestation.json \
     uv run --project "$REPO_DIR/sdk/python" --locked python -c '
 import json, os
-from topup_client.models import AttestationResponse
-from topup_sdk import verify_attestation_binding
+from phala_pay import verify_attestation_binding
+from phala_pay.models import AttestationResponse
 with open(os.environ["ATTESTATION_FILE"]) as stream:
     response = AttestationResponse.from_dict(json.load(stream))
 verify_attestation_binding(

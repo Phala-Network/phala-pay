@@ -25,6 +25,15 @@ from starlette.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from phala_pay import (
+    AddressMismatchError,
+    ApiError,
+    credited_event_id,
+    deposit_address_salt,
+    forwarder_address,
+    sign_webhook,
+)
+from phala_pay.errors import ConfigurationError, ResponseValidationError, TransportError
 from reference_product import demo as demo_module
 from reference_product.accounts import AccountApi
 from reference_product.cache import CachedFailureError
@@ -40,15 +49,6 @@ from reference_product.fulfillment import Fulfillment, PinnedKeys
 from reference_product.ledger import ProductLedger
 from reference_product.server import ProductServer
 from reference_product.transport import operation_deadline
-from topup_sdk import (
-    AddressMismatchError,
-    ApiError,
-    credited_event_id,
-    deposit_address_salt,
-    forwarder_address,
-    sign_webhook,
-)
-from topup_sdk.errors import ConfigurationError, ResponseValidationError, TransportError
 
 NOW = 1_790_000_000
 ACCOUNT = "acct_" + "ac" * 16
@@ -431,7 +431,7 @@ def service() -> Service:
 
 @pytest.fixture
 def demo_factory(tmp_path: Path, clock: Clock, service: Service) -> Iterator[DemoFactory]:
-    (tmp_path / "product.key").write_text("ppay_rk_test_" + "A" * 43 + "000000\n")
+    (tmp_path / "product.key").write_text("ppay_rk_test_" + "A" * 43 + "3s89I1\n")
     consoles: list[DemoConsole] = []
 
     def create(
@@ -535,7 +535,7 @@ def _create_quote(console: DemoConsole, cookie: str) -> dict[str, Any]:
     assert body["api"][0]["request"]["body"]["metadata"]["order_id"] == body["order_id"]
     # The developer view shows only the key's prefix and masks the client secret.
     assert body["api"][0]["request"]["headers"]["authorization"] == "Bearer ppay_rk_test_…"
-    assert ("A" * 43 + "000000") not in json.dumps(body["api"])
+    assert ("A" * 43 + "3s89I1") not in json.dumps(body["api"])
     assert f"{QUOTE}_secret_" not in json.dumps(body["api"])
     return dict(body)
 
@@ -1500,7 +1500,7 @@ def test_sweeps_service_rejects_address_filters(
 ) -> None:
     console, _ = demo
     with pytest.raises(ApiError, match="invalid_forwarder"):
-        next(console._service().list_sweeps(forwarder=_deposit()["address"]))
+        next(console._service().sweeps.list(forwarder=_deposit()["address"]))
 
 
 @pytest.mark.parametrize("resolved", [True, False])

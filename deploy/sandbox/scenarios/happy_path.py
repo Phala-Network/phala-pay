@@ -13,7 +13,7 @@ from __future__ import annotations
 import httpx
 
 from harness import TOKEN_UNIT, Context, check
-from topup_client.models import Payment
+from phala_pay.models import Payment
 
 SEEN_TIMEOUT_S = 60.0
 
@@ -34,7 +34,7 @@ def run(ctx: Context) -> None:
         "price differs from the locked price",
     )
     check(deposit.quote == lock_ref, "deposit does not reference its quote")
-    check(ctx.client.get_quote(lock_ref).status == "complete", "lock not completed")
+    check(ctx.client.quotes.retrieve(lock_ref).status == "complete", "lock not completed")
 
     tx_hash = ctx.pay(lock.address, 1000 * TOKEN_UNIT)
     second, credited = ctx.credited(team, lock.address, tx_hash=tx_hash)
@@ -48,7 +48,7 @@ def seen_lock_payment(ctx: Context, team: str, lock_ref: str) -> Payment:
     found: list[Payment] = []
 
     def seen() -> bool:
-        lock = ctx.client.get_quote(lock_ref)
+        lock = ctx.client.quotes.retrieve(lock_ref)
         check(
             lock.status in {"open", "complete"},
             f"lock is {lock.status} before its payment was shown",

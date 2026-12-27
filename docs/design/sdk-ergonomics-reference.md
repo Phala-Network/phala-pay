@@ -55,7 +55,7 @@ rounding using lossless decoding; requests and arithmetic reject unsafe integers
   Add listPage/list_page returning `{data, has_more}` with limit/starting_after. Empty continuing
   pages or repeated cursors raise ResponseValidationError; verify quote/address items on every
   page/action.
-- Errors: PhalaPayError (Python TopupError), ApiError, TransportError, ConfigurationError,
+- Errors: PhalaPayError, ApiError, TransportError, ConfigurationError,
   ResponseValidationError, AddressMismatchError, AttestationError, SignatureVerificationError,
   LedgerSnapshotError. TransportError.code:
   network/timeout/cancelled. ApiError: statusCode, code, message, errorType, param, docUrl,

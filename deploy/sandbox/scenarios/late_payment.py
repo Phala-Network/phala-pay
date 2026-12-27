@@ -21,5 +21,5 @@ def run(ctx: Context) -> None:
     ctx.pay(lock.address, int(lock.amount_atomic))
     deposit, credited = ctx.credited(team, lock.address, lock)
     check(credited["price_source"] == "spot", "late payment was valued at the lock price")
-    check(ctx.client.get_quote(lock_ref).status == "expired", "lock is not expired")
+    check(ctx.client.quotes.retrieve(lock_ref).status == "expired", "lock is not expired")
     check(deposit.quote == lock_ref, "deposit does not reference its quote")

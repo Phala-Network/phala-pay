@@ -24,14 +24,14 @@ from typing import Any
 REPOSITORY = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPOSITORY / "deploy/product"))
 
+from phala_pay import PhalaPay  # noqa: E402
+from phala_pay.addresses import same_address  # noqa: E402
+from phala_pay.models import Deposit, Quote  # noqa: E402
 from reference_product.accounts import create_quote, register_team  # noqa: E402
 from reference_product.config import ProductConfig  # noqa: E402
 from reference_product.driver import Payer  # noqa: E402
 from reference_product.fulfillment import Answer, Fulfillment  # noqa: E402
 from reference_product.ledger import ProductLedger  # noqa: E402
-from topup_client.models import Deposit, Quote  # noqa: E402
-from topup_sdk import TopupClient  # noqa: E402
-from topup_sdk.addresses import same_address  # noqa: E402
 
 LOG = logging.getLogger("sandbox")
 TOKEN_UNIT = 10**18
@@ -99,7 +99,7 @@ class ScenarioFulfillment(Fulfillment):
 @dataclass
 class Context:
     config: ProductConfig
-    client: TopupClient
+    client: PhalaPay
     ledger: ProductLedger
     fulfillment: ScenarioFulfillment
     payer: Payer
@@ -134,7 +134,7 @@ class Context:
         deadline = time.monotonic() + DEPOSIT_TIMEOUT_S
         last_state = None
         while time.monotonic() < deadline:
-            for deposit in self.client.list_deposits(client_reference_id=team):
+            for deposit in self.client.deposits.list(client_reference_id=team):
                 if same_address(deposit.address, address) and tx_hash in {None, deposit.tx_hash}:
                     state = stage(deposit)
                     if state != last_state:
