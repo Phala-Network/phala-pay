@@ -49,7 +49,7 @@ from typing import Any
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
-from topup_sdk import (
+from phala_pay import (
     CREDITED_EVENT,
     AttestationError,
     CreditedDeposit,

@@ -12,10 +12,8 @@ import inspect
 import json
 from pathlib import Path
 
-from phala_pay import _client
-from topup_client.types import UNSET
-from topup_sdk import client
-from topup_sdk.client import TopupClient
+from phala_pay import _client, _resources
+from phala_pay.models import UNSET
 
 SNAPSHOT = Path(__file__).with_name("signature_snapshot.json")
 
@@ -31,10 +29,10 @@ class _DefaultRepr:
 def public_signatures() -> dict[str, dict[str, str]]:
     classes = {
         name: cls
-        for name, cls in vars(_client).items()
-        if inspect.isclass(cls) and cls.__module__ == _client.__name__ and not issubclass(cls, dict)
+        for module in (_client, _resources)
+        for name, cls in vars(module).items()
+        if inspect.isclass(cls) and cls.__module__ == module.__name__
     }
-    classes["TopupClient"] = TopupClient
     result = {}
     for name, cls in sorted(classes.items()):
         methods = {}
@@ -61,32 +59,6 @@ def public_signatures() -> dict[str, dict[str, str]]:
 
 def test_public_signature_snapshot() -> None:
     assert public_signatures() == json.loads(SNAPSHOT.read_text())
-
-
-def test_client_module_keeps_its_import_surface() -> None:
-    """`topup_sdk.client` still offers the names it had before `_core` was split out of it."""
-    moved = {
-        "API_KEY_PREFIXES",
-        "AuthenticatedClient",
-        "BorrowedTransport",
-        "HTTPClient",
-        "LIVE_KEY_PREFIXES",
-        "Metadata",
-        "MetadataClear",
-        "MetadataParamType0",
-        "REQUEST_STATE",
-        "RETRYABLE_STATUSES",
-        "RequestState",
-        "Secret",
-        "T",
-        "normalize_origin",
-        "protect",
-        "redact",
-        "sf_string",
-    }
-    wildcard: dict[str, object] = {}
-    exec("from topup_sdk.client import *", wildcard)  # noqa: S102
-    assert wildcard.keys() >= moved | {name for name in vars(client) if name[0] != "_"}
 
 
 if __name__ == "__main__":

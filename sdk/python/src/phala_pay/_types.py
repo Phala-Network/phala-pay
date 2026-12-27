@@ -1,12 +1,16 @@
-"""`Literal` names of the API's statuses and event types, for type checkers.
+"""Parameter types, and `Literal` names of the API's statuses and event types.
 
-The generated client types every status as `str`: a status or event type added later must not
+The generated models type every status as `str`: a status or event type added later must not
 break parsing. These hints name the values documented today; treat any other value as unknown.
 """
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Literal
+
+Metadata = Mapping[str, str] | Literal[""]
+"""A `metadata` parameter: string pairs, where `""` unsets a key, or `""` to unset every key."""
 
 QuoteStatus = Literal["open", "complete", "expired", "canceled"]
 DepositStatus = Literal["pending", "credited", "rejected", "reversed"]

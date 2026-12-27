@@ -20,7 +20,7 @@ def run(ctx: Context) -> None:
     check(
         all(
             item.tx_hash != ignored_tx
-            for item in ctx.client.list_deposits(client_reference_id=team)
+            for item in ctx.client.deposits.list(client_reference_id=team)
         ),
         "unsupported transfer created a merchant deposit",
     )

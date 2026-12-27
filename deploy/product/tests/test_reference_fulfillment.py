@@ -10,7 +10,7 @@ import sys
 import threading
 import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
@@ -26,6 +26,20 @@ from starlette.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from phala_pay import (
+    AddressPins,
+    ApiError,
+    PhalaPay,
+    RequestSigner,
+    SigningAuth,
+    credited_event_id,
+    load_public_key,
+    sign_webhook,
+    verify_webhook_signature,
+)
+from phala_pay.addresses import deposit_id
+from phala_pay.models import Quote, TransactionSubmission
+from phala_pay.signing import sf_string
 from reference_product import driver, webhook_keys
 from reference_product.__main__ import write_records
 from reference_product.accounts import AccountApi
@@ -46,19 +60,6 @@ from reference_product.ledger import MIGRATIONS, SCHEMA_VERSION, Delivery, Produ
 from reference_product.restore_records import export_restore_records
 from reference_product.server import ProductServer, _make_product
 from reference_product.webhook_keys import WebhookKeys, pin_webhook_keys
-from topup_client.models import Quote, TransactionSubmission
-from topup_sdk import (
-    ApiError,
-    RequestSigner,
-    SigningAuth,
-    TopupClient,
-    credited_event_id,
-    load_public_key,
-    sign_webhook,
-    verify_webhook_signature,
-)
-from topup_sdk.addresses import deposit_id
-from topup_sdk.signing import sf_string
 
 TEAM = "team-1"
 SERVICE_KEY = Ed25519PrivateKey.from_private_bytes(bytes([3] * 32))
@@ -102,6 +103,29 @@ QUOTE_TERMS = {
     "min_refund_atomic": "1",
     "confirmations": "2",
 }
+
+
+def _phala_pay(service: Callable[[httpx.Request], httpx.Response]) -> PhalaPay:
+    """The product's client, with `service` answering its requests."""
+    return PhalaPay(
+        "ppay_rk_test_" + "A" * 43 + "3s89I1",
+        pins=AddressPins(
+            "https://service.test",
+            CONFIG.account,
+            False,
+            CONFIG.factory,
+            CONFIG.implementation,
+            CONFIG.treasuries(),
+        ),
+        transport=httpx.MockTransport(service),
+        max_attempts=1,
+    )
+
+
+def _client() -> Any:
+    """A mock of the client: only its real resources, methods, and their parameters."""
+    with _phala_pay(lambda _: httpx.Response(500)) as client:
+        return create_autospec(client, spec_set=True)
 
 
 def _create_ledger_schema(db: sqlite3.Connection, *, version: int) -> None:
@@ -590,10 +614,8 @@ def test_account_api_requires_the_driver_key_and_valid_refs(
 
 def test_the_account_view_lists_the_workspaces_quote_events() -> None:
     class Service:
-        def list_deposits(
-            self, *, client_reference_id: str, page_size: int
-        ) -> list[SimpleNamespace]:
-            assert page_size == 100
+        def list_deposits(self, *, client_reference_id: str, limit: int) -> list[SimpleNamespace]:
+            assert limit == 100
             return []
 
     fulfillment = _fulfillment()
@@ -601,9 +623,9 @@ def test_the_account_view_lists_the_workspaces_quote_events() -> None:
     for team in (TEAM, "team-2"):
         quote = {"id": f"qt_{team}", "client_reference_id": team}
         assert fulfillment.handle(*_delivery("quote.expired", quote)).status == 204
-    client = create_autospec(TopupClient, instance=True, spec_set=True)
+    client = _client()
     service = Service()
-    client.list_deposits.side_effect = service.list_deposits
+    client.deposits.list.side_effect = service.list_deposits
     api = AccountApi(CONFIG, ledger, load_public_key(DRIVER.public_key_base64()), client=client)
     answer = _account_call(api, "GET", f"/accounts/{TEAM}", b"")
     assert answer.status == 200
@@ -621,19 +643,24 @@ def test_refund_requests_only_name_the_workspaces_own_deposits() -> None:
             return [SimpleNamespace(id=own)] if client_reference_id == TEAM else []
 
         def create_refund(
-            self, deposit: str, to: str, amount: int, *, idempotency_key: str | None
+            self,
+            *,
+            deposit: str,
+            destination_address: str,
+            amount_atomic: int,
+            idempotency_key: str | None,
         ) -> SimpleNamespace:
-            requested.append((deposit, to, amount))
+            requested.append((deposit, destination_address, amount_atomic))
             assert idempotency_key is not None
             keys.append(idempotency_key)
             return SimpleNamespace(to_dict=lambda: {"id": "re_1", "status": "pending"})
 
     ledger = ProductLedger()
     ledger.add_team(TEAM)
-    client = create_autospec(TopupClient, instance=True, spec_set=True)
+    client = _client()
     service = Service()
-    client.list_deposits.side_effect = service.list_deposits
-    client.create_refund.side_effect = service.create_refund
+    client.deposits.list.side_effect = service.list_deposits
+    client.refunds.create.side_effect = service.create_refund
     api = AccountApi(CONFIG, ledger, load_public_key(DRIVER.public_key_base64()), client=client)
     to = "0x" + "66" * 20
 
@@ -661,32 +688,32 @@ def test_refund_requests_only_name_the_workspaces_own_deposits() -> None:
 def test_transaction_hints_only_name_the_workspaces_own_quotes() -> None:
     ledger = ProductLedger()
     ledger.add_team(TEAM)
-    client = create_autospec(TopupClient, instance=True, spec_set=True)
-    client.get_quote.return_value = Quote.from_dict(_quote())
+    client = _client()
+    client.quotes.retrieve.return_value = Quote.from_dict(_quote())
     tx_hash = "0x" + "aB" * 32
     submission = {
         "object": "transaction_submission",
         "status": "received",
         "transaction_hash": tx_hash,
     }
-    client.submit_quote_transaction.return_value = TransactionSubmission.from_dict(submission)
+    client.quotes.submit_transaction.return_value = TransactionSubmission.from_dict(submission)
     api = AccountApi(CONFIG, ledger, load_public_key(DRIVER.public_key_base64()), client=client)
     body = json.dumps({"transaction_hash": tx_hash}).encode()
 
     missing = _account_call(api, "POST", f"/accounts/missing/quotes/{QUOTE_ID}/transactions", body)
     assert missing.status == 404
-    client.get_quote.assert_not_called()
-    client.submit_quote_transaction.assert_not_called()
+    client.quotes.retrieve.assert_not_called()
+    client.quotes.submit_transaction.assert_not_called()
 
     ledger.add_team("other")
     other = _account_call(api, "POST", f"/accounts/other/quotes/{QUOTE_ID}/transactions", body)
     assert other.status == 404
-    client.submit_quote_transaction.assert_not_called()
+    client.quotes.submit_transaction.assert_not_called()
 
     answer = _account_call(api, "POST", f"/accounts/{TEAM}/quotes/{QUOTE_ID}/transactions", body)
     assert (answer.status, answer.body) == (200, submission)
-    client.get_quote.assert_called_with(QUOTE_ID)
-    client.submit_quote_transaction.assert_called_once_with(QUOTE_ID, tx_hash)
+    client.quotes.retrieve.assert_called_with(QUOTE_ID)
+    client.quotes.submit_transaction.assert_called_once_with(QUOTE_ID, transaction_hash=tx_hash)
 
 
 @pytest.mark.parametrize(("service_status", "product_status"), [(404, 404), (500, 502)])
@@ -695,8 +722,8 @@ def test_transaction_hint_preserves_quote_not_found(
 ) -> None:
     ledger = ProductLedger()
     ledger.add_team(TEAM)
-    client = create_autospec(TopupClient, instance=True, spec_set=True)
-    client.get_quote.side_effect = ApiError(service_status, "not_found", "quote unavailable")
+    client = _client()
+    client.quotes.retrieve.side_effect = ApiError(service_status, "not_found", "quote unavailable")
     api = AccountApi(CONFIG, ledger, load_public_key(DRIVER.public_key_base64()), client=client)
     answer = _account_call(
         api,
@@ -705,15 +732,15 @@ def test_transaction_hint_preserves_quote_not_found(
         json.dumps({"transaction_hash": "0x" + "ab" * 32}).encode(),
     )
     assert answer.status == product_status
-    client.get_quote.assert_called_once_with(QUOTE_ID)
-    client.submit_quote_transaction.assert_not_called()
+    client.quotes.retrieve.assert_called_once_with(QUOTE_ID)
+    client.quotes.submit_transaction.assert_not_called()
 
 
 @pytest.mark.parametrize("tx_hash", [None, 1, "0x12", "0x" + "gg" * 32, "0x" + "ab" * 32 + "\n"])
 def test_transaction_hint_rejects_malformed_hashes(tx_hash: object) -> None:
     ledger = ProductLedger()
     ledger.add_team(TEAM)
-    client = create_autospec(TopupClient, instance=True, spec_set=True)
+    client = _client()
     api = AccountApi(CONFIG, ledger, load_public_key(DRIVER.public_key_base64()), client=client)
     answer = _account_call(
         api,
@@ -722,8 +749,8 @@ def test_transaction_hint_rejects_malformed_hashes(tx_hash: object) -> None:
         json.dumps({"transaction_hash": tx_hash}).encode(),
     )
     assert answer.status == 400
-    client.get_quote.assert_not_called()
-    client.submit_quote_transaction.assert_not_called()
+    client.quotes.retrieve.assert_not_called()
+    client.quotes.submit_transaction.assert_not_called()
 
 
 def test_product_api_submits_a_signed_transaction_hint() -> None:
@@ -1185,10 +1212,10 @@ def test_account_view_bounds_deposits_and_avoids_global_event_reads(
 ) -> None:
     class Service:
         def list_deposits(
-            self, *, client_reference_id: str, page_size: int
+            self, *, client_reference_id: str, limit: int
         ) -> Iterator[SimpleNamespace]:
             assert client_reference_id == TEAM
-            assert page_size == 100
+            assert limit == 100
             for index in range(100):
                 yield SimpleNamespace(id=f"dep_{index}", to_dict=lambda: {"object": "deposit"})
             raise AssertionError("read beyond the newest 100 deposits")
@@ -1201,9 +1228,9 @@ def test_account_view_bounds_deposits_and_avoids_global_event_reads(
             ).status
             == 204
         )
-    client = create_autospec(TopupClient, instance=True, spec_set=True)
+    client = _client()
     service = Service()
-    client.list_deposits.side_effect = service.list_deposits
+    client.deposits.list.side_effect = service.list_deposits
     api = AccountApi(
         CONFIG,
         fulfillment.ledger,
@@ -1342,13 +1369,7 @@ def test_account_api_isolates_sdk_service_failures(
             raise httpx.ConnectError("private service detail", request=request)
         return httpx.Response(200, json={"private service detail": "invalid list"})
 
-    client = TopupClient(
-        "https://service.test",
-        "ppay_rk_test_" + "A" * 43 + "000000",
-        account=CONFIG.account,
-        transport=httpx.MockTransport(service),
-        max_attempts=1,
-    )
+    client = _phala_pay(service)
     api = AccountApi(
         CONFIG,
         fulfillment.ledger,
@@ -1368,8 +1389,8 @@ def test_account_api_isolates_sdk_service_failures(
 
 def test_account_api_leaves_injected_client_open() -> None:
     fulfillment = _fulfillment()
-    client = create_autospec(TopupClient, instance=True, spec_set=True)
-    client.list_deposits.return_value = iter([])
+    client = _client()
+    client.deposits.list.return_value = iter([])
     api = AccountApi(
         CONFIG,
         fulfillment.ledger,

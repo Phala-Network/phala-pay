@@ -31,14 +31,15 @@ from pathlib import Path
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
-from topup_client.models import Quote
-from topup_sdk import (
+from phala_pay import (
+    AddressPins,
     CreditedDeposit,
-    TopupClient,
+    PhalaPay,
     WebhookEvent,
     verify_attestation_binding,
     verify_webhook,
 )
+from phala_pay.models import Quote
 
 
 @dataclass(frozen=True)
@@ -72,22 +73,26 @@ class Integration:
         key = Path(self.api_key_file).read_text(encoding="ascii")
         return key.startswith(("ppay_sk_live_", "ppay_rk_live_"))
 
-    def client(self) -> TopupClient:
+    def client(self) -> PhalaPay:
         """A client of the product's account (`account`, `acct_…`) with its API key; with
         the forwarder pinned, it recomputes every open quote's address before returning it."""
-        return TopupClient(
-            self.service_url,
+        return PhalaPay(
             Path(self.api_key_file).read_text(encoding="ascii").strip(),
-            account=self.account,
-            forwarder=(self.factory, self.implementation),
-            treasuries={self.chain_id: self.treasury},
+            pins=AddressPins(
+                self.service_url,
+                self.account,
+                self.livemode(),
+                self.factory,
+                self.implementation,
+                {self.chain_id: self.treasury},
+            ),
         )
 
 
 # 1. The webhook keys ----------------------------------------------------------------------------
 
 
-def pin_webhook_keys(config: Integration, client: TopupClient) -> list[Ed25519PublicKey]:
+def pin_webhook_keys(config: Integration, client: PhalaPay) -> list[Ed25519PublicKey]:
     """Returns the account's webhook keys in the API key's mode, current first, from attestation
     evidence bound to a fresh nonce.
 
@@ -96,7 +101,7 @@ def pin_webhook_keys(config: Integration, client: TopupClient) -> list[Ed25519Pu
     in configuration.
     """
     nonce = secrets.token_bytes(32)
-    evidence = client.attestation(nonce)
+    evidence = client.attestation.retrieve(nonce)
     return verify_attestation_binding(
         evidence,
         nonce,
@@ -108,14 +113,17 @@ def pin_webhook_keys(config: Integration, client: TopupClient) -> list[Ed25519Pu
 # 2-3. Quotes and deposits --------------------------------------------------------------------
 
 
-def quote(config: Integration, client: TopupClient, account: str, amount_minor: int) -> Quote:
+def quote(config: Integration, client: PhalaPay, account: str, amount_minor: int) -> Quote:
     """Quotes `amount_minor` cents; the account is created with its first quote.
 
     The client raises `AddressMismatchError` before returning an address it did not derive from
     the pinned forwarder, the product slug, the account, and the quote id.
     """
-    return client.create_quote(
-        account, amount_minor, chain_id=config.chain_id, asset=config.token_symbol.lower()
+    return client.quotes.create(
+        client_reference_id=account,
+        amount=amount_minor,
+        chain_id=config.chain_id,
+        asset=config.token_symbol.lower(),
     )
 
 
@@ -166,7 +174,7 @@ def main() -> int:
             f"Unix time {lock.expires_at} for {lock.amount} cents ({lock.payment_uri})"
         )
         deposits = [
-            (item.id, item.status) for item in client.list_deposits(client_reference_id=account)
+            (item.id, item.status) for item in client.deposits.list(client_reference_id=account)
         ]
         print(f"deposits: {deposits}")
     print("smoke: OK")

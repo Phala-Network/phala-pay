@@ -1,4 +1,4 @@
-// The page's one layout grid, shared by the site's sections (src/Site.tsx) and the demo
+// The page's one layout grid, shared by the site's sections (src/home) and the demo
 // (src/Demo.tsx), which loads on its own.
 
 /**

@@ -9,8 +9,8 @@ import time
 
 import httpx
 
-from topup_client.models import AttestationResponse
-from topup_sdk import load_webhook_public_key, verify_attestation_binding
+from phala_pay import load_webhook_public_key, verify_attestation_binding
+from phala_pay.models import AttestationResponse
 
 from .config import MissingProductKeyError, ProductConfig
 from .fulfillment import PinnedKeys, TransientError

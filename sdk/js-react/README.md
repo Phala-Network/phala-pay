@@ -27,8 +27,8 @@ checkout, with a way back to the options. `PaymentOptionPicker` is that choice o
 ```
 
 Every quote pays to the customer's fixed deposit address. `createQuote` is required. Use the
-standalone `DepositAddress` for transfers of any amount at the market rate. See the
-[payment element guide](../js/README.md#the-payment-element) for its props and your own submit button.
+standalone `DepositAddress` for transfers of any amount within its per-transfer limits, at the
+market rate. See the [payment element guide](../js/README.md#the-payment-element) for its props and your own submit button.
 
 `Checkout` and `DepositAddress` retain their last view and payer selection during temporary
 network/5xx outages, show a neutral reconnecting message, and resume polling without creating a

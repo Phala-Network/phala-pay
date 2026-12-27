@@ -86,15 +86,15 @@ const readme = `${repo}/blob/main/README.md`;
 export const phalaPay: Competitor = {
   id: "phala-pay", name: "Phala Pay",
   custody: { text: "Non-custodial: contracts that can only pay your treasury", source: overview, status: "verified" },
-  selfHosted: { text: "Yes, Apache-2.0, on your Phala Cloud workspace", source: readme, status: "verified" },
+  selfHosted: { text: "Yes, Apache-2.0 (contracts MIT), on your Phala Cloud workspace", source: readme, status: "verified" },
   verifiability: { text: "Intel TDX attestation; webhook key pinned from it", source: integration, status: "verified" },
   fees: { text: "No per-payment fee; you pay hosting, RPC, sweep gas", source: architecture, status: "verified" },
   chains: { text: "ERC-20 tokens on Ethereum and Base, including USDC and USDT", source: architecture, status: "verified" },
-  speed: { text: "About 7 s (Base) / 30 s (Ethereum), then watched to finality", source: overview, status: "verified" },
+  speed: { text: "Wallet checkout: about 7 s (Base) / 30 s (Ethereum); plain transfer: about 5 min plus confirmation, up to 70 min if the address is idle", source: overview, status: "verified" },
   refunds: { text: "From your wallet or Safe; verified on-chain; webhook updates ledger", source: integration, status: "verified" },
   api: { text: "Stripe-style REST; JS (browser, React, server), Python", source: readme, status: "verified" },
   onboarding: { text: "No signup; operator onboards accounts and owns compliance; verified OFAC SDN and operator-supplement address screening built in", source: overview, status: "verified" },
-  payoutToOwnWallet: { text: "Yes, the only possible destination; you sweep", source: integration, status: "verified" },
+  payoutToOwnWallet: { text: "Yes, the only destination of a deposit address; you sweep", source: integration, status: "verified" },
 };
 
 export const dimensions: { key: keyof Omit<Competitor, "id" | "name">; label: string }[] = [

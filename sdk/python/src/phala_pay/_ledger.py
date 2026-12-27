@@ -6,7 +6,7 @@ from typing import Any
 
 from typing_extensions import ReadOnly, TypedDict
 
-from ._errors import LedgerSnapshotError
+from .errors import LedgerSnapshotError
 
 
 class DepositSnapshot(TypedDict):

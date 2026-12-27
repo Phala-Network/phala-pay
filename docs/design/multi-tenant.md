@@ -122,7 +122,7 @@ was live, so the API and SDKs changed directly:
    attacker's treasury with that treasury's valid `CREATE2` address passed the check. The merchant
    now configures its account id, the forwarder factory and implementation, and its own treasury
    per chain in its server; every address is derived from those pins, never from the response's
-   `treasury`, and a live-mode check fails closed without them (Python `TopupClient`/`PhalaPay`,
+   `treasury`, and a live-mode check fails closed without them (Python `PhalaPay`,
    JS `verifyQuoteAddress`/`verifyDepositAddress`). Test mode may fall back to the response's
    treasury with a warning. The integration guide makes pinning a setup step.
 2. *Restricted keys join the launch set* (PR 12, D7; Stripe's

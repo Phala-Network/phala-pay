@@ -95,7 +95,8 @@ flowchart TB
 6. Both RPC providers independently agree on receipt, transaction, header and transfer fields;
    the quote is taken at that instant.
 7. Sanctions screening and per-deposit bounds.
-8. Credited: a signed `deposit.credited` webhook, retried until the merchant fulfills it once.
+8. Credited: a signed `deposit.credited` webhook, retried until the endpoint answers `2xx`
+   (or is disabled or deleted); the merchant fulfills it once.
 9. Independent dual checkpoints every ten minutes watch finality: a payment a reorg proves
    replaced becomes `deposit.reversed`; one gone with its nonce unspent stays credited, not
    final, within the cap, and alerts the operator.

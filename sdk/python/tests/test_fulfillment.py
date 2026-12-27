@@ -7,7 +7,7 @@ import httpx
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from topup_sdk import (
+from phala_pay import (
     CREDITED_EVENT,
     CreditedDeposit,
     FulfillmentError,
@@ -17,7 +17,7 @@ from topup_sdk import (
     sign_webhook,
     verify_webhook,
 )
-from topup_sdk.__main__ import send_test_event
+from phala_pay.__main__ import send_test_event
 
 from ._support import RUST_BODY, RUST_ID, RUST_KEY, RUST_SIGNATURE, RUST_TIMESTAMP
 

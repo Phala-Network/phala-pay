@@ -12,8 +12,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from phala_pay import PhalaPay
-from topup_sdk import sign_webhook
+from phala_pay import PhalaPay, sign_webhook
 
 from ._support import (
     ACCOUNT,

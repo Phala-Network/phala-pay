@@ -1,5 +1,5 @@
 import sdkPackage from "../../../../../sdk/js/package.json" with { type: "json" };
-import { COMPARE_ACCESSED, COMPARE_DESCRIPTION, COMPARE_KEYWORDS, COMPARE_TITLE } from "./compare.ts";
+import { COMPARE_DESCRIPTION, COMPARE_KEYWORDS, COMPARE_TITLE } from "./compare.ts";
 import { FAQ, HOME_DESCRIPTION, HOME_KEYWORDS, HOME_TITLE, NOT_FOUND_TITLE } from "./site.ts";
 
 import { PAGES, route, type Page } from "./template.ts";
@@ -10,6 +10,8 @@ export interface PageMetadata { title: string; description: string; keywords: st
 export interface DocSummary { title: string; description: string }
 const origin = "https://pay.phala.com";
 const repo = "https://github.com/Phala-Network/phala-pay";
+export const SECURITY_TITLE = "Security | Phala Pay";
+export const SECURITY_DESCRIPTION = "Who can move the money in Phala Pay, what attestation proves, what happens if the service or its operator is compromised, and what has not been audited.";
 export const REFERENCE_TITLE = "API reference | Phala Pay";
 export const REFERENCE_DESCRIPTION = "Every endpoint, parameter, and object of the Phala Pay API: quotes, deposit addresses, deposits, refunds, sweeps, treasuries, and webhooks.";
 
@@ -20,6 +22,8 @@ export function pageMetadata(page: Page, doc?: DocSummary): PageMetadata {
       return { title: HOME_TITLE, description: HOME_DESCRIPTION, keywords: HOME_KEYWORDS, url: `${origin}${PAGES.home.path}` };
     case "compare":
       return { title: COMPARE_TITLE, description: COMPARE_DESCRIPTION, keywords: COMPARE_KEYWORDS, url: `${origin}${PAGES.compare.path}` };
+    case "security":
+      return { title: SECURITY_TITLE, description: SECURITY_DESCRIPTION, keywords: null, url: `${origin}${PAGES.security.path}` };
     case "notFound":
       return { title: NOT_FOUND_TITLE, description: HOME_DESCRIPTION, keywords: null, url: null };
     case "reference":
@@ -79,10 +83,7 @@ export function structuredData(page: Page, doc?: DocSummary): Record<string, unk
       { "@type": "FAQPage", mainEntity: FAQ.map(({ question, answer }) => ({ "@type": "Question", name: question, acceptedAnswer: { "@type": "Answer", text: answer } })) },
     ] : [
       organization, website,
-      { "@type": "WebPage", "@id": `${origin}/compare#webpage`, url: metadata.url, name: metadata.title, description: metadata.description, dateModified: COMPARE_ACCESSED, isPartOf: { "@id": `${origin}/#website` }, breadcrumb: { "@id": `${origin}/compare#breadcrumb` } },
-      { "@type": "BreadcrumbList", "@id": `${origin}/compare#breadcrumb`, itemListElement: [
-        { "@type": "ListItem", position: 1, name: "Phala Pay", item: `${origin}/` },
-        { "@type": "ListItem", position: 2, name: "Compare", item: `${origin}/compare` },
-      ] },
+      { "@type": "WebPage", "@id": `${metadata.url}#webpage`, url: metadata.url, name: metadata.title, description: metadata.description, dateModified: route(page).lastmod, isPartOf: { "@id": `${origin}/#website` }, breadcrumb: { "@id": `${metadata.url}#breadcrumb` } },
+      breadcrumb(`${metadata.url}#breadcrumb`, [{ name: "Phala Pay", path: "/" }, { name: page === "security" ? "Security" : "Compare", path: route(page).path ?? "" }]),
     ] };
 }

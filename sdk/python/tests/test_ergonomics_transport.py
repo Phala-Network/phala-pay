@@ -8,6 +8,7 @@ import uuid
 from collections.abc import Iterator
 from email.utils import formatdate
 from typing import Any
+from unittest import mock
 
 import httpx
 import pytest
@@ -22,8 +23,7 @@ from phala_pay import (
     ResponseValidationError,
     TransportError,
 )
-from topup_client.types import Unset
-from topup_sdk.client import TopupClient
+from phala_pay.models import CreateQuoteRequest, Unset
 
 from ._support import (
     EPOCH,
@@ -232,7 +232,7 @@ def test_post_replay_freezes_body_and_generates_one_uuid_per_invocation(
         keys.append(str(value))
         return value
 
-    monkeypatch.setattr("topup_sdk._core.uuid.uuid4", new_uuid)
+    monkeypatch.setattr("phala_pay._transport.uuid.uuid4", new_uuid)
 
     def handler(request: httpx.Request) -> httpx.Response:
         requests.append(request)
@@ -336,8 +336,9 @@ def test_delete_is_never_retried_even_on_network_failure(network: bool) -> None:
 @pytest.mark.parametrize("option", ["timeout", "request_deadline", "max_attempts"])
 @pytest.mark.parametrize("value", [0, -1, float("inf"), float("nan"), True])
 def test_transport_options_fail_before_io(option: str, value: float) -> None:
+    options: dict[str, Any] = {option: value}
     with pytest.raises(ConfigurationError):
-        pay(lambda _: httpx.Response(200), **{option: value})
+        pay(lambda _: httpx.Response(200), **options)
 
 
 @pytest.mark.parametrize("value", [1.5, 11])
@@ -365,19 +366,37 @@ def test_attempt_timeout_includes_response_body_and_closes_stream() -> None:
     clock = Clock()
     body = SlowBody(clock)
     with (
-        TopupClient(
-            "https://service.test",
-            KEY,
-            timeout=1,
-            max_attempts=1,
-            clock=clock,
-            transport=httpx.MockTransport(lambda _: httpx.Response(200, stream=body)),
+        pay(
+            lambda _: httpx.Response(200, stream=body), timeout=1, max_attempts=1, clock=clock
         ) as client,
         pytest.raises(TransportError) as raised,
     ):
-        client.get_quote(QUOTE_ID)
+        client.quotes.retrieve(QUOTE_ID)
     assert raised.value.code == "timeout"
     assert body.closed
+
+
+@pytest.mark.parametrize(("building", "sent"), [(0.4, [pytest.approx(0.6)]), (2.0, [])])
+def test_total_deadline_includes_building_the_request(building: float, sent: list[float]) -> None:
+    clock = Clock()
+    timeouts: list[float] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        timeouts.append(request.extensions["timeout"]["read"])
+        raise httpx.ReadTimeout("offline")
+
+    def serialised(_: CreateQuoteRequest) -> dict[str, Any]:
+        clock.now += building
+        return {}
+
+    with (
+        mock.patch.object(CreateQuoteRequest, "to_dict", serialised),
+        merchant(handler, clock, max_attempts=1) as client,
+        pytest.raises(TransportError, match="transport failure") as raised,
+    ):
+        invoke(client, "POST", request_deadline=1)
+    assert raised.value.code == "timeout"
+    assert timeouts == sent
 
 
 @pytest.mark.parametrize("upgrade_tolerance", [False, True])
@@ -694,7 +713,7 @@ class TrackingTransport(httpx.MockTransport):
 def test_context_manager_closes_client_without_closing_injected_transport() -> None:
     transport = TrackingTransport()
     with PhalaPay(KEY, pins=pins(), transport=transport) as client:
-        http = client._client._client.get_httpx_client()
+        http = client._transport._http
         client.quotes.retrieve(QUOTE_ID)
     assert http.is_closed
     assert not transport.closed
@@ -731,7 +750,7 @@ def test_api_keys_and_client_secrets_are_redacted_in_reprs_errors_and_logs(
         assert quote.client_secret == SECRET
         assert key.secret == KEY
         logging.getLogger("sdk_diagnostics").info(
-            "%r %r %r %r", client, client._client._client, quote, key
+            "%r %r %r %r", client, client._transport._http, quote, key
         )
         assert KEY not in repr(key)
         assert SECRET not in repr(quote)
@@ -762,29 +781,6 @@ def test_api_keys_and_client_secrets_are_redacted_in_reprs_errors_and_logs(
     assert SECRET not in repr(vars(raised.value))
     assert KEY not in caplog.text
     assert SECRET not in caplog.text
-
-
-@pytest.mark.parametrize("upgrade_tolerance", [False, True])
-def test_unreplayable_post_body_is_rejected_before_authenticated_io(
-    upgrade_tolerance: bool,
-) -> None:
-    clock = Clock()
-    requests: list[httpx.Request] = []
-    with merchant(
-        lambda r: record_response(requests, r, httpx.Response(200)),
-        clock,
-        upgrade_tolerance=upgrade_tolerance,
-    ) as client:
-
-        def operation() -> Any:
-            return client._client._client.get_httpx_client().request(
-                "POST", "/v1/test", content=iter([b"one-shot"])
-            )
-
-        with pytest.raises(ConfigurationError, match="replayable"):
-            client._client._call(operation, object)
-    assert requests == []
-    assert clock.delays == []
 
 
 @pytest.mark.parametrize("method", ["list", "list_page"])
