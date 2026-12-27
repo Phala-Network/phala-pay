@@ -182,6 +182,7 @@ fn restore_check_reports_failures() {
 fn restore_check_removes_an_earlier_report_first() {
     let config = ConfigFile::new("https://topup.example");
     let database = std::net::TcpListener::bind("127.0.0.1:0").expect("listener");
+    database.set_nonblocking(true).expect("nonblocking");
     let port = database.local_addr().expect("address").port();
     let report =
         std::env::temp_dir().join(format!("topup-restore-stale-{}.json", std::process::id()));
@@ -195,7 +196,14 @@ fn restore_check_removes_an_earlier_report_first() {
         .spawn()
         .expect("topup process should start");
     // The check has reached the database, and hangs there.
-    let _connection = database.accept().expect("connection");
+    let started = std::time::Instant::now();
+    let _connection = loop {
+        match database.accept() {
+            Ok(connection) => break connection,
+            Err(error) => assert!(started.elapsed().as_secs() < 30, "no connection: {error}"),
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    };
     let stale = report.exists();
     check.kill().expect("check killed");
     check.wait().expect("check exited");

@@ -42,7 +42,7 @@ awk -v cert="cert-$domain.pem" '
         "or lists a file other than certificates" >&2
     exit 1
 }
-(cd "$tmp" && sha256sum --check --quiet checked.txt) || {
+(cd "$tmp" && sha256sum --check --strict --quiet checked.txt) || {
     echo "the evidence files do not match sha256sum.txt" >&2
     exit 1
 }
