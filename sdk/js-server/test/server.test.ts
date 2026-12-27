@@ -410,4 +410,9 @@ describe("sweeps", () => {
     );
     expect(() => flushTransaction(FACTORY, TREASURY, [], TOKEN)).toThrow("at least one salt");
   });
+
+  it.each([0, -1, 1.5, NaN, Infinity, 2 ** 53])("refuses the batch size %s", (maxSalts) => {
+    const forwarder = { chain_id: 1, factory: FACTORY, treasury: TREASURY, salt: `0x${"01".repeat(32)}` };
+    expect(() => flushTransactions([forwarder], TOKEN, maxSalts)).toThrow("positive integer");
+  });
 });

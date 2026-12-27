@@ -61,6 +61,13 @@ def test_forwarders_group_into_one_call_per_factory_and_treasury() -> None:
         flush_transactions([forwarder(SALTS[0]), other_chain], TOKEN)
 
 
+@pytest.mark.parametrize("max_salts", [0, -1, 1.5, True])
+def test_a_batch_size_that_is_not_a_positive_integer_is_refused(max_salts: Any) -> None:
+    forwarder = SimpleNamespace(chain_id=1, factory=FACTORY, treasury=TREASURY, salt=SALTS[0])
+    with pytest.raises(ValueError, match="positive integer"):
+        flush_transactions([forwarder], TOKEN, max_salts=max_salts)
+
+
 def test_the_checksum_is_the_transaction_builders_own() -> None:
     # safe-react-apps apps/tx-builder/src/lib/checksum.test.js at
     # e8cccfb9a1042fa2954087988bae59c3b8c81780: `addChecksum(batchFileObject)`, whose meta holds

@@ -33,7 +33,7 @@
 #                                                    booted that compose
 #   deploy/phala-cvm.sh instance-id ATTESTATION_JSON the instance id, from the event log's single
 #                                                    instance-id event
-#   deploy/phala-cvm.sh healthz URL                  until URL/healthz answers (10 minutes)
+#   deploy/phala-cvm.sh healthz URL                  until URL/healthz answers 200 (10 minutes)
 set -euo pipefail
 
 # shellcheck source=deploy/deadline.sh
@@ -338,11 +338,12 @@ case "$command" in
     healthz)
         stage_start healthz "${HEALTH_WAIT_SECONDS:-600}"
         while stage_remaining; do
-            stage_call 10 curl -fsS --connect-timeout 5 --max-time 10 "$1/healthz" >/dev/null && exit 0
+            status=$(stage_call 10 curl -sS -o /dev/null -w '%{http_code}' --connect-timeout 5 --max-time 10 \
+                "$1/healthz") && [[ "$status" == 200 ]] && exit 0
             stage_sleep 10
         done
         stage_expired
-        echo "::error::$1/healthz did not answer" >&2
+        echo "::error::$1/healthz did not answer 200 (last status: ${status:-none})" >&2
         exit 1
         ;;
     *)

@@ -941,8 +941,10 @@ requires `allowed_envs` to name only the compose's sealed names, and the variant
 
 The app-compose also carries a pre-launch script, which the guest sources before `docker compose
 up`. Deploy sends the kit's [phala-cloud-pre-launch.sh](phala-cloud-pre-launch.sh) with
-`--pre-launch-script` (Phala Cloud's own v0.0.20, byte for byte, reviewed from an attested
-app-compose; its source is not published), and verify-attestation.sh requires exactly that file.
+`--pre-launch-script`, and verify-attestation.sh requires exactly that file. It is Phala Cloud's
+v0.0.20 (reviewed from an attested app-compose; its source is not published) without the blocks that
+set root's password and SSH keys, from sealed names or the Cloud account's saved keys: no production
+CVM gets root access. The production OS image has no SSH server or login console either.
 
 An account's webhook keys come only from the nonce-bound attestation, fetched with a secret key of
 that account and mode (merchants run the same check, docs/integration.md, "Pin what you trust"):

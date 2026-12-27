@@ -3,8 +3,8 @@ set -eu
 
 # Verifies the certificate evidence that dstack-ingress publishes at https://DOMAIN/evidences/
 # (deploy/README.md, "Custom domain"), the chain of the dstack-ingress README:
-# 1. sha256sum.txt lists acme-account.json and cert-DOMAIN.pem, and both match it; other entries
-#    may only be cert-*.pem of domains the app served before (the certificate volume keeps them);
+# 1. sha256sum.txt lists acme-account.json and cert-DOMAIN.pem once each, and both match it; other
+#    entries may only be cert-*.pem of domains the app served before (the certificate volume keeps them);
 # 2. quote.json, verified by the official dstack verifier (dstack-verifier.sh), is a valid TDX quote
 #    of app APP_ID whose report_data is SHA-256(sha256sum.txt) zero-padded to 64 bytes;
 # 3. the certificate DOMAIN serves on 443 is the leaf of cert-DOMAIN.pem.
@@ -33,15 +33,16 @@ for file in quote.json sha256sum.txt acme-account.json "cert-$domain.pem"; do
 done
 
 awk -v cert="cert-$domain.pem" '
-    $2 == "acme-account.json" || $2 == cert { print; found++; next }
+    $2 == "acme-account.json" { print; accounts++; next }
+    $2 == cert { print; certs++; next }
     $2 !~ /^cert-[a-z0-9.-]+\.pem$/ { bad = 1 }
-    END { exit (found == 2 && !bad) ? 0 : 1 }
+    END { exit (accounts == 1 && certs == 1 && !bad) ? 0 : 1 }
 ' "$tmp/sha256sum.txt" >"$tmp/checked.txt" || {
-    echo "sha256sum.txt does not list acme-account.json and cert-$domain.pem," \
+    echo "sha256sum.txt does not list acme-account.json and cert-$domain.pem once each," \
         "or lists a file other than certificates" >&2
     exit 1
 }
-(cd "$tmp" && sha256sum --check --quiet checked.txt) || {
+(cd "$tmp" && sha256sum --check --strict --quiet checked.txt) || {
     echo "the evidence files do not match sha256sum.txt" >&2
     exit 1
 }

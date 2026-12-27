@@ -2,7 +2,7 @@
 # deploy/attested-compose.sh, which binds an attestation to the deployment's compose for Deploy's
 # verify-attestation.sh and deploy.sh: it prints the SHA-256 of the attested app-compose when the
 # event log names that hash once, and the app-compose carries the expected compose and the kit's
-# pre-launch script byte for byte; anything else fails.
+# pre-launch script byte for byte; anything else fails. That script gives no root access.
 set -euo pipefail
 
 root=$(CDPATH='' cd -- "$(dirname "$0")/../.." && pwd)
@@ -34,6 +34,9 @@ check() {
 }
 
 pre_launch=$root/deploy/phala-cloud-pre-launch.sh
+# Phala Cloud's own script sets root's password and SSH keys; an update from it must not bring them.
+! grep -nE 'authorized_keys|AUTHORIZED_KEYS|ROOT_PUBLIC_KEY|ROOT_PASSWORD|passwd|/etc/shadow|\.ssh' \
+    <(grep -v '^#' "$pre_launch") || fail "the pre-launch script gives root access"
 attestation "$tmp/compose.yml" "$pre_launch" >"$tmp/bound.json"
 expected=$(jq -j .compose_file "$tmp/bound.json" | sha256sum | cut -d' ' -f1)
 [[ "$(check bound)" == "$expected" ]] || fail "the bound attestation did not print its app-compose's hash"

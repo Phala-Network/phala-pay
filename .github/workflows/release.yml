@@ -258,10 +258,11 @@ jobs:
           path: ${{ runner.temp }}/dist
           if-no-files-found: error
 
-  # A re-run uploads the same build and skips the files PyPI already has, so it completes a
-  # partial upload (the sdist without the wheel, say).
+  # A re-run skips the files PyPI already has, so it completes a partial upload (the sdist without
+  # the wheel, say). `skip-existing` compares no content, and re-running py-build builds the files
+  # again, so any file PyPI has must first match this run's.
   py-publish:
-    needs: [py-build, assets]
+    needs: [version, py-build, assets]
     runs-on: ubuntu-latest
     environment: pypi
     permissions:
@@ -272,6 +273,17 @@ jobs:
         with:
           name: sdk-python-dist
           path: dist
+      - name: Verify the files PyPI already has
+        working-directory: dist
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          status=$(curl -sS --retry 3 --max-time 30 -o "$RUNNER_TEMP/pypi.json" -w '%{http_code}' \
+            "https://pypi.org/pypi/phala-pay/$VERSION/json")
+          [[ "$status" != 404 ]] || exit 0
+          [[ "$status" == 200 ]] || { echo "::error::cannot read phala-pay $VERSION from PyPI: HTTP $status"; exit 1; }
+          jq -r '.urls[] | "\(.digests.sha256)  \(.filename)"' "$RUNNER_TEMP/pypi.json" | sha256sum --check --strict ||
+            { echo "::error::phala-pay $VERSION is already on PyPI, not as this run's files"; exit 1; }
       - name: Publish to PyPI
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:

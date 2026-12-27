@@ -407,7 +407,7 @@ outside the tagged commit (a registry or GitHub outage, a missing setting), fix 
 **Re-run failed jobs** on that run. Each job is safe to re-run:
 
 - `py-publish` uploads the run's own build and skips the files PyPI already has, completing a
-  partial upload;
+  partial upload; it fails when PyPI has a file of the version with any other SHA-256;
 - `js-publish` uploads the run's own tarballs and skips a package npm already has with the same
   `dist.integrity`; it fails when npm has the version with any other content;
 - `release` creates the GitHub release once. If it failed before the release was published, delete
