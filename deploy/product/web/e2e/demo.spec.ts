@@ -1968,26 +1968,25 @@ test("sweeps from the last good data show their balances and age, without sweep 
   expect(problems).toEqual([]);
 });
 
-test("every page fits every width in either theme, with no accessibility violations", async ({ browser }) => {
-  // Each page is checked for sideways scrolling at every width, and with axe at the widths its
-  // layout changes the content: every width for the marketing pages, a desktop and a phone for the
-  // long docs, and phone, tablet and desktop layouts for the API reference.
-  test.setTimeout(900_000);
-  const all = [2560, 1920, 1440, 1280, 1024, 768, 390, 375];
-  const pages: [string, number[]][] = [
-    ["", all], ["security", all], ["compare", all], ["no-such-page/deeper", all], ["docs", all], ["docs/sdk/react", all],
-    ["docs/overview", [375, 768, 1280]], ["docs/integration", [1920, 1440, 1280, 768, 390, 375]], ["reference", [1440, 1280, 768, 375]],
-  ];
-  for (const colorScheme of ["light", "dark"] as const) {
-    const context = await browser.newContext({ colorScheme });
-    try {
-      const page = await context.newPage();
-      for (const [path, axeWidths] of pages) {
+// Each page is checked for sideways scrolling at every width, and with axe at the widths its layout
+// changes the content: every width for the marketing pages, a desktop and a phone for the long docs,
+// and phone, tablet and desktop layouts for the API reference. A test each, so CI's shards share them.
+const WIDTHS = [2560, 1920, 1440, 1280, 1024, 768, 390, 375];
+const PAGE_AXE_WIDTHS: [string, number[]][] = [
+  ["", WIDTHS], ["security", WIDTHS], ["compare", WIDTHS], ["no-such-page/deeper", WIDTHS], ["docs", WIDTHS], ["docs/sdk/react", WIDTHS],
+  ["docs/overview", [375, 768, 1280]], ["docs/integration", [1920, 1440, 1280, 768, 390, 375]], ["reference", [1440, 1280, 768, 375]],
+];
+for (const colorScheme of ["light", "dark"] as const) {
+  for (const [path, axeWidths] of PAGE_AXE_WIDTHS) {
+    test(`/${path} fits every width in the ${colorScheme} theme, with no accessibility violations`, async ({ browser }) => {
+      const context = await browser.newContext({ colorScheme });
+      try {
+        const page = await context.newPage();
         const response = await page.goto(new URL(path, env("SITE_URL")).href);
         expect(response?.status(), path).toBe(path.startsWith("no-such-page") ? 404 : 200);
         await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
         if (path === "") await activateDemo(page);
-        for (const width of all) {
+        for (const width of WIDTHS) {
           await page.setViewportSize({ width, height: 900 });
           const [scrollWidth, clientWidth] = await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]);
           expect(scrollWidth, `/${path} at ${width}px, ${colorScheme}`).toBe(clientWidth);
@@ -1996,12 +1995,12 @@ test("every page fits every width in either theme, with no accessibility violati
           const issues = violations.map((violation) => `${violation.id}: ${violation.nodes.map((node) => node.target.join(" ")).join(", ")}`);
           expect(issues, `/${path} at ${width}px, ${colorScheme}`).toEqual([]);
         }
+      } finally {
+        await context.close();
       }
-    } finally {
-      await context.close();
-    }
+    });
   }
-});
+}
 
 /**
  * Nothing in the demo is cut off sideways: no tab panel, and nothing that hides its overflow,

@@ -11,6 +11,8 @@ export default defineConfig({
   forbidOnly: !!process.env["CI"],
   retries: 0,
   workers: 1,
+  // One worker runs the tests in order; this lets CI's shards (--shard) divide the one file by test.
+  fullyParallel: true,
   timeout: 120_000,
   reporter: process.env["CI"] ? [["list"], ["html", { open: "never" }]] : "list",
   use: {
