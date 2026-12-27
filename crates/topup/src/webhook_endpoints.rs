@@ -18,12 +18,11 @@ use sqlx::types::Json;
 use sqlx::{Acquire, FromRow, PgConnection, PgPool, Postgres, QueryBuilder, Transaction};
 use uuid::Uuid;
 
-use crate::api::error::ApiError;
-use crate::api::metadata::{Metadata, MetadataUpdate};
-use crate::api::models::{DeliveryAttempt, WebhookEndpointObject};
 use crate::audit::{self, Actor};
 use crate::db::{EventObject, NewOutboxEvent, Notice};
 use crate::ids;
+use crate::metadata::{InvalidMetadata, Metadata, MetadataUpdate};
+use crate::objects::{DeliveryAttempt, WebhookEndpointObject};
 use crate::tenancy::Scope;
 
 /// Endpoints per account and mode, Stripe's limit.
@@ -239,7 +238,7 @@ pub enum EndpointError {
     LimitReached,
     /// The merged metadata is invalid.
     #[error("invalid metadata")]
-    Metadata(ApiError),
+    Metadata(InvalidMetadata),
     /// The endpoint could not be rendered.
     #[error("webhook endpoint serialization failed")]
     Serialization,

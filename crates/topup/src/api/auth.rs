@@ -9,15 +9,12 @@ use axum::extract::{ConnectInfo, MatchedPath, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD;
 use chrono::{DateTime, Utc};
-use ed25519_dalek::VerifyingKey;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::Semaphore;
-use topup_adapters::http_signature::{self, PublicOrigin, SignedMessage};
+use topup_adapters::http_signature::{self, PublicOrigin, SignedMessage, VerificationKey};
 use zeroize::Zeroizing;
 
 use crate::api_keys::{self, ApiKey, Rejection};
@@ -47,33 +44,6 @@ impl MerchantAuthState {
             app,
             slots: Arc::new(Semaphore::new(slots)),
         }
-    }
-}
-
-/// A configured RFC 9421 ed25519 verification key of the admin API.
-#[derive(Clone, Debug)]
-pub struct VerificationKey {
-    /// Key identifier required in `Signature-Input`.
-    pub kid: String,
-    key: VerifyingKey,
-}
-
-impl VerificationKey {
-    pub(crate) fn same_public_key(&self, other: &Self) -> bool {
-        self.key == other.key
-    }
-
-    /// Parses a standard-base64 raw ed25519 public key.
-    pub fn from_base64(kid: String, encoded: &str) -> Result<Self, &'static str> {
-        let decoded = STANDARD
-            .decode(encoded)
-            .map_err(|_| "public key must be standard base64")?;
-        let bytes: [u8; 32] = decoded
-            .try_into()
-            .map_err(|_| "public key must contain 32 bytes")?;
-        let key = VerifyingKey::from_bytes(&bytes)
-            .map_err(|_| "public key is not a valid ed25519 key")?;
-        Ok(Self { kid, key })
     }
 }
 

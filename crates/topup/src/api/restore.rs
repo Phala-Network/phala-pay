@@ -9,7 +9,7 @@ use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::str::FromStr as _;
 
-use alloy_primitives::{Address as EvmAddress, B256, U256};
+use alloy_primitives::{Address as EvmAddress, B256};
 use axum::Json;
 use axum::extract::State;
 use chrono::DateTime;
@@ -24,6 +24,7 @@ use crate::api_keys;
 use crate::audit::{self, Actor};
 use crate::deposit_addresses::{self, ChainContracts, ReissueTarget};
 use crate::ids;
+use crate::objects::{api_key_object, decimal_u256, parse_decimal, treasury_object};
 use crate::outbox::SignedWebhook;
 use crate::restore_mode::{self, DeliveredCredit, DeliveredEvent, DeliveredIdentity, Restore};
 use crate::tenancy::Scope;
@@ -191,7 +192,7 @@ pub(crate) async fn revoke_api_key(
         &request.reason,
     )
     .await?;
-    Ok(Json(super::keys::api_key_object(&revoked, None)))
+    Ok(Json(api_key_object(&revoked, None)))
 }
 
 #[utoipa::path(
@@ -266,7 +267,7 @@ pub(crate) async fn verify_treasuries(
             continue;
         };
         let same_place = current.chain_id == treasury.chain_id && current.address == address;
-        let current_status = super::treasuries::treasury_object(&current).status;
+        let current_status = treasury_object(&current).status;
         let result = if !same_place {
             "differs"
         } else if current_status == treasury.status {
@@ -347,7 +348,7 @@ pub(crate) async fn verify_treasuries(
         data.push(TreasuryVerification {
             id: treasury.id.clone(),
             received_status: treasury.status.clone(),
-            status: Some(super::treasuries::treasury_object(&current).status),
+            status: Some(treasury_object(&current).status),
             result: result.to_owned(),
             crediting: crediting.map(str::to_owned),
         });
@@ -438,7 +439,7 @@ pub(crate) async fn apply_treasury(
     })?;
     Ok(Json(RestoreTreasuryApplyResponse {
         applied: applied_now,
-        treasury: super::treasuries::treasury_object(&treasury),
+        treasury: treasury_object(&treasury),
     }))
 }
 
@@ -1097,7 +1098,7 @@ fn delivered_credit(object: &Value) -> Option<DeliveredCredit> {
         from_address: address("from_address")?,
         amount_atomic: AtomicAmount::new(text("amount_atomic").and_then(decimal_u256)?),
         price: text("exchange_rate")
-            .and_then(super::quotes::parse_decimal)
+            .and_then(parse_decimal)
             .and_then(|price| ScaledPrice::new(price, PRICE_SCALE).ok())?,
         source: match text("price_source")? {
             "quote" => ValuationSource::Lock,
@@ -1110,13 +1111,6 @@ fn delivered_credit(object: &Value) -> Option<DeliveredCredit> {
             .and_then(Value::as_i64)
             .and_then(|seconds| DateTime::from_timestamp(seconds, 0))?,
     })
-}
-
-/// A non-negative decimal integer, digits only.
-fn decimal_u256(text: &str) -> Option<U256> {
-    (!text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit()))
-        .then(|| U256::from_str_radix(text, 10).ok())
-        .flatten()
 }
 
 fn restore_object(restore: &Restore) -> RestoreObject {
@@ -1152,6 +1146,7 @@ fn chain_rescan(chain: restore_mode::ChainRescan) -> models::ChainRescan {
 
 #[cfg(test)]
 mod tests {
+    use alloy_primitives::U256;
     use serde_json::json;
     use topup_core::identity::event_id;
 

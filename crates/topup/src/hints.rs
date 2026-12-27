@@ -10,7 +10,10 @@ use sqlx::PgPool;
 use tokio::task::JoinSet;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
-use topup_adapters::chain::evm::{ChainError, ChainReader, FinalizedReader};
+use topup_adapters::chain::evm::{
+    ChainError, ChainReader, EvmClient, FinalizedReader, HintEvidence,
+};
+use topup_core::route::ChainHeads;
 use uuid::Uuid;
 
 use crate::{db, routes::RouteSet, scanner};
@@ -275,186 +278,213 @@ async fn process(
             return Ok(Outcome::Exhausted);
         }
         count("budget_spent");
-        let read_reader = FinalizedReader::new(read.clone());
-        let verify_reader = FinalizedReader::new(verify.clone());
-        let mut poll = 0_u32;
-        let mut target = loop {
-            if let Some(receipt) = read_reader.hint_receipt(hint.tx).await? {
-                break receipt.block_number();
-            }
-            let delay = if base_family(hint.chain) {
-                1
-            } else {
-                1_u64 << poll.min(2)
-            };
-            tokio::time::sleep(Duration::from_secs(delay)).await;
-            poll = poll.saturating_add(1);
-        };
-        let mut confirmation_poll =
-            tokio::time::interval(Duration::from_secs(if base_family(hint.chain) {
-                1
-            } else {
-                4
-            }));
-        confirmation_poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        let (evidence, independent, heads) = loop {
-            confirmation_poll.tick().await;
-            let read_head = read_reader
-                .confirmation_heads(chain.chain.confirmations)
-                .await?;
-            // Spend verify calls only once read has reached the required depth.
-            if !chain.chain.confirmations.reached(target, read_head) {
-                continue;
-            }
-            let verify_head = verify_reader
-                .confirmation_heads(chain.chain.confirmations)
-                .await?;
-            if !chain.chain.confirmations.reached(target, verify_head) {
-                continue;
-            }
-            // Receipt visibility can lag the head. Poll cheaply until verify includes the tx
-            // at depth, then refresh read's receipt too, so a reorg during the wait cannot
-            // turn the original discovery receipt into a dual-verified record.
-            let Some(verified) = verify_reader.hint_receipt(hint.tx).await? else {
-                continue;
-            };
-            if !chain
-                .chain
-                .confirmations
-                .reached(verified.block_number(), read_head)
-                || !chain
-                    .chain
-                    .confirmations
-                    .reached(verified.block_number(), verify_head)
-            {
-                target = target.max(verified.block_number());
-                continue;
-            }
-            let Some(current) = read_reader.hint_receipt(hint.tx).await? else {
-                continue;
-            };
-            target = current.block_number();
-            if !chain.chain.confirmations.reached(target, read_head)
-                || !chain.chain.confirmations.reached(target, verify_head)
-            {
-                continue;
-            }
-            let mut rules = chain.rules.clone();
-            rules.ignored_blocks = db::ignored::historical_groups(
-                pool,
-                hint.chain,
-                &[hint.address.id],
-                target.min(verified.block_number()),
-                target.max(verified.block_number()),
-            )
-            .await?;
-            let evidence = current.complete(hint.address.address, &rules).await?;
-            let independent = verified.complete(hint.address.address, &rules).await?;
-            if independent != evidence {
-                read.disagreement("eth_getTransactionReceipt");
-                return Err(scanner::ScannerError::Disagreement);
-            }
-            let (Some(evidence), Some(independent)) = (evidence, independent) else {
-                return Ok(Outcome::Deferred);
-            };
-            break (evidence, independent, [read_head, verify_head]);
-        };
-        let mut tx = pool.begin().await?;
-        db::rpc::guard_in(&mut tx, hint.chain).await?;
-        // RPC runs outside the chain lock. A changed address snapshot must be retried
-        // by scanning, even if its new creation boundary would still admit this transfer.
-        let current: Option<(String, i64)> = sqlx::query_as(
-            "SELECT address,created_block FROM addresses WHERE id=$1 AND chain_id=$2",
-        )
-        .bind(hint.address.id)
-        .bind(i64::try_from(hint.chain).map_err(|_| scanner::ScannerError::SnapshotChanged)?)
-        .fetch_optional(&mut *tx)
-        .await?;
-        let expected = (
-            format!("{:#x}", hint.address.address),
-            i64::try_from(hint.address.created_block)
-                .map_err(|_| scanner::ScannerError::SnapshotChanged)?,
-        );
-        if current.as_ref() != Some(&expected) {
-            tx.rollback().await?;
+        let Some(agreed) = agreed_receipts(pool, read, verify, &chain, hint).await? else {
             return Ok(Outcome::Deferred);
-        }
-        let mut recorded = false;
-        for (log, independent) in evidence.transfers.into_iter().zip(independent.transfers) {
-            // Match coverage scanning's inclusive address creation boundary, using the
-            // freshly agreed inclusion rather than the initial discovery receipt.
-            if log.block_number < hint.address.created_block {
-                continue;
-            }
-            // Hints confirm only. Finalized policy uses the pump's fresh probe and
-            // checkpoint-conflict checks; hint evidence never establishes final_at.
-            let proof = if chain.chain.confirmations == topup_core::route::Confirmations::Finalized
-            {
-                None
-            } else {
-                let heads = heads.map(|mut head| {
-                    head.finalized = 0;
-                    head
-                });
-                Some(
-                    serde_json::to_value(crate::steps::confirm::ConfirmationEvidence {
-                        policy: chain.chain.confirmations,
-                        terminal: false,
-                        heads,
-                        receipts: [
-                            topup_adapters::chain::evm::ReceiptLookup::from_verified_transfer(
-                                log.clone(),
-                            ),
-                            topup_adapters::chain::evm::ReceiptLookup::from_verified_transfer(
-                                independent,
-                            ),
-                        ],
-                    })
-                    .map_err(|error| sqlx::Error::Encode(error.into()))?,
-                )
-            };
-            let deposit = scanner::resolve_log(log, &hint.address, &chain, chrono::Utc::now());
-            // Inspect the full position history after RPC and under the chain lock. Hints
-            // have confirmation evidence only: identical reversed evidence is dropped,
-            // and changed evidence waits for the scanner's finalized successor path.
-            // insert_scanned_deposit_in already refuses Confirmed inserts at positions
-            // with history; this explicit check keeps the reversal policy clear here.
-            let reversed: bool = sqlx::query_scalar(
-                "SELECT EXISTS(SELECT 1 FROM deposits WHERE chain_id=$1 AND tx_hash=$2 \
-                 AND receipt_log_index=$3 AND state='reversed')",
-            )
-            .bind(i64::try_from(hint.chain).map_err(|_| scanner::ScannerError::SnapshotChanged)?)
-            .bind(format!("{:#x}", deposit.tx_hash))
-            .bind(
-                i64::try_from(deposit.receipt_log_index)
-                    .map_err(|_| scanner::ScannerError::SnapshotChanged)?,
-            )
-            .fetch_one(&mut *tx)
-            .await?;
-            if reversed {
-                continue;
-            }
-            if let Some(id) =
-                db::insert_scanned_deposit_in(&mut tx, &deposit, db::Evidence::Confirmed).await?
-            {
-                // Both timestamps use PostgreSQL's transaction clock; rollback can prove that
-                // the hint, rather than a later scanner pass, wrote this verification marker.
-                sqlx::query("UPDATE deposits SET dual_verified_at=created_at,hint_confirmation_evidence=$2 WHERE id=$1")
-                    .bind(id).bind(proof)
-                    .execute(&mut *tx)
-                    .await?;
-                recorded = true;
-            }
-        }
-        tx.commit().await?;
-        Ok(if recorded {
-            Outcome::Recorded
-        } else {
-            Outcome::Deferred
-        })
+        };
+        record(pool, &chain, hint, agreed).await
     };
     read.hint_call_limits(verify, bounded_task(hint.chain, work))
         .await
+}
+
+/// The transfers each endpoint's receipt of a hinted transaction holds, and the heads they were
+/// confirmed at.
+type Agreed = (HintEvidence, HintEvidence, [ChainHeads; 2]);
+
+/// Waits until both endpoints include the hinted transaction at the chain's confirmation, and
+/// returns their equal evidence; `None` when the transaction has none.
+async fn agreed_receipts(
+    pool: &PgPool,
+    read: &Arc<EvmClient>,
+    verify: &Arc<EvmClient>,
+    chain: &scanner::ChainRoutes,
+    hint: &Hint,
+) -> Result<Option<Agreed>, scanner::ScannerError> {
+    let read_reader = FinalizedReader::new(Arc::clone(read));
+    let verify_reader = FinalizedReader::new(Arc::clone(verify));
+    let mut poll = 0_u32;
+    let mut target = loop {
+        if let Some(receipt) = read_reader.hint_receipt(hint.tx).await? {
+            break receipt.block_number();
+        }
+        let delay = if base_family(hint.chain) {
+            1
+        } else {
+            1_u64 << poll.min(2)
+        };
+        tokio::time::sleep(Duration::from_secs(delay)).await;
+        poll = poll.saturating_add(1);
+    };
+    let mut confirmation_poll =
+        tokio::time::interval(Duration::from_secs(if base_family(hint.chain) {
+            1
+        } else {
+            4
+        }));
+    confirmation_poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    loop {
+        confirmation_poll.tick().await;
+        let read_head = read_reader
+            .confirmation_heads(chain.chain.confirmations)
+            .await?;
+        // Spend verify calls only once read has reached the required depth.
+        if !chain.chain.confirmations.reached(target, read_head) {
+            continue;
+        }
+        let verify_head = verify_reader
+            .confirmation_heads(chain.chain.confirmations)
+            .await?;
+        if !chain.chain.confirmations.reached(target, verify_head) {
+            continue;
+        }
+        // Receipt visibility can lag the head. Poll cheaply until verify includes the tx
+        // at depth, then refresh read's receipt too, so a reorg during the wait cannot
+        // turn the original discovery receipt into a dual-verified record.
+        let Some(verified) = verify_reader.hint_receipt(hint.tx).await? else {
+            continue;
+        };
+        if !chain
+            .chain
+            .confirmations
+            .reached(verified.block_number(), read_head)
+            || !chain
+                .chain
+                .confirmations
+                .reached(verified.block_number(), verify_head)
+        {
+            target = target.max(verified.block_number());
+            continue;
+        }
+        let Some(current) = read_reader.hint_receipt(hint.tx).await? else {
+            continue;
+        };
+        target = current.block_number();
+        if !chain.chain.confirmations.reached(target, read_head)
+            || !chain.chain.confirmations.reached(target, verify_head)
+        {
+            continue;
+        }
+        let mut rules = chain.rules.clone();
+        rules.ignored_blocks = db::ignored::historical_groups(
+            pool,
+            hint.chain,
+            &[hint.address.id],
+            target.min(verified.block_number()),
+            target.max(verified.block_number()),
+        )
+        .await?;
+        let evidence = current.complete(hint.address.address, &rules).await?;
+        let independent = verified.complete(hint.address.address, &rules).await?;
+        if independent != evidence {
+            read.disagreement("eth_getTransactionReceipt");
+            return Err(scanner::ScannerError::Disagreement);
+        }
+        let (Some(evidence), Some(independent)) = (evidence, independent) else {
+            return Ok(None);
+        };
+        return Ok(Some((evidence, independent, [read_head, verify_head])));
+    }
+}
+
+/// Records the hinted address's transfers as confirmed deposits, unless the address changed since
+/// the hint was read.
+async fn record(
+    pool: &PgPool,
+    chain: &scanner::ChainRoutes,
+    hint: &Hint,
+    (evidence, independent, heads): Agreed,
+) -> Result<Outcome, scanner::ScannerError> {
+    let mut tx = pool.begin().await?;
+    db::rpc::guard_in(&mut tx, hint.chain).await?;
+    // RPC runs outside the chain lock. A changed address snapshot must be retried
+    // by scanning, even if its new creation boundary would still admit this transfer.
+    let current: Option<(String, i64)> =
+        sqlx::query_as("SELECT address,created_block FROM addresses WHERE id=$1 AND chain_id=$2")
+            .bind(hint.address.id)
+            .bind(i64::try_from(hint.chain).map_err(|_| scanner::ScannerError::SnapshotChanged)?)
+            .fetch_optional(&mut *tx)
+            .await?;
+    let expected = (
+        format!("{:#x}", hint.address.address),
+        i64::try_from(hint.address.created_block)
+            .map_err(|_| scanner::ScannerError::SnapshotChanged)?,
+    );
+    if current.as_ref() != Some(&expected) {
+        tx.rollback().await?;
+        return Ok(Outcome::Deferred);
+    }
+    let mut recorded = false;
+    for (log, independent) in evidence.transfers.into_iter().zip(independent.transfers) {
+        // Match coverage scanning's inclusive address creation boundary, using the
+        // freshly agreed inclusion rather than the initial discovery receipt.
+        if log.block_number < hint.address.created_block {
+            continue;
+        }
+        // Hints confirm only. Finalized policy uses the pump's fresh probe and
+        // checkpoint-conflict checks; hint evidence never establishes final_at.
+        let proof = if chain.chain.confirmations == topup_core::route::Confirmations::Finalized {
+            None
+        } else {
+            let heads = heads.map(|mut head| {
+                head.finalized = 0;
+                head
+            });
+            Some(
+                serde_json::to_value(crate::steps::confirm::ConfirmationEvidence {
+                    policy: chain.chain.confirmations,
+                    terminal: false,
+                    heads,
+                    receipts: [
+                        topup_adapters::chain::evm::ReceiptLookup::from_verified_transfer(
+                            log.clone(),
+                        ),
+                        topup_adapters::chain::evm::ReceiptLookup::from_verified_transfer(
+                            independent,
+                        ),
+                    ],
+                })
+                .map_err(|error| sqlx::Error::Encode(error.into()))?,
+            )
+        };
+        let deposit = scanner::resolve_log(log, &hint.address, chain, chrono::Utc::now());
+        // Inspect the full position history after RPC and under the chain lock. Hints
+        // have confirmation evidence only: identical reversed evidence is dropped,
+        // and changed evidence waits for the scanner's finalized successor path.
+        // insert_scanned_deposit_in already refuses Confirmed inserts at positions
+        // with history; this explicit check keeps the reversal policy clear here.
+        let reversed: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM deposits WHERE chain_id=$1 AND tx_hash=$2 \
+                 AND receipt_log_index=$3 AND state='reversed')",
+        )
+        .bind(i64::try_from(hint.chain).map_err(|_| scanner::ScannerError::SnapshotChanged)?)
+        .bind(format!("{:#x}", deposit.tx_hash))
+        .bind(
+            i64::try_from(deposit.receipt_log_index)
+                .map_err(|_| scanner::ScannerError::SnapshotChanged)?,
+        )
+        .fetch_one(&mut *tx)
+        .await?;
+        if reversed {
+            continue;
+        }
+        if let Some(id) =
+            db::insert_scanned_deposit_in(&mut tx, &deposit, db::Evidence::Confirmed).await?
+        {
+            // Both timestamps use PostgreSQL's transaction clock; rollback can prove that
+            // the hint, rather than a later scanner pass, wrote this verification marker.
+            sqlx::query("UPDATE deposits SET dual_verified_at=created_at,hint_confirmation_evidence=$2 WHERE id=$1")
+                    .bind(id).bind(proof)
+                    .execute(&mut *tx)
+                    .await?;
+            recorded = true;
+        }
+    }
+    tx.commit().await?;
+    Ok(if recorded {
+        Outcome::Recorded
+    } else {
+        Outcome::Deferred
+    })
 }
 
 async fn bounded_task(

@@ -2,18 +2,19 @@
 //! docs/design/payment-settings.md): a singleton per account and mode, as Stripe's Tax Settings,
 //! choosing from the operator's catalog within its bounds.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::str::FromStr;
 
 use alloy_primitives::U256;
 use axum::Json;
 use axum::extract::{Extension, State};
 use axum::response::Response;
-use sqlx::{Acquire, PgConnection, Postgres};
+use sqlx::{Acquire, Postgres};
 use topup_core::money::{AtomicAmount, Bps};
-use topup_core::route::{Bounded, Confirmations, PricingMode, RouteFile};
+use topup_core::route::{Bounded, Confirmations, RouteFile};
 
 use crate::audit::Actor;
+use crate::objects::payment_settings_object;
 use crate::payment_config::{
     self, AssetChoice, ChainChoice, Document, MAX_QUOTE_CREATIONS_PER_CUSTOMER_PER_MINUTE,
     Resolution, Status,
@@ -27,13 +28,8 @@ use super::error::{ApiError, ErrorResponse};
 use super::extract::ApiJson;
 use super::idempotency::Idempotent;
 use super::models::{
-    AvailableAsset, AvailableChain, AvailableConfirmations, BoundsAtomic, BoundsU64,
-    PaymentSettingsAsset, PaymentSettingsChain, PaymentSettingsObject,
-    UpdatePaymentSettingsRequest,
+    PaymentSettingsAsset, PaymentSettingsChain, PaymentSettingsObject, UpdatePaymentSettingsRequest,
 };
-
-/// Public id prefix of a payment settings revision.
-const REVISION: &str = "psrev_";
 
 #[utoipa::path(
     get,
@@ -52,13 +48,10 @@ pub(crate) async fn get_payment_settings(
     State(state): State<AppState>,
     Extension(merchant): Extension<Merchant>,
 ) -> Result<Json<PaymentSettingsObject>, ApiError> {
-    payment_settings_object(
-        &mut *state.pool.acquire().await?,
-        &state.routes,
-        merchant.scope,
-    )
-    .await
-    .map(Json)
+    let mut connection = state.pool.acquire().await?;
+    Ok(Json(
+        payment_settings_object(&mut connection, &state.routes, merchant.scope).await?,
+    ))
 }
 
 #[utoipa::path(
@@ -412,129 +405,4 @@ fn asset_choice(
             bounds.min_refund_atomic,
         )?,
     })
-}
-
-/// The scope's payment settings as `GET /v1/payment_settings` returns them.
-pub(crate) async fn payment_settings_object(
-    connection: &mut PgConnection,
-    routes: &RouteSet,
-    scope: Scope,
-) -> Result<PaymentSettingsObject, ApiError> {
-    let settings = payment_config::load(connection, scope).await?;
-    let treasuries = crate::treasuries::current(connection, scope)
-        .await
-        .map_err(|_| ApiError::internal())?;
-    let document = &settings.document;
-    let mut by_chain = BTreeMap::<u64, Vec<&RouteFile>>::new();
-    for route in routes.current_in(scope.livemode()) {
-        by_chain
-            .entry(route.chain.chain_id)
-            .or_default()
-            .push(route);
-    }
-    let available = by_chain
-        .into_iter()
-        .map(|(chain_id, on_chain)| {
-            let floor = on_chain
-                .first()
-                .map(|route| route.chain.confirmations.policy_value())
-                .unwrap_or_default();
-            let status = match (document.chain(chain_id), treasuries.contains_key(&chain_id)) {
-                (None, _) => "not_configured",
-                (Some(_), true) => "active",
-                (Some(_), false) => "treasury_not_set",
-            };
-            AvailableChain {
-                chain_id,
-                status: status.to_owned(),
-                confirmations: AvailableConfirmations {
-                    default: floor.clone(),
-                    floor,
-                },
-                assets: on_chain
-                    .into_iter()
-                    .map(|route| available_asset(route, document))
-                    .collect(),
-            }
-        })
-        .collect();
-    Ok(PaymentSettingsObject {
-        object: "payment_settings".to_owned(),
-        livemode: scope.livemode(),
-        status: settings.status.code().to_owned(),
-        revision: crate::ids::format(REVISION, settings.revision),
-        updated: settings.updated.timestamp(),
-        quote_creations_per_customer_per_minute: document.quote_creations_per_customer_per_minute,
-        chains: chains_object(document),
-        available,
-    })
-}
-
-fn chains_object(document: &Document) -> Vec<PaymentSettingsChain> {
-    document
-        .chains
-        .iter()
-        .map(|chain| PaymentSettingsChain {
-            chain_id: chain.chain_id,
-            confirmations: chain.confirmations.map(Confirmations::policy_value),
-            assets: chain
-                .assets
-                .iter()
-                .map(|asset| PaymentSettingsAsset {
-                    asset: asset.asset.clone(),
-                    quote_ttl_seconds: asset.quote_ttl_seconds,
-                    quote_spread_bps: asset.quote_spread_bps.map(Bps::value),
-                    quote_tolerance_bps: asset.quote_tolerance_bps.map(Bps::value),
-                    min_amount: asset.min_amount,
-                    min_deposit_atomic: asset.min_deposit_atomic.map(atomic_text),
-                    max_deposit_atomic: asset.max_deposit_atomic.map(atomic_text),
-                    min_refund_atomic: asset.min_refund_atomic.map(atomic_text),
-                })
-                .collect(),
-        })
-        .collect()
-}
-
-fn atomic_text(amount: AtomicAmount) -> String {
-    amount.value().to_string()
-}
-
-fn available_asset(route: &RouteFile, document: &Document) -> AvailableAsset {
-    let bounds = &route.merchant;
-    let integer = |bounded: Bounded<u64>| BoundsU64 {
-        default: bounded.default,
-        min: bounded.min,
-        max: bounded.max,
-    };
-    let bps = |bounded: Bounded<Bps>| BoundsU64 {
-        default: u64::from(bounded.default.value()),
-        min: u64::from(bounded.min.value()),
-        max: u64::from(bounded.max.value()),
-    };
-    let atomic = |bounded: Bounded<AtomicAmount>| BoundsAtomic {
-        default: atomic_text(bounded.default),
-        min: atomic_text(bounded.min),
-        max: atomic_text(bounded.max),
-    };
-    let resolution = payment_config::resolve(route, document);
-    AvailableAsset {
-        asset: route.asset.symbol.clone(),
-        contract: format!("{:#x}", route.asset.contract),
-        decimals: route.asset.decimals,
-        pricing: match route.pricing.mode {
-            PricingMode::Spot => "spot",
-            PricingMode::Stablecoin => "stablecoin",
-        }
-        .to_owned(),
-        quote_amount_decimals: route.asset.quote_amount_decimals,
-        accepted: resolution != Resolution::NotAccepted,
-        enabled: matches!(resolution, Resolution::Accepted(_)),
-        quote_ttl_seconds: integer(bounds.quote_ttl_seconds),
-        quote_spread_bps: bps(bounds.quote_spread_bps),
-        quote_tolerance_bps: bps(bounds.quote_tolerance_bps),
-        min_amount: integer(bounds.min_amount),
-        min_deposit_atomic: atomic(bounds.min_deposit_atomic),
-        max_deposit_atomic: atomic(bounds.max_deposit_atomic),
-        min_refund_atomic: atomic(bounds.min_refund_atomic),
-    }
 }
