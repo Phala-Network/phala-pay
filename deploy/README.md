@@ -151,7 +151,7 @@ GitHub-hosted `ubuntu-latest` runners.
    them). Whoever dispatches Deploy is accountable; the run's actor, summary, and uploaded record
    are the audit trail.
 2. **Phala Cloud.** Create an API key for the Environment's workspace and store it as the
-   Environment secret `PHALA_CLOUD_API_KEY`, the only secret GitHub holds (a repository secret for
+   Environment secret `PHALA_CLOUD_API_KEY`, one of Deploy's three GitHub secrets (a repository secret for
    a caller in another organisation, [Deploy](#deploy)).
 3. **Object storage.** Create a bucket (or prefix) per Environment in an S3-compatible store, such
    as Cloudflare R2, that the other Environment's keys cannot reach, and a read-write API token for
@@ -184,11 +184,7 @@ GitHub-hosted `ubuntu-latest` runners.
    - An alert for the environments `staging` and `production` (not `*-restore`) that notifies the
      on-call owner when an issue is created or regresses, with no level filter (most alert lines are
      `warning` events). Confirm that the Crons monitors are listed as connected.
-   - Phala's pilot has Sentry Uptime disabled at the owner's request. External `/healthz` is
-     checked by [`pilot_watch`](runbooks/production-launch.md#11-pilot-caps-monitoring-and-stop-actions)
-     at least every two staffed hours for the first 72 h, at each UTC day boundary, then at
-     least twice daily, and immediately on any Sentry alert. The owner accepts the risk between checks.
-     Other operators choose their own external availability monitoring.
+   - Choose external availability monitoring of `/healthz` ([Sentry](#sentry)).
    - The project DSN (Settings > Client Keys) is sealed as `SENTRY_DSN` ([Sealing the
      secrets](#sealing-the-secrets)).
 
@@ -202,14 +198,8 @@ which the SDKs share ([CONTRIBUTING.md, "Releasing"](../CONTRIBUTING.md#releasin
 ruleset restricting creation, update, and deletion to admins, and immutable releases, so a
 published `v<version>` always names the same commit and assets.
 
-CI runs the real-service `make cvm-rehearsal` on every pull request and queued merge, and again
-before Release builds anything. The payer submits a tx-hash hint through the reference product
-after broadcasting; hint failure retains scanner discovery. It asserts a credited payment and
-an acknowledged, signed event redelivery with the receiver's credit unchanged. Prices use local
-Chainlink, Uniswap V2 and sequencer fixtures plus hermetic exchange responses. The Ethereum
-mainnet price Anvil resumes twelve-second mining after seeding the thirty-minute TWAP window,
-keeping its baseline within EVM BLOCKHASH history. No live deployment, public price RPC or
-production credentials are involved.
+CI runs `make cvm-rehearsal` ([Local verification](#local-verification)) on every pull request and
+queued merge, and again before Release builds anything.
 
 The tag runs [Release](../.github/workflows/release.yml). It runs the whole CI workflow on the
 commit first, then builds each image on its own GitHub-hosted runner with
@@ -240,11 +230,8 @@ each attested, are:
 - `SHA256SUMS`.
 
 [verify-release.sh](verify-release.sh) is the one verification of a release, run by Deploy and by
-hand ([self-hosting, "Verify a release"](../docs/self-hosting.md#verify-a-release)). It stops at
-the first failure: the tag's commit must be in `main`'s history, the assets must match
-`SHA256SUMS`, and every asset and image must have a provenance attestation of `release.yml` at the
-tag, on a GitHub-hosted runner, for that commit (`gh attestation verify --source-digest`). Each
-image must also have an SPDX 2.3 SBOM attestation under the same identity and source constraints.
+hand; [self-hosting, "Verify a release"](../docs/self-hosting.md#verify-a-release) lists what it
+checks, and it stops at the first failure.
 GitHub metadata reads and attestation downloads retry transport failures and HTTP 5xx up to four
 attempts with exponential backoff, within the 600-second verification budget. Metadata HTTP 429
 responses retry only with a numeric `Retry-After` header; attestation downloads fail on 429 because
@@ -336,9 +323,7 @@ The standalone 0.6.5 reboot on staging Base KMS took about 2.5 minutes from paus
 recovery. Allow a separate 900-second lease for each reboot, since a lease ends on process exit.
 The upgrade monitor keeps sampling through both reboots and the healthy interval until the step's
 stop file appears, bounded by the deployment step budget. It records each outage window and their total.
-Convergence ceilings are 15 minutes for OS change (including its PATCH), 10 minutes for old-compose
-health, 60 seconds for the fresh pause, and 5/15/10 minutes for compose submission/convergence/health.
-Commit allows 100 minutes for deployment and 155 for the job. Other modes allow 60 and 75 minutes respectively. A timeout
+[Deployment time budgets](#deployment-time-budgets) has each stage's ceiling. A timeout
 requires inspection and recovery; it does not prove the image change was undone.
 
 Generate an independent key per Environment on the owner's machine using the installed Python
@@ -607,15 +592,12 @@ a testnet quick start and is why an instance with merchants uses the service pat
 
 ### RPC providers
 
-Every chain used for payments or prices has one read endpoint (Ankr) and one verify endpoint
-(BlockPI in production, Infura in staging), configured in top-level `rpc`. Both independently derive money evidence; state calls
-use canonical EIP-1898 hash pins. There is no in-process failover.
-
-URLs use `{key}` placeholders and explicit `sealed_key` names. Staging uses
-`TOPUP_RPC_ANKR_KEY` and `TOPUP_RPC_INFURA_KEY`; production uses Ankr plus
-`TOPUP_RPC_BLOCKPI_ETHEREUM_KEY` and `TOPUP_RPC_BLOCKPI_BASE_KEY` from one BlockPI account.
-BlockPI uses `max_log_blocks: 1000` below its measured free 1,024-block limit. Seal the complete
-secret set; both topup and restore-check declare the environment's keys in compose mappings.
+Every chain used for payments or prices has one read endpoint and one verify endpoint from
+different companies, configured in top-level `rpc`. Both independently derive money evidence; state
+calls use canonical EIP-1898 hash pins. There is no in-process failover. URLs use `{key}`
+placeholders and explicit `sealed_key` names; both topup and restore-check declare the
+environment's keys in compose mappings. [RPC operations](RPC.md#configuration-and-preflight) has the
+endpoint rules, Phala's providers and keys, and the limits.
 
 `topup config check --secrets FILE` validates the strict public schema and keys without network
 access. `topup rpc check --config FILE` checks both endpoints, complete recipient log filters,
@@ -663,7 +645,8 @@ verification keep calling `https://$DOMAIN` through the gateway and ingress; the
 ordinary HTTPS and the gateway supplies the header.
 
 The product keeps `product:8089`, with both PROXY switches omitted. Both variants pin ingress 2.8.
-The configured `5s` / `30s` / `30s` HAProxy deadlines and numeric ports pass 2.8's strict validation.
+The configured `TIMEOUT_CONNECT=5s`, `TIMEOUT_CLIENT=30s`, and `TIMEOUT_SERVER=30s` let the API's
+deadline response complete, and pass 2.8's strict validation, as the numeric ports do.
 Renewal settings are omitted, so upstream uses integer `RENEW_INTERVAL=43200` and an unset `RENEW_DAYS_BEFORE`;
 explicit overrides must be positive whole numbers, not `12h` or `30d`. Boolean settings accept
 only exact `true` / `false`, including `ACME_STAGING` / `CERTBOT_STAGING` and
@@ -804,16 +787,18 @@ environment is `topup.yaml`'s `environment`, both attested.
   refund completion; hourly coverage does not set their cadence. Custody remains hourly.
   The coverage-lag warning is two hours; see [scanner lag](runbooks/scanner-lag.md).
 
-- **External health**: Phala's pilot uses manual
-  [`pilot_watch`](runbooks/production-launch.md#11-pilot-caps-monitoring-and-stop-actions) rather
-  than Sentry Uptime, at the owner's request. External `/healthz` checks retain the accepted
-  cadence: at least every two staffed hours for the first 72 h, at each UTC day boundary, then
-  at least twice daily, and immediately on any Sentry alert. In-service checks do not establish
-  external ingress/DNS/availability. A down CVM also misses Crons check-ins. A time-series collector is still needed for rolling SLO/provider-quota accounting. The existing
-  once-per-minute business monitor evaluates S/L, coverage/backfill, endpoint readiness and
-  persisted H/Q budgets internally, alongside address capacity. It sends tagged warnings through
-  the existing Sentry integration; Sentry owns notification delivery and routing. No additional
-  admin key or GitHub workflow is required. See [pilot stop actions](runbooks/production-launch.md#11-pilot-caps-monitoring-and-stop-actions).
+- **External health**: in-service checks do not establish external ingress, DNS, or availability, so
+  check `/healthz` from outside too. Phala's pilot does it by hand instead of with Sentry Uptime
+  ([`pilot_watch`](runbooks/production-launch.md#11-pilot-caps-monitoring-and-stop-actions) has the
+  cadence and the stop actions). A down CVM also misses its Crons check-ins.
+- **Business checks**: the once-per-minute business monitor evaluates finality and slow-confirmation
+  stock, coverage and backfill, endpoint readiness, the persisted H/Q budgets, and address capacity,
+  and sends tagged warnings through the same integration. It needs no other admin key or workflow. A
+  time-series collector is still needed for rolling SLO and provider-quota accounting.
+- **Production preflight** passes `--require-sentry` to `topup config check`, forwarding `SENTRY_DSN`
+  from the preflight environment file; a missing or malformed DSN blocks rollout. Set the production
+  GitHub Environment secret `SENTRY_DSN` for this read-only validation; the CVM keeps its own
+  owner-sealed DSN.
 - **Egress**: `topup` sends HTTPS to the DSN's ingest host.
 
 A restore-check instance runs no loop and reports as `<environment>-restore`, so it never checks
@@ -852,32 +837,10 @@ cost per day   = Σ_m n(m) × p(m)
 cost per month = 30 × cost per day
 ```
 
-[Chain reads §5.2](../docs/design/chain-reads.md#52-worst-case-daily-budget-staging--production-combined)
-accounts for fixed 300-second discovery, independent 600-second checkpoints, 3,600-second
-coverage, bounded backfill and adaptive catch-up. Compare measured call counters with each
-provider's dashboard. Production reads with Ankr and verifies with BlockPI; staging stays on
-Ankr + Infura. Merge and preflight the production allocation and complete sealed mappings
-before launch §2; no dRPC move or staging upgrade is required by this allocation. Production
-uses the approved D=132/H=300/Q=600/factory=150/Safe=10 caps; staging uses D10/H20/Q30/refunds1/1.
-Later increases require a separately reviewed budget. Production-attested comments are updated
-before provisioning
-([launch §1.8](runbooks/production-launch.md#18-rpc-accounts-and-production-allocation)).
-Each fresh quote snapshot costs one read call, 240 Infura verify credits in staging or 60
-BlockPI RU in production; the DB enforces the configured `quote_snapshots_per_day`
-(600 production, 30 staging) per price chain per UTC day.
-[RPC operations](RPC.md#worst-case-pilot-budget) includes six-hour full-vector dual custody on all seven
-chain/token routes (three production, four staging), refunds, unresolved finality stock, slow
-confirmation lane L and proof work. Parallel-mode production caps are D=132/day, H=300 hint
-tasks/UTC day and Q=600 fresh snapshots/price chain/UTC day, with factory=150/day and
-Safe=10/day. Staging
-retains D=10/H=20/Q=30/factory=20/Safe=2. H/Q default to 80/60 when unset. Production refunds use N10/R10/per-account3; staging N1/R1.
-D, factory and Safe counts are operational caps with monitoring and stop actions.
-L accepts normal-window exhaustion solely from height lag, credits without a checkpoint wait
-and does not count toward S. Current L stock and rolling-24-hour entries are each ≤1 per
-environment across payment chains. Monitor `topup_confirmation_slow` and
-`topup_confirmation_slow_entries_24h`: L remaining non-empty for ten minutes alerts on provider lag; either sum
-above one triggers its capacity alert and affected-chain quote pause. See the
-[confirmation budget and retry caveat](RPC.md#worst-case-pilot-budget).
+Compare the measured counters with each provider's dashboard and with the
+[RPC budget](RPC.md#worst-case-pilot-budget), which has the caps, the modeled daily use, and the stop
+lines of Phala's environments; [Monitoring and stop actions](RPC.md#monitoring-and-stop-actions) says
+what to do at a limit.
 
 ## Attestation, ingress, and egress
 
@@ -1203,14 +1166,6 @@ its payment settings are held until it sends its complete configuration again wi
 
 Phala's own deployment (production and staging routes, the staging reset, the reference product behind the
 demo, the website, and its onboarding policy) is in [Phala's instance](phala.md).
-
-Production preflight passes `--require-sentry` to `topup config check`, forwarding `SENTRY_DSN`
-from the preflight environment file; a missing or malformed DSN blocks rollout. Configure the
-production GitHub Environment secret `SENTRY_DSN` for this read-only validation; the CVM retains
-its separately owner-sealed DSN.
-
-Ingress uses the supported dstack-ingress TCP settings `TIMEOUT_CONNECT=5s`,
-`TIMEOUT_CLIENT=30s`, and `TIMEOUT_SERVER=30s`, allowing the API deadline response to complete.
 
 ## Rollback compatibility
 

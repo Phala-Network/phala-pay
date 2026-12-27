@@ -102,7 +102,7 @@ enforces absolute ceilings that no operator bound may exceed.
 | `account_limits` (open quotes, open credit per account and per customer, active deposit addresses) | Operator | Resource and abuse caps. Unchanged; merchant-side lower caps are deferred. |
 | `paused_scopes` (operator), route pauses, customer pauses | Operator | Incident controls. |
 | `self_paused_scopes` (`quotes`), treasury crediting pause | Merchant, **not settings** | Emergency switches that must act at once and alone. They stay their own endpoints. |
-| `confirmation_policies` | Merchant: **moved into payment settings**, per mode | The table and the field are removed (§13). |
+| `confirmation_policies` | Merchant: **moved into payment settings**, per mode | The table and the field are removed. |
 | Treasuries | Merchant, own security flow | Unchanged. Settings never set or imply a treasury. |
 | Webhook keys and endpoints | Merchant, own resources | Unchanged. |
 
@@ -534,20 +534,7 @@ signed delivered credit carries forward the outcome already delivered to the mer
 | Restore: two updates in one second | Two deliveries carry the same `created`. Neither is used to order or choose a configuration; the merchant's re-POST decides. |
 | Restore: no endpoint | The merchant had no webhook endpoint and holds no event. The account stays `held` until the merchant re-POSTs; nothing about its configuration is inferred. |
 
-## 13. What is removed or cut
-
-**Removed:**
-
-- `confirmation_policies`: the table, `GET /v1/account`'s field, and `POST /v1/account` (its only
-  parameter; the endpoint is removed). The pause, resume, and webhook key roll endpoints stay.
-- The implicit model: acceptance of every routed asset, and a chain enabled by a treasury alone.
-- The route's `quote:` and `limits:` sections, and the per-route `max_creations_per_minute`.
-- Every read of merchant terms outside `crate::payment_config`, including quote views and refunds
-  reading the current route.
-- The Python `account.update(confirmation_policies=…)` helper. The SDKs gain
-  `payment_settings.retrieve()` and `update()` and the generated types.
-
-**Cut from scope:**
+## 13. Cut from scope
 
 - no gapless or ordered version numbers;
 - no history listing, rollback, or named profiles;

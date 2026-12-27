@@ -11,11 +11,8 @@ are USDC, USDT and PHA on Ethereum (chain 1) and USDC on Base (chain 8453), in
 [production/topup-okms](../environments/phala-network/production/topup-okms). Base USDC adds a one-hour
 sequencer uptime grace period. Both chains use the same deterministic factory, deployed on each chain
 separately. Production reads with Ankr and verifies with BlockPI on both mainnets. Before §2,
-the reviewed production RPC allocation and complete sealed mappings must be merged and pass
-preflight (§1.8). Staging uses Ankr + Infura. Production uses
-D=132, H=300, Q=600, factory=150 and Safe=10; staging retains D=10, H=20, Q=30, factory=20
-and Safe=2
-([RPC operations](../RPC.md#worst-case-pilot-budget)).
+the reviewed production RPC allocation and complete sealed mappings must be merged and
+pass preflight (§1.8). Staging uses Ankr + Infura.
 
 Each section ends with its checks. Do not start a section until every check of the previous one
 passes, and record each result in the [sign-off checklist](#13-sign-off-checklist). A failed check
@@ -28,27 +25,8 @@ means stop, fix the cause, and repeat the step. Never work around it.
 > refused (§7, §8). The routes' `chain.sanctions_oracle` addresses are parsed only for N-1 rollback
 > compatibility and play no part in screening.
 
-**Pilot limits** ([RPC operations](../RPC.md#pilot-limits-and-operating-modes)), production
-(staging in brackets):
-
-| Limit | Value | Enforcement |
-|---|---:|---|
-| Deposits handled per UTC day, D | 132 (10) | Operational: tally and stop |
-| Concurrent attached pending refunds, R (`max_attached_pending_refunds`) | 10 (1) | Service: `422 refund_attachment_limit_exceeded` |
-| Attached pending refunds per account across modes | 3 (1), configurable | Service: same error |
-| New refund attachments per rolling 24 h, N | 10 (1) | Service: same error |
-| Unresolved finality stock S, and its new entries per rolling 24 h | 1 and 1 | Operational: pause the chain's quotes above it |
-| Slow-confirmation stock L, and its new entries per rolling 24 h | 1 and 1 | Operational: pause the chain's quotes above it |
-| Admitted hint tasks per UTC day, H (`hints_per_day`) | 300 (20) | Service: further hints fall back to scanning |
-| Fresh quote price snapshots per price chain per UTC day, Q (`quote_snapshots_per_day`) | 600 (30) | Service: `503 price_unavailable` |
-| Factory receipt verifications per day | 150 (20) | Operational |
-| Safe challenge/proof sets per day | 10 (2) | Operational |
-| Extra RPC calls per endpoint per day | 150 (150) | Operational reserve |
-| New issuances per chain per rolling 24 h | 50 (10) | Operational opening-capture allowance; alert above it |
-| Hot recipients per chain | 2,000 (≤1,000) | Operational; alert above 2,000 |
-| Historical issued addresses per payment chain | `rpc[].max_issued_addresses` (production: 12,000 Ethereum, 1,000 Base; staging: 1,000) | Service: `422 address_capacity_reached` |
-| Ankr calls/day (shared seven-day run rate), Infura credits/day (staging), BlockPI RU/day (production seven-day run rate) | 25,000; 1,500,000; 1,250,000 | Stop lines: add no load at or above them |
-
+**Pilot limits:** [RPC operations](../RPC.md#pilot-limits-and-operating-modes) has each limit's value
+and enforcement, and the [budget](../RPC.md#worst-case-pilot-budget) the providers' daily stop lines.
 D, the factory and Safe caps, the reserve, S and L have no code enforcement. Count recovery work and
 failed attempts against them, and stop new load at each limit (§11). The UTC day starts at 5:00 PM
 PDT (4:00 PM PST).
