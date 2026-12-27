@@ -813,8 +813,9 @@ consecutive non-terminal 4xx responses other than 408/429; 404 still stops on th
 
 Your treasury is the only address your forwarders can pay: one per chain and mode, an EOA or a
 Safe deployed on that chain. You set it through the API with a signed EIP-4361 (Sign-In with
-Ethereum) message, which proves you control it and that it exists on the chain; the operator never
-sets it.
+Ethereum) message, which proves you control it and that it exists on the chain. The operator has no
+admin call to set it, but one that issued itself a key of your account could prove a treasury of its own
+for addresses made later: pin your treasury in your server (Quickstart), and the SDK refuses them.
 
 ```sh
 # 1. The message to sign, usable once: 10 minutes for an EOA, 24 hours for a Safe.
@@ -1893,7 +1894,7 @@ With a secret key you manage the keys of its account and mode (design D7), as St
 
 **Restricted keys.** Run production with a restricted key, Stripe's
 [restricted keys](https://docs.stripe.com/keys#limit-access): `ppay_rk_…` holds only the
-permissions it is created with, so a server compromise cannot redirect your funds or silence your
+permissions it is created with, so a leaked server key cannot change your treasury or silence your
 notices. Keep secret keys offline, for administration only: keys, treasuries (and their crediting
 pause), webhook endpoints (and resending events), webhook keys, and account settings
 (payment settings, pause) are managed only with a secret key, and no permission lets a

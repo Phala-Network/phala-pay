@@ -12,8 +12,18 @@ import docs from "virtual:docs";
 import reference from "virtual:reference";
 import Demo from "./Demo.js";
 import { DemoIsland } from "./DemoIsland.js";
-import { ClosingCta, CompareTeaser, DEMO_ROOT, DemoSection, DeployCommand, Faq, Features, WhereTheMoneyGoes } from "./Site.js";
-import { Hero, HeroCode } from "./Hero.js";
+import { SecurityPage } from "./SecurityPage.js";
+import { Closing, DeployCommand } from "./home/Closing.js";
+import { CodeTabs } from "./home/CodeTabs.js";
+import { CompareTeaser } from "./home/CompareTeaser.js";
+import { DEMO_ROOT, DemoSection } from "./home/DemoSection.js";
+import { Developers } from "./home/Developers.js";
+import { Faq } from "./home/Faq.js";
+import { Features } from "./home/Features.js";
+import { Hero } from "./home/Hero.js";
+import { Money } from "./home/Money.js";
+import { Proof } from "./home/Proof.js";
+import { CoinSprite } from "./vignettes/parts.js";
 import { SiteFooter } from "./SiteFooter.js";
 import type { Section } from "./SiteHeader.js";
 
@@ -28,7 +38,7 @@ function Island({ id, prefix, children, className, current }: { id: string; pref
 /** The part of the site a page belongs to, for the header. */
 function sectionOf(page: Page): Section | null {
   if (page.startsWith("doc:")) return "docs";
-  return page === "compare" || page === "reference" ? page : null;
+  return page === "compare" || page === "reference" || page === "security" ? page : null;
 }
 
 function Main({ page }: { page: Page }) {
@@ -38,17 +48,22 @@ function Main({ page }: { page: Page }) {
     case "home":
       return (
         <main id="top" className="flex-1">
-          <Hero code={<Island id="hero-code" prefix={ISLAND_PREFIXES.heroCode}><HeroCode /></Island>} />
-          <DemoSection island={<Island id="demo-root" prefix={ISLAND_PREFIXES.demo} className={DEMO_ROOT}><DemoIsland demo={Demo} /></Island>} />
-          <WhereTheMoneyGoes />
+          <CoinSprite />
+          <Hero />
+          <Proof />
+          <Money />
           <Features />
+          <Developers code={<Island id="code-tabs" prefix={ISLAND_PREFIXES.code}><CodeTabs /></Island>} />
+          <DemoSection island={<Island id="demo-root" prefix={ISLAND_PREFIXES.demo} className={DEMO_ROOT}><DemoIsland demo={Demo} /></Island>} />
           <CompareTeaser />
           <Faq />
-          <ClosingCta command={<Island id="deploy-command" prefix={ISLAND_PREFIXES.deployCommand}><DeployCommand /></Island>} />
+          <Closing command={<Island id="deploy-command" prefix={ISLAND_PREFIXES.deployCommand}><DeployCommand /></Island>} />
         </main>
       );
     case "compare":
       return <ComparePage />;
+    case "security":
+      return <SecurityPage />;
     case "notFound":
       return <NotFoundPage />;
     case "reference":

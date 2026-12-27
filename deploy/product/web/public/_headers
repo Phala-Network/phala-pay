@@ -27,6 +27,9 @@
 /compare
   Cache-Control: no-cache
 
+/security
+  Cache-Control: no-cache
+
 /docs
   Cache-Control: no-cache
 

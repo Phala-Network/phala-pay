@@ -1,20 +1,17 @@
 // Approved copy; facts checked against README.md and docs/overview.md, architecture.md, integration.md.
 export const TAGLINE = "Crypto payments, without a custodian";
-export const HERO_SUBHEAD = "Self-host an open-source payments API. Customers pay in USDC, USDT, or other ERC-20 tokens on Ethereum or Base; deposits can only reach your treasury.";
+export const HERO_SUBHEAD = "Self-host an open-source payments API. Customers pay in USDC, USDT, or other ERC-20 tokens on Ethereum or Base, to addresses that can only pay your treasury.";
 // README.md: pre-1.0, no third-party security audit.
 export const HERO_META = "Pre-1.0 · Not yet audited";
-// Three facts under the hero's actions. The time is the hinted path's (README.md, "Fast credit";
-// docs/integration.md, `typical_credit_seconds`): a payment from the wallet checkout, whose
-// transaction hash reaches the service; a manual transfer waits for the five-minute scan, as
-// CREDIT_TIMES.note and the FAQ say.
-export const HERO_FACTS = [
-  { value: "~7 s", label: "to credit on Base" },
-  { value: "0%", label: "fee per payment" },
-  { value: "Apache-2.0", label: "open source" },
-];
+// The hinted path's times (README.md, "Fast credit"; docs/integration.md, `typical_credit_seconds`):
+// a payment from the wallet checkout, whose transaction hash reaches the service; a manual transfer
+// waits for the five-minute scan, as the FAQ says.
+export const CREDIT_TIMES = [{ value: "~7 s", network: "Base" }, { value: "~30 s", network: "Ethereum" }];
+// README.md, "Status": RedPill is the one product with live payments. Name no other.
+export const CUSTOMER = { name: "RedPill", href: "https://redpill.ai" };
 export const HOME_TITLE = "Phala Pay: self-hosted, non-custodial crypto payments";
 export const NOT_FOUND_TITLE = "Page not found | Phala Pay";
-export const HOME_DESCRIPTION = "Open-source payments API for ERC-20 tokens on Ethereum and Base. Deposits can only reach your treasury. No per-payment fee.";
+export const HOME_DESCRIPTION = "Open-source payments API for ERC-20 tokens on Ethereum and Base. Deposit addresses can only pay your treasury. No per-payment fee.";
 
 /**
  * The demo's networks are testnets, as its title and status say: known when the page is rendered, so
@@ -22,57 +19,63 @@ export const HOME_DESCRIPTION = "Open-source payments API for ERC-20 tokens on E
  * load. A demo on mainnets sets this false with its copy.
  */
 export const DEMO_TESTNET: boolean = true;
-export const DEMO_TITLE = "Try it on testnet";
+export const DEMO_TITLE = "Try it now.";
+export const DEMO_TAIL = "Test tokens, live testnets.";
 export const DEMO_STATUS = "Live on Sepolia and Base Sepolia";
-export const DEMO_LEAD = "Pay with test tokens and watch the backend follow the payment.";
+export const DEMO_LEAD = "Mint test tokens, pay as a customer, and watch the merchant's backend follow the payment.";
 
-// Each section's label above its heading.
-export const EYEBROWS = { demo: "Live demo", custody: "Custody", features: "Why Phala Pay", compare: "Compare", faq: "FAQ" };
-export const FEATURES_TITLE = "For platforms that sell credits";
-export const PROPERTIES_LEAD = "Top-ups and credits for apps and platforms, such as AI APIs, cloud, and compute.";
-// Where a payment goes, as docs/overview.md and docs/integration.md §1.6 describe it: the headline
-// of the section that follows the demo.
-export const MONEY_TITLE = "Where the money goes";
-export type Station = "wallet" | "contract" | "treasury";
-export const CUSTODY_PATH: { station: Station; role: string; name: string; detail: string }[] = [
-  { station: "wallet", role: "Payer", name: "Your customer's wallet", detail: "Pays the quote, or sends to their deposit address." },
-  { station: "contract", role: "Contract", name: "A deposit address", detail: "A contract whose only destination is fixed in its address." },
-  { station: "treasury", role: "You", name: "Your treasury", detail: "An address or Safe you prove you control with a signed message." },
-];
-export const CUSTODY_LINKS = ["pays", "sweeps only to"];
-export const CUSTODY_NOTE = "Phala Pay holds no key to the funds and sends no transactions.";
-
-// Facts: README.md; docs/overview.md; docs/architecture.md §§1, 8; docs/integration.md §§1.6, 5.
-export const PROPERTIES = [
-  { title: "No custodian", text: "Deposit addresses are contracts that can only pay your treasury. You set the treasury with a signed message; the operator cannot change it." },
-  { title: "No per-payment fee", text: "You pay only for hosting, RPC providers, and sweep gas." },
-  { title: "Credited in seconds", text: "Double-checked by a second RPC provider and watched to finality." },
-  { title: "Verify what runs", text: "Check its attestation before you trust its webhooks." },
-  { title: "Stripe-style API", text: "Quotes, deposit addresses, test and live modes, idempotency keys, signed webhooks. SDKs for React, Node.js, and Python." },
-];
-
-// What each feature card shows above its text, from the same sources as PROPERTIES.
-export const FEE_FIGURE = { value: "0%", label: "Taken by the software, per payment" };
-export const CREDIT_TIMES = {
-  caption: "Time to credit, wallet checkout",
-  rows: [{ chain: "Base", seconds: 7, value: "~7 s" }, { chain: "Ethereum", seconds: 30, value: "~30 s" }],
-  note: "A manual transfer is found by the five-minute scan.",
+// Where a payment goes, as docs/overview.md ("Payment lifecycle") and docs/integration.md §§1.6, 1.7
+// describe it.
+export const MONEY = {
+  title: "Money moves one way.",
+  tail: "To your treasury.",
+  lead: "Each deposit address is a contract with one destination: your treasury when the address was made. No one can redirect it afterwards, not even the operator.",
 };
-export const SDK_PACKAGES = ["@phala/pay-react", "@phala/pay", "@phala/pay-server", "phala-pay"];
-// Events of crates/topup/openapi.json and docs/integration.md.
-export const WEBHOOK_EVENTS = ["deposit.credited", "deposit.reversed", "deposit.refunded", "refund.failed"];
-export const VERIFY_CHECKS = ["Intel TDX confidential VM", "Attestation you can check", "Webhook signing key pinned from it"];
+export const PAYMENT_STEPS = [
+  { title: "Quote", text: "Your server asks for a price in dollars. The customer gets an exact token amount and a countdown." },
+  { title: "Pay", text: "The customer pays from a wallet, by QR code, or with a plain transfer to their address." },
+  { title: "Credit", text: "Two RPC providers must agree on the payment. Then a signed webhook tells your server what to credit." },
+  { title: "Sweep", text: "You move the funds to your treasury when you choose, from your own wallet or Safe." },
+];
 
-export const CLOSING_TITLE = "Run your own payment rail";
-export const CLOSING_LEAD = "Deploy a testnet instance to your Phala Cloud workspace with one command.";
+// Facts: README.md, "Features"; docs/overview.md; docs/integration.md §§1.2, 1.5, 2, 3, 5.3.
+export const FEATURES = {
+  title: "Built for products that sell credits.",
+  tail: "AI APIs, cloud, compute.",
+  checkout: {
+    title: "A checkout inside your own page",
+    text: "React components, or a small client for any framework. They take your theme and show live status until the payment is credited.",
+    points: ["Browser wallet, QR code, or manual transfer", "USD price locked while the customer pays", "Late payments, or amounts outside the tolerance, credited at the market rate, within your limits"],
+  },
+  addresses: { title: "One address per customer", text: "Customers save it and pay whenever they like, within your limits. It stays the same on every network where your treasury is the same." },
+  ledger: { title: "Signed events your ledger can trust", text: "Payment events are signed with your account's own key and retried until your server answers 2xx, while the endpoint is enabled. Repeats and late arrivals are normal; the SDK works out the net change." },
+  reversals: { title: "Refunds and reorgs, accounted for", text: "You pay refunds from your own wallet, and Phala Pay verifies them on chain. If a reorg replaces a payment, you get the event that takes the credit back." },
+  attestation: { title: "Check what is running", text: "Attestation shows which code holds your webhook key when you ask. Ask again after each upgrade." },
+};
+
+export const DEVELOPERS = {
+  title: "Three pieces of code.",
+  tail: "Server, page, webhook.",
+  lead: "If you have used Stripe, you know the shape: test and live modes, idempotency keys, restricted keys, and events.",
+};
+export const SDKS = [
+  { name: "@phala/pay-react", use: "React checkout", href: "/docs/sdk/react" },
+  { name: "@phala/pay", use: "Browser client, any framework", href: "/docs/sdk/js" },
+  { name: "@phala/pay-server", use: "Node.js, Bun, and Deno", href: "/docs/sdk/server" },
+  { name: "phala-pay", use: "Python", href: "/docs/sdk/python" },
+];
+
+export const CLOSING_TITLE = "Run your own payments.";
+export const CLOSING_TAIL = "Start with one command."
+export const CLOSING_LEAD = "It deploys a testnet instance to your own Phala Cloud workspace.";
 
 export const FAQ = [
-  { question: "What does Phala Pay cost?", answer: "The software is free and open source (Apache-2.0) and takes no fee per payment. You pay for your Phala Cloud instance, two RPC providers per chain, backup storage, and the gas when you sweep. Payers pay their own network fees." },
-  { question: "Who holds the money?", answer: "No one but you. Each deposit address is a contract that can only pay your treasury, an address or Safe you prove you control. Phala Pay holds no keys to your funds and sends no transactions." },
-  { question: "Which chains and tokens are supported?", answer: "ERC-20 tokens on Ethereum and Base: stablecoins such as USDC and USDT, and volatile tokens priced on-chain, such as PHA via TWAP. Each customer can reuse their deposit address. A quote locks a USD price for the first eligible exact payment in its window. Other eligible transfers use the market price at confirmation. A live (production) route needs commercially licensed price sources. USDC and USDT have commercially licensed price sources; other tokens depend on theirs. The live demo uses test PHA, USDC and USDT on Sepolia, and only test USDC on Base Sepolia." },
-  { question: "How fast is a payment credited?", answer: "At the chain's confirmation: about 7 seconds on Base and about 30 seconds on Ethereum. The deposit is then watched to finality (about 15 minutes on Ethereum); if a reorg replaces it, you receive a deposit.reversed event." },
+  { question: "What does Phala Pay cost?", answer: "The software is free and open source (Apache-2.0; the deposit address contracts are MIT) and takes no fee per payment. You pay for your Phala Cloud instance, two RPC providers per chain, backup storage, and the gas when you sweep. Payers pay their own network fees." },
+  { question: "Who holds the money?", answer: "You do. Each deposit address is a contract that can only pay the treasury it was made for, a wallet or Safe that signed to prove control. Phala Pay holds no keys to your funds and sends no transactions." },
+  { question: "Which chains and tokens are supported?", answer: "ERC-20 tokens on Ethereum and Base: stablecoins such as USDC and USDT, and volatile tokens priced on-chain, such as PHA via TWAP. Each customer can reuse their deposit address. A quote locks a USD price for the first payment in its window that matches its amount, within a small tolerance. Other transfers within the limits use the market price at confirmation; one below the minimum or above the maximum is not credited. A live (production) route needs commercially licensed price sources. USDC and USDT have commercially licensed price sources; other tokens depend on theirs. The live demo uses test PHA, USDC and USDT on Sepolia, and only test USDC on Base Sepolia." },
+  { question: "How fast is a payment credited?", answer: "At the default confirmations, a payment from the wallet checkout is credited in about 7 seconds on Base and 30 seconds on Ethereum. A plain transfer takes about five minutes plus confirmation, or up to about 70 minutes at an address that has been idle for a while. Every credit is then watched to finality (about 15 minutes on Ethereum); if a reorg replaces it, you receive a deposit.reversed event." },
   { question: "How do refunds work?", answer: "You send the refund from your own wallet or Safe and declare it through the API. Phala Pay verifies the transfer on-chain at finality and sends deposit.refunded so your ledger stays correct." },
-  { question: "Is there a hosted version?", answer: "No public hosted service. You run your own instance on your own Phala Cloud workspace, with a one-command testnet quick start. Phala runs an instance only for Phala Cloud." },
+  { question: "Is there a hosted version?", answer: "No public hosted service. You run your own instance on your own Phala Cloud workspace, with a one-command testnet quick start. Phala runs an instance only for its own products." },
   { question: "What is the security model?", answer: "The service runs in an Intel TDX confidential VM whose attestation you can verify. Payments are confirmed by two independent RPC providers, and payers are screened against verified OFAC SDN snapshots and operator supplements. Phala Pay is pre-1.0 and has not had a third-party security audit." },
   { question: "Do I need KYC or a merchant account?", answer: "Phala Pay has no signup and does not onboard you. You run the instance and decide your own compliance obligations; it screens payers against verified OFAC SDN snapshots and operator supplements and leaves KYC to you." },
 ];
@@ -80,7 +83,7 @@ export const FAQ = [
 export const HOME_KEYWORDS = "non-custodial crypto payment gateway, self-hosted crypto payments, accept USDC payments API, crypto top-up API";
 
 // Update when landing copy changes; independent of checkout history and build time.
-export const SITE_UPDATED = "2026-10-06";
+export const SITE_UPDATED = "2026-12-27";
 
 // docs/self-hosting.md, "One-command deploy": the latest release, through public/_redirects.
 export const DEPLOY_COMMAND = "curl -fsSL https://pay.phala.com/deploy.sh | bash";

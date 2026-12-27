@@ -6,7 +6,7 @@ import { StatusBadge } from "@/components/ui/status-badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
 import type { Account, DepositAddressResponse, Network, PaymentRow, Selection } from "./api.js";
-import { DataItem, DataList, Empty, EmptyState, ExplorerLink, LearnMore, Subsection, TABLE, TOUCH, statusTone, useMediaQuery, useShowAll } from "./common.js";
+import { DataItem, DataList, Empty, EmptyState, ExplorerLink, LearnMore, LoadingRows, Subsection, TABLE, TOUCH, statusTone, useMediaQuery, useShowAll } from "./common.js";
 import { assetOf, networkOf } from "./chains.js";
 import { day, dollars, price, signedDollars, statusLabel, time, tokenName, tokens } from "./format.js";
 import { QueryState, type QueryView } from "./queryView.js";
@@ -56,7 +56,7 @@ export function CreditsTab({
   const recentPayments = useShowAll(account?.payments ?? [], 3);
   const recentLines = useShowAll(account?.ledger ?? [], 2);
   if (account === null) {
-    return <Empty>Loading…</Empty>;
+    return <LoadingRows />;
   }
   if (account.payments.length === 0 && account.ledger.length === 0 && address === null) {
     return (

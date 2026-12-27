@@ -1,0 +1,9 @@
+{
+  "type": "deposit.credited",
+  "data": { "object": {
+    "client_reference_id": "team-42",
+    "amount": 2500,
+    "currency": "usd",
+    "status": "credited"
+  } }
+}
