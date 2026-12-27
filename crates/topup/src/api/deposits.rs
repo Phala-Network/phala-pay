@@ -32,7 +32,7 @@ use super::models::{
     MarkRefundPaidRequest, Refund, RefundList, UpdateMetadataRequest,
 };
 use super::pagination::{Page, PageParams, created_bound};
-use super::repository::{self, NewRefund};
+use super::repository::refunds::{self, NewRefund};
 
 type ApiResult<T> = Result<T, ApiError>;
 
@@ -307,7 +307,7 @@ pub(crate) async fn create_refund(
     }
     // Screened first; the transaction checks the deposit and the amount again.
     let mut transaction = idempotent.begin(&state.pool).await?;
-    let refund_id = repository::request_refund(
+    let refund_id = refunds::request_refund(
         &mut *transaction,
         &state.routes,
         &NewRefund {
@@ -598,7 +598,7 @@ pub(crate) async fn mark_refund_paid(
         })
         .transpose()?;
     let mut transaction = idempotent.begin(&state.pool).await?;
-    repository::mark_refund_paid(
+    refunds::mark_refund_paid(
         &mut *transaction,
         &state.routes,
         state.max_attached_pending_refunds,
@@ -675,7 +675,7 @@ pub(crate) async fn cancel_refund(
 ) -> ApiResult<Response> {
     let id = ids::parse(ids::REFUND, &id).ok_or_else(ApiError::not_found)?;
     let mut transaction = idempotent.begin(&state.pool).await?;
-    repository::cancel_refund(
+    refunds::cancel_refund(
         &mut *transaction,
         &state.routes,
         merchant.scope,
