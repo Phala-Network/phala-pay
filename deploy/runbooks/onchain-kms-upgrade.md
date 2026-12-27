@@ -388,8 +388,10 @@ KMS-info and app-implementation events. It omits AppRegistered: the KmsAuth is s
 tenant's new app emits it; the configured apps' own events are monitored directly. Each topic is tested against recorded
 bytecode of the pinned deployed implementation; those implementations do not emit the newer
 upstream PolicyChanged event.
-The report includes transaction hashes and raw topics/data. Its 45,000-block window overlaps
-normal daily runs; for an outage longer than that, run the monitor from the last reviewed block:
+The report includes transaction hashes and raw topics/data. Its window ends at the finalized block
+and starts at least 25 hours earlier by block timestamps, whatever Base's block time is, so normal
+daily runs overlap by an hour. The job also fails when it cannot read the whole window. After such a
+failure, or a gap between runs of more than 25 hours, run the monitor from the last reviewed block:
 
 ```sh
 node deploy/tools/onchain-kms.mjs monitor "$LAST_REVIEWED_BLOCK" "$APP"
