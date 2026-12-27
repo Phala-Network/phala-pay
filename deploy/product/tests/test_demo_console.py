@@ -26,6 +26,7 @@ from starlette.testclient import TestClient
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from reference_product import demo as demo_module
+from reference_product.accounts import AccountApi
 from reference_product.cache import CachedFailureError
 from reference_product.config import (
     ChainConfig,
@@ -33,10 +34,11 @@ from reference_product.config import (
     MissingProductKeyError,
     ProductConfig,
 )
-from reference_product.demo import ApiRecorder, DemoConsole
+from reference_product.demo import DemoConsole
+from reference_product.demo_http import ApiRecorder
 from reference_product.fulfillment import Fulfillment, PinnedKeys
 from reference_product.ledger import ProductLedger
-from reference_product.server import AccountApi, ProductServer
+from reference_product.server import ProductServer
 from reference_product.transport import operation_deadline
 from topup_sdk import (
     AddressMismatchError,

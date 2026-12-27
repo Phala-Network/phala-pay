@@ -67,7 +67,7 @@
     --text-wordmark: 1.0625rem;
     --text-wordmark--line-height: 1.5;
     --text-wordmark--letter-spacing: -0.02em;
-    /* The page's content width (src/Site.tsx, CONTAINER): the viewport less its gutters up to
+    /* The page's content width (src/siteParts.tsx, CONTAINER): the viewport less its gutters up to
        1600px, which it reaches at a viewport of about 1707px; wider, it stays 1600px, centred. */
     --container-page: 100rem;
     /* The page's side margins, outside its content: 24px on a phone and a tablet, 32px at 1280,

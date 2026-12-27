@@ -232,7 +232,7 @@ def test_post_replay_freezes_body_and_generates_one_uuid_per_invocation(
         keys.append(str(value))
         return value
 
-    monkeypatch.setattr("topup_sdk.client.uuid.uuid4", new_uuid)
+    monkeypatch.setattr("topup_sdk._core.uuid.uuid4", new_uuid)
 
     def handler(request: httpx.Request) -> httpx.Response:
         requests.append(request)

@@ -2,9 +2,9 @@ name: Deploy Phala's instance
 
 # Phala's own deployments (deploy/phala.md), exactly as an operator's: Deploy called at the release
 # Phala runs, with this repository's committed environment directory
-# deploy/environments/phala-network/<Environment>/<target>. Adopting a new release is a pull
-# request that changes the release in both places below. Dispatched from main by a user with write
-# access; see deploy.yml for what a run checks and does.
+# deploy/environments/phala-network/<Environment>/<target> (topup-okms for topup: Base KMS). Adopting
+# a new release is a pull request that changes the release in both places below. Dispatched from main
+# by a user with write access; see deploy.yml for what a run checks and does.
 
 on:
   workflow_dispatch:
@@ -25,7 +25,7 @@ on:
         options: [provision, upgrade, prepare, commit]
         required: true
       environment_dir:
-        description: "Reviewed environment directory; empty selects deploy/environments/phala-network/<environment>/<target>"
+        description: "Reviewed environment directory; empty selects deploy/environments/phala-network/<environment>/<target>, or topup-okms for topup"
         type: string
         default: ""
       transaction_hash:
@@ -45,15 +45,15 @@ permissions:
 
 jobs:
   deploy:
-    uses: Phala-Network/phala-pay/.github/workflows/deploy.yml@1aebb6ff946e7e7640e16d77a2b58754db7b6a9d # v0.15.0
+    uses: Phala-Network/phala-pay/.github/workflows/deploy.yml@72421f05ce46520b77c34f525ac2b4c06e0b8835 # v0.16.0
     with:
-      version: v0.15.0
+      version: v0.16.0
       environment: ${{ inputs.environment }}
       target: ${{ inputs.target }}
       mode: ${{ inputs.mode }}
       transaction_hash: ${{ inputs.transaction_hash }}
       gateway_domain: ${{ inputs.gateway_domain }}
-      environment_dir: ${{ inputs.environment_dir || format('deploy/environments/phala-network/{0}/{1}', inputs.environment, inputs.target) }}
+      environment_dir: ${{ inputs.environment_dir || format('deploy/environments/phala-network/{0}/{1}', inputs.environment, inputs.target == 'topup' && 'topup-okms' || inputs.target) }}
     # The called job's Environment secret (PHALA_CLOUD_API_KEY) resolves only when the caller
     # inherits secrets (actions/runner#4453); this repository holds no other secret.
     secrets: inherit

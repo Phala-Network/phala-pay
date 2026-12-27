@@ -1,6 +1,6 @@
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { CONTAINER, Eyebrow, H2, LEAD, LINKS } from "./Site.js";
+import { CONTAINER, Eyebrow, H2, LEAD, LINKS } from "./siteParts.js";
 
 /** What Cloudflare serves, with a 404 status, for a path the site does not have. */
 export function NotFoundPage() {

@@ -523,8 +523,8 @@ start_merchant_product() {
     wait_for product product_python -c \
         "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8089/healthz')"
     product_python -c '
+from reference_product.accounts import register_team
 from reference_product.ledger import ProductLedger
-from reference_product.server import register_team
 ledger = ProductLedger("/data/ledger.sqlite3")
 for team in ("restore-drill-da", "restore-drill-qt"):
     register_team(ledger, team)
