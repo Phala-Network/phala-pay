@@ -105,6 +105,21 @@ def test_a_retried_attempt_reuses_its_order_and_only_its_teams(
     assert _topup(http, 2600).json() == {"detail": {"code": "idempotency_key_reused"}}
 
 
+def test_a_retry_after_the_service_forgot_the_key_keeps_the_orders_quote(
+    app: tuple[TestClient, list[httpx.Request], Path],
+) -> None:
+    http, _, database = app
+    assert _topup(http, 2500).status_code == 200
+    # The retry's quote then differs from the one the order has.
+    first = "qt_" + "0f" * 16
+    with sqlite3.connect(database) as db:
+        db.execute("UPDATE orders SET quote = ?", (first,))
+    late = _topup(http, 2500)
+    assert (late.status_code, late.json()) == (409, {"detail": {"code": "attempt_expired"}})
+    with sqlite3.connect(database) as db:
+        assert db.execute("SELECT quote FROM orders").fetchall() == [(first,)]
+
+
 def test_an_unreachable_service_is_worth_a_retry(
     app: tuple[TestClient, list[httpx.Request], Path],
 ) -> None:

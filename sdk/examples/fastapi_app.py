@@ -164,7 +164,14 @@ def create_app(
         if not isinstance(quote.client_secret, str):
             raise HTTPException(502, detail={"code": "unexpected_response"})
         with transaction() as db:
-            db.execute("UPDATE orders SET quote = ? WHERE id = ?", (quote.id, order_id))
+            stored = db.execute(
+                "UPDATE orders SET quote = ? WHERE id = ? AND (quote IS NULL OR quote = ?)",
+                (quote.id, order_id, quote.id),
+            ).rowcount
+        if not stored:
+            # A retry after 24 hours: the service made a new quote. Keep the order's first one, and
+            # have the browser start a new attempt with a new key.
+            raise HTTPException(409, detail={"code": "attempt_expired"})
         # `quote.address` was recomputed from the pinned forwarder; the page shows only it.
         return TopupResponse(
             order_id=order_id, client_secret=quote.client_secret, expected_address=quote.address

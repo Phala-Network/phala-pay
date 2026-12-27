@@ -430,8 +430,9 @@ Your receiver must:
    `construct_event` does both. Answer `400` otherwise.
 2. **Credit once per deposit id** (`dep_…`), under a unique index. Deliveries repeat, and can be
    concurrent.
-3. **Answer `2xx` only after the commit,** within 20 seconds. Send emails from a queue. Anything else is
-   retried until it succeeds, except `410 Gone`, which disables the endpoint.
+3. **Answer `2xx` only after the commit,** within 20 seconds. Send emails from a queue. Any other
+   answer is retried until one succeeds, except `410 Gone`, which disables the endpoint. Only a
+   `webhook_endpoint.test` stops after eight attempts.
 4. **Refuse by holding,** never by failing the delivery (below).
 5. **Keep the first credit** when the SDK raises `LedgerSnapshotError`, for example because the same
    deposit names another amount: change nothing, answer `2xx`, and report it to the operator. Only a
@@ -609,12 +610,12 @@ automatically.
 
 ### Watch your deliveries
 
-Only an answer of `410 Gone` disables an endpoint; any other failure builds a backlog. Since there is no dashboard or email, poll
-`GET /v1/webhook_endpoints` from your monitoring: a growing `pending_deliveries` or an old
-`oldest_pending_at` means that your endpoint fails, and `last_attempt` has its last answer. Once it
-works, the backlog is delivered within the hour. `pay.events.list(delivery_success=False)` lists what an
-endpoint has not received, and `pay.events.resend(id, webhook_endpoint=…)` sends one again with the
-same id and body.
+Only an answer of `410 Gone` disables an endpoint; any other failure builds a backlog of every event but
+tests. Since there is no dashboard or email, poll `GET /v1/webhook_endpoints` from your monitoring: a
+growing `pending_deliveries` or an old `oldest_pending_at` means that your endpoint fails, and
+`last_attempt` has its last answer. Once it works, the backlog is delivered within the hour.
+`pay.events.list(delivery_success=False)` lists what an endpoint has not received, and
+`pay.events.resend(id, webhook_endpoint=…)` sends one again with the same id and body.
 
 <a id="planned-upgrades-and-reconnecting"></a>
 
@@ -656,11 +657,19 @@ operator asks you for your records since the restore point:
 So keep these from the start, and store a `client_secret` like a credential. What you cannot produce is
 lost with the restore: a payment to a lost address is not found, and a spot credit is valued again.
 
-After the freeze lifts, create again the keys, endpoints and refunds you made after the restore point,
-and mark those refunds paid with the same transaction. Their `deposit.refunded` has a new event id and
-the same cumulative amount, so the [balance rule](#fulfill) takes nothing back twice. Then **send your complete payment settings**,
-even if unchanged. Until you do, they are `held`: nothing is quoted, and new payments wait, neither
-credited nor rejected.
+After the freeze lifts, create again the keys and endpoints you made after the restore point, and put
+your refunds in order:
+
+- **Created before the restore point, marked paid after it:** the refund is `pending` again and still
+  reserves its amount. Mark that same refund paid with the original transaction.
+- **Created after it:** the refund is missing. Create it again and mark it paid with the original
+  transaction; its `deposit.refunded` has a new event id.
+
+Never pay again. `amount_refunded` is cumulative, so the [balance rule](#fulfill) takes nothing back
+twice.
+
+Then **send your complete payment settings**, even if unchanged. Until you do, they are `held`: nothing is
+quoted, and new payments wait, neither credited nor rejected.
 
 When the operator moves to a new app or KMS instead, your webhook keys and client secrets change and
 your addresses do not. Verify the new app id and compose hash, then

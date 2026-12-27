@@ -66,7 +66,7 @@ it is valued.
 | Mined after `expires_at`, before the window, or after it closed | `credited` at spot. The quote expires separately; `quote.expired` can come before or after the credit. |
 | A second payment, or one to a canceled quote's address | `credited` at spot. |
 | A listed token within its limits, without a quote | `credited` at spot. |
-| A token with a route that your payment settings do not accept | `rejected` (`asset_not_accepted`), [refundable](integration.md#refund) once final. The settings current when the payment is recorded decide; one that completes a quote is honored at the quote's terms. |
+| A token with a route that your payment settings do not accept | `rejected` (`asset_not_accepted`), [refundable](integration.md#refund) once final if at or above the refund minimum. The settings current when the payment is recorded decide; one that completes a quote is honored at the quote's terms. |
 | Worth less than your `min_amount` | `rejected` (`below_minimum`). |
 | Outside `min_deposit_atomic` to `max_deposit_atomic`, or more credit than can be represented | `rejected` (`out_of_bounds`, `out_of_range`). |
 | From a sanctioned sender, also one that completed a quote | `rejected` (`sanctioned`), not refundable. |
