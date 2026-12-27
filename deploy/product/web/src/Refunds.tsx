@@ -38,11 +38,11 @@ import { unbroken } from "./text.js";
  * team: a payment from the treasury succeeds, and one from any other wallet fails verification.
  */
 export function Refunds({ timeline, deposit }: { timeline: Timeline; deposit: Deposit }) {
-  const network = networkOf(useNetworks().data, deposit.chain_id);
+  const networks = useNetworks().data;
   const token: RefundToken = {
     chainId: deposit.chain_id,
     symbol: (deposit.asset ?? "token").toUpperCase(),
-    decimals: assetOf(network, deposit.asset)?.decimals ?? 18,
+    decimals: assetOf(networkOf(networks, deposit.chain_id), deposit.asset)?.decimals,
   };
   // The most recent refunds (newest first); the rest on request.
   const recent = useShowAll(timeline.refunds, 3);
@@ -53,7 +53,9 @@ export function Refunds({ timeline, deposit }: { timeline: Timeline; deposit: De
         {unbroken("Pay refunds from the treasury; Phala Pay verifies them once final.")}{" "}
         <LearnMore anchor="3-refunds" topic="refunds" />
       </p>
-      {refundable ? (
+      {refundable && networks === undefined ? (
+        <p className="text-sm text-muted-foreground">Refunds open once the networks have loaded.</p>
+      ) : refundable ? (
         <RefundForm deposit={deposit} refunds={timeline.refunds} token={token} />
       ) : (
         <p data-testid="refund-unavailable" className="text-sm text-muted-foreground">
@@ -74,16 +76,17 @@ export function Refunds({ timeline, deposit }: { timeline: Timeline; deposit: De
   );
 }
 
-/** The refunded deposit's token: its chain, symbol, and decimals. */
+/** The refunded deposit's token; its decimals are unknown for one the service no longer supports. */
 interface RefundToken {
   chainId: number;
   symbol: string;
-  decimals: number;
+  decimals: number | undefined;
 }
 
 /** One row: the amount, the destination, and the button. */
 function RefundForm({ deposit, refunds, token }: { deposit: Deposit; refunds: Refund[]; token: RefundToken }) {
   const { symbol, decimals } = token;
+  const unit = decimals === undefined ? "atomic units" : symbol;
   // As the service counts it: less the succeeded refunds and those still pending, which reserve
   // their amount. Unknown (`null`) once older refunds may be missing from the timeline.
   const remaining =
@@ -103,13 +106,13 @@ function RefundForm({ deposit, refunds, token }: { deposit: Deposit; refunds: Re
     event.preventDefault();
     let atomic: bigint;
     try {
-      atomic = parseUnits(amount.trim(), decimals);
+      atomic = parseUnits(amount.trim(), decimals ?? 0);
     } catch {
-      setInvalid(`Enter an amount of ${symbol}.`);
+      setInvalid(`Enter an amount of ${unit}.`);
       return;
     }
     if (atomic <= 0n || (remaining !== null && atomic > remaining)) {
-      setInvalid(remaining === null ? `Enter an amount of ${symbol}.` : `Enter at most ${tokens(remaining.toString(), symbol, decimals)}.`);
+      setInvalid(remaining === null ? `Enter an amount of ${unit}.` : `Enter at most ${tokens(remaining.toString(), symbol, decimals)}.`);
       return;
     }
     const address = destination.trim();
@@ -142,7 +145,7 @@ function RefundForm({ deposit, refunds, token }: { deposit: Deposit; refunds: Re
       {/* Labels on one line, controls on the next: each field spans both rows of the form's grid. */}
       <div className="grid gap-3 sm:grid-cols-[7rem_minmax(0,1fr)_auto] sm:grid-rows-[auto_auto] sm:gap-y-2">
         <Field className="sm:row-span-2 sm:grid sm:grid-rows-subgrid">
-          <FieldLabel htmlFor={amountId}>Amount ({symbol})</FieldLabel>
+          <FieldLabel htmlFor={amountId}>Amount ({unit})</FieldLabel>
           <Input
             id={amountId}
             inputMode="decimal"

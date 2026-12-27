@@ -1487,9 +1487,9 @@ def _forwarder_for(deposit: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _sweep(deposit: dict[str, Any], block_number: int) -> dict[str, Any]:
+def _sweep(deposit: dict[str, Any], block_number: int, log_index: int = 0) -> dict[str, Any]:
     return {
-        "id": f"sw_{block_number:032x}",
+        "id": f"sw_{block_number:016x}{log_index:016x}",
         "object": "sweep",
         "livemode": False,
         "chain_id": deposit["chain_id"],
@@ -1500,7 +1500,7 @@ def _sweep(deposit: dict[str, Any], block_number: int) -> dict[str, Any]:
         "tx_hash": "0x" + "22" * 32,
         "block_number": block_number,
         "forwarder": "fwd_" + "33" * 16,
-        "log_index": 0,
+        "log_index": log_index,
         "created": NOW,
     }
 
@@ -1525,25 +1525,27 @@ def test_sweep_lookup_filters_by_resolved_forwarder_id(
     assert sweeps.url.params["limit"] == "100"
 
 
-def test_sweep_lookup_returns_the_earliest_sweep_after_a_reused_address_deposit(
-    service: Service,
-    demo_factory: DemoFactory,
+@pytest.mark.parametrize(
+    ("listed", "expected"),
+    [
+        # Listed by when they were indexed, which need not follow their blocks.
+        ([(40, 0), (5, 0), (20, 0), (30, 0)], (20, 0)),
+        # In the deposit's own block, only a later log can have moved it.
+        ([(20, 0), (10, 9), (10, 8), (10, 6)], (10, 8)),
+        ([(10, 6), (5, 0)], None),
+    ],
+)
+def test_sweep_lookup_returns_the_first_sweep_after_the_deposit_on_the_chain(
+    demo: tuple[DemoConsole, Service],
+    listed: list[tuple[int, int]],
+    expected: tuple[int, int] | None,
 ) -> None:
-    deposit = _deposit(quote=None, deposit_address=ADDRESS_ID, block_number=10)
+    console, service = demo
+    deposit = _deposit(quote=None, deposit_address=ADDRESS_ID, block_number=10, log_index=7)
     service.forwarders = [_forwarder_for(deposit)]
-    service.sweeps = [_sweep(deposit, block) for block in (40, 30, 20, 5)]
-
-    def paginated(request: httpx.Request) -> httpx.Response:
-        assert "starting_after" not in request.url.params
-        response = service(request)
-        if request.url.path == "/v1/sweeps":
-            return httpx.Response(200, json={**response.json(), "has_more": True})
-        return response
-
-    console = demo_factory(transport=httpx.MockTransport(paginated))
+    service.sweeps = [_sweep(deposit, *position) for position in listed]
     result = console._sweep_of(deposit)
-    assert result is not None
-    assert result["block_number"] == 20
+    assert (result and (result["block_number"], result["log_index"])) == expected
 
 
 def test_sweeps_service_rejects_address_filters(
@@ -1554,40 +1556,24 @@ def test_sweeps_service_rejects_address_filters(
         next(console._service().sweeps.list(forwarder=_deposit()["address"]))
 
 
-@pytest.mark.parametrize("resolved", [True, False])
-@pytest.mark.parametrize("reaches_older", [True, False])
-def test_sweep_lookup_reads_at_most_one_full_page(
+def test_sweep_lookup_reads_one_page_and_is_unknown_when_there_are_more(
     service: Service,
-    resolved: bool,
-    reaches_older: bool,
     demo_factory: DemoFactory,
 ) -> None:
     deposit = _deposit(block_number=1)
-    service.forwarders = [_forwarder_for(deposit)] if resolved else []
+    service.forwarders = [_forwarder_for(deposit)]
     requests: list[httpx.Request] = []
 
     def paginated(request: httpx.Request) -> httpx.Response:
         if request.url.path != "/v1/sweeps":
             return service(request)
         requests.append(request)
-        assert "starting_after" not in request.url.params
-        assert request.url.params["limit"] == "100"
-        if resolved:
-            assert request.url.params["forwarder"].startswith("fwd_")
-        else:
-            assert "forwarder" not in request.url.params
+        # The next page may hold an earlier sweep than any here.
         sweeps = [_sweep(deposit, block) for block in range(200, 100, -1)]
-        if reaches_older:
-            sweeps[-1] = _sweep(deposit, 0)
         return httpx.Response(200, json={**_list("/v1/sweeps", sweeps), "has_more": True})
 
     console = demo_factory(transport=httpx.MockTransport(paginated))
-    result = console._sweep_of(deposit)
-    if not resolved and not reaches_older:
-        assert result is None
-    else:
-        assert result is not None
-        assert result["block_number"] == (102 if reaches_older else 101)
+    assert console._sweep_of(deposit) is None
     assert len(requests) == 1
 
 

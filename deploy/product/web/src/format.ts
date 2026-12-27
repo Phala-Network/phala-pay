@@ -17,9 +17,13 @@ export function signedDollars(cents: number): string {
   return `${cents < 0 ? "−" : "+"}${usd.format(Math.abs(cents) / 100)}`;
 }
 
-/** The exact token amount, grouped and without trailing zeros: `1,273.9185 PHA`. */
-export function tokens(atomic: string, symbol: string, decimals = 18): string {
-  return `${formatUnitsGrouped(BigInt(atomic), decimals, "en-US")} ${symbol}`;
+/**
+ * The exact token amount, grouped and without trailing zeros: `1,273.9185 PHA`; in atomic units, and
+ * saying so, while the token's decimals are unknown.
+ */
+export function tokens(atomic: string, symbol: string, decimals: number | undefined): string {
+  const amount = formatUnitsGrouped(BigInt(atomic), decimals ?? 0, "en-US");
+  return decimals === undefined ? `${amount} atomic units of ${symbol}` : `${amount} ${symbol}`;
 }
 
 /** A decimal amount typed by the visitor, in a token's atomic units; `null` unless it is above 0. */

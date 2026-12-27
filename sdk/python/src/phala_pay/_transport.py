@@ -105,7 +105,11 @@ class Transport:
         `409 idempotency_key_in_use`, up to `max_attempts` times within the deadline: 60 seconds
         unless given. With upgrade tolerance, failures to reach the service (transport failures
         and gateway statuses) are retried for up to 300 seconds instead, so a request outlives a
-        restart; an explicit deadline stays a hard limit.
+        restart; an explicit deadline is never extended.
+
+        The deadline is checked before each attempt and sleep and between body reads, and bounds
+        the timeout httpx applies to each network call (connecting, one write, one read). A call
+        already blocking is not interrupted, so a request may end after its deadline.
         """
         # Building the request counts towards its deadline.
         started = self._clock()
@@ -232,7 +236,8 @@ class _BorrowedTransport(httpx.BaseTransport):
 
 
 class _DeadlineStream(httpx.SyncByteStream):
-    """A response body read within the attempt's timeout, which httpx applies to each read only."""
+    """A response body whose reading stops once the attempt's timeout has passed. httpx applies the
+    timeout to each read only, and this checks after each, so the last one may exceed it."""
 
     def __init__(
         self, stream: httpx.SyncByteStream, deadline: float, clock: Callable[[], float]

@@ -18,7 +18,7 @@ import {
   type Hash,
 } from "viem";
 import { baseSepolia, sepolia } from "viem/chains";
-import type { CreatedQuote, DepositAddressResponse, Timeline } from "../src/api.js";
+import type { Account, CreatedQuote, DepositAddressResponse, Timeline } from "../src/api.js";
 import { DOCS, docPath } from "../src/content/docs.js";
 import { tokens } from "../src/format.js";
 import { EXPIRED_QUOTE_INTERVAL_MS, QUERY_RETRY_LIMIT, TIMELINE_ACTIVE_INTERVAL_MS, TIMELINE_INTERVAL_MS } from "../src/polling.js";
@@ -1110,6 +1110,56 @@ test("a refund: at most what is not reserved, and a retry of a lost or refused a
   refunds = Array.from({ length: 20 }, (_, index) => refundOf(index + 1, "canceled", "20"));
   expect(await refetchTimeline(page)).toBe(200);
   await expect(amount).toHaveAccessibleDescription(/^To the payer's address/);
+});
+
+test("a refund never guesses a token's decimals: it waits for the networks, and counts atomic units without them", async ({ page }) => {
+  const headers = { "access-control-allow-origin": new URL(env("SITE_URL")).origin, "access-control-allow-credentials": "true" };
+  const timeline = refundedTimeline([refundOf(1, "pending", "30")], "0");
+  const deposit = timeline.deposit;
+  if (deposit === null) throw new Error("the timeline has no deposit");
+  const quote = `qt_${"1".repeat(32)}`;
+  const account: Account = {
+    account_id: "acct", balance: 2000, ledger: [], presets: [2000], min_amount: 100, max_amount: 10_000,
+    api_base: env("SERVICE_URL"), factory: env("TREASURY"), deposit_address: null,
+    payments: [{ ...deposit, kind: "quote", id: quote, quote, created: 1, status: "credited", net: 2000, bonus: 0 }],
+  };
+  await page.route("**/api/account", (route) => route.fulfill({ json: account, headers }));
+  await page.route("**/api/quotes/*", (route) => route.fulfill({ json: timeline, headers }));
+  let load = () => {};
+  const loaded = new Promise<void>((resolve) => {
+    load = resolve;
+  });
+  await page.route("**/api/assets", async (route) => {
+    await loaded;
+    await route.continue();
+  });
+  const declared: unknown[] = [];
+  await page.route("**/api/refunds", (route) => {
+    declared.push((route.request().postDataJSON() as { amount_atomic: string }).amount_atomic);
+    return route.fulfill({ json: { refund: refundOf(2, "pending", "20") }, headers });
+  });
+  await page.goto(new URL("#demo", env("SITE_URL")).href);
+  const scenes = page.getByRole("complementary", { name: "Your backend" });
+  await scenes.getByTestId("payment").getByRole("button").click();
+  const refunds = await openTab(scenes, "Refunds");
+  await expect(refunds).toContainText("Refunds open once the networks have loaded.");
+  await expect(refunds.getByTestId("refund")).toContainText("30,000,000,000,000,000,000 atomic units of PHA");
+  const form = refunds.getByRole("form", { name: "Declare a refund" });
+  await expect(form).toHaveCount(0);
+  load();
+  const amount = form.getByLabel(/^Amount/);
+  await expect(amount).toHaveAccessibleDescription(/^At most 50 PHA, to/);
+
+  // A token the service no longer supports has no code, and no decimals to read.
+  Object.assign(deposit, { asset: null, amount_atomic: "25000000" });
+  Object.assign(timeline.refunds[0] ?? {}, { amount_atomic: "5000000" });
+  expect(await refetchTimeline(page)).toBe(200);
+  await expect(amount).toHaveAccessibleName("Amount (atomic units)");
+  await expect(amount).toHaveAccessibleDescription(/^At most 20,000,000 atomic units of TOKEN, to/);
+  await expect(refunds.getByTestId("refund")).toContainText("5,000,000 atomic units of TOKEN");
+  await amount.fill("1000000");
+  await form.getByRole("button", { name: "Declare refund" }).click();
+  await expect.poll(() => declared).toEqual(["1000000"]);
 });
 
 test("a quote: locked price, metadata, the merchant's sweep, and refunds that succeed, fail, or are canceled", async ({
@@ -2532,7 +2582,7 @@ test("the demo's states move nothing on the page: one height in each state and o
   };
   const pha = balance.unswept.find(({ chain_id, token }) => chain_id === sepolia.id && token.toLowerCase() === env("TOKEN_ADDRESS").toLowerCase());
   expect(BigInt(pha?.final_amount_atomic ?? "0")).toBeGreaterThanOrEqual(parseEther("80"));
-  const sweepable = tokens(pha?.final_amount_atomic ?? "0", "PHA").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const sweepable = tokens(pha?.final_amount_atomic ?? "0", "PHA", 18).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   await expect(sweeps.getByTestId("unswept")).toContainText(new RegExp(`^${sweepable} in `), { timeout: 30_000 });
   await sweeps.getByRole("button", { name: "Sweep from wallet" }).click();
   await expectComplete(timeline, ["swept"]);

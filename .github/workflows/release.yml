@@ -40,9 +40,11 @@ on:
 permissions:
   contents: read
 
+# One release at a time, in the order the tags were pushed, so `version` compares with every stable
+# tag once the releases before it are done. By default a third release would cancel a waiting second.
 concurrency:
-  group: release-${{ github.ref }}
-  cancel-in-progress: false
+  group: release
+  queue: max
 
 defaults:
   run:

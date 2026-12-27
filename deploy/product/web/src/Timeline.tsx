@@ -107,7 +107,7 @@ export function EventStream({ timeline: timelineView, loading }: { timeline: Que
   const token: StepToken = {
     chainId,
     symbol: (asset ?? "").toUpperCase(),
-    decimals: assetOf(network, asset)?.decimals ?? 18,
+    decimals: assetOf(network, asset)?.decimals,
     // The confirmation is per chain, so before there is a token any of the chain's assets has it.
     creditSeconds: (assetOf(network, asset) ?? network?.assets[0])?.typical_credit_seconds ?? null,
   };
@@ -184,7 +184,7 @@ function StepDot({ state }: { state: Step["state"] }) {
 interface StepToken {
   chainId: number | undefined;
   symbol: string;
-  decimals: number;
+  decimals: number | undefined;
   /** The chain's typical credit time, for the credit step's `usually`; null until known. */
   creditSeconds: number | null;
 }
