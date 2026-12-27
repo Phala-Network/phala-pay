@@ -116,6 +116,14 @@ describe("shared pins fixtures", () => {
     ] as const)
       expect(() => PhalaPay.fromEnv(env)).toThrow(`Missing ${name}: run \`phala-pay setup\``);
   });
+  it("refuses the local test key in live pins only", () => {
+    const local = { version: 4294967295, public_key: pins.webhook_keys[0]?.public_key ?? "" };
+    const test = { ...pins, webhook_keys: [local] };
+    expect(parsePins(encodePins(test)).webhook_keys).toEqual([local]);
+    expect(() => parsePins(wrap(JSON.stringify({ ...test, livemode: true })))).toThrow(
+      new ConfigurationError("Invalid pins: webhook_keys"),
+    );
+  });
   it("sorts textual chain keys and webhook versions and rejects duplicate public keys", () => {
     const secondKey = `whpk_${Buffer.alloc(32, 7).toString("base64")}`;
     const value = {

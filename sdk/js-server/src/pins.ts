@@ -102,6 +102,7 @@ export function validatePins(value: unknown): Pins {
         !Number.isInteger(version) ||
         version < 1 ||
         version > 0xffffffff ||
+        (livemode && version === 0xffffffff) || // the local test key of `phala-pay setup`
         versions.has(version) ||
         typeof public_key !== "string" ||
         !/^whpk_[A-Za-z0-9+/]{43}=$/.test(public_key) ||

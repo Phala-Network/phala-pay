@@ -111,6 +111,7 @@ describe("merchant client resources and checkout", () => {
       { chain_id: 1 },
       { livemode: true },
       { account: "acct_other" },
+      { account: 123 },
     ];
     for (const substitution of substitutions) {
       const bad = { ...quote, ...substitution };

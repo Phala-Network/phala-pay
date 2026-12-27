@@ -61,6 +61,8 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
   in test mode only.
 - Errors name the cause: the missing variable and `phala-pay setup` (`from_env`), the invalid field
   of the pins, and a chain with no pinned treasury, which used to look like an address mismatch.
+- Live pins that hold webhook key version 4294967295, the local test key of `listen` and `trigger`,
+  are refused.
 - **Fixed:** a field of the wrong type on an open quote or active deposit address raises
   `ResponseValidationError` instead of a `TypeError` or `ValueError`.
 - **Breaking:** no client works without pins any more. `TopupClient` in test mode could trust the
@@ -85,6 +87,7 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
   holds the body, a key or a signature.
 - `PhalaPay.fromEnv` names the missing variable, `Invalid pins` the field, and a chain with no pinned
   treasury is told from an address that pays another one.
+- Live pins that hold webhook key version 4294967295, the local test key of `phala-pay`, are refused.
 
 ## [0.16.0] - 2026-12-26
 

@@ -27,6 +27,7 @@ from phala_pay import (
     parse_pins,
     sign_webhook,
 )
+from phala_pay._pins import LOCAL_KEY_VERSION
 
 from ._support import (
     ACCOUNT,
@@ -704,6 +705,7 @@ def test_historical_expanded_objects_pass(
     [
         ({"object": "deposit", "livemode": True}, ResponseValidationError),
         ({"object": "account", "id": "acct_" + "99" * 16}, ResponseValidationError),
+        ({"object": "deposit", "account": 123}, ResponseValidationError),
         (_quote(address=OTHER), AddressMismatchError),
         ({"object": "quote", "status": "open"}, ResponseValidationError),
         (_quote(address=OTHER, status="expired"), None),
@@ -748,18 +750,40 @@ def test_wrongly_typed_fields_of_an_open_quote_are_a_malformed_response(
 
 @pytest.mark.parametrize(
     ("field", "value"),
-    [("chain_id", "1"), ("chain_id", None), ("treasury", 1), ("address", 1), ("version", "1")],
+    [
+        ("chain_id", "1"),
+        ("chain_id", None),
+        ("treasury", 1),
+        ("address", 1),
+        ("version", "1"),
+        ("summary", 123),
+        ("summary", 0),
+    ],
 )
 def test_wrongly_typed_fields_of_an_active_address_are_a_malformed_response(
     field: str, value: object
 ) -> None:
     body = cast(dict[str, Any], _deposit_address())
-    (body if field == "version" else body["networks"][0])[field] = value
+    if field == "summary":  # the top-level address, which names the networks' common one
+        body["address"] = value
+    else:
+        (body if field == "version" else body["networks"][0])[field] = value
     with (
         pay(lambda _: httpx.Response(200, json=body)) as client,
         pytest.raises(ResponseValidationError),
     ):
         client.deposit_addresses.retrieve("da_1")
+
+
+def test_only_test_pins_may_hold_the_local_key() -> None:
+    keys = ((LOCAL_KEY_VERSION, SERVICE_PUBLIC_KEY),)
+    parse_pins(encode_pins(replace(pins(), webhook_keys=keys)))
+    with pytest.raises(ConfigurationError, match="local test key"):
+        replace(pins(), livemode=True, webhook_keys=keys)
+    live = {**pin_document(), "livemode": True}
+    live["webhook_keys"] = [{"version": 4294967295, "public_key": SERVICE_PUBLIC_KEY}]
+    with pytest.raises(ConfigurationError, match="local test key"):
+        parse_pins(encoded(live))
 
 
 def test_configuration_errors_name_what_is_missing() -> None:

@@ -1723,9 +1723,9 @@ phala-pay listen --forward-to http://localhost:3000/webhooks/phala-pay
 ```
 
 `trigger --check` sends a signed test-mode `deposit.credited` of your account, the same event again,
-a copy signed by another key, and another account's event signed by the pinned key, and passes when
-your answers are `2xx`, `2xx`, `4xx`, and `4xx`. Then check your ledger: exactly one credit
-of the quote's `amount` for its `client_reference_id`. Whoever holds the seed can forge test credits
+a copy signed by another key, and another account's event signed by the pinned key, and exits 0 when
+these four requests were answered as expected: `2xx`, `2xx`, `400`, and `400` (§2.3). That does not
+prove your receiver correct. Check your ledger too: exactly one credit of the quote's `amount` for its `client_reference_id`. Whoever holds the seed can forge test credits
 on any server using those test pins; never add it to live pins. The reference product's tests
 ([deploy/product/tests](../deploy/product/tests)) are a worked example of the §2 obligations.
 
