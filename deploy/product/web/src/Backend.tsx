@@ -123,16 +123,16 @@ export function Backend({
           // the row scrolls sideways (its tabs' focus rings drawn inside them, so none is cut). Its
           // tabs' labels on the card's inset (each trigger pads its label by 6px on a phone, 8px
           // from sm); under 384px the row's end gives up its inset to the fifth tab.
-          className="h-auto w-full flex-nowrap justify-start gap-x-0 overflow-x-auto pr-1 pl-3.5 min-[24rem]:px-5.5 sm:gap-x-2 sm:px-8 2xl:px-10"
+          className="h-auto w-full flex-nowrap justify-start gap-x-0 overflow-x-auto pr-1 pl-3.5 min-[24rem]:px-5.5 sm:gap-x-6 sm:px-8 2xl:px-10"
         >
-          <Tab value="credits" count={account?.payments.length ?? 0}>
+          <Tab value="credits" count={account?.payments.length}>
             Credits
           </Tab>
-          <Tab value="refunds" count={timeline?.refunds.length ?? 0}>
+          <Tab value="refunds" count={timeline?.refunds.length}>
             Refunds
           </Tab>
           <Tab value="sweeps">Sweeps</Tab>
-          <Tab value="api" count={timeline === null ? 0 : timeline.api.length + timeline.events.length}>
+          <Tab value="api" count={timeline === null ? undefined : timeline.api.length + timeline.events.length}>
             API
           </Tab>
           <Tab value="trust">Trust</Tab>
@@ -199,13 +199,14 @@ function MetaItem({ label, value, testId, unseen = false }: { label: string; val
 
 /**
  * A tab, with its count as plain text once there is one, from sm: on a phone the five tabs fit the
- * row without them. A count of none is unseen but keeps its place, so its arrival moves no tab.
+ * row without them. The count sits in the gap after its tab, outside the layout,
+ * so its arrival moves no tab; the gap holds two digits.
  */
 function Tab({ value, count, children }: { value: string; count?: number | undefined; children: string }) {
   return (
     <TabsTrigger value={value} className="h-11 min-w-11 flex-none px-1.5 tabular-nums focus-visible:-outline-offset-2 sm:px-2">
       {children}
-      {count !== undefined && <span className={cn("max-sm:hidden", count === 0 && "invisible")}>({count})</span>}
+      {count !== undefined && count > 0 && <span className="absolute left-full -ml-1 max-sm:hidden forced-colors:text-[CanvasText]">({count})</span>}
     </TabsTrigger>
   );
 }
