@@ -1473,6 +1473,138 @@ async fn a_slow_endpoint_does_not_delay_another() -> Result<()> {
     context.cleanup().await
 }
 
+/// An account whose endpoints all stall leaves slots free for another account's deliveries.
+#[tokio::test]
+async fn one_accounts_stalled_endpoints_do_not_delay_another_account() -> Result<()> {
+    let Some(context) = TestDatabase::create().await? else {
+        return Ok(());
+    };
+    let pool = &context.app_pool;
+    let signer = Arc::new(TestSigner::fixed());
+    let (stalling, waiting) = (Uuid::new_v4(), Uuid::new_v4());
+    let stalled = ReferenceReceiver::start(
+        signer.verifying_key(stalling),
+        StatusCode::OK,
+        StdDuration::from_secs(30),
+    )
+    .await?;
+    let fast = ReferenceReceiver::start(
+        signer.verifying_key(waiting),
+        StatusCode::OK,
+        StdDuration::ZERO,
+    )
+    .await?;
+    // Enough endpoints, each with enough due deliveries, to take every slot.
+    let account_id = seed_account(pool, stalling, &stalled.url).await?;
+    for endpoint in 1..8 {
+        add_endpoint(
+            pool,
+            account_id,
+            true,
+            &format!("{}?{endpoint}", stalled.url),
+        )
+        .await?;
+    }
+    for _ in 0..4 {
+        seed_account_event(pool, account_id, Uuid::new_v4()).await?;
+    }
+    let config = DeliveryConfig {
+        request_timeout: StdDuration::from_secs(20),
+        ..test_config()
+    };
+    let half = config.max_in_flight / 2;
+    let delivery = configured_worker(pool, signer, config)?;
+    let shutdown = tokio_util::sync::CancellationToken::new();
+    let running = {
+        let shutdown = shutdown.clone();
+        tokio::spawn(async move { delivery.run(shutdown).await })
+    };
+    wait_until_count(&stalled, half, StdDuration::from_secs(5)).await?;
+    // The other account's delivery comes due only after the first account took its slots.
+    let account_id = seed_account(pool, waiting, &fast.url).await?;
+    seed_account_event(pool, account_id, Uuid::new_v4()).await?;
+    wait_until_count(&fast, 1, StdDuration::from_secs(5)).await?;
+    ensure!(stalled.count().await == half, "{}", stalled.count().await);
+    shutdown.cancel();
+    running.await?;
+
+    stalled.stop().await;
+    fast.stop().await;
+    context.cleanup().await
+}
+
+/// A test event that no receiver acknowledges stops after its last attempt without touching the
+/// endpoint, while a security notice at the same count is still retried.
+#[tokio::test]
+async fn an_undelivered_test_event_stops_while_other_notices_retry() -> Result<()> {
+    let Some(context) = TestDatabase::create().await? else {
+        return Ok(());
+    };
+    let pool = &context.app_pool;
+    let signer = Arc::new(TestSigner::fixed());
+    let account = Uuid::new_v4();
+    let failing = ReferenceReceiver::start(
+        signer.verifying_key(account),
+        StatusCode::INTERNAL_SERVER_ERROR,
+        StdDuration::ZERO,
+    )
+    .await?;
+    let account_id = seed_account(pool, account, &failing.url).await?;
+    let endpoint = endpoint_id(pool, &failing.url).await?;
+    let scope = topup::tenancy::Scope::new(account_id, true);
+    let mut connection = pool.acquire().await?;
+    let test =
+        topup::webhook_endpoints::send_test(&mut connection, scope, endpoint, &merchant_actor())
+            .await?;
+    drop(connection);
+    let notice = Uuid::new_v4();
+    seed_account_event(pool, account_id, notice).await?;
+    sqlx::query("UPDATE webhook_deliveries SET url = $2 WHERE event_id = $1")
+        .bind(notice)
+        .bind(&failing.url)
+        .execute(pool)
+        .await?;
+    let delivery = configured_worker(pool, signer, test_config())?;
+    let attempt = async |attempts: i32| -> Result<(bool, bool)> {
+        sqlx::query("UPDATE webhook_deliveries SET attempts = $1, next_attempt_at = now()")
+            .bind(attempts)
+            .execute(pool)
+            .await?;
+        delivery.run_once().await?;
+        let stopped = async |event: Uuid| -> Result<bool> {
+            Ok(sqlx::query_scalar(
+                "SELECT failed_at IS NOT NULL FROM webhook_deliveries WHERE event_id = $1",
+            )
+            .bind(event)
+            .fetch_one(pool)
+            .await?)
+        };
+        Ok((stopped(test).await?, stopped(notice).await?))
+    };
+    ensure!(attempt(6).await? == (false, false), "stopped too early");
+    ensure!(
+        attempt(7).await? == (true, false),
+        "the test event alone stops"
+    );
+    let sent = failing.count().await;
+    ensure!(attempt(7).await? == (true, false));
+    ensure!(
+        failing.count().await == sent + 1,
+        "a stopped test event was sent again"
+    );
+    let status: String = sqlx::query_scalar("SELECT status FROM webhook_endpoints WHERE id = $1")
+        .bind(endpoint)
+        .fetch_one(pool)
+        .await?;
+    ensure!(
+        status == "enabled",
+        "giving up must not disable the endpoint"
+    );
+
+    failing.stop().await;
+    context.cleanup().await
+}
+
 /// A failing endpoint is retried forever with backoff capped at an hour and never disabled: with
 /// no email channel, a disabled endpoint would drop a credit silently (owner decision, design
 /// §11). Nothing is announced and its other deliveries stay pending.
