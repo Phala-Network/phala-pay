@@ -1,6 +1,6 @@
 .PHONY: build build-topup test lint image up down verify-image \
 	restore-drill deploy-check runbook-check sdk-check sdk-generate sandbox-local \
-	cvm-rehearsal
+	cvm-rehearsal local-tools-check
 
 build:
 	cargo build --workspace --locked
@@ -38,7 +38,7 @@ verify-image:
 	deploy/verify-image.sh
 
 restore-drill:
-	deploy/local/restore-drill.sh
+	PYTHONPATH=deploy/local PYTHONDONTWRITEBYTECODE=1 python3 -m restore_drill
 
 cvm-rehearsal:
 	deploy/local/cvm-rehearsal.sh
@@ -56,6 +56,14 @@ runbook-check:
 
 sdk-check:
 	$(MAKE) -C sdk/python sync check
+
+# The local drills' Python, with the SDK's locked ruff and mypy (deploy/local/ruff.toml).
+LOCAL_TOOLS = ../../deploy/local/restore_drill ../../deploy/local/price_fixtures.py
+
+local-tools-check:
+	cd sdk/python && uv run --locked ruff check $(LOCAL_TOOLS)
+	cd sdk/python && uv run --locked ruff format --check $(LOCAL_TOOLS)
+	cd sdk/python && uv run --locked mypy $(LOCAL_TOOLS)
 
 sdk-generate:
 	$(MAKE) -C sdk/python generate

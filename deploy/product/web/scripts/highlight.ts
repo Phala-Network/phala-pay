@@ -51,6 +51,8 @@ export async function tokenize(code: string, lang: string): Promise<Token[][]> {
 
 const SUFFIX = "?highlight";
 const PREFIX = "\0highlight:";
+/** Ends the module's id, so that no plugin takes it by the file's own extension (Vite's JSON one). */
+const MODULE = ".tokens";
 
 /**
  * `import snippet from "./file.ts?highlight"`: the file's text and its tokens, as a JSON module
@@ -63,11 +65,11 @@ export function highlightPlugin(): Plugin {
     async resolveId(source, importer) {
       if (!source.endsWith(SUFFIX)) return null;
       const resolved = await this.resolve(source.slice(0, -SUFFIX.length), importer, { skipSelf: true });
-      return resolved === null ? null : `${PREFIX}${resolved.id}`;
+      return resolved === null ? null : `${PREFIX}${resolved.id}${MODULE}`;
     },
     async load(id) {
       if (!id.startsWith(PREFIX)) return null;
-      const file = id.slice(PREFIX.length);
+      const file = id.slice(PREFIX.length, -MODULE.length);
       this.addWatchFile(file);
       const code = (await readFile(file, "utf8")).trimEnd();
       const highlighted: HighlightedCode = { code, lines: await tokenize(code, extname(file).slice(1)) };

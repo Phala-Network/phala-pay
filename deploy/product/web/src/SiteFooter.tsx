@@ -8,6 +8,7 @@ const FOOTER: { title: string; links: { href: string; label: string }[] }[] = [
     title: "Product",
     links: [
       { href: "/#demo", label: "Demo" },
+      { href: LINKS.security, label: "Security" },
       { href: "/compare", label: "Compare" },
       { href: LINKS.overview, label: "How it works" },
       { href: LINKS.selfHosting, label: "Self-hosting" },
@@ -52,7 +53,7 @@ const PHALA = {
 
 const TRUST_LINKS: { href: string; label: string }[] = [
   { href: PHALA.cloud, label: "Phala Cloud" },
-  { href: LINKS.security, label: "Security policy" },
+  { href: LINKS.policy, label: "Security policy" },
   { href: LINKS.disclosure, label: "Responsible disclosure" },
   { href: PHALA.privacy, label: "Privacy" },
   { href: PHALA.terms, label: "Terms" },

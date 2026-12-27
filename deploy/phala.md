@@ -8,23 +8,6 @@ a reference product whose API serves the live demo on Phala's website,
 Another operator needs none of it, and can run the reference product the same way for its own
 rehearsals. The generic procedures are in the [deployment reference](README.md).
 
-## API admission limits
-
-API-key authentication that cannot acquire a database slot within 250 ms returns
-`503 unavailable` with `Retry-After: 1`. See
-[Service configuration](../docs/configuration.md#api-admission-limits) for the authentication
-gate and protection model.
-
-## Ingress
-
-Staging and production run dstack-ingress 2.8. Topup enables gateway PROXY on 443 and ingress
-ACCEPT/SEND to its private listener on 8082 together; the staging reference product keeps PROXY
-off and uses its plain HTTP backend. Topup carries the client address for its transient
-failed-auth bucket and never logs it; HAProxy's private access logs are the documented privacy exception. See
-[Custom domain](README.md#custom-domain) for the attested policy and verification checks.
-Follow the [rollback policy](README.md#rollback-compatibility), including the release's schema
-floor and restore-only declarations, before selecting a prior deployment.
-
 ## Onboarding policy
 
 Phala's instance onboards only Phala's own accounts, as in
@@ -163,16 +146,9 @@ tokens' sweeps and reversals are no longer recorded. Their historical rows remai
 
 ### RPC providers
 
-Staging configures one Ankr read and one independent Infura verify endpoint for Sepolia,
-Base Sepolia, Ethereum and Base. The mainnets are used for prices only. Sealed credentials are
-`TOPUP_RPC_ANKR_KEY` and `TOPUP_RPC_INFURA_KEY`. Production keeps shared Ankr read and uses
-BlockPI verify on Ethereum and Base, with `TOPUP_RPC_BLOCKPI_ETHEREUM_KEY` and
-`TOPUP_RPC_BLOCKPI_BASE_KEY` from one free account. Production uses
-D=132/H=300/Q=600/factory=150/Safe=10; staging retains D=10/H=20/Q=30/factory=20/Safe=2.
-The [configuration](environments/phala-network/staging/topup-okms/topup.yaml) uses strict HTTPS
-key templates. Run compose-path preflight with the complete sealed env before an authorized
-upgrade, including restore-check. The typed self-test checks actual receipt, transaction,
-coverage-filter and canonical-state capabilities on both endpoints.
+Staging reads from Ankr and verifies with Infura on Sepolia, Base Sepolia, Ethereum and Base; the
+mainnets are used for prices only. [RPC operations](RPC.md#configuration-and-preflight) has both
+environments' keys, limits, and preflight.
 
 Staging PHA samples every 300 seconds with `max_sample_age_s: 900` (three intervals) and
 `max_sample_jump_bps: 1100` (500 × sqrt(300/60), rounded). Defaults for 60-second sampling
@@ -506,10 +482,7 @@ Setup, in order, during the [staging reset](#staging-reset-human-only)'s steps 7
    merchant [sweeps](README.md#sweeping) the forwarder and the sweep is finalized. The deposit address is
    exercised from the demo page: pay any amount of test PHA to it.
 
-`make cvm-rehearsal` runs this product CVM locally, with one deposit and a tx-hash hint submitted
-after broadcasting. Hint failure falls back to scanner discovery. Prices use hermetic fixtures;
-the Ethereum mainnet price Anvil resumes twelve-second mining after TWAP seeding so the
-thirty-minute baseline stays within EVM BLOCKHASH history.
+`make cvm-rehearsal` runs this product CVM locally ([Local verification](README.md#local-verification)).
 
 ### Abnormal paths
 
@@ -573,7 +546,11 @@ on their old settings until each is edited too.
   production and in every Preview: the page's CSP (`connect-src` names only the demo API and
   `pay-api-staging.phala.com`, whose public quote and deposit address views the SDK components
   read), `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `no-cache` for the
-  page, a year's immutable caching for the content-hashed `/assets/*`, a day's caching for the
-  fixed-name icons, manifest, link preview image, `robots.txt`, and `sitemap.xml`, and
-  `X-Robots-Tag: noindex` on `workers.dev`. `vite preview` serves the Build Output in the Workers
-  runtime with these headers, as the end-to-end tests do.
+  page, a day's caching for the fixed-name icons, manifest, link preview image, `robots.txt`, and
+  `sitemap.xml`, and `X-Robots-Tag: noindex` on `workers.dev`. The build
+  ([scripts/prerender.ts](product/web/scripts/prerender.ts)) appends a year's immutable caching for
+  each content-hashed file of `/assets/`, by its exact path: `_headers` rules apply to every status,
+  so a `/assets/*` rule would have browsers keep a missing file's `404` for a year. A page that
+  cannot load the demo's code while a deployment spreads reloads itself once
+  (`src/reload-once.ts`). `vite preview` serves the Build Output in the Workers runtime with these
+  headers, as the end-to-end tests do.

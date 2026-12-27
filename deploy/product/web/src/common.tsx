@@ -3,9 +3,11 @@ import { ChevronRight, type LucideIcon } from "lucide-react";
 import { useState, useSyncExternalStore, type ComponentProps, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Hash } from "@/components/ui/hash";
+import { Skeleton } from "@/components/ui/skeleton";
 import type { StatusTone } from "@/components/ui/status-badge";
 import { cn } from "@/lib/utils";
 import { ApiError } from "./api.js";
+import { reloadOnce } from "./reload-once.js";
 
 /** An inline text link, in the page's text colour. */
 export const LINK = "font-medium underline decoration-foreground/30 underline-offset-4 transition-colors hover:decoration-foreground";
@@ -25,15 +27,18 @@ export const TABLE =
 
 /**
  * The visitor's wallet helpers (./testTokens), loaded on first use: they carry the chain and wallet
- * libraries, which the page's first paint does not need.
+ * libraries, which the page's first paint does not need. A failure leaves the page, and any payment on
+ * it, as it is; some browsers remember a failed import, so only a reload is sure to load it.
  */
 export function wallet() {
-  return import("./testTokens.js");
+  return import("./testTokens.js").catch((cause: unknown) => {
+    throw new Error("The wallet code could not load. Try again, or reload the page.", { cause });
+  });
 }
 
 /** The SDK's components, loaded when a payment starts: they carry the chain and wallet libraries. */
 export function loadSdk() {
-  return import("./sdk.js");
+  return reloadOnce(import("./sdk.js"));
 }
 
 /**
@@ -168,6 +173,22 @@ export function LearnMore({ anchor, topic }: { anchor: string; topic: string }) 
 /** A part's message while it has nothing to show: one line of text. */
 export function Empty({ children }: { children: ReactNode }) {
   return <p className="text-sm text-pretty text-muted-foreground">{children}</p>;
+}
+
+/** A panel's rows while they load: the shape of what is coming, so the panel does not start empty. */
+export function LoadingRows() {
+  return (
+    <div role="status">
+      <span className="sr-only">Loading…</span>
+      <div aria-hidden="true" className="divide-y border-y">
+        {["w-24", "w-32", "w-20", "w-28"].map((width) => (
+          <div key={width} className="flex h-13 items-center gap-3">
+            <Skeleton className="size-6 rounded-full" /><Skeleton className={cn("h-3", width)} /><Skeleton className="ml-auto h-3 w-14" />
+          </div>
+        ))}
+      </div>
+    </div>
+  );
 }
 
 /**

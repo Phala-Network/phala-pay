@@ -58,15 +58,17 @@ staging instance ([staging reference product](deploy/phala.md#staging-reference-
 
 - **Quotes**: a locked price and an exact token amount on the customer's own deposit address,
   valid for `(window_start, expires_at]`. One window is open per customer and route; a new quote
-  closes the previous window. Late, partial, or extra payments are still credited, at spot.
+  closes the previous window. Late or extra payments, and amounts outside the quote's
+  tolerance, are still credited, at spot, within the per-transfer limits.
 - **Deposit addresses**: one persistent, rotatable address per customer for every supported token
   on every chain (the same address where the treasury is the same). Quotes use this address;
   other transfers are credited at spot within per-transfer limits.
 - **Fast credit, watched to finality**: checkout transaction hints take the instant processing
-  path, with credit in seconds at route confirmation (about 30 seconds after paying on Ethereum,
-  about 7 seconds on Base). Unhinted transfers are discovered by a five-minute scan. Every credit
-  is independently verified by a second RPC provider and watched to finality: reversed with
-  `deposit.reversed` if a reorganization proves
+  path, with credit in seconds at the default confirmation (about 30 seconds after paying on
+  Ethereum, about 7 seconds on Base). Unhinted transfers take about five minutes plus confirmation,
+  or up to about 70 minutes at an address idle for a while. Every credit is independently verified
+  by a second RPC provider and watched to finality: reversed with `deposit.reversed` if a
+  reorganization proves
   the payment replaced; one whose transaction leaves the chain with its nonce unspent stays
   credited and not final, within the account's cap on such credit, and raises an operator alert.
 - **Signed webhooks**: Standard Webhooks with ed25519 keys per account and mode, derived in the

@@ -344,7 +344,7 @@ mod tests {
     #[tokio::test]
     async fn firing_updates_one_instance_recovery_and_recurrence_reset_operator_state() -> Result<()>
     {
-        crate::test_support::with_database(|database| Box::pin(async move {
+        crate::test_support::with_database(async |database| {
             let pool = &database.app_pool;
             let now = Utc::now();
             let mut fired = observation("TopupHeartbeatStale", now, "warning");
@@ -382,49 +382,45 @@ mod tests {
                 .fetch_one(pool).await?;
             ensure!(new_id != id && ack.is_none() && silence.is_none());
             Ok(())
-        })).await
+        }).await
     }
 
     #[tokio::test]
     async fn retention_prunes_only_old_resolved_instances_and_migration_reverses() -> Result<()> {
-        crate::test_support::with_database(|database| {
-            Box::pin(async move {
-                let pool = &database.app_pool;
-                let now = Utc::now();
-                for (name, days, resolved) in [
-                    ("old", 31, true),
-                    ("recent", 29, true),
-                    ("active", 40, false),
-                ] {
-                    let mut sample =
-                        observation(name, now - chrono::TimeDelta::days(days), "warning");
+        crate::test_support::with_database(async |database| {
+            let pool = &database.app_pool;
+            let now = Utc::now();
+            for (name, days, resolved) in [
+                ("old", 31, true),
+                ("recent", 29, true),
+                ("active", 40, false),
+            ] {
+                let mut sample = observation(name, now - chrono::TimeDelta::days(days), "warning");
+                record(pool, &sample).await?;
+                if resolved {
+                    sample.resolved = true;
                     record(pool, &sample).await?;
-                    if resolved {
-                        sample.resolved = true;
-                        record(pool, &sample).await?;
-                    }
                 }
-                prune(pool).await?;
-                let names: Vec<String> =
-                    sqlx::query_scalar("SELECT name FROM alerts ORDER BY name")
-                        .fetch_all(pool)
-                        .await?;
-                ensure!(names == ["active", "recent"]);
-                sqlx::raw_sql(include_str!("../migrations/20261105000000_alerts.down.sql"))
-                    .execute(&database.owner_pool)
-                    .await?;
-                let absent: bool = sqlx::query_scalar("SELECT to_regclass('alerts') IS NULL")
-                    .fetch_one(&database.owner_pool)
-                    .await?;
-                ensure!(absent);
-                sqlx::raw_sql(include_str!("../migrations/20261105000000_alerts.up.sql"))
-                    .execute(&database.owner_pool)
-                    .await?;
-                record(pool, &observation("restored", now, "warning"))
-                    .await
-                    .context("application grant after up migration")?;
-                Ok(())
-            })
+            }
+            prune(pool).await?;
+            let names: Vec<String> = sqlx::query_scalar("SELECT name FROM alerts ORDER BY name")
+                .fetch_all(pool)
+                .await?;
+            ensure!(names == ["active", "recent"]);
+            sqlx::raw_sql(include_str!("../migrations/20261105000000_alerts.down.sql"))
+                .execute(&database.owner_pool)
+                .await?;
+            let absent: bool = sqlx::query_scalar("SELECT to_regclass('alerts') IS NULL")
+                .fetch_one(&database.owner_pool)
+                .await?;
+            ensure!(absent);
+            sqlx::raw_sql(include_str!("../migrations/20261105000000_alerts.up.sql"))
+                .execute(&database.owner_pool)
+                .await?;
+            record(pool, &observation("restored", now, "warning"))
+                .await
+                .context("application grant after up migration")?;
+            Ok(())
         })
         .await
     }
@@ -499,62 +495,57 @@ mod tests {
     #[tokio::test]
     async fn new_groups_have_cardinality_and_byte_limits_existing_instances_still_update()
     -> Result<()> {
-        crate::test_support::with_database(|database| {
-            Box::pin(async move {
-                let pool = &database.app_pool;
-                let now = Utc::now();
-                let counter = failures()?.with_label_values(&["cardinality"]);
-                let before = counter.get();
-                for index in 0..101 {
-                    let mut sample = observation("TopupCardinalityTest", now, "warning");
-                    sample
-                        .tags
-                        .insert("component".to_owned(), format!("group-{index}"));
-                    record(pool, &sample).await?;
-                }
-                let count: i64 = sqlx::query_scalar(
-                    "SELECT count(*) FROM alerts WHERE name='TopupCardinalityTest'",
-                )
-                .fetch_one(pool)
-                .await?;
-                ensure!(count == 100 && counter.get() == before + 1);
-                let mut updated = observation(
-                    "TopupCardinalityTest",
-                    now + chrono::TimeDelta::seconds(1),
-                    "critical",
-                );
-                updated
+        crate::test_support::with_database(async |database| {
+            let pool = &database.app_pool;
+            let now = Utc::now();
+            let counter = failures()?.with_label_values(&["cardinality"]);
+            let before = counter.get();
+            for index in 0..101 {
+                let mut sample = observation("TopupCardinalityTest", now, "warning");
+                sample
                     .tags
-                    .insert("component".to_owned(), "group-0".to_owned());
-                record(pool, &updated).await?;
-                let severity: String = sqlx::query_scalar(
-                    "SELECT severity FROM alerts WHERE name=$1 AND grouping_key=$2",
-                )
-                .bind(&updated.name)
-                .bind(grouping_key(&updated.tags))
-                .fetch_one(pool)
-                .await?;
-                ensure!(severity == "critical" && counter.get() == before + 1);
-                let mut oversized = observation("TopupByteLimitTest", now, "warning");
-                oversized
-                    .tags
-                    .insert("component".to_owned(), "g".repeat(513));
-                record(pool, &oversized).await?;
-                oversized
-                    .tags
-                    .insert("component".to_owned(), "short".to_owned());
-                oversized
-                    .tags
-                    .insert("severity".to_owned(), "w".repeat(2048));
-                record(pool, &oversized).await?;
-                let count: i64 = sqlx::query_scalar(
-                    "SELECT count(*) FROM alerts WHERE name='TopupByteLimitTest'",
-                )
-                .fetch_one(pool)
-                .await?;
-                ensure!(count == 0 && counter.get() == before + 3);
-                Ok(())
-            })
+                    .insert("component".to_owned(), format!("group-{index}"));
+                record(pool, &sample).await?;
+            }
+            let count: i64 =
+                sqlx::query_scalar("SELECT count(*) FROM alerts WHERE name='TopupCardinalityTest'")
+                    .fetch_one(pool)
+                    .await?;
+            ensure!(count == 100 && counter.get() == before + 1);
+            let mut updated = observation(
+                "TopupCardinalityTest",
+                now + chrono::TimeDelta::seconds(1),
+                "critical",
+            );
+            updated
+                .tags
+                .insert("component".to_owned(), "group-0".to_owned());
+            record(pool, &updated).await?;
+            let severity: String =
+                sqlx::query_scalar("SELECT severity FROM alerts WHERE name=$1 AND grouping_key=$2")
+                    .bind(&updated.name)
+                    .bind(grouping_key(&updated.tags))
+                    .fetch_one(pool)
+                    .await?;
+            ensure!(severity == "critical" && counter.get() == before + 1);
+            let mut oversized = observation("TopupByteLimitTest", now, "warning");
+            oversized
+                .tags
+                .insert("component".to_owned(), "g".repeat(513));
+            record(pool, &oversized).await?;
+            oversized
+                .tags
+                .insert("component".to_owned(), "short".to_owned());
+            oversized
+                .tags
+                .insert("severity".to_owned(), "w".repeat(2048));
+            record(pool, &oversized).await?;
+            let count: i64 =
+                sqlx::query_scalar("SELECT count(*) FROM alerts WHERE name='TopupByteLimitTest'")
+                    .fetch_one(pool)
+                    .await?;
+            ensure!(count == 0 && counter.get() == before + 3);
+            Ok(())
         })
         .await
     }

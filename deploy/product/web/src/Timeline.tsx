@@ -45,15 +45,15 @@ const STEP_COPY: Record<StepKey, { title: string; short: string; hint: string; f
     short: "Received",
     title: "Received by Phala Pay",
     hint:
-      "Usually within a block of sending, about 12 s on Sepolia and a second or two on Base Sepolia: " +
-      "the service scans every new block for its addresses.",
+      "Within seconds when the checkout reports the transaction. A plain transfer is found by a scan, in " +
+      "about five minutes, or up to about 70 at an address that has been idle for a while.",
   },
   credited: {
     short: "Credited",
     title: "Credited",
     hint:
-      "At the chain's confirmation: 2 blocks on Sepolia, about 30 s after sending, and 21 blocks on " +
-      "Base Sepolia, about 7 s. Once both RPC providers report the same block, the deposit is " +
+      "At the chain's confirmation: 2 blocks on Sepolia, about 30 s after a wallet payment, and 21 " +
+      "blocks on Base Sepolia, about 7 s. Once both RPC providers report the same block, the deposit is " +
       "valued and screened.",
     failed: "The deposit was rejected and will not be credited.",
   },

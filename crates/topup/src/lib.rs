@@ -65,5 +65,6 @@ pub mod rpc_runtime;
 #[cfg(test)]
 extern crate self as topup;
 #[cfg(test)]
+#[allow(dead_code)] // Unit tests use a few of the integration tests' helpers.
 #[path = "../tests/support/mod.rs"]
 mod test_support;

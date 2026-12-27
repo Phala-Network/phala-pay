@@ -3,7 +3,7 @@ import { ComparisonCell } from "./ComparisonCell.js";
 import { COMPARE_ACCESSED, competitors, dimensions, phalaPay, sources } from "./content/compare.js";
 import { ASIDE, GRID, LEFT, MAIN, RIGHT } from "./layout.js";
 import { unbroken } from "./text.js";
-import { CONTAINER, Eyebrow, H2, LEAD, LINKS, PHALA_CELL, PHALA_COLUMN, TABLE_FRAME, TEXT_LINK } from "./siteParts.js";
+import { CONTAINER, H1, H2, LEAD, LINKS, PHALA_CELL, PHALA_COLUMN, TABLE_FRAME, TEXT_LINK } from "./siteParts.js";
 import { Versus } from "./Versus.js";
 
 const vendors = [phalaPay, ...competitors];
@@ -67,11 +67,10 @@ const FIT = [
 export function ComparePage() {
   return (
     <main id="top" className={`${CONTAINER} flex-1 pt-16 pb-24 sm:pt-24 lg:pb-32 2xl:pt-28`}>
-      <Eyebrow>Compare</Eyebrow>
       {/* The split header (src/layout.ts): the title in the left half, the introduction in the
           right, their first lines on one baseline. */}
-      <div data-layout="split" className={cn(GRID, "mt-4 gap-y-4 lg:items-baseline")}>
-        <h1 data-column="left" className={cn(H2, LEFT)}>{unbroken("How Phala Pay compares")}</h1>
+      <div data-layout="split" className={cn(GRID, "gap-y-6 lg:items-baseline")}>
+        <h1 data-column="left" className={cn(H1, LEFT)}>{unbroken("How Phala Pay compares")}</h1>
         <div data-column="right" className={RIGHT}>
           <p className={LEAD}>Custody, fees, chains, speed, and refunds across six ways to accept crypto, each as its vendor states it, with a source for every value.</p>
           <p className="mt-4 max-w-measure text-sm text-muted-foreground">
@@ -81,10 +80,9 @@ export function ComparePage() {
       </div>
       <nav aria-label="On this page" className="mt-14 border-y lg:mt-16">
         <ul className="flex flex-wrap gap-x-10 text-sm">
-          {CONTENTS.map(({ href, label }, index) => (
+          {CONTENTS.map(({ href, label }) => (
             <li key={href}>
-              <a href={href} className="inline-flex min-h-14 items-center gap-2.5 font-medium text-muted-foreground transition-colors hover:text-foreground">
-                <span aria-hidden="true" className="mono-label text-muted-foreground">0{index + 1}</span>
+              <a href={href} className="inline-flex min-h-14 items-center font-medium text-muted-foreground transition-colors hover:text-foreground">
                 {label}
               </a>
             </li>
@@ -110,7 +108,7 @@ export function ComparePage() {
           {FIT.map(({ title, text }, index) => {
             const ours = index === FIT.length - 1;
             return (
-              <div key={title} className={cn("flex flex-col rounded-xl border bg-card p-5 shadow-card min-[24rem]:p-7 sm:p-10", ours && "border-brand-ink/70 ring-1 ring-brand-ink/30 lg:col-span-2 lg:flex-row lg:items-end lg:justify-between lg:gap-12")}>
+              <div key={title} className={cn("flex flex-col rounded-2xl border bg-surface p-5 sm:p-8 xl:p-10", ours && "border-brand-ink/70 ring-1 ring-brand-ink/30 lg:col-span-2 lg:flex-row lg:items-end lg:justify-between lg:gap-12")}>
                 <div>
                   <h3 className="text-heading font-semibold">{unbroken(title)}</h3>
                   <p className="mt-3 max-w-measure text-pretty text-body-foreground lg:text-lg/8">{unbroken(text)}</p>
