@@ -216,8 +216,8 @@ echo 'WAL progress clamps only a rounding error in the backlog age'
 
 # The scheduled minute passes while the check before it runs: the backup still runs that day, once.
 # A check that fails at that time is retried until it succeeds, then the backup runs. The clock is a
-# file that only a sleep or the 5-second check advances; the pre-loop check runs at 02:54:53, which
-# leaves 302 seconds.
+# file that only a sleep or the 5-second check advances. The time may also pass during the startup
+# check, and a backup that a check takes then is the day's only one.
 mkdir "$tmp/clock-bin"
 cp "$tmp/timeline-bin/psql" "$tmp/clock-bin/psql"
 cat >"$tmp/clock-bin/date" <<'FAKE'
@@ -246,6 +246,7 @@ case "$1" in
         now=$(($(cat "$TEST_CLOCK") + 5))
         echo "$now" >"$TEST_CLOCK"
         [ "$now" -ne "$TEST_FAIL_AT" ] || exit 1
+        [ "$now" -ne "$TEST_EMPTY_AT" ] || { echo '[]'; exit; }
         echo '[{"backup_name":"base_000000010000000000000003","time":"2026-09-22T03:00:00Z"}]' ;;
     backup-push) cat "$TEST_CLOCK" >>"$TEST_PUSHES" ;;
     delete) ;;
@@ -254,18 +255,21 @@ esac
 FAKE
 chmod +x "$tmp/clock-bin/"*
 scheduled=$(date -u -d '2026-09-23 03:00:00' +%s)
-# FAIL_AT:PUSHED_AT, in seconds after the scheduled time.
-for case in 0:3 3:308; do
-    echo "$((scheduled - 307))" >"$tmp/clock"
+# START FAILED_CHECK EMPTY_LISTING PUSHED, in seconds after the scheduled time (999: never). A start
+# at -307 leaves 302 seconds after the startup check.
+for case in '-307 999 999 3' '-307 3 999 308' '-307 999 3 3' '-2 999 999 308' '-2 999 3 3'; do
+    # shellcheck disable=SC2086  # one argument per field
+    set -- $case
+    echo "$((scheduled + $1))" >"$tmp/clock"
     : >"$tmp/pushes"
     PATH="$tmp/clock-bin:$root/deploy/scripts:$PATH" TEST_REAL_PATH="$real_path" TEST_TIMELINE=1 \
         TEST_CLOCK="$tmp/clock" TEST_STOP="$((scheduled + 600))" TEST_PUSHES="$tmp/pushes" \
-        TEST_FAIL_AT="$((scheduled + ${case%:*}))" WALG_BIN="$tmp/clock-bin/wal-g" \
+        TEST_FAIL_AT="$((scheduled + $2))" TEST_EMPTY_AT="$((scheduled + $3))" WALG_BIN="$tmp/clock-bin/wal-g" \
         WALG_BASE_ATTEMPTS=1 WALG_OBSERVABILITY_DIR="$tmp/markers" PGDATA="$tmp/pgdata" \
         timeout 30 "$root/deploy/scripts/walg-cron" backup-push '0 3 * * *' >"$tmp/clock.log" 2>&1 || true
-    [ "$(cat "$tmp/pushes")" = "$((scheduled + ${case#*:}))" ] || {
+    [ "$(cat "$tmp/pushes")" = "$((scheduled + $4))" ] || {
         cat "$tmp/clock.log" >&2
-        echo "expected one base backup ${case#*:}s after the scheduled time, got: $(cat "$tmp/pushes")" >&2
+        echo "case $case: expected one base backup at $((scheduled + $4)), got: $(cat "$tmp/pushes")" >&2
         exit 1
     }
 done

@@ -153,6 +153,17 @@ trap 'kill "$monitor_pid" 2>/dev/null || true; wait "$monitor_pid" 2>/dev/null |
 trap 'exit 143' TERM
 trap 'exit 130' INT
 
+schedule_next() {
+    now=$(date -u +%s)
+    run_at=$(date -u -d "$(date -u +%F) $hour:$minute:00" +%s)
+    if [ "$run_at" -le "$now" ]; then
+        run_at=$(date -u -d "tomorrow $hour:$minute:00" +%s)
+    fi
+    echo "next WAL-G base backup at $(date -u -d "@$run_at" +%FT%TZ)"
+}
+# The scheduled time stands until its backup ran: it may pass while a check below runs.
+schedule_next
+
 # A base backup is due now, not at the schedule, when none covers the cluster's current timeline:
 # a new cluster, or one promoted after a restore (deploy/RESTORE.md, "Resume"). A failed check or
 # backup (PostgreSQL still starting, storage unreachable) keeps retrying with capped backoff.
@@ -171,21 +182,14 @@ while :; do
     if [ "$backoff" -gt 300 ]; then backoff=300; fi
 done
 
-run_at=
+# A check that exits 0 has just taken a base backup; once the time has passed, it is the day's.
+if [ "$status" -eq 0 ] && [ "$(date -u +%s)" -ge "$run_at" ]; then schedule_next; fi
+
 while :; do
-    now=$(date -u +%s)
-    # Kept until its backup runs: the time may pass while the check below runs.
-    if [ -z "$run_at" ]; then
-        run_at=$(date -u -d "$(date -u +%F) $hour:$minute:00" +%s)
-        if [ "$run_at" -le "$now" ]; then
-            run_at=$(date -u -d "tomorrow $hour:$minute:00" +%s)
-        fi
-        echo "next WAL-G base backup at $(date -u -d "@$run_at" +%FT%TZ)"
-    fi
-    delay=$((run_at - now))
+    delay=$((run_at - $(date -u +%s)))
     # Revalidate base existence on this timeline every five minutes, including after retention
     # or an external deletion. Failure clears evidence instead of trusting an old local marker.
-    # The time has already passed only after a failed check, which is retried at the same interval.
+    # The time has already passed only after a failed check or the startup check: wait as long.
     if [ "$delay" -gt 300 ] || [ "$delay" -le 0 ]; then delay=300; fi
     sleep "$delay"
     status=0
@@ -195,7 +199,8 @@ while :; do
         *) rm -f "${WALG_OBSERVABILITY_DIR:-/run/topup-observability}/last-base-backup-unix-seconds"; continue ;;
     esac
     if [ "$(date -u +%s)" -lt "$run_at" ]; then continue; fi
-    run_at=
+    schedule_next
+    if [ "$status" -eq 0 ]; then continue; fi
     if "$0" run base backup-push "${PGDATA:-/var/lib/postgresql/data}"; then
         write_marker last-base-backup-unix-seconds "$(date -u +%s)"
         "$0" run base delete retain FULL "$retention" --use-sentinel-time --confirm ||
