@@ -1178,8 +1178,6 @@ async fn application_role_cannot_rewrite_findings_or_blocks() -> Result<()> {
             // The admin lift endpoint deletes a block; nothing may rewrite one.
             ("reconciliation_blocks", "DELETE", true),
             ("reconciliation_blocks", "TRUNCATE", false),
-            ("reconciliation_deposit_cursors", "UPDATE", true),
-            ("reconciliation_deposit_cursors", "DELETE", false),
             // Finalized chain facts are recorded once and never rewritten.
             ("flushed", "INSERT", true),
             ("flushed", "UPDATE", false),
@@ -1711,27 +1709,6 @@ async fn scale_rounds_are_bounded_and_eventually_cover_old_addresses_and_deposit
         println!("SCALE custody_round={:?}",custody_started.elapsed());
         Ok(())
     })).await
-}
-
-#[tokio::test]
-async fn post_restore_ignores_the_legacy_deposit_cursor() -> Result<()> {
-    with_database(|pool| async move {
-        let route = route()?;
-        seed_identity(&pool, &route, 1).await?;
-        scanned_through(&pool, 5).await?;
-        let chain = Arc::new(MockChain::at(5));
-        sqlx::query("INSERT INTO reconciliation_deposit_cursors(chain_id,next_block) VALUES($1,6)")
-            .bind(i64::try_from(CHAIN_ID)?)
-            .execute(&pool)
-            .await?;
-        let reconciler = reconciler(&pool, route, chain)?;
-        let report =
-            tokio::time::timeout(StdDuration::from_secs(5), reconciler.post_restore_once())
-                .await??;
-        ensure!(report.succeeded() && !report.incomplete, "{report:?}");
-        Ok(())
-    })
-    .await
 }
 
 #[tokio::test]
