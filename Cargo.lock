@@ -5976,7 +5976,7 @@ dependencies = [
 
 [[package]]
 name = "topup"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "alloy 2.8.0",
  "alloy-consensus 2.9.0",
@@ -6029,7 +6029,7 @@ dependencies = [
 
 [[package]]
 name = "topup-adapters"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "alloy 2.8.0",
  "alloy-consensus 2.9.0",
@@ -6065,7 +6065,7 @@ dependencies = [
 
 [[package]]
 name = "topup-core"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "alloy-primitives",
  "alloy-sol-types",
