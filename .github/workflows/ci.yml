@@ -502,9 +502,6 @@ jobs:
           deploy/tests/verification-diagnostics.sh
           deploy/tests/product-preflight.sh
           PYTHONDONTWRITEBYTECODE=1 python3 -m py_compile deploy/local/mock-product.py
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "24"
       # The env file convention against the locked Phala Cloud CLI's own parser.
       - name: Check the env file round trip
         run: deploy/tests/env-file.sh
