@@ -174,7 +174,7 @@ async fn migrate_refuses_an_unfinished_cutover_before_applying_later_migrations(
 }
 
 /// The schema starts from one squashed migration that builds every table on an empty database:
-/// staging is reset rather than migrated (design §14, §16 PR 11). Later migrations are additive.
+/// staging is reset rather than migrated (design §14). Later migrations are additive.
 #[tokio::test]
 async fn the_migrations_build_the_schema_on_an_empty_database() -> Result<()> {
     with_database(|context| {

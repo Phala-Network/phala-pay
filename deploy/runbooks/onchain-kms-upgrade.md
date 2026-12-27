@@ -11,7 +11,7 @@ Repin both the caller's reusable workflow SHA and `version` together. Its modes 
 `[provision, upgrade, prepare, commit]`, with optional string inputs `transaction_hash` and
 `gateway_domain` forwarded in `with` (as the current `deploy-phala.yml` does). Every release
 changes image digests and therefore compose hashes. **Prepare on the exact release/configuration
-that commit will use, then freeze releases through acceptance** (through closeout for migration).
+that commit will use, then freeze releases through acceptance**.
 Never sign preparation from an older release; repeat prepare/review/approval after a release
 change. Passing new inputs to an older workflow that lacks them fails GitHub validation.
 
@@ -96,15 +96,8 @@ Execute it outside GitHub. Record the DstackApp address from the KmsAuth-emitted
 Dispatch `commit` with the executed transaction hash and the same gateway input. The workflow
 recomputes the request, matches the receipt's factory and Safe, verifies owner/compose/device and
 both implementations, then calls `POST /cvms`. Set `TOPUP_CVM_ID` from the created CVM's
-deployment record. **Initial migration-import commit succeeds after creation and bounded
-readback:** it checks the created app against the receipt and the stored full compose hash
-against the approval, writes `deployment-record.json`, then stops before readiness/attestation.
-Acceptance remains pending: unsealed `postgres-walg` requires S3 credentials. Keep that CVM and
-follow [migration steps 5 and 6](onchain-kms-migration.md#t-7d-to-t-1-prepare-both-applications):
-seal locally, start if stopped, and verify the recipient's own quote. Cloud reports `starting`
-and no attested compose while import waits for the manifest. Run full `verify-attestation`
-only after import completes and Cloud reports `running`, before revocation/closeout. Do not
-retry initial provisioning after creation succeeded, including if a post-creation check failed.
+deployment record. Do not retry initial provisioning after creation succeeded, including if a
+post-creation check failed.
 
 For ordinary service provisioning, pre-seal partial quote verification remains distinct from
 acceptance: seal runtime values locally, configure DNS from the verified instance id, then
@@ -270,38 +263,6 @@ A Safe signer is required for every new hash and device. The production Safe is 
 signer availability before a release, with an operator response target of one hour during an
 agreed maintenance window. Outside that window agree a response time before preparing. Admin
 incident pauses remain available without a Safe signature.
-
-## Migration compose variants
-
-After the migration-tooling release lands, Deploy also accepts `variant: export` or
-`variant: migration-import` and a reviewed relative `migration_plan` JSON path. The caller
-release-adoption PR must forward these optional inputs together with the new Base inputs.
-An export is an upgrade of an existing CVM: preflight checks its exact render/plan and images,
-then the normal maintenance pause precedes replacement. Its **verified attestation**, proving
-that exact export compose with no topup service, is the fencing evidence in the run artifact.
-There is no service health/ingress check or successful maintenance resume on the exporter. A
-failure before fencing still attempts the normal lease cleanup.
-
-Export keeps the old service's allowed env names (AWS, Sentry and RPC keys) without re-sealing;
-its compose may reference only its declared AWS names. That retained-name exception applies
-only to export. Migration import **includes `dstack-ingress` and `topup`**, gated on
-`import-verify`; both start after successful import. Before DNS switch, the configured public
-origin serves the **old service**. Deploy therefore skips the `PUBLIC_URL` maintenance lease,
-availability monitor, origin probes, DNS output and TLS checks for import deployments.
-This isolation prevents an import upgrade from pausing the old writer during T-1.
-
-Initial migration-import commit stops successfully before readiness/Cloud attestation.
-An existing-CVM import commit still waits for running/Cloud attestation, which cannot accept a
-sealed import waiting for its manifest (`starting`, `is_online=false`, no attested compose hash).
-Its `--partial` branch/`acceptance-pending.txt` can be reached only if those waits succeed;
-they do not replace the migration runbook's two evidence stages. Before export, verify
-`recipient.json`'s own quote with `verify_key_evidence import` and retain `import-info.json`.
-After import completes, verify full Cloud attestation with that Info, the exact import render
-and committed Base environment, as in the [T0 procedure](onchain-kms-migration.md#t0-fence-transfer-verify-and-close-out).
-A later service commit retains ordinary service
-maintenance, health and TLS checks. An export-to-service rollback skips the unavailable
-maintenance API only after verifying the fenced export with its artifact's Info; target
-service health, fresh Info and TLS checks still apply.
 
 ## Token lifetime and hash format
 

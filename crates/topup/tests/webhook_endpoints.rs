@@ -1,4 +1,4 @@
-//! Webhook endpoints and events through the API (design D11, §11, §13, §16 PR 8), in process
+//! Webhook endpoints and events through the API (design D11, §11, §13), in process
 //! against PostgreSQL. Delivery itself is tested in `outbox.rs`.
 
 mod support;

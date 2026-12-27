@@ -5,7 +5,7 @@ creating the drill instance. Render once with the known `RESTORE_URL` (`https://
 fixed by app and node, so provisioning does not require a second hash. Use the committed
 `dstack-app` and `dstack-owner`, then run both onchain and attestation verification with that
 environment directory. A replacement app cannot decrypt the old app's physical backups. Keep
-the old app and prefix for old restores; a logical migration starts a fresh prefix. See the
+the old app and prefix for old restores. See the
 [Base upgrade runbook](runbooks/onchain-kms-upgrade.md) and
 [device drift runbook](runbooks/device-drift.md).
 

@@ -684,19 +684,6 @@ Docs: architecture §0, §2 rule 7, §7, §8, §9 (cancel, snapshot cap), §13;
 `deploy/rpc-alerts.yaml`; `deploy/phala.md`; environment `topup.yaml`/`compose.yaml`;
 `deploy/preflight.sh`, `deploy/preflight-rpc.sh`, `deploy/local/*`, `deploy/tests/*`.
 
-## 8. PR sequence
-
-1. **docs(design): chain reads** — this document as `docs/design/chain-reads.md`.
-2. **feat(rpc)!: read/verify endpoints, dual coverage, checkpoint** — §1–§4, §6, §7 server side,
-   migration, rollback drill, compose-path preflight, env configs, docs, alerts, CHANGELOG
-   `### Breaking (operators)` (config schema, cancel semantics, quote snapshot cap).
-3. **feat(api,sdk): transaction-hash hints** — endpoints, task, caps, `@phala/pay`,
-   `@phala/pay-react`, `@phala/pay-server`, `docs/integration.md`. Released together with PR 2.
-4. **Staging adoption** (operator-authorised): seal the complete secret set with
-   `TOPUP_RPC_ANKR_KEY` and `TOPUP_RPC_INFURA_KEY`, compose-path preflight, Deploy upgrade, §9.
-5. **Production pilot config**: Ankr read + BlockPI verify with two chain-specific keys,
-   after staging acceptance; staging retains Ankr + Infura.
-
 ## 9. Acceptance
 
 Automated:

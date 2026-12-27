@@ -1,4 +1,4 @@
-//! Chain-sourced sweeps on Anvil and PostgreSQL (docs/design/multi-tenant.md §4, §13, §16 PR 4):
+//! Chain-sourced sweeps on Anvil and PostgreSQL (docs/design/multi-tenant.md §4, §13):
 //! the finalized scanner indexes the permissionless factory's events, whoever sent them, for
 //! known `(address, treasury)` pairs, and reconciliation per forwarder freezes a chain whose
 //! ledger disagrees with it.

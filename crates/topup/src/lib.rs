@@ -36,7 +36,6 @@ pub mod keys;
 pub mod limits;
 pub mod locks;
 pub mod metadata;
-pub mod migration;
 pub mod objects;
 pub mod observability;
 pub mod outbox;

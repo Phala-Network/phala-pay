@@ -61,7 +61,6 @@ renew_pause() {
 
 # After handoff the old process can disappear or the replacement can own a startup pause.
 renew_during_apply() {
-    [[ "${VARIANT:-}" != export ]] || return 0
     renew_pause "$@" || echo "::warning::Maintenance renewal failed during apply. Continuing CVM convergence through reboot." >&2
 }
 

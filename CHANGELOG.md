@@ -14,6 +14,21 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
 
 ## [Unreleased]
 
+### Removed
+
+- The one-time KMS migration tool, which moved Phala's instances from Phala KMS to Base KMS in
+  November 2026: `topup migrate export` and `topup migrate import`, the admin endpoint
+  `GET /v1/admin/migration/export-key`, and the `export` and `migration-import` Compose variants with
+  their `render.sh` and `preflight.sh` options. To move an instance to another KMS app, use v0.16.0.
+  Nothing changes for a running instance: the service's Compose is the same, `topup migrate` still
+  applies the database migrations, and a database that was moved keeps its import record and starts,
+  backs up and restores as before.
+- **Operators who call the Deploy workflow**: its inputs `variant`, `migration_plan` and
+  `source_info_artifact` are gone, and GitHub refuses a call that passes them. Remove them from your
+  caller in the change that adopts this release. Deploy no longer needs `actions: read`; keep
+  granting it while your caller can still run v0.16.0 or earlier.
+- The debug-only `topup attest --dev`.
+
 ## [0.16.0] - 2026-12-26
 
 ### Upgrading from v0.15.0
