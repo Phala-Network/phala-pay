@@ -46,7 +46,7 @@ class Model(Protocol):
 
 class Transport:
     """An authenticated connection to one API origin. `verify` checks each parsed response's
-    account and mode before it is returned."""
+    account, mode, and addresses to pay before it is returned."""
 
     def __init__(
         self,
@@ -107,6 +107,8 @@ class Transport:
         and gateway statuses) are retried for up to 300 seconds instead, so a request outlives a
         restart; an explicit deadline stays a hard limit.
         """
+        # Building the request counts towards its deadline.
+        started = self._clock()
         explicit = options.get("request_deadline")
         if explicit is None:
             explicit = self._request_deadline
@@ -131,7 +133,6 @@ class Transport:
             json=None if body is None else body.to_dict(),
             headers={"Idempotency-Key": key} if key and method == "POST" else None,
         )
-        started = self._clock()
         deadline = started + (DEFAULT_DEADLINE if explicit is None else explicit)
         upgrade_deadline = started + (
             UPGRADE_DEADLINE if explicit is None else min(UPGRADE_DEADLINE, explicit)

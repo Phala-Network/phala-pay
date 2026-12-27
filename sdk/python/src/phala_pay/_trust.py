@@ -13,8 +13,12 @@ class Trust:
     def __init__(self, pins: AddressPins) -> None:
         self.pins = pins
 
-    def verify_identity(self, value: object) -> None:
-        """Raises unless `value`, and each item of a list, is of the pinned account and mode."""
+    def verify(self, value: object) -> None:
+        """Raises unless `value`, and each item of a list, is of the pinned account and mode, and
+        each address of an open quote or an active deposit address is derived from the pinned
+        forwarder and account over the pinned treasury of its chain (`AddressMismatchError`). No
+        other quote or address is to be paid; a retired address may pay a treasury since
+        replaced."""
         if isinstance(value, Quote | Deposit | DepositAddress):
             for name in ("id", "status", "client_reference_id"):
                 if not isinstance(getattr(value, name), str):
@@ -29,19 +33,13 @@ class Trust:
             raise ResponseValidationError("response account does not match pins")
         if hasattr(value, "data") and isinstance(value.data, list):
             for item in value.data:
-                self.verify_identity(item)
+                self.verify(item)
         if (
             isinstance(value, Quote | Deposit)
             and type(value.amount) is not int
             and value.amount is not None
         ):
             raise ResponseValidationError("invalid response amount")
-
-    def verify_addresses(self, value: object) -> None:
-        """Raises `AddressMismatchError` unless each address of an open quote or an active deposit
-        address is derived from the pinned forwarder and account over the pinned treasury of its
-        chain. No other quote or address is to be paid; a retired address may pay a treasury since
-        replaced."""
         if isinstance(value, Quote) and value.status == "open":
             self._verify_quote(value)
         elif isinstance(value, DepositAddress) and value.status == "active":

@@ -84,7 +84,7 @@ class PhalaPay:
         self._transport = Transport(
             self._pins.api_base,
             api_key,
-            verify=trust.verify_identity,
+            verify=trust.verify,
             timeout=timeout,
             max_attempts=max_attempts,
             request_deadline=request_deadline,

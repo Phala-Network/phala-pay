@@ -41,9 +41,9 @@ class Resource:
         idempotency_key: str | None = None,
         status: int = 200,
     ) -> M:
-        """Sends one request and returns its response, any address to pay recomputed."""
+        """Sends one request and returns its verified response."""
         _check_options(options)
-        response = self._transport.request(
+        return self._transport.request(
             method,
             path,
             expected,
@@ -53,8 +53,6 @@ class Resource:
             idempotency_key=idempotency_key,
             status=status,
         )
-        self._trust.verify_addresses(response)
-        return response
 
     def _page(
         self, path: str, expected: type[_Page], options: RequestOptions, query: Mapping[str, Any]
@@ -74,8 +72,6 @@ class Resource:
             raise ResponseValidationError("invalid page cursor")
         if len(set(ids)) != len(ids) or query["starting_after"] in ids:
             raise ResponseValidationError("repeated page cursor")
-        for item in page.data:
-            self._trust.verify_addresses(item)
         return {"data": page.data, "has_more": page.has_more}
 
 

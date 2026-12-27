@@ -8,6 +8,7 @@ import uuid
 from collections.abc import Iterator
 from email.utils import formatdate
 from typing import Any
+from unittest import mock
 
 import httpx
 import pytest
@@ -22,7 +23,7 @@ from phala_pay import (
     ResponseValidationError,
     TransportError,
 )
-from phala_pay.models import Unset
+from phala_pay.models import CreateQuoteRequest, Unset
 
 from ._support import (
     EPOCH,
@@ -373,6 +374,29 @@ def test_attempt_timeout_includes_response_body_and_closes_stream() -> None:
         client.quotes.retrieve(QUOTE_ID)
     assert raised.value.code == "timeout"
     assert body.closed
+
+
+@pytest.mark.parametrize(("building", "sent"), [(0.4, [pytest.approx(0.6)]), (2.0, [])])
+def test_total_deadline_includes_building_the_request(building: float, sent: list[float]) -> None:
+    clock = Clock()
+    timeouts: list[float] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        timeouts.append(request.extensions["timeout"]["read"])
+        raise httpx.ReadTimeout("offline")
+
+    def serialised(_: CreateQuoteRequest) -> dict[str, Any]:
+        clock.now += building
+        return {}
+
+    with (
+        mock.patch.object(CreateQuoteRequest, "to_dict", serialised),
+        merchant(handler, clock, max_attempts=1) as client,
+        pytest.raises(TransportError, match="transport failure") as raised,
+    ):
+        invoke(client, "POST", request_deadline=1)
+    assert raised.value.code == "timeout"
+    assert timeouts == sent
 
 
 @pytest.mark.parametrize("upgrade_tolerance", [False, True])

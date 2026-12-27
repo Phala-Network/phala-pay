@@ -240,8 +240,7 @@ class Quotes(Resource):
             raise ResponseValidationError(
                 "quote must be an open quote created by this client with a client secret"
             )
-        self._trust.verify_identity(quote)
-        self._trust.verify_addresses(quote)
+        self._trust.verify(quote)
         return {
             "clientSecret": secret,
             "expectedAddress": quote.address,
