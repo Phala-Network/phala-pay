@@ -211,7 +211,7 @@ impl DstackAttestor {
     }
 
     /// Collects versioned evidence for a domain-separated SHA-256 commitment, plus app identity.
-    pub async fn attest_report_data(
+    async fn attest_report_data(
         &self,
         report_data: [u8; 32],
     ) -> Result<(Vec<u8>, AttestationInfo), AttestationError> {
