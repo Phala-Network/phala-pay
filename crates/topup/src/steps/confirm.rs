@@ -100,6 +100,18 @@ pub(crate) fn transfer_identity_matches(
         && origin.1 == Some(transfer.tx_nonce)
 }
 
+/// Whether `log` is the transfer `deposit` recorded, paid to `address`.
+fn is_deposit_transfer(log: &TransferLog, deposit: &Deposit, address: Address) -> bool {
+    transfer_identity_matches(
+        log,
+        address,
+        deposit.asset_contract,
+        deposit.from_address,
+        deposit.amount_atomic,
+        (deposit.tx_from, deposit.tx_nonce),
+    )
+}
+
 struct ChainPair {
     confirmations: Confirmations,
     primary: Arc<dyn ConfirmationReader>,
@@ -255,16 +267,7 @@ impl ConfirmStep {
                 .receipts
                 .iter()
                 .filter_map(ReceiptLookup::transfer)
-                .any(|log| {
-                    !transfer_identity_matches(
-                        log,
-                        address,
-                        deposit.asset_contract,
-                        deposit.from_address,
-                        deposit.amount_atomic,
-                        (deposit.tx_from, deposit.tx_nonce),
-                    )
-                })
+                .any(|log| !is_deposit_transfer(log, deposit, address))
             {
                 return unresolved("supplied_confirmation_identity_changed");
             }
@@ -307,50 +310,13 @@ impl ConfirmStep {
             (Ok(a), Ok(b)) => (a, b),
             _ => return unresolved("rpc_failure"),
         };
-        let heads = |head: FinalizedHead| match policy {
-            Confirmations::Depth(_) => ChainHeads {
-                latest: Some(head.number),
-                ..ChainHeads::default()
-            },
-            Confirmations::Safe => ChainHeads {
-                safe: Some(head.number),
-                ..ChainHeads::default()
-            },
-            Confirmations::Finalized => ChainHeads {
-                finalized: head.number,
-                ..ChainHeads::default()
-            },
-        };
-        let (ha, hb) = (heads(a), heads(b));
+        let (ha, hb) = (probed_heads(policy, a), probed_heads(policy, b));
         let ready =
             policy.reached(deposit.block_number, ha) && policy.reached(deposit.block_number, hb);
         let now = clock.unwrap_or_else(Utc::now);
-        let anchor = match policy {
-            Confirmations::Depth(depth) => {
-                let Some(required) = deposit
-                    .block_number
-                    .checked_add(depth)
-                    .and_then(|b| b.checked_sub(1))
-                else {
-                    return unresolved("invalid_depth_height");
-                };
-                let block = topup_core::route::block_millis(deposit.chain_id);
-                let estimate = |head: FinalizedHead| -> Option<DateTime<Utc>> {
-                    if head.number >= required {
-                        return Some(now);
-                    }
-                    let delay = required.checked_sub(head.number)?.checked_mul(block)?;
-                    head.time
-                        .checked_add_signed(chrono::Duration::try_milliseconds(
-                            i64::try_from(delay).ok()?,
-                        )?)
-                };
-                let (Some(ea), Some(eb)) = (estimate(a), estimate(b)) else {
-                    return unresolved("invalid_depth_time");
-                };
-                now.max(ea.min(eb))
-            }
-            _ => now,
+        let anchor = match confirmation_anchor(policy, deposit, [a, b], now) {
+            Ok(anchor) => anchor,
+            Err(error) => return unresolved(error),
         };
         match self
             .context_lookup
@@ -410,14 +376,7 @@ impl ConfirmStep {
                     || log.block_time != deposit.block_time
                     || log.block_hash != deposit.block_hash
                     || log.log_index != deposit.log_index
-                    || !transfer_identity_matches(
-                        log,
-                        address,
-                        deposit.asset_contract,
-                        deposit.from_address,
-                        deposit.amount_atomic,
-                        (deposit.tx_from, deposit.tx_nonce),
-                    ) =>
+                    || !is_deposit_transfer(log, deposit, address) =>
             {
                 unresolved("confirmation_evidence_changed")
             }
@@ -459,41 +418,41 @@ impl ConfirmStep {
         clock: Option<DateTime<Utc>>,
         supplied: Option<ConfirmationEvidence>,
     ) -> StepResult {
-        let mut context = match self
-            .context_lookup
-            .load(
-                deposit.address_id,
-                deposit.id,
-                deposit.route.as_deref(),
-                deposit.block_time,
-            )
+        self.confirm_and_value(deposit, deadline, clock, supplied)
             .await
-        {
-            Ok(context) => context,
-            Err(error) => {
-                return context_failure(&error);
-            }
-        };
+            .unwrap_or_else(|stop| *stop)
+    }
+
+    /// Confirms the deposit's transfer on both providers, then values it.
+    async fn confirm_and_value(
+        &self,
+        deposit: &Deposit,
+        deadline: tokio::time::Instant,
+        clock: Option<DateTime<Utc>>,
+        supplied: Option<ConfirmationEvidence>,
+    ) -> Result<StepResult, Stop> {
+        let context = self
+            .load_context(deposit, deposit.route.as_deref(), deposit.block_time)
+            .await?;
         let Some(chains) = self.chains.get(&deposit.chain_id) else {
-            return retry(
+            return Err(stop(
                 RetryError::InvariantViolation,
                 json!({"stage": "chain", "error": "missing_chain"}),
-                TransitionEffects::default(),
-            );
+            ));
         };
 
-        let mut supplied = match supplied {
+        let supplied = match supplied {
             Some(evidence) => Some(evidence),
-            None => match self.context_lookup.terminal_evidence(deposit.id).await {
-                Ok(evidence) => evidence,
-                Err(_) => {
-                    return retry(
+            None => self
+                .context_lookup
+                .terminal_evidence(deposit.id)
+                .await
+                .map_err(|_| {
+                    stop(
                         RetryError::Transient,
                         json!({"stage":"finality","error":"cached_evidence_invalid"}),
-                        TransitionEffects::default(),
-                    );
-                }
-            },
+                    )
+                })?,
         };
         // Held settings still wait for reconfirmation, but supplied or cached terminal
         // evidence must be validated and retained in this claim before that business wait.
@@ -501,97 +460,23 @@ impl ConfirmStep {
             && context.delivered.is_none()
             && context.delivered_rejection.is_none();
         if settings_held && supplied.is_none() {
-            return settings_unconfirmed(TransitionEffects::default());
+            return Ok(settings_unconfirmed(TransitionEffects::default()));
         }
-        // The stricter of the chain's current floor, the confirmation the deposit's binding
-        // requires, and, for a payment of a quote's asset to its address, the quote's (design
-        // §7): which of the two governs is known only once the deposit is confirmed.
-        let required = |context: &ConfirmationContext, route: Option<&str>| {
-            let quoted = context
-                .lock
-                .as_ref()
-                .filter(|lock| route == Some(lock.route.as_str()))
-                .map(|lock| lock.terms.confirmations);
-            required_confirmations(
-                chains.confirmations,
-                context
-                    .binding
-                    .confirmations(deposit.chain_id)
-                    .into_iter()
-                    .chain(quoted),
-            )
-        };
-        let confirmations = required(&context, deposit.route.as_deref());
-        let mut hint_supplied = false;
-        if supplied.is_none() {
-            let cached = match self.context_lookup.hint_evidence(deposit.id).await {
-                Ok(value) => value,
-                Err(_) => {
-                    return retry(
-                        RetryError::Transient,
-                        json!({"stage":"finality","error":"hint_evidence_load_failed"}),
-                        TransitionEffects::default(),
-                    );
-                }
-            };
-            if let Some(cached) = cached {
-                let proof = serde_json::from_value::<ConfirmationEvidence>(cached).ok();
-                let valid = proof.as_ref().is_some_and(|proof| {
-                    confirmations != Confirmations::Finalized
-                        && !proof.terminal
-                        && proof.heads.iter().all(|head| head.finalized == 0)
-                        && proof.receipts[0] == proof.receipts[1]
-                        && proof
-                            .receipts
-                            .iter()
-                            .zip(proof.heads)
-                            .all(|(receipt, heads)| {
-                                matches!(receipt, ReceiptLookup::Included { status: true, .. })
-                                    && receipt.transfer().is_some_and(|log| {
-                                        log.tx_hash == deposit.tx_hash
-                                            && log.receipt_log_index == deposit.receipt_log_index
-                                            && log.log_index == deposit.log_index
-                                            && log.block_number == deposit.block_number
-                                            && log.block_hash == deposit.block_hash
-                                            && log.block_time == deposit.block_time
-                                            && confirmations.reached(log.block_number, heads)
-                                            && transfer_identity_matches(
-                                                log,
-                                                context.address,
-                                                deposit.asset_contract,
-                                                deposit.from_address,
-                                                deposit.amount_atomic,
-                                                (deposit.tx_from, deposit.tx_nonce),
-                                            )
-                                    })
-                            })
-                });
-                let canonical = if valid {
-                    let (a, b) = tokio::join!(
-                        chains.primary.header(deposit.block_number),
-                        chains.secondary.header(deposit.block_number)
-                    );
-                    matches!((a,b), (Ok(a),Ok(b)) if a == b && a == (deposit.block_hash, deposit.block_time))
-                } else {
-                    false
-                };
-                if canonical {
-                    supplied = proof;
-                    hint_supplied = true;
-                } else if self
-                    .context_lookup
-                    .clear_hint_evidence(deposit.id)
-                    .await
-                    .is_err()
-                {
-                    return retry(
-                        RetryError::Transient,
-                        json!({"stage":"finality","error":"hint_evidence_clear_failed"}),
-                        TransitionEffects::default(),
-                    );
-                }
+        let confirmations = context.required_confirmations(
+            chains.confirmations,
+            deposit.chain_id,
+            deposit.route.as_deref(),
+        );
+        let (supplied, hint_supplied) = match supplied {
+            Some(evidence) => (Some(evidence), false),
+            None => {
+                let hinted = self
+                    .hinted_evidence(chains, confirmations, deposit, context.address)
+                    .await?;
+                let hint_supplied = hinted.is_some();
+                (hinted, hint_supplied)
             }
-        }
+        };
 
         let (canonical, mut is_final, mut complete_evidence) = match self
             .bounded_evidence(
@@ -600,7 +485,7 @@ impl ConfirmStep {
                 deposit,
                 context.address,
                 clock,
-                supplied.clone(),
+                supplied,
             )
             .await
         {
@@ -612,14 +497,12 @@ impl ConfirmStep {
             FinalityResult::Unresolved(outcome, evidence) => {
                 let mut result = StepResult::new(outcome, evidence);
                 result.effects.first_unresolved = true;
-                return result;
+                return Ok(result);
             }
             FinalityResult::Wait(evidence) => {
-                return confirmation_wait(confirmations, evidence);
+                return Ok(confirmation_wait(confirmations, evidence));
             }
-            FinalityResult::Retry(error, evidence) => {
-                return retry(error, evidence, TransitionEffects::default());
-            }
+            FinalityResult::Retry(error, evidence) => return Err(stop(error, evidence)),
         };
         if hint_supplied {
             is_final = false;
@@ -629,107 +512,45 @@ impl ConfirmStep {
             }
         }
         let selected_route = self.selected_route(deposit, &canonical);
-        context = match self
-            .context_lookup
-            .load(
-                deposit.address_id,
-                deposit.id,
-                selected_route.map(|(name, _)| name.as_str()),
-                canonical.block_time,
-            )
-            .await
-        {
-            Ok(context) => context,
-            Err(error) => {
-                return context_failure(&error);
-            }
-        };
+        let selected_name = selected_route.map(|(name, _)| name.as_str());
+        let context = self
+            .load_context(deposit, selected_name, canonical.block_time)
+            .await?;
         // The receipt corrected the token: the requirement is that of the corrected facts, so a
         // payment now of the quote's asset is held to the quote's stricter confirmation.
-        let corrected = required(&context, selected_route.map(|(name, _)| name.as_str()));
+        let corrected =
+            context.required_confirmations(chains.confirmations, deposit.chain_id, selected_name);
         if corrected.stricter(confirmations) != confirmations && !is_final {
-            let mut result = retry(
+            let mut result = stop(
                 RetryError::RpcDisagreement,
                 json!({"stage":"finality","error":"corrected_confirmation_requirement"}),
-                TransitionEffects::default(),
             );
             result.effects.first_unresolved = true;
-            return result;
+            return Err(result);
         }
-        let canonical_effect = canonical_effect(deposit, &canonical, selected_route);
-        let mut effects = TransitionEffects {
-            canonical_evidence: canonical_effect,
+        let effects = TransitionEffects {
+            canonical_evidence: canonical_effect(deposit, &canonical, selected_route),
             mark_final: is_final,
             dual_verified: true,
             confirmation_evidence: match serde_json::to_value(complete_evidence) {
                 Ok(evidence) => Some(evidence),
                 Err(error) => {
                     tracing::error!(%error, "confirmation evidence serialization failed");
-                    return retry(
+                    return Err(stop(
                         RetryError::InvariantViolation,
                         json!({"error":"evidence_serialization_failed"}),
-                        TransitionEffects::default(),
-                    );
+                    ));
                 }
             },
             ..TransitionEffects::default()
         };
         if settings_held {
-            return settings_unconfirmed(effects);
+            return Ok(settings_unconfirmed(effects));
         }
-        // After a restore, the credit the merchant was told for this deposit stands: a settled
-        // amount is immutable. A delivered transfer that is not the chain's holds the deposit
-        // until the operator discards the delivered credit (deploy/runbooks/restore.md).
-        if let Some(delivered) = &context.delivered {
-            if let Some(field) = delivered.contradiction(deposit, &canonical) {
-                return retry(
-                    RetryError::InvariantViolation,
-                    json!({
-                        "stage": "restore",
-                        "error": "delivered_event_contradicts_chain",
-                        "event": crate::ids::format(crate::ids::EVENT, delivered.event_id),
-                        "field": field,
-                        "providers": provider_evidence(&canonical),
-                    }),
-                    effects,
-                );
-            }
-            return carried_forward(deposit, &canonical, &context, delivered, effects);
-        }
-        // A rejection the merchant was told before a restore stands: no later policy check
-        // rewrites it (docs/design/payment-settings.md §11).
-        if let Some(rejection) = &context.delivered_rejection {
-            if let Some(field) = rejection.transfer.contradiction(deposit, &canonical) {
-                return retry(
-                    RetryError::InvariantViolation,
-                    json!({
-                        "stage": "restore",
-                        "error": "delivered_event_contradicts_chain",
-                        "event": crate::ids::format(
-                            crate::ids::EVENT,
-                            event_id("deposit.rejected", deposit.id),
-                        ),
-                        "field": field,
-                        "providers": provider_evidence(&canonical),
-                    }),
-                    effects,
-                );
-            }
-            return rejected_result(
-                deposit,
-                rejection.reason,
-                json!({
-                    "stage": "restore",
-                    "result": "delivered_rejection",
-                    "reason": rejection.reason.code(),
-                    "providers": provider_evidence(&canonical),
-                }),
-                effects,
-            );
-        }
+        let effects = delivered_outcome(deposit, &canonical, &context, effects)?;
 
         let Some((route_name, route_version)) = selected_route else {
-            return rejected_result(
+            return Ok(rejected_result(
                 deposit,
                 RejectReason::UnsupportedAsset,
                 json!({
@@ -738,174 +559,434 @@ impl ConfirmStep {
                     "providers": provider_evidence(&canonical),
                 }),
                 effects,
-            );
+            ));
         };
         let Some(runtime) = self.routes.get(&(route_name.clone(), route_version)) else {
-            return retry(
+            return Ok(retry(
                 RetryError::InvariantViolation,
                 json!({"stage": "route", "error": "unknown_route_version"}),
                 effects,
-            );
+            ));
         };
-
-        // A valid payment in a quote's window is governed by the terms the quote was issued
-        // with; every other payment by the payment settings the deposit is bound to (design §8).
-        let quote_lock = context
-            .lock
-            .as_ref()
-            .filter(|lock| lock.route == runtime.route.route)
-            .and_then(|lock| {
-                Some((
-                    LockTerms {
-                        asset: canonical.token,
-                        amount: lock.amount,
-                        price: lock.price,
-                        credit_minor: lock.credit_minor,
-                        expires_at: lock.expires_at,
-                        block_time: unix_seconds(canonical.block_time)?,
-                    },
-                    lock.terms,
-                ))
-            })
-            .filter(|(lock, terms)| {
-                lock_applies(
-                    canonical.amount,
-                    &RouteValuation {
-                        asset: &runtime.route.asset,
-                        min_credit_minor: terms.min_amount,
-                        lock_tolerance_bps: terms.quote_tolerance_bps,
-                    },
-                    lock,
-                )
-            });
-        let (terms, lock, basis) = match quote_lock {
-            Some((lock, terms)) => (terms, Some(lock), json!({"quote_terms": true})),
-            None => {
-                let revision = match &context.binding {
-                    Binding::Revision { id, .. } => *id,
-                    Binding::Pending { .. } => return settings_unconfirmed(effects),
-                };
-                let basis = json!({"revision": crate::ids::format("psrev_", revision)});
-                match context.binding.resolve(&runtime.route) {
-                    Some(Resolution::Accepted(terms)) => (terms, None, basis),
-                    resolution => {
-                        return rejected_result(
-                            deposit,
-                            RejectReason::AssetNotAccepted,
-                            json!({
-                                "stage": "payment_settings",
-                                "result": "asset_not_accepted",
-                                "basis": basis,
-                                "disabled": match resolution {
-                                    Some(Resolution::Disabled(reason)) => Some(reason),
-                                    _ => None,
-                                },
-                                "providers": provider_evidence(&canonical),
-                            }),
-                            effects,
-                        );
-                    }
-                }
-            }
-        };
+        let (governing, effects) =
+            governing_terms(deposit, &canonical, &context, &runtime.route, effects)?;
 
         let valuation_at = Utc::now();
         let quote = match runtime.pricing.fetch_fresh(&runtime.route, deadline).await {
             Ok(quote) => quote,
             Err(evidence) => {
-                return retry(RetryError::PriceUnavailable, evidence.into(), effects);
-            }
-        };
-        let valuation = value_deposit(
-            canonical.amount,
-            quote.price,
-            &RouteValuation {
-                asset: &runtime.route.asset,
-                min_credit_minor: terms.min_amount,
-                lock_tolerance_bps: terms.quote_tolerance_bps,
-            },
-            lock.as_ref(),
-        );
-        let valuation = match valuation {
-            Ok(valuation) => valuation,
-            Err(ValuationError::BelowMinimum) => {
-                let computed = credit(
-                    canonical.amount,
-                    quote.price,
-                    runtime.route.asset.decimals,
-                    UNIT_DECIMALS,
-                );
-                let Ok(credit_minor) = computed else {
-                    return reject_out_of_range(deposit, effects, &quote);
-                };
-                effects.valuation = Some(stored_valuation(
-                    valuation_at,
-                    quote.price,
-                    ValuationSource::Spot,
-                    credit_minor,
-                    quote.evidence.clone(),
-                ));
-                return rejected_result(
-                    deposit,
-                    RejectReason::BelowMinimum,
-                    json!({
-                        "stage": "valuation",
-                        "result": "below_minimum",
-                        "providers": provider_evidence(&canonical),
-                        "quote": quote.evidence,
-                    }),
-                    effects,
-                );
-            }
-            Err(ValuationError::ArithmeticOutOfRange | ValuationError::Credit(_)) => {
-                return reject_out_of_range(deposit, effects, &quote);
-            }
-            Err(error) => {
-                return retry(
+                return Ok(retry(
                     RetryError::PriceUnavailable,
-                    json!({
-                        "stage": "valuation",
-                        "error": valuation_error_code(&error),
-                        "quote": quote.evidence,
-                    }),
+                    evidence.into(),
                     effects,
-                );
+                ));
             }
         };
-        if valuation.source == ValuationSource::Lock
-            && let Some(candidate) = &context.lock
-        {
-            effects.lock_consumption = Some(LockConsumption {
-                quote_id: candidate.id,
-                block_time: canonical.block_time,
-                idempotent: false,
-            });
-        }
-        effects.valuation = Some(stored_valuation(
-            valuation_at,
-            valuation.price,
-            valuation.source,
-            valuation.credit_minor,
-            quote.evidence.clone(),
-        ));
-        StepResult {
-            outcome: StepOutcome::Advance,
-            evidence: json!({
-                "stage": "confirmed",
-                "providers": provider_evidence(&canonical),
-                "corrected": effects.canonical_evidence.is_some(),
-                "terms": basis,
-                "quote": quote.evidence,
-                "valuation": {
-                    "price_scaled": valuation.price.value().to_string(),
-                    "price_source": valuation_source_code(valuation.source),
-                    "credit_minor": valuation.credit_minor.value().to_string(),
-                    "valuation_at": valuation_at,
-                },
-            }),
-            events: Vec::new(),
+        Ok(valued(
+            deposit,
+            &canonical,
+            &runtime.route,
+            &governing,
+            (valuation_at, &quote),
             effects,
+        ))
+    }
+
+    async fn load_context(
+        &self,
+        deposit: &Deposit,
+        route: Option<&str>,
+        block_time: DateTime<Utc>,
+    ) -> Result<ConfirmationContext, Stop> {
+        self.context_lookup
+            .load(deposit.address_id, deposit.id, route, block_time)
+            .await
+            .map_err(|error| Box::new(context_failure(&error)))
+    }
+
+    /// The evidence a transaction hint left on the deposit, while both providers still have its
+    /// block; any other is cleared.
+    async fn hinted_evidence(
+        &self,
+        chains: &ChainPair,
+        confirmations: Confirmations,
+        deposit: &Deposit,
+        address: Address,
+    ) -> Result<Option<ConfirmationEvidence>, Stop> {
+        let failed = |error: &str| {
+            stop(
+                RetryError::Transient,
+                json!({"stage":"finality","error":error}),
+            )
+        };
+        let Some(cached) = self
+            .context_lookup
+            .hint_evidence(deposit.id)
+            .await
+            .map_err(|_| failed("hint_evidence_load_failed"))?
+        else {
+            return Ok(None);
+        };
+        let proof = serde_json::from_value::<ConfirmationEvidence>(cached)
+            .ok()
+            .filter(|proof| hint_confirms(proof, confirmations, deposit, address));
+        if proof.is_some() {
+            let (a, b) = tokio::join!(
+                chains.primary.header(deposit.block_number),
+                chains.secondary.header(deposit.block_number)
+            );
+            if matches!((a,b), (Ok(a),Ok(b)) if a == b && a == (deposit.block_hash, deposit.block_time))
+            {
+                return Ok(proof);
+            }
         }
+        self.context_lookup
+            .clear_hint_evidence(deposit.id)
+            .await
+            .map_err(|_| failed("hint_evidence_clear_failed"))?;
+        Ok(None)
+    }
+}
+
+/// The end of a run before its deposit is valued: the result to record.
+type Stop = Box<StepResult>;
+
+/// A retry without effects.
+fn stop(error: RetryError, evidence: Value) -> Stop {
+    Box::new(retry(error, evidence, TransitionEffects::default()))
+}
+
+/// The one head a probe read, as the horizon `policy` is evaluated on.
+fn probed_heads(policy: Confirmations, head: FinalizedHead) -> ChainHeads {
+    match policy {
+        Confirmations::Depth(_) => ChainHeads {
+            latest: Some(head.number),
+            ..ChainHeads::default()
+        },
+        Confirmations::Safe => ChainHeads {
+            safe: Some(head.number),
+            ..ChainHeads::default()
+        },
+        Confirmations::Finalized => ChainHeads {
+            finalized: head.number,
+            ..ChainHeads::default()
+        },
+    }
+}
+
+/// When the deposit is expected to reach `policy`: for a depth, the earlier of the providers'
+/// estimates from their `heads`, and otherwise `now`.
+fn confirmation_anchor(
+    policy: Confirmations,
+    deposit: &Deposit,
+    heads: [FinalizedHead; 2],
+    now: DateTime<Utc>,
+) -> Result<DateTime<Utc>, &'static str> {
+    let Confirmations::Depth(depth) = policy else {
+        return Ok(now);
+    };
+    let required = deposit
+        .block_number
+        .checked_add(depth)
+        .and_then(|b| b.checked_sub(1))
+        .ok_or("invalid_depth_height")?;
+    let block = topup_core::route::block_millis(deposit.chain_id);
+    let estimate = |head: FinalizedHead| -> Option<DateTime<Utc>> {
+        if head.number >= required {
+            return Some(now);
+        }
+        let delay = required.checked_sub(head.number)?.checked_mul(block)?;
+        head.time
+            .checked_add_signed(chrono::Duration::try_milliseconds(
+                i64::try_from(delay).ok()?,
+            )?)
+    };
+    let (Some(ea), Some(eb)) = (estimate(heads[0]), estimate(heads[1])) else {
+        return Err("invalid_depth_time");
+    };
+    Ok(now.max(ea.min(eb)))
+}
+
+/// Whether a hint's cached evidence, never final, confirms exactly the recorded transfer.
+fn hint_confirms(
+    proof: &ConfirmationEvidence,
+    confirmations: Confirmations,
+    deposit: &Deposit,
+    address: Address,
+) -> bool {
+    confirmations != Confirmations::Finalized
+        && !proof.terminal
+        && proof.heads.iter().all(|head| head.finalized == 0)
+        && proof.receipts[0] == proof.receipts[1]
+        && proof
+            .receipts
+            .iter()
+            .zip(proof.heads)
+            .all(|(receipt, heads)| {
+                matches!(receipt, ReceiptLookup::Included { status: true, .. })
+                    && receipt.transfer().is_some_and(|log| {
+                        log.tx_hash == deposit.tx_hash
+                            && log.receipt_log_index == deposit.receipt_log_index
+                            && log.log_index == deposit.log_index
+                            && log.block_number == deposit.block_number
+                            && log.block_hash == deposit.block_hash
+                            && log.block_time == deposit.block_time
+                            && confirmations.reached(log.block_number, heads)
+                            && is_deposit_transfer(log, deposit, address)
+                    })
+            })
+}
+
+/// Stops with what the merchant was told of the deposit before a restore, which stands, or
+/// returns `effects` when it was told nothing.
+fn delivered_outcome(
+    deposit: &Deposit,
+    canonical: &TransferLog,
+    context: &ConfirmationContext,
+    effects: TransitionEffects,
+) -> Result<TransitionEffects, Stop> {
+    // After a restore, the credit the merchant was told for this deposit stands: a settled
+    // amount is immutable. A delivered transfer that is not the chain's holds the deposit
+    // until the operator discards the delivered credit (deploy/runbooks/restore.md).
+    if let Some(delivered) = &context.delivered {
+        if let Some(field) = delivered.contradiction(deposit, canonical) {
+            return Err(Box::new(retry(
+                RetryError::InvariantViolation,
+                json!({
+                    "stage": "restore",
+                    "error": "delivered_event_contradicts_chain",
+                    "event": crate::ids::format(crate::ids::EVENT, delivered.event_id),
+                    "field": field,
+                    "providers": provider_evidence(canonical),
+                }),
+                effects,
+            )));
+        }
+        return Err(Box::new(carried_forward(
+            deposit, canonical, context, delivered, effects,
+        )));
+    }
+    // A rejection the merchant was told before a restore stands: no later policy check
+    // rewrites it (docs/design/payment-settings.md §11).
+    if let Some(rejection) = &context.delivered_rejection {
+        if let Some(field) = rejection.transfer.contradiction(deposit, canonical) {
+            return Err(Box::new(retry(
+                RetryError::InvariantViolation,
+                json!({
+                    "stage": "restore",
+                    "error": "delivered_event_contradicts_chain",
+                    "event": crate::ids::format(
+                        crate::ids::EVENT,
+                        event_id("deposit.rejected", deposit.id),
+                    ),
+                    "field": field,
+                    "providers": provider_evidence(canonical),
+                }),
+                effects,
+            )));
+        }
+        return Err(Box::new(rejected_result(
+            deposit,
+            rejection.reason,
+            json!({
+                "stage": "restore",
+                "result": "delivered_rejection",
+                "reason": rejection.reason.code(),
+                "providers": provider_evidence(canonical),
+            }),
+            effects,
+        )));
+    }
+    Ok(effects)
+}
+
+/// The terms that govern a payment, and the quote whose price it takes.
+struct Governing {
+    terms: Terms,
+    lock: Option<(Uuid, LockTerms)>,
+    /// Which terms they are, for the transition's evidence.
+    basis: Value,
+}
+
+/// The terms the payment is valued and accepted under; stops while the settings it is bound to
+/// are held, and when they do not accept the asset.
+fn governing_terms(
+    deposit: &Deposit,
+    canonical: &TransferLog,
+    context: &ConfirmationContext,
+    route: &RouteFile,
+    effects: TransitionEffects,
+) -> Result<(Governing, TransitionEffects), Stop> {
+    // A valid payment in a quote's window is governed by the terms the quote was issued
+    // with; every other payment by the payment settings the deposit is bound to (design §8).
+    let quote_lock = context
+        .lock
+        .as_ref()
+        .filter(|lock| lock.route == route.route)
+        .and_then(|lock| {
+            Some((
+                lock.id,
+                LockTerms {
+                    asset: canonical.token,
+                    amount: lock.amount,
+                    price: lock.price,
+                    credit_minor: lock.credit_minor,
+                    expires_at: lock.expires_at,
+                    block_time: unix_seconds(canonical.block_time)?,
+                },
+                lock.terms,
+            ))
+        })
+        .filter(|(_, lock, terms)| {
+            lock_applies(
+                canonical.amount,
+                &RouteValuation {
+                    asset: &route.asset,
+                    min_credit_minor: terms.min_amount,
+                    lock_tolerance_bps: terms.quote_tolerance_bps,
+                },
+                lock,
+            )
+        });
+    if let Some((id, lock, terms)) = quote_lock {
+        let governing = Governing {
+            terms,
+            lock: Some((id, lock)),
+            basis: json!({"quote_terms": true}),
+        };
+        return Ok((governing, effects));
+    }
+    let revision = match &context.binding {
+        Binding::Revision { id, .. } => *id,
+        Binding::Pending { .. } => return Err(Box::new(settings_unconfirmed(effects))),
+    };
+    let basis = json!({"revision": crate::ids::format("psrev_", revision)});
+    match context.binding.resolve(route) {
+        Some(Resolution::Accepted(terms)) => Ok((
+            Governing {
+                terms,
+                lock: None,
+                basis,
+            },
+            effects,
+        )),
+        resolution => Err(Box::new(rejected_result(
+            deposit,
+            RejectReason::AssetNotAccepted,
+            json!({
+                "stage": "payment_settings",
+                "result": "asset_not_accepted",
+                "basis": basis,
+                "disabled": match resolution {
+                    Some(Resolution::Disabled(reason)) => Some(reason),
+                    _ => None,
+                },
+                "providers": provider_evidence(canonical),
+            }),
+            effects,
+        ))),
+    }
+}
+
+/// Values the confirmed payment with the `quote` fetched at `valuation_at`: it advances with its
+/// credit, or is rejected below the minimum or out of range.
+fn valued(
+    deposit: &Deposit,
+    canonical: &TransferLog,
+    route: &RouteFile,
+    governing: &Governing,
+    (valuation_at, quote): (DateTime<Utc>, &ValidatedQuote),
+    mut effects: TransitionEffects,
+) -> StepResult {
+    let valuation = value_deposit(
+        canonical.amount,
+        quote.price,
+        &RouteValuation {
+            asset: &route.asset,
+            min_credit_minor: governing.terms.min_amount,
+            lock_tolerance_bps: governing.terms.quote_tolerance_bps,
+        },
+        governing.lock.as_ref().map(|(_, lock)| lock),
+    );
+    let valuation = match valuation {
+        Ok(valuation) => valuation,
+        Err(ValuationError::BelowMinimum) => {
+            let computed = credit(
+                canonical.amount,
+                quote.price,
+                route.asset.decimals,
+                UNIT_DECIMALS,
+            );
+            let Ok(credit_minor) = computed else {
+                return reject_out_of_range(deposit, effects, quote);
+            };
+            effects.valuation = Some(stored_valuation(
+                valuation_at,
+                quote.price,
+                ValuationSource::Spot,
+                credit_minor,
+                quote.evidence.clone(),
+            ));
+            return rejected_result(
+                deposit,
+                RejectReason::BelowMinimum,
+                json!({
+                    "stage": "valuation",
+                    "result": "below_minimum",
+                    "providers": provider_evidence(canonical),
+                    "quote": quote.evidence,
+                }),
+                effects,
+            );
+        }
+        Err(ValuationError::ArithmeticOutOfRange | ValuationError::Credit(_)) => {
+            return reject_out_of_range(deposit, effects, quote);
+        }
+        Err(error) => {
+            return retry(
+                RetryError::PriceUnavailable,
+                json!({
+                    "stage": "valuation",
+                    "error": valuation_error_code(&error),
+                    "quote": quote.evidence,
+                }),
+                effects,
+            );
+        }
+    };
+    if valuation.source == ValuationSource::Lock
+        && let Some((quote_id, _)) = &governing.lock
+    {
+        effects.lock_consumption = Some(LockConsumption {
+            quote_id: *quote_id,
+            block_time: canonical.block_time,
+            idempotent: false,
+        });
+    }
+    effects.valuation = Some(stored_valuation(
+        valuation_at,
+        valuation.price,
+        valuation.source,
+        valuation.credit_minor,
+        quote.evidence.clone(),
+    ));
+    StepResult {
+        outcome: StepOutcome::Advance,
+        evidence: json!({
+            "stage": "confirmed",
+            "providers": provider_evidence(canonical),
+            "corrected": effects.canonical_evidence.is_some(),
+            "terms": governing.basis,
+            "quote": quote.evidence,
+            "valuation": {
+                "price_scaled": valuation.price.value().to_string(),
+                "price_source": valuation_source_code(valuation.source),
+                "credit_minor": valuation.credit_minor.value().to_string(),
+                "valuation_at": valuation_at,
+            },
+        }),
+        events: Vec::new(),
+        effects,
     }
 }
 
@@ -1002,6 +1083,31 @@ struct ConfirmationContext {
     delivered: Option<ImportedCredit>,
     /// The rejection a delivered `deposit.rejected` imported after a restore told the merchant.
     delivered_rejection: Option<DeliveredRejection>,
+}
+
+impl ConfirmationContext {
+    /// The stricter of the chain's current `floor`, the confirmation the deposit's binding
+    /// requires, and, for a payment of a quote's asset (`route`) to its address, the quote's
+    /// (design §7): which of the two governs is known only once the deposit is confirmed.
+    fn required_confirmations(
+        &self,
+        floor: Confirmations,
+        chain_id: u64,
+        route: Option<&str>,
+    ) -> Confirmations {
+        let quoted = self
+            .lock
+            .as_ref()
+            .filter(|lock| route == Some(lock.route.as_str()))
+            .map(|lock| lock.terms.confirmations);
+        required_confirmations(
+            floor,
+            self.binding
+                .confirmations(chain_id)
+                .into_iter()
+                .chain(quoted),
+        )
+    }
 }
 
 /// A delivered `deposit.rejected` of the deposit, imported after a restore.
