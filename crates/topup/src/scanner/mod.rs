@@ -1,5 +1,5 @@
 //! Read-only fast discovery and atomic dual-source finalized coverage (§2.1–2.2).
-use crate::{db, routes::RouteSet};
+use crate::{contracts::check_and_enforce, db, routes::RouteSet};
 use alloy_primitives::{Address, U256};
 use chrono::{DateTime, Utc};
 use db::chain_reads::{self, Boundary};
@@ -9,10 +9,10 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 use topup_adapters::chain::evm::{
-    ChainError, ChainReader, FinalizedHead, FinalizedReader, TransferLog, TransferRules,
+    ChainError, ChainReader, EvmClient, FinalizedHead, FinalizedReader, TransferLog, TransferRules,
 };
 use topup_core::deposit::{DepositState, RejectReason};
-use topup_core::route::{ChainConfig, Confirmations};
+use topup_core::route::{ChainConfig, Confirmations, RouteFile};
 
 mod coverage;
 pub use coverage::{coverage_once, coverage_round};
@@ -583,12 +583,7 @@ async fn discover_pages<R: ChainReader>(
         .ok_or(ScannerError::SnapshotChanged)?;
     let latest = read.latest_header().await?.number;
     let heads = match routes.chain.confirmations {
-        Confirmations::Depth(_) => topup_core::route::ChainHeads {
-            latest: Some(latest),
-            safe: None,
-            finalized: coverage.number,
-        },
-        Confirmations::Finalized => topup_core::route::ChainHeads {
+        Confirmations::Depth(_) | Confirmations::Finalized => topup_core::route::ChainHeads {
             latest: Some(latest),
             safe: None,
             finalized: coverage.number,
@@ -783,6 +778,107 @@ pub async fn coverage_loop<R: ChainReader, V: ChainReader>(
     }
 }
 
+/// Regular and fresh-quote discovery of one chain, which also recovers the chain's contract check.
+async fn fast_loop(
+    pool: &PgPool,
+    chain: &ChainRoutes,
+    (read, verify): (&Arc<EvmClient>, &EvmClient),
+    contracts: &[RouteFile],
+    config: ScanConfig,
+    cancellation: &CancellationToken,
+) {
+    let chain_id = chain.chain.chain_id;
+    let reader = FinalizedReader::new(read.clone());
+    let monitor = crate::observability::CronMonitor::fast_scanner(chain_id);
+    let start = tokio::time::Instant::now();
+    let mut next_regular = start;
+    let mut next_minute = start;
+    let mut interval = tokio::time::interval_at(start, FRESH_QUOTE_INTERVAL);
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    loop {
+        tokio::select! { _ = cancellation.cancelled() => break, _ = interval.tick() => {} }
+        let now = tokio::time::Instant::now();
+        let regular = round_due(&mut next_regular, now, FAST_INTERVAL);
+        if !regular {
+            if config.fresh_quote_rounds_per_day == 0
+                || !read.contract_ready()
+                || !verify.contract_ready()
+                || chain_is_blocked(pool, chain_id).await
+            {
+                continue;
+            }
+            let pace = fresh_pace(&mut next_minute, now);
+            let result = tokio::select! {
+                _ = cancellation.cancelled() => break,
+                result = fresh_quote_once_at(pool, &reader, chain, config, pace, Utc::now()) => result,
+            };
+            if let Err(error) = result {
+                tracing::warn!(chain_id, %error, "fresh quote discovery waits");
+            }
+            continue;
+        }
+        // The regular round scans every open quote, so it also serves the minute scan.
+        fresh_pace(&mut next_minute, now);
+        if chain_is_blocked(pool, chain_id).await {
+            monitor.check_in(false);
+            continue;
+        }
+        if !read.contract_ready() || !verify.contract_ready() {
+            let checked = tokio::select! {
+                _ = cancellation.cancelled() => break,
+                result = check_and_enforce(pool, read, verify, chain_id, contracts) => result,
+            };
+            if !matches!(checked, Ok(true)) {
+                monitor.check_in(false);
+                continue;
+            }
+        }
+        let result = tokio::select! {
+            _ = cancellation.cancelled() => break,
+            result = fast_once(pool, &reader, chain, config) => result,
+        };
+        monitor.check_in(result.is_ok());
+        if let Err(error) = result {
+            tracing::warn!(chain_id, %error, "fast discovery waits");
+        }
+    }
+}
+
+/// Recovers the contract check of a chain read only for prices, which has no payment route.
+async fn price_chain_loop(
+    pool: &PgPool,
+    chain_id: u64,
+    (read, verify): (&EvmClient, &EvmClient),
+    contracts: &[RouteFile],
+    cancellation: &CancellationToken,
+) {
+    let mut interval = tokio::time::interval(CONTRACT_RECOVERY_INTERVAL);
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    loop {
+        tokio::select! { _ = cancellation.cancelled() => break, _ = interval.tick() => {} }
+        if read.contract_ready() && verify.contract_ready() {
+            continue;
+        }
+        if chain_is_blocked(pool, chain_id).await {
+            continue;
+        }
+        let result = tokio::select! {
+            _ = cancellation.cancelled() => break,
+            result = check_and_enforce(pool, read, verify, chain_id, contracts) => result,
+        };
+        if let Err(error) = result {
+            tracing::warn!(chain_id, %error, "price chain contract check waits");
+        }
+    }
+}
+
+/// Whether reconciliation froze the chain; an unreadable block counts as one.
+async fn chain_is_blocked(pool: &PgPool, chain_id: u64) -> bool {
+    crate::reconciler::chain_is_blocked(pool, chain_id)
+        .await
+        .unwrap_or(true)
+}
+
 /// Supervise independent per-chain cadences without stopping the API on an endpoint error.
 pub async fn run(
     pool: PgPool,
@@ -801,149 +897,68 @@ pub async fn run(
         });
     }
     for (offset, chain) in chain_routes(routes).into_iter().enumerate() {
-        let read = FinalizedReader::new(
+        let chain_id = chain.chain.chain_id;
+        let client = |index| {
             routes
-                .provider(chain.chain.chain_id, 0)
-                .map_err(|e| ScannerError::Configuration(e.to_string()))?
-                .clone(),
-        );
-        let verify = FinalizedReader::new(
-            routes
-                .provider(chain.chain.chain_id, 1)
-                .map_err(|e| ScannerError::Configuration(e.to_string()))?
-                .clone(),
-        );
-        let contract_routes = routes.routes().to_vec();
-        let contract_read = routes
-            .provider(chain.chain.chain_id, 0)
-            .map_err(|e| ScannerError::Configuration(e.to_string()))?
-            .clone();
-        let contract_verify = routes
-            .provider(chain.chain.chain_id, 1)
-            .map_err(|e| ScannerError::Configuration(e.to_string()))?
-            .clone();
-        let fast_pool = pool.clone();
-        let fast_read = FinalizedReader::new(
-            routes
-                .provider(chain.chain.chain_id, 0)
-                .map_err(|e| ScannerError::Configuration(e.to_string()))?
-                .clone(),
-        );
-        let fast_chain = chain.clone();
-        let fast_token = cancellation.clone();
-        tasks.spawn(async move {
-            let monitor = crate::observability::CronMonitor::fast_scanner(fast_chain.chain.chain_id);
-            let start = tokio::time::Instant::now();
-            let mut next_regular = start;
-            let mut next_minute = start;
-            let mut interval = tokio::time::interval_at(start, FRESH_QUOTE_INTERVAL);
-            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-            loop {
-                tokio::select! { _ = fast_token.cancelled() => break, _ = interval.tick() => {} }
-                let now = tokio::time::Instant::now();
-                let regular = round_due(&mut next_regular, now, FAST_INTERVAL);
-                if !regular {
-                    if config.fresh_quote_rounds_per_day == 0
-                        || !contract_read.contract_ready() || !contract_verify.contract_ready()
-                        || crate::reconciler::chain_is_blocked(&fast_pool,fast_chain.chain.chain_id).await.unwrap_or(true) {
-                        continue;
-                    }
-                    let pace = fresh_pace(&mut next_minute, now);
-                    let result = tokio::select! {
-                        _ = fast_token.cancelled() => break,
-                        result = fresh_quote_once_at(&fast_pool,&fast_read,&fast_chain,config,pace,Utc::now()) => result,
-                    };
-                    if let Err(error) = result { tracing::warn!(chain_id=fast_chain.chain.chain_id,%error,"fresh quote discovery waits"); }
-                    continue;
-                }
-                // The regular round scans every open quote, so it also serves the minute scan.
-                fresh_pace(&mut next_minute, now);
-                if crate::reconciler::chain_is_blocked(&fast_pool,fast_chain.chain.chain_id).await.unwrap_or(true) {monitor.check_in(false); continue;}
-                if !contract_read.contract_ready() || !contract_verify.contract_ready() {
-                    let checked=tokio::select! {
-                        _=fast_token.cancelled()=>break,
-                        result=crate::contracts::check_and_enforce(&fast_pool,&contract_read,&contract_verify,fast_chain.chain.chain_id,&contract_routes)=>result,
-                    };
-                    if !matches!(checked,Ok(true)) {monitor.check_in(false); continue;}
-                }
-                let result = tokio::select! {
-                    _ = fast_token.cancelled() => break,
-                    result = fast_once(&fast_pool,&fast_read,&fast_chain,config) => result,
-                };
-                monitor.check_in(result.is_ok());
-                if let Err(error) = result { tracing::warn!(chain_id=fast_chain.chain.chain_id,%error,"fast discovery waits"); }
+                .provider(chain_id, index)
+                .cloned()
+                .map_err(|e| ScannerError::Configuration(e.to_string()))
+        };
+        let read = client(0)?;
+        let verify = client(1)?;
+        tasks.spawn({
+            let (pool, chain, token) = (pool.clone(), chain.clone(), cancellation.clone());
+            let (read, verify) = (read.clone(), verify.clone());
+            let contracts = routes.routes().to_vec();
+            async move {
+                fast_loop(&pool, &chain, (&read, &verify), &contracts, config, &token).await;
             }
         });
-        let coverage_read = routes
-            .provider(chain.chain.chain_id, 0)
-            .map_err(|e| ScannerError::Configuration(e.to_string()))?
-            .clone();
-        let coverage_verify = routes
-            .provider(chain.chain.chain_id, 1)
-            .map_err(|e| ScannerError::Configuration(e.to_string()))?
-            .clone();
-        let checkpoint_pool = pool.clone();
-        let checkpoint_read = FinalizedReader::new(coverage_read.clone());
-        let checkpoint_verify = FinalizedReader::new(coverage_verify.clone());
-        let checkpoint_ready_read = coverage_read.clone();
-        let checkpoint_ready_verify = coverage_verify.clone();
-        let checkpoint_heads = heads.clone();
-        let checkpoint_token = cancellation.clone();
-        let chain_id = chain.chain.chain_id;
-        tasks.spawn(async move {
-            checkpoint_loop(
-                &checkpoint_pool,
-                chain_id,
-                (&checkpoint_read, &checkpoint_verify),
-                &checkpoint_heads,
-                || {
+        // Each task keeps readers of its own: a reader remembers the finalized head it saw.
+        tasks.spawn({
+            let (pool, heads, token) = (pool.clone(), heads.clone(), cancellation.clone());
+            let (read, verify) = (read.clone(), verify.clone());
+            async move {
+                checkpoint_loop(
+                    &pool,
+                    chain_id,
                     (
-                        checkpoint_ready_read.contract_ready(),
-                        checkpoint_ready_verify.contract_ready(),
-                    )
-                },
-                &checkpoint_token,
-            )
-            .await;
+                        &FinalizedReader::new(read.clone()),
+                        &FinalizedReader::new(verify.clone()),
+                    ),
+                    &heads,
+                    || (read.contract_ready(), verify.contract_ready()),
+                    &token,
+                )
+                .await;
+            }
         });
-        let pool = pool.clone();
-        let token = cancellation.clone();
-        tasks.spawn(async move {
-            coverage_loop(
-                &pool,
-                &chain,
-                (&read, &verify),
-                Duration::from_secs(u64::try_from(offset).unwrap_or(0).saturating_mul(30)),
-                || coverage_read.contract_ready() && coverage_verify.contract_ready(),
-                &token,
-            )
-            .await;
+        tasks.spawn({
+            let (pool, token) = (pool.clone(), cancellation.clone());
+            async move {
+                coverage_loop(
+                    &pool,
+                    &chain,
+                    (
+                        &FinalizedReader::new(read.clone()),
+                        &FinalizedReader::new(verify.clone()),
+                    ),
+                    Duration::from_secs(u64::try_from(offset).unwrap_or(0).saturating_mul(30)),
+                    || read.contract_ready() && verify.contract_ready(),
+                    &token,
+                )
+                .await;
+            }
         });
     }
-    for (chain, pair) in routes
-        .rpc()
-        .iter()
-        .filter(|(chain, _)| routes.chain(**chain).is_none())
-    {
-        let chain = *chain;
-        let pair = pair.clone();
-        let pool = pool.clone();
-        let token = cancellation.clone();
+    for (&chain, pair) in routes.rpc() {
+        if routes.chain(chain).is_some() {
+            continue;
+        }
+        let (pool, pair, token) = (pool.clone(), pair.clone(), cancellation.clone());
         let contracts = routes.routes().to_vec();
         tasks.spawn(async move {
-            let mut interval=tokio::time::interval(CONTRACT_RECOVERY_INTERVAL);
-            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-            loop {
-                tokio::select! {_=token.cancelled()=>break,_=interval.tick()=>{}}
-                if pair.read.contract_ready() && pair.verify.contract_ready() {continue;}
-                if crate::reconciler::chain_is_blocked(&pool,chain).await.unwrap_or(true) {continue;}
-                tokio::select! {
-                    _=token.cancelled()=>break,
-                    result=crate::contracts::check_and_enforce(&pool,&pair.read,&pair.verify,chain,&contracts)=>{
-                        if let Err(error)=result {tracing::warn!(chain_id=chain,%error,"price chain contract check waits");}
-                    }
-                }
-            }
+            price_chain_loop(&pool, chain, (&pair.read, &pair.verify), &contracts, &token).await;
         });
     }
     while let Some(result) = tasks.join_next().await {
