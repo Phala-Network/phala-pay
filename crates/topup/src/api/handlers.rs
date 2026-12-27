@@ -139,7 +139,7 @@ pub(crate) async fn update_account(
             max_unfinalized_credit: request
                 .max_unfinalized_credit
                 .map(|cap| {
-                    i64::try_from(cap).map_err(|_| {
+                    crate::limits::cents(cap).ok_or_else(|| {
                         ApiError::invalid_param(
                             "max_unfinalized_credit",
                             "max_unfinalized_credit is too large",

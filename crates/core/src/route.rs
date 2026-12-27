@@ -3,7 +3,7 @@
 use alloy_primitives::{Address, address, keccak256};
 use serde::{Deserialize, Serialize};
 
-use crate::money::{AtomicAmount, Bps};
+use crate::money::{AtomicAmount, Bps, MAX_CENTS};
 
 /// A resolved route: the route file with every default applied.
 ///
@@ -665,7 +665,8 @@ pub struct MerchantSpec {
     /// the default).
     #[serde(default)]
     pub quote_tolerance_bps: BoundedSpec<Bps>,
-    /// Minimum credit in cents: the default is required; an account may raise it.
+    /// Minimum credit in cents: the default is required; an account may raise it, to at most
+    /// [`MAX_CENTS`].
     pub min_amount: BoundedSpec<u64>,
     /// Minimum creditable deposit in base units: default 0; an account may raise it.
     #[serde(default)]
@@ -894,6 +895,13 @@ impl From<RouteFile> for RouteSpec {
 /// the result.
 fn merchant_bounds(spec: MerchantSpec) -> Result<MerchantBounds, RouteError> {
     let bps_max = bps("merchant", DEFAULT_QUOTE_BPS_MAX)?;
+    let mut min_amount =
+        spec.min_amount
+            .resolve("merchant.min_amount", None, std::convert::identity, |_| {
+                MAX_CENTS
+            })?;
+    // v0.15.0 wrote a route without a maximum out with 2^64 - 1; that route still parses.
+    min_amount.max = min_amount.max.min(MAX_CENTS);
     Ok(MerchantBounds {
         quote_ttl_seconds: spec.quote_ttl_seconds.resolve(
             "merchant.quote_ttl_seconds",
@@ -916,12 +924,7 @@ fn merchant_bounds(spec: MerchantSpec) -> Result<MerchantBounds, RouteError> {
             |_| Bps::default(),
             |default| default.max(bps_max),
         )?,
-        min_amount: spec.min_amount.resolve(
-            "merchant.min_amount",
-            None,
-            std::convert::identity,
-            |_| u64::MAX,
-        )?,
+        min_amount,
         min_deposit_atomic: spec.min_deposit_atomic.resolve(
             "merchant.min_deposit_atomic",
             Some(AtomicAmount::default()),

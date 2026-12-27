@@ -35,6 +35,7 @@ pub struct CreateQuoteRequest {
     /// `client_reference_id`); the customer is created on first use.
     pub client_reference_id: String,
     /// The credit to quote, a positive integer in the currency's minor unit (US cents).
+    #[schema(maximum = 9007199254740991_u64)]
     pub amount: u64,
     /// Lowercase ISO currency code; only `usd`.
     pub currency: String,
@@ -584,6 +585,7 @@ pub struct UpdateAccountRequest {
     /// before they are final: a deposit whose credit would take that total past it is credited
     /// once final instead. Default 100 000 ($1 000); `0` credits every deposit at finality.
     #[serde(default)]
+    #[schema(maximum = 9007199254740991_u64)]
     pub max_unfinalized_credit: Option<u64>,
     /// Changes the account's caps in one mode (design §12); absent caps stay.
     #[serde(default)]
@@ -603,9 +605,11 @@ pub struct UpdateLimitsRequest {
     pub max_open_quotes: Option<u64>,
     /// Cap on the credit of the account's open quotes in the mode, in cents.
     #[serde(default)]
+    #[schema(maximum = 9007199254740991_u64)]
     pub max_open_amount_per_account: Option<u64>,
     /// Cap on the credit of one customer's open quotes, in cents.
     #[serde(default)]
+    #[schema(maximum = 9007199254740991_u64)]
     pub max_open_amount_per_customer: Option<u64>,
     /// Active deposit addresses the account may hold in the mode, at least 1.
     #[serde(default)]

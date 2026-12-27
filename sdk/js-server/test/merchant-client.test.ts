@@ -11,7 +11,7 @@ import {
   SignatureVerificationError,
   type Quote,
 } from "../src/index.js";
-import type { CheckoutParams } from "../src/index.js";
+import type { CheckoutParams, PaymentSettingsObject } from "../src/index.js";
 import { balanceDelta, quoteAddress, depositAddress } from "../src/helpers.js";
 import {
   requestUrl,
@@ -328,6 +328,27 @@ describe("bound webhooks", () => {
     ).toBeNull();
     const future = signed(envelope("deposit.future"));
     expect((await construct(future.body, future.headers)).deposit).toBeUndefined();
+  });
+  it("reads payment settings whose minimum amount has no maximum of its own", async () => {
+    const settings = example("PaymentSettingsObject");
+    const maxima = (object: unknown) =>
+      (object as PaymentSettingsObject).available.flatMap((chain) =>
+        chain.assets.map((asset) => asset.min_amount.max),
+      );
+    const exact = maxima(settings).map(() => Number.MAX_SAFE_INTEGER);
+    const delivery = signed({
+      ...envelope("payment_settings.updated"),
+      data: { object: settings },
+    });
+    const event = await pay.webhooks.constructEvent(delivery.body, delivery.headers);
+    expect(maxima(event.data.object)).toEqual(exact);
+    const client = new PhalaPay({
+      apiKey,
+      pins,
+      fetch: () => Promise.resolve(jsonResponse(settings)),
+    });
+    expect(maxima(await client.paymentSettings.retrieve())).toEqual(exact);
+    expect(maxima(await client.paymentSettings.update({ chains: [] }))).toEqual(exact);
   });
   it("enforces inclusive bilateral tolerance and zero exact match", async () => {
     vi.useFakeTimers();

@@ -9,7 +9,7 @@ use anyhow::{Context, Result, ensure};
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 use topup::routes::RouteSet;
-use topup_core::money::AtomicAmount;
+use topup_core::money::{AtomicAmount, MAX_CENTS};
 use topup_core::route::{Confirmations, RouteFile};
 
 use crate::support::api::{self, Api, Merchant};
@@ -692,6 +692,65 @@ async fn a_merchant_pauses_its_own_quotes_and_never_lifts_the_operators_pause() 
                 .expect(StatusCode::BAD_REQUEST)?
                 .body;
             ensure!(body["error"]["param"] == "scopes");
+        }
+        Ok(())
+    })
+    .await
+}
+
+/// JavaScript reads integers exactly only up to 2^53 - 1, so no request sets a larger amount.
+#[tokio::test]
+async fn an_amount_above_what_javascript_reads_exactly_is_refused() -> Result<()> {
+    with_database(async |database| {
+        let fixture = Fixture::new(&database.app_pool).await?;
+        fixture.accept_the_live_route().await?;
+        let above = MAX_CENTS + 1;
+        let account = format!("/v1/admin/accounts/{}", fixture.account.public_id);
+        let live = &fixture.live;
+        for (answer, param) in [
+            (
+                live.post(
+                    "/v1/payment_settings",
+                    &json!({"chains": [
+                    {"chain_id": 1, "assets": [{"asset": "pha", "min_amount": above}]}]}),
+                )
+                .await?,
+                "chains[0][assets][0][min_amount]",
+            ),
+            (
+                live.post(
+                    "/v1/quotes",
+                    &json!({"client_reference_id": "team-42",
+                    "amount": above, "currency": "usd", "chain_id": 1, "asset": "pha"}),
+                )
+                .await?,
+                "amount",
+            ),
+            (
+                fixture
+                    .api
+                    .admin_post(
+                        &account,
+                        &json!({"reason": "typo",
+                    "max_unfinalized_credit": above}),
+                    )
+                    .await?,
+                "max_unfinalized_credit",
+            ),
+            (
+                fixture
+                    .api
+                    .admin_post(
+                        &account,
+                        &json!({"reason": "typo",
+                    "limits": {"livemode": true, "max_open_amount_per_account": above}}),
+                    )
+                    .await?,
+                "limits.max_open_amount_per_account",
+            ),
+        ] {
+            let body = answer.expect(StatusCode::BAD_REQUEST)?.body;
+            ensure!(body["error"]["param"] == param, "{body}");
         }
         Ok(())
     })

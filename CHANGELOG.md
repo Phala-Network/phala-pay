@@ -68,6 +68,11 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
 - A refund is no longer `failed` with `transfer_already_used` because another pending refund names
   its transfer's log. It waits until that refund ends, and fails only if that refund succeeds.
 - A deposit's `amount_refunded` is exact for token amounts near the 256-bit limit. It was too low.
+- `@phala/pay-server` reads payment settings again: the highest `min_amount` of an asset whose route
+  sets none is 9007199254740991 (2^53 - 1), the largest integer JavaScript reads exactly. It was
+  18446744073709551615, so `payment_settings.updated` webhooks and the answers of
+  `paymentSettings.retrieve()` and `update()` were refused. A route's larger
+  `merchant.min_amount.max` is lowered to it, and a larger amount in a request is refused.
 
 ### JS SDK (`@phala/pay`, `@phala/pay-react`, `@phala/pay-server`)
 

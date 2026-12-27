@@ -3,6 +3,7 @@
 //! [`super::openapi`] check each against its schema.
 
 use serde_json::{Value, json};
+use topup_core::money::MAX_CENTS;
 
 const ACCOUNT: &str = "acct_0c6e1d0a9b3f4c2e8d7a6b5c4d3e2f10";
 const QUOTE: &str = "qt_5f1c0b6a2d9e4f3a8b7c6d5e4f3a2b10";
@@ -635,7 +636,7 @@ fn available(accepted: bool) -> Value {
             "quote_ttl_seconds": {"default": 900, "min": 30, "max": 3600},
             "quote_spread_bps": {"default": 0, "min": 0, "max": 500},
             "quote_tolerance_bps": {"default": 100, "min": 0, "max": 500},
-            "min_amount": {"default": 100, "min": 100, "max": u64::MAX},
+            "min_amount": {"default": 100, "min": 100, "max": MAX_CENTS},
             "min_deposit_atomic": {"default": "0", "min": "0", "max": U256_MAX},
             "max_deposit_atomic": {
                 "default": "10000000000",
