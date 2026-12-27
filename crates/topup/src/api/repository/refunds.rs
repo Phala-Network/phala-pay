@@ -1,5 +1,10 @@
 //! Refunds: requested, marked paid, and canceled, each in one transaction with its audit row and
 //! event.
+//!
+//! Each runs in a savepoint of the handler's transaction, ended by [`crate::db::settle`]: a refusal
+//! then releases the deposit and refund rows before the answer. A handler that returns the error
+//! drops its transaction, whose rollback can come after the answer, and the verification worker
+//! would skip the rows still locked.
 
 use std::str::FromStr;
 

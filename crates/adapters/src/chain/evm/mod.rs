@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::chain::flush::{FactoryEvent, factory_event_signatures};
 use crate::redaction::RedactedTransportError;
-use alloy::eips::{BlockId, BlockNumberOrTag};
+use alloy::eips::BlockNumberOrTag;
 use alloy::network::{AnyTransactionReceipt, ReceiptResponse as _};
 use alloy::primitives::{Address, B256};
 use alloy::providers::Provider;
@@ -497,14 +497,6 @@ pub trait ChainReader: Send + Sync {
             })
         }
     }
-
-    /// Returns `account`'s nonce at block `block`: the number of its transactions included up to
-    /// and including that block.
-    fn nonce_at(
-        &self,
-        account: Address,
-        block: u64,
-    ) -> impl Future<Output = Result<u64, ChainError>> + Send;
 }
 
 /// The highest finalized head a reader has returned, so it never returns a lower one.
@@ -1489,18 +1481,6 @@ impl ChainReader for FinalizedReader {
         receipt_log_index: u64,
     ) -> Result<ReceiptLookup, ChainError> {
         self.receipt_lookup(tx_hash, receipt_log_index).await
-    }
-
-    async fn nonce_at(&self, account: Address, block: u64) -> Result<u64, ChainError> {
-        self.client
-            .bounded(
-                "nonce fetch",
-                self.client
-                    .provider
-                    .get_transaction_count(account)
-                    .block_id(BlockId::number(block)),
-            )
-            .await
     }
 }
 
