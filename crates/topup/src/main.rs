@@ -774,6 +774,7 @@ const SIGNER_QUEUE: NonZeroUsize =
 /// Maximum duration of one dstack signing request.
 const SIGNER_TIMEOUT: Duration = Duration::from_secs(15);
 
+/// Starts the dstack webhook signer actor.
 fn spawn_signer() -> std::io::Result<SignerHandle> {
     SignerHandle::spawn(DstackSigner::new(), SIGNER_QUEUE, SIGNER_TIMEOUT)
 }

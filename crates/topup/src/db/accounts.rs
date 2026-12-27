@@ -15,7 +15,7 @@ pub struct Account {
 }
 
 /// A merchant's end customer, named by the merchant's `client_reference_id`.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, sqlx::FromRow)]
 pub struct Customer {
     /// Stable customer identifier.
     pub id: Uuid,

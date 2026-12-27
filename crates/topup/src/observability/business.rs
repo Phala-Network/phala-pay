@@ -310,60 +310,51 @@ fn report_pilot(state: &mut AlertState, now: DateTime<Utc>, routes: &RouteSet, h
         (slow_stock > 0).then_some("warning"),
         600,
     );
-    let used = |name: &str| {
-        health
+    // A zero limit turns fresh-quote rounds and quote checks off.
+    let mut observe_budget = |alert, component: String, limit: i64, optional: bool| {
+        let used = health
             .budgets
             .iter()
-            .find(|(budget, _)| budget == name)
-            .map_or(0, |(_, used)| i64::from(*used))
-    };
-    for chain in routes.chain_ids() {
-        let limit = i64::from(routes.discovery().fresh_quote_rounds_per_day);
-        let component = format!("fresh_quote:{chain}");
-        let count = used(&component);
+            .find(|(budget, _)| *budget == component)
+            .map_or(0, |(_, used)| i64::from(*used));
+        let exhausted = used >= limit && !(optional && limit == 0);
         state.observe(
             now.timestamp(),
-            "TopupRpcFreshQuoteBudgetExhausted",
+            alert,
             &component,
-            (limit > 0 && count >= limit).then_some("warning"),
-            count,
-            limit,
-        );
-    }
-    for chain in routes.chain_ids() {
-        let limit = i64::from(routes.discovery().quote_checks_per_day);
-        let component = format!("quote_check:{chain}");
-        let count = used(&component);
-        state.observe(
-            now.timestamp(),
-            "TopupRpcQuoteCheckBudgetExhausted",
-            &component,
-            (limit > 0 && count >= limit).then_some("warning"),
-            count,
-            limit,
-        );
-    }
-    let hints = used("hints");
-    let hint_limit = i64::from(routes.hints_per_day());
-    state.observe(
-        now.timestamp(),
-        "TopupRpcHintBudgetExhausted",
-        "hints",
-        (hints >= hint_limit).then_some("warning"),
-        hints,
-        hint_limit,
-    );
-    for chain in routes.rpc().keys() {
-        let component = format!("price:{chain}");
-        let used = used(&component);
-        let limit = i64::from(routes.quote_snapshots_per_day());
-        state.observe(
-            now.timestamp(),
-            "TopupRpcPriceSnapshotBudgetExhausted",
-            &component,
-            (used >= limit).then_some("warning"),
+            exhausted.then_some("warning"),
             used,
             limit,
+        );
+    };
+    for chain in routes.chain_ids() {
+        observe_budget(
+            "TopupRpcFreshQuoteBudgetExhausted",
+            format!("fresh_quote:{chain}"),
+            i64::from(routes.discovery().fresh_quote_rounds_per_day),
+            true,
+        );
+    }
+    for chain in routes.chain_ids() {
+        observe_budget(
+            "TopupRpcQuoteCheckBudgetExhausted",
+            format!("quote_check:{chain}"),
+            i64::from(routes.discovery().quote_checks_per_day),
+            true,
+        );
+    }
+    observe_budget(
+        "TopupRpcHintBudgetExhausted",
+        "hints".to_owned(),
+        i64::from(routes.hints_per_day()),
+        false,
+    );
+    for chain in routes.rpc().keys() {
+        observe_budget(
+            "TopupRpcPriceSnapshotBudgetExhausted",
+            format!("price:{chain}"),
+            i64::from(routes.quote_snapshots_per_day()),
+            false,
         );
     }
 }

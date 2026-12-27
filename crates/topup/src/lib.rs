@@ -39,6 +39,7 @@ pub mod metadata;
 pub mod objects;
 pub mod observability;
 pub mod outbox;
+pub mod pagination;
 mod pause;
 pub mod payment_config;
 pub mod pump;

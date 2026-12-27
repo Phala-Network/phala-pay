@@ -155,32 +155,9 @@ pub(crate) async fn list(
     if let Some(token) = token {
         query.push(" AND t.token=").push_bind(token);
     }
-    if let Some((at, id)) = cursor {
-        query
-            .push(if page.before {
-                " AND (t.created_at,t.id) > ("
-            } else {
-                " AND (t.created_at,t.id) < ("
-            })
-            .push_bind(at)
-            .push(",")
-            .push_bind(id)
-            .push(")");
-    }
-    query
-        .push(if page.before {
-            " ORDER BY t.created_at,t.id LIMIT "
-        } else {
-            " ORDER BY t.created_at DESC,t.id DESC LIMIT "
-        })
-        .push_bind(page.limit.saturating_add(1));
+    page.select(&mut query, ["t.created_at", "t.id"], cursor);
     let mut rows: Vec<Row> = query.build_query_as().fetch_all(&state.pool).await?;
-    let limit = usize::try_from(page.limit).map_err(|_| ApiError::internal())?;
-    let has_more = rows.len() > limit;
-    rows.truncate(limit);
-    if page.before {
-        rows.reverse();
-    }
+    let has_more = page.cut(&mut rows);
     Ok(Json(IgnoredTransferList {
         object: "list",
         url: "/v1/admin/ignored_transfers",

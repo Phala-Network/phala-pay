@@ -185,7 +185,7 @@ pub struct DepositAdmin {
 }
 
 /// One immutable state transition of a deposit.
-#[derive(Clone, Debug, Serialize, ToSchema)]
+#[derive(Clone, Debug, FromRow, Serialize, ToSchema)]
 pub struct DepositTransition {
     /// Timeline row identifier.
     pub id: Uuid,

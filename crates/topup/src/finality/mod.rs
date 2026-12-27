@@ -18,16 +18,18 @@ use serde_json::{Value, json};
 use sqlx::{PgPool, Postgres, Row, Transaction};
 use tokio_util::sync::CancellationToken;
 use topup_adapters::chain::evm::{
-    ChainError, ChainReader, FinalizedReader, ReceiptLookup, TransferLog,
+    ChainError, ChainReader, FinalityEvidence, FinalizedReader, ReceiptLookup, TransferLog,
 };
 use topup_core::deposit::{DepositState, reverse};
 use topup_core::identity::reversed_event_id;
 use topup_core::money::AtomicAmount;
+use topup_core::route::{ChainHeads, Confirmations};
 use uuid::Uuid;
 
 use crate::db::{self, EventObject, Evidence, NewOutboxEvent};
 use crate::routes::RouteSet;
 use crate::scanner::{FinalizedHeads, chain_routes, resolve_log};
+use crate::steps::confirm::ConfirmationEvidence;
 use crate::tenancy::Scope;
 
 /// Delay between passes without a new `finalized` advance.
@@ -64,7 +66,7 @@ trait WatchReader: Send + Sync {
         tx: B256,
         position: u64,
         needed: u64,
-    ) -> Result<topup_adapters::chain::evm::FinalityEvidence, ChainError>;
+    ) -> Result<FinalityEvidence, ChainError>;
 }
 
 #[async_trait]
@@ -77,7 +79,7 @@ impl<R: ChainReader + Send + Sync> WatchReader for R {
         tx: B256,
         position: u64,
         needed: u64,
-    ) -> Result<topup_adapters::chain::evm::FinalityEvidence, ChainError> {
+    ) -> Result<FinalityEvidence, ChainError> {
         ChainReader::finality_evidence(self, tx, position, needed).await
     }
 }
@@ -285,59 +287,8 @@ impl FinalityWatch {
         secondary_finalized: u64,
         now: DateTime<Utc>,
     ) -> Result<Applied, FinalityError> {
-        // A stored dual receipt is committed by its block hash. The first check needs
-        // only fresh independent ancestry headers; any mismatch/error uses full evidence.
-        let ancestry = if deposit.ancestry_eligible
-            && deposit.block_number <= primary_finalized.min(secondary_finalized)
-        {
-            let (a, b) = tokio::join!(
-                chain.primary.header(deposit.block_number),
-                chain.secondary.header(deposit.block_number),
-            );
-            matches!((a, b), (Ok(a), Ok(b)) if a == (deposit.block_hash, deposit.block_time) && b == a)
-        } else {
-            false
-        };
-        let (primary_evidence, secondary_evidence) = if ancestry {
-            let transfer = TransferLog {
-                tx_hash: deposit.tx_hash,
-                receipt_log_index: deposit.receipt_log_index,
-                log_index: deposit.log_index,
-                block_number: deposit.block_number,
-                block_hash: deposit.block_hash,
-                block_time: deposit.block_time,
-                tx_from: deposit.origin.0,
-                tx_nonce: deposit.origin.1,
-                token: deposit.asset_contract,
-                from: deposit.from_address,
-                to: deposit.address,
-                amount: deposit.amount_atomic,
-            };
-            let receipt = ReceiptLookup::from_verified_transfer(transfer);
-            (
-                topup_adapters::chain::evm::FinalityEvidence {
-                    finalized: primary_finalized,
-                    receipt: receipt.clone(),
-                },
-                topup_adapters::chain::evm::FinalityEvidence {
-                    finalized: secondary_finalized,
-                    receipt,
-                },
-            )
-        } else {
-            tokio::try_join!(
-                chain.primary.evidence(
-                    deposit.tx_hash,
-                    deposit.receipt_log_index,
-                    primary_finalized
-                ),
-                chain.secondary.evidence(
-                    deposit.tx_hash,
-                    deposit.receipt_log_index,
-                    secondary_finalized
-                ),
-            )?
-        };
+        let (primary_evidence, secondary_evidence) =
+            read_evidence(chain, deposit, primary_finalized, secondary_finalized).await?;
         let replacement = if matches!(primary_evidence.receipt, ReceiptLookup::Missing)
             && matches!(secondary_evidence.receipt, ReceiptLookup::Missing)
         {
@@ -372,18 +323,18 @@ impl FinalityWatch {
                 deposit.is_same_transfer(transfer)
                     && transfer.block_number <= primary_finalized.min(secondary_finalized)
             });
-        let evidence = crate::steps::confirm::ConfirmationEvidence {
-            policy: topup_core::route::Confirmations::Finalized,
+        let evidence = ConfirmationEvidence {
+            policy: Confirmations::Finalized,
             terminal: primary == secondary
                 && primary.transfer().is_some_and(|log| {
                     log.block_number <= primary_finalized.min(secondary_finalized)
                 }),
             heads: [
-                topup_core::route::ChainHeads {
+                ChainHeads {
                     finalized: primary_finalized,
                     ..Default::default()
                 },
-                topup_core::route::ChainHeads {
+                ChainHeads {
                     finalized: secondary_finalized,
                     ..Default::default()
                 },
@@ -391,35 +342,7 @@ impl FinalityWatch {
             receipts: [primary.clone(), secondary.clone()],
         };
         if deposit.state == DepositState::Detected && terminal_transfer {
-            if let Some(pump) = &self.pump {
-                let current = db::get_deposit(&self.pool, deposit.id)
-                    .await?
-                    .ok_or(sqlx::Error::RowNotFound)?;
-                if current.lease_token != Some(deposit.token)
-                    || current.updated_at != deposit.version
-                {
-                    return Ok(Applied::HandedOff);
-                }
-                let outcome = pump.confirm_final_evidence(&current, evidence, now).await?;
-                if !matches!(outcome, crate::pump::RunOnceResult::Applied { .. }) {
-                    return Ok(Applied::HandedOff);
-                }
-                let persisted: bool =
-                    sqlx::query_scalar("SELECT confirmation_terminal_evidence($1) IS NOT NULL")
-                        .bind(deposit.id)
-                        .fetch_one(&self.pool)
-                        .await?;
-                if !persisted {
-                    return Ok(Applied::HandedOff);
-                }
-            } else {
-                // Test-only watches without a pump still persist the full terminal proof.
-                let block = BlockEvidence::from(primary.transfer().expect("terminal transfer"));
-                if !record_evidence(&self.pool, deposit, &block, true, Some(&evidence)).await? {
-                    return Ok(Applied::Nothing);
-                }
-            }
-            return Ok(Applied::Final);
+            return self.settle_detected(deposit, evidence, now).await;
         }
         if primary.transfer().is_none() && secondary.transfer().is_none() && deposit.old_final {
             tracing::error!(tags.alert="TopupLogAbsentAtFinality",tags.chain_id=chain_id,deposit_id=%crate::ids::format(crate::ids::DEPOSIT,deposit.id),"log_absent_at_finality; fresh terminal proof is required");
@@ -428,6 +351,44 @@ impl FinalityWatch {
             .apply(deposit, verdict, chain_id, &evidence, now)
             .await?;
         Ok(applied)
+    }
+
+    /// Finishes a detected deposit whose transfer is final on both providers: the pump confirms it
+    /// on this evidence.
+    async fn settle_detected(
+        &self,
+        deposit: &WatchedDeposit,
+        evidence: ConfirmationEvidence,
+        now: DateTime<Utc>,
+    ) -> Result<Applied, FinalityError> {
+        if let Some(pump) = &self.pump {
+            let current = db::get_deposit(&self.pool, deposit.id)
+                .await?
+                .ok_or(sqlx::Error::RowNotFound)?;
+            if current.lease_token != Some(deposit.token) || current.updated_at != deposit.version {
+                return Ok(Applied::HandedOff);
+            }
+            let outcome = pump.confirm_final_evidence(&current, evidence, now).await?;
+            if !matches!(outcome, crate::pump::RunOnceResult::Applied { .. }) {
+                return Ok(Applied::HandedOff);
+            }
+            let persisted: bool =
+                sqlx::query_scalar("SELECT confirmation_terminal_evidence($1) IS NOT NULL")
+                    .bind(deposit.id)
+                    .fetch_one(&self.pool)
+                    .await?;
+            if !persisted {
+                return Ok(Applied::HandedOff);
+            }
+        } else {
+            // Test-only watches without a pump still persist the full terminal proof.
+            let block =
+                BlockEvidence::from(evidence.receipts[0].transfer().expect("terminal transfer"));
+            if !record_evidence(&self.pool, deposit, &block, true, Some(&evidence)).await? {
+                return Ok(Applied::Nothing);
+            }
+        }
+        Ok(Applied::Final)
     }
 
     async fn known_replacement(
@@ -539,7 +500,7 @@ impl FinalityWatch {
         deposit: &WatchedDeposit,
         verdict: Verdict,
         chain_id: u64,
-        complete: &crate::steps::confirm::ConfirmationEvidence,
+        complete: &ConfirmationEvidence,
         now: DateTime<Utc>,
     ) -> Result<Applied, FinalityError> {
         match verdict {
@@ -577,17 +538,16 @@ impl FinalityWatch {
                 })
             }
             Verdict::Reverse(evidence, successor) => {
-                let reversed = reverse_deposit(
-                    &self.pool,
-                    &self.routes,
-                    chain_id,
-                    deposit,
-                    evidence,
-                    successor.as_deref(),
-                    complete,
-                    now,
-                )
-                .await?;
+                let reversed = self
+                    .reverse_deposit(
+                        chain_id,
+                        deposit,
+                        evidence,
+                        successor.as_deref(),
+                        complete,
+                        now,
+                    )
+                    .await?;
                 match reversed {
                     Some(Reversed { successor }) => {
                         if let (Some(id), Some(pump)) = (successor, &self.pump) {
@@ -617,6 +577,185 @@ impl FinalityWatch {
                 }
             }
         }
+    }
+
+    /// Reverses a deposit that is still in the observed state and not final: the transition and, for
+    /// a deposit the account was told of (`credited` or `rejected`), `deposit.reversed`; a quote it
+    /// consumed always opens again with its reservation restored; coverage closes it later. Its pending
+    /// refunds without a transaction are canceled (design D1), while one marked paid stays tracked
+    /// until verification ends it. Refunds require a final deposit, so the cancel only keeps that
+    /// rule whole should one ever be pending.
+    ///
+    /// `successor`, the final transfer now at the deposit's receipt position, is recorded as a new
+    /// deposit in the same transaction ([`reverse_in`]). Returns `None` when nothing was
+    /// reversed.
+    async fn reverse_deposit(
+        &self,
+        chain_id: u64,
+        deposit: &WatchedDeposit,
+        mut evidence: Value,
+        successor: Option<&TransferLog>,
+        complete: &ConfirmationEvidence,
+        now: DateTime<Utc>,
+    ) -> Result<Option<Reversed>, FinalityError> {
+        let chain = chain_routes(&self.routes)
+            .into_iter()
+            .find(|chain| chain.chain.chain_id == chain_id)
+            .ok_or(FinalityError::UnknownChain(chain_id))?;
+        let mut transaction = self.pool.begin().await?;
+        db::rpc::guard_in(&mut transaction, chain_id).await?;
+        let current: Option<Uuid> = sqlx::query_scalar("SELECT id FROM deposits WHERE id=$1 AND lease_token=$2 AND updated_at=$3 AND state=$4 FOR UPDATE")
+            .bind(deposit.id).bind(deposit.token).bind(deposit.version).bind(db::state_code(deposit.state)).fetch_optional(&mut *transaction).await?;
+        if current.is_none() {
+            transaction.rollback().await?;
+            return Ok(None);
+        }
+        // Only this fresh, dual-source positive reversal verdict may override an old final marker.
+        if deposit.old_final && deposit.state == DepositState::Detected {
+            sqlx::query(
+                "UPDATE deposits SET final_at=NULL WHERE id=$1 AND first_unresolved_at IS NOT NULL",
+            )
+            .bind(deposit.id)
+            .execute(&mut *transaction)
+            .await?;
+        }
+        let next = match successor {
+            Some(transfer) => {
+                match db::find_scan_address(&mut *transaction, chain_id, transfer.to).await? {
+                    Some(address) if transfer.block_number >= address.created_block => {
+                        Some(resolve_log(transfer.clone(), &address, &chain, Utc::now()))
+                    }
+                    _ => None,
+                }
+            }
+            None => None,
+        };
+        let Some((account_id, livemode, successor)) = reverse_in(
+            &mut transaction,
+            deposit.id,
+            deposit.state,
+            deposit.attempt,
+            &mut evidence,
+            next.as_ref(),
+        )
+        .await?
+        else {
+            transaction.rollback().await?;
+            return Ok(None);
+        };
+        if let Some(id) = successor {
+            // The already-read terminal receipt belongs to this canonical successor too. Reserve
+            // its existing lease and receipt quota inside the atomic reversal transaction.
+            sqlx::query("UPDATE deposits SET lease_token=$2,lease_until=$3+interval '5 minutes',confirm_receipt_checks=GREATEST(confirm_receipt_checks,1),final_at=$3 WHERE id=$1 AND state='detected'")
+                .bind(id).bind(deposit.token).bind(now).execute(&mut *transaction).await?;
+            let transition_id = insert_transition(
+                &mut transaction,
+                id,
+                "detected",
+                "detected",
+                0,
+                &json!({"stage":"finality","result":"successor_final","chain_confirmation":complete,"confirmation_proof_version":db::confirmation::TERMINAL_PROOF_VERSION}),
+            )
+            .await?;
+            db::confirmation::link_terminal_evidence(&mut transaction, id, transition_id).await?;
+        }
+        let scope = Scope::new(account_id, livemode);
+        let pending_refunds: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM refunds WHERE deposit_id = $1 AND status = 'pending' AND tx_hash IS NULL \
+             ORDER BY id FOR UPDATE",
+        )
+        .bind(deposit.id)
+        .fetch_all(&mut *transaction)
+        .await?;
+        for refund in pending_refunds {
+            let object = EventObject::Refund(refund);
+            let before = db::render(&mut transaction, &self.routes, scope, object).await?;
+            sqlx::query("UPDATE refunds SET status = 'canceled', updated_at = now() WHERE id = $1")
+                .bind(refund)
+                .execute(&mut *transaction)
+                .await?;
+            let event = NewOutboxEvent::system(Uuid::new_v4(), "refund.updated", scope, object);
+            db::enqueue_in(&mut transaction, &self.routes, &event, Some(&before)).await?;
+        }
+        // Rendered last, so the object shows the deposit, its refunds, and its quote as the reversal
+        // leaves them.
+        if matches!(
+            deposit.state,
+            DepositState::Credited | DepositState::Rejected
+        ) {
+            let event = NewOutboxEvent::system(
+                reversed_event_id(deposit.id),
+                "deposit.reversed",
+                scope,
+                EventObject::Deposit(deposit.id),
+            );
+            db::enqueue_in(&mut transaction, &self.routes, &event, None).await?;
+        }
+        transaction.commit().await?;
+        Ok(Some(Reversed { successor }))
+    }
+}
+
+/// Both providers' evidence of the deposit's transfer: its stored dual receipt while both still
+/// have its block, and otherwise their receipts read again.
+async fn read_evidence(
+    chain: &WatchChain,
+    deposit: &WatchedDeposit,
+    primary_finalized: u64,
+    secondary_finalized: u64,
+) -> Result<(FinalityEvidence, FinalityEvidence), ChainError> {
+    // A stored dual receipt is committed by its block hash. The first check needs
+    // only fresh independent ancestry headers; any mismatch/error uses full evidence.
+    let ancestry = if deposit.ancestry_eligible
+        && deposit.block_number <= primary_finalized.min(secondary_finalized)
+    {
+        let (a, b) = tokio::join!(
+            chain.primary.header(deposit.block_number),
+            chain.secondary.header(deposit.block_number),
+        );
+        matches!((a, b), (Ok(a), Ok(b)) if a == (deposit.block_hash, deposit.block_time) && b == a)
+    } else {
+        false
+    };
+    if ancestry {
+        let transfer = TransferLog {
+            tx_hash: deposit.tx_hash,
+            receipt_log_index: deposit.receipt_log_index,
+            log_index: deposit.log_index,
+            block_number: deposit.block_number,
+            block_hash: deposit.block_hash,
+            block_time: deposit.block_time,
+            tx_from: deposit.origin.0,
+            tx_nonce: deposit.origin.1,
+            token: deposit.asset_contract,
+            from: deposit.from_address,
+            to: deposit.address,
+            amount: deposit.amount_atomic,
+        };
+        let receipt = ReceiptLookup::from_verified_transfer(transfer);
+        Ok((
+            FinalityEvidence {
+                finalized: primary_finalized,
+                receipt: receipt.clone(),
+            },
+            FinalityEvidence {
+                finalized: secondary_finalized,
+                receipt,
+            },
+        ))
+    } else {
+        tokio::try_join!(
+            chain.primary.evidence(
+                deposit.tx_hash,
+                deposit.receipt_log_index,
+                primary_finalized
+            ),
+            chain.secondary.evidence(
+                deposit.tx_hash,
+                deposit.receipt_log_index,
+                secondary_finalized
+            ),
+        )
     }
 }
 
@@ -866,7 +1005,7 @@ async fn record_evidence(
     deposit: &WatchedDeposit,
     block: &BlockEvidence,
     is_final: bool,
-    confirmation: Option<&crate::steps::confirm::ConfirmationEvidence>,
+    confirmation: Option<&ConfirmationEvidence>,
 ) -> Result<bool, FinalityError> {
     let mut transaction = pool.begin().await?;
     db::rpc::guard_in(&mut transaction, deposit.chain_id).await?;
@@ -926,124 +1065,6 @@ async fn record_evidence(
     }
     transaction.commit().await?;
     Ok(true)
-}
-
-/// Reverses a deposit that is still in the observed state and not final: the transition and, for
-/// a deposit the account was told of (`credited` or `rejected`), `deposit.reversed`; a quote it
-/// consumed always opens again with its reservation restored; coverage closes it later. Its pending
-/// refunds without a transaction are canceled (design D1), while one marked paid stays tracked
-/// until verification ends it. Refunds require a final deposit, so the cancel only keeps that
-/// rule whole should one ever be pending.
-///
-/// `successor`, the final transfer now at the deposit's receipt position, is recorded as a new
-/// deposit in the same transaction ([`reverse_in`]). Returns `None` when nothing was
-/// reversed.
-#[allow(clippy::too_many_arguments)]
-async fn reverse_deposit(
-    pool: &PgPool,
-    routes: &RouteSet,
-    chain_id: u64,
-    deposit: &WatchedDeposit,
-    mut evidence: Value,
-    successor: Option<&TransferLog>,
-    complete: &crate::steps::confirm::ConfirmationEvidence,
-    now: DateTime<Utc>,
-) -> Result<Option<Reversed>, FinalityError> {
-    let chain = chain_routes(routes)
-        .into_iter()
-        .find(|chain| chain.chain.chain_id == chain_id)
-        .ok_or(FinalityError::UnknownChain(chain_id))?;
-    let mut transaction = pool.begin().await?;
-    db::rpc::guard_in(&mut transaction, chain_id).await?;
-    let current: Option<Uuid> = sqlx::query_scalar("SELECT id FROM deposits WHERE id=$1 AND lease_token=$2 AND updated_at=$3 AND state=$4 FOR UPDATE")
-        .bind(deposit.id).bind(deposit.token).bind(deposit.version).bind(db::state_code(deposit.state)).fetch_optional(&mut *transaction).await?;
-    if current.is_none() {
-        transaction.rollback().await?;
-        return Ok(None);
-    }
-    // Only this fresh, dual-source positive reversal verdict may override an old final marker.
-    if deposit.old_final && deposit.state == DepositState::Detected {
-        sqlx::query(
-            "UPDATE deposits SET final_at=NULL WHERE id=$1 AND first_unresolved_at IS NOT NULL",
-        )
-        .bind(deposit.id)
-        .execute(&mut *transaction)
-        .await?;
-    }
-    let next = match successor {
-        Some(transfer) => {
-            match db::find_scan_address(&mut *transaction, chain_id, transfer.to).await? {
-                Some(address) if transfer.block_number >= address.created_block => {
-                    Some(resolve_log(transfer.clone(), &address, &chain, Utc::now()))
-                }
-                _ => None,
-            }
-        }
-        None => None,
-    };
-    let Some((account_id, livemode, successor)) = reverse_in(
-        &mut transaction,
-        deposit.id,
-        deposit.state,
-        deposit.attempt,
-        &mut evidence,
-        next.as_ref(),
-    )
-    .await?
-    else {
-        transaction.rollback().await?;
-        return Ok(None);
-    };
-    if let Some(id) = successor {
-        // The already-read terminal receipt belongs to this canonical successor too. Reserve
-        // its existing lease and receipt quota inside the atomic reversal transaction.
-        sqlx::query("UPDATE deposits SET lease_token=$2,lease_until=$3+interval '5 minutes',confirm_receipt_checks=GREATEST(confirm_receipt_checks,1),final_at=$3 WHERE id=$1 AND state='detected'")
-            .bind(id).bind(deposit.token).bind(now).execute(&mut *transaction).await?;
-        let transition_id = insert_transition(
-            &mut transaction,
-            id,
-            "detected",
-            "detected",
-            0,
-            &json!({"stage":"finality","result":"successor_final","chain_confirmation":complete,"confirmation_proof_version":db::confirmation::TERMINAL_PROOF_VERSION}),
-        )
-        .await?;
-        db::confirmation::link_terminal_evidence(&mut transaction, id, transition_id).await?;
-    }
-    let scope = Scope::new(account_id, livemode);
-    let pending_refunds: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT id FROM refunds WHERE deposit_id = $1 AND status = 'pending' AND tx_hash IS NULL \
-         ORDER BY id FOR UPDATE",
-    )
-    .bind(deposit.id)
-    .fetch_all(&mut *transaction)
-    .await?;
-    for refund in pending_refunds {
-        let object = EventObject::Refund(refund);
-        let before = db::render(&mut transaction, routes, scope, object).await?;
-        sqlx::query("UPDATE refunds SET status = 'canceled', updated_at = now() WHERE id = $1")
-            .bind(refund)
-            .execute(&mut *transaction)
-            .await?;
-        let event = NewOutboxEvent::system(Uuid::new_v4(), "refund.updated", scope, object);
-        db::enqueue_in(&mut transaction, routes, &event, Some(&before)).await?;
-    }
-    // Rendered last, so the object shows the deposit, its refunds, and its quote as the reversal
-    // leaves them.
-    if matches!(
-        deposit.state,
-        DepositState::Credited | DepositState::Rejected
-    ) {
-        let event = NewOutboxEvent::system(
-            reversed_event_id(deposit.id),
-            "deposit.reversed",
-            scope,
-            EventObject::Deposit(deposit.id),
-        );
-        db::enqueue_in(&mut transaction, routes, &event, None).await?;
-    }
-    transaction.commit().await?;
-    Ok(Some(Reversed { successor }))
 }
 
 /// Shared DB-only reversal boundary. The caller holds the chain lock and commits the
