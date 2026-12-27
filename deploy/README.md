@@ -60,8 +60,8 @@ compose, or create another instance on an allowed device. Remove approvals older
 backup storage still requires a single writer.
 
 An app migration changes all derived keys: webhook, client-secret, database and backup keys.
-Existing backups remain tied to the old app. Use a signed, encrypted logical migration and a
-fresh backup prefix; see [migration preparation](runbooks/onchain-kms-migration.md).
+Existing backups remain tied to the old app, so a move is a logical copy of the database into a
+fresh backup prefix; see [KMS application change](../docs/architecture.md#kms-application-change).
 
 ### OS image
 
@@ -273,8 +273,9 @@ uses: Phala-Network/phala-pay/.github/workflows/deploy.yml@<release commit or ta
 
 Its inputs are `version`, `environment` (the GitHub Environment), `target` (`topup`, or `product`
 for Phala's reference product), `mode` (`provision` or `upgrade`), and `environment_dir` (the
-target's directory in the caller's repository). The caller grants `contents: read`,
-`attestations: read` and `actions: read`, and Deploy reads `PHALA_CLOUD_API_KEY` plus
+target's directory in the caller's repository). The caller grants `contents: read`
+and `attestations: read`, plus `actions: read` for releases through v0.16.0, and Deploy reads
+`PHALA_CLOUD_API_KEY` plus
 `TOPUP_MAINTENANCE_PRIVATE_KEY_PEM` for topup upgrade admission control. A caller in the Phala-Network organisation passes `secrets: inherit`, and the
 key is the Environment's secret (an Environment secret resolves empty in a called workflow without
 it, [actions/runner#4453](https://github.com/actions/runner/issues/4453)); a caller in another
@@ -378,8 +379,8 @@ existing graceful shutdown drains them. A replacement process starts with a `sta
 drain. The workflow then confirms resume with the deployment owner after health checks. Failed
 runs attempt to resume the serving process. During Base Cloud finality and CVM convergence, Deploy renews the
 same owner's lease when five minutes or less remain. It also requests a full lease when
-Cloud starts applying. Once apply begins, renewal failures during reboot produce warnings
-and a fenced export skips renewal. Each lease expires within 900 seconds of its last renewal
+Cloud starts applying. Once apply begins, renewal failures during reboot produce warnings.
+Each lease expires within 900 seconds of its last renewal
 according to its monotonic clock, even without a runner or expiry worker. Process exit discards
 its lease; startup health protects the replacement, so a failed deploy cannot persist maintenance.
 Pause/resume are audited using the existing audit table; maintenance adds no database migration
@@ -387,14 +388,6 @@ or persistent lease to carry across process replacement. The release's
 [rollback compatibility policy](#rollback-compatibility) still governs recovery. Account,
 customer, treasury, and route incident pauses remain. See the
 [stuck-maintenance runbook](runbooks/instance-maintenance.md) for inspection and manual clear.
-
-For a Phala KMS rollback from the fenced `export` variant, use `mode: upgrade`, `variant: service`
-and `migration_plan` pointing to the reviewed export plan, with the same release images and
-environment settings used for export. Deploy fully verifies the current export attestation
-against that render before skipping maintenance pause/resume; a mismatch or OS image change
-fails before mutation. The target service still passes the normal attestation, health and TLS
-checks. Database route pauses stay in place; resume them through admin only after acceptance.
-Other upgrades retain the maintenance pause.
 
 Upgrade probes run from before the upgrade call through service readiness, sampling `/healthz`
 every 2 seconds with a 3-second timeout. Recovery closes a window and sampling continues.
@@ -905,13 +898,7 @@ pinned dstack verifier binds `vm_config` and measurements to the quote and fails
 wrong configuration. Ignore its claimed ids/OS hash when choosing expected values.
 
 Bootstrap from an older service release needs no pre-upgrade Info: ordinary upgrade reads the
-new endpoint after boot. Before export, upgrade to this release and complete acceptance first.
-Export captures and verifies service Info in the same run before removing ingress and reuses
-its `vm_config` against the export quote; OS changes are refused. Export-to-service rollback
-requires `source_info_artifact` (the numeric GitHub artifact ID of that export run's deployment
-record); Deploy downloads it from the caller repository with `actions: read`, checks CVM/app/OS
-identity, then verifies against the current export quote before changing anything. Forward the
-new optional input when adopting this release's workflow. Never substitute another CVM's Info.
+new endpoint after boot. Never substitute another CVM's Info.
 
 For ordinary service provisioning, the pre-seal check verifies the hardware quote,
 TCB, RTMR3 event-log replay and reviewed app/compose identity, plus the measured OS claim when
@@ -920,22 +907,7 @@ this **partial: quote + event log + compose/app, OS/vm_config not verified**. Th
 port/env and KMS-provider policies still apply. A failed partial check blocks the sealing step.
 This records **acceptance pending**: no service endpoint exists before sealing and DNS.
 Seal, configure DNS, then run `upgrade` for full OS/vm_config verification and acceptance.
-Partial verification can never satisfy acceptance. **Migration import has a separate sequence:**
-the initial Base commit succeeds after creation, receipt/app and stored full-compose hash checks,
-without readiness, attestation or public-origin checks. Its artifact includes
-`deployment-record.json` (CVM id, app id, approved hash, device id and gateway), the exact render
-and an acceptance-pending notice. Unsealed `postgres-walg` requires S3 credentials. Follow the
-summary to seal from the operator machine with CLI 1.3.1 and the full `--migration-import`
-preflight, then start if stopped. While import waits for its manifest, Cloud reports
-`starting`/`is_online=false` and no attested compose hash. Verify
-`recipient.json`'s own quote with `verify_key_evidence import` before export; retain the public
-`import-info.json` from the same prefix. After import completes and Cloud reports `running`,
-use that Info with the Cloud quote for full `verify-attestation` acceptance, following the
-[migration runbook](runbooks/onchain-kms-migration.md). The import render includes ingress and
-topup gated on `import-verify`; before DNS switch the public origin serves the old service, so
-import deployments skip its maintenance lease and origin probes. Export also publishes
-`export-info.json`. These files have the same
-untrusted-transport rule. For a legacy CVM needing a pre-upgrade read outside Deploy, an operator
+Partial verification can never satisfy acceptance. For a legacy CVM needing a pre-upgrade read outside Deploy, an operator
 with already-authorized guest shell access can run `topup guest-info` from this release's image
 with only `/var/run/dstack.sock` mounted; this command needs no database or sealed secrets.
 No verification step may be bypassed when Info is unavailable.

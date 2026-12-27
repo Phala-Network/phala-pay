@@ -1,12 +1,15 @@
 # Design: standard multi-tenant Phala Pay
 
-Status: implemented by v0.5.0; later amendments are recorded below and in the linked designs.
+Status: implemented by v0.5.0; later amendments are recorded below and in the linked designs. "PR n"
+refers to the finished implementation plan, kept in
+[v0.16.0's version of this document](https://github.com/Phala-Network/phala-pay/blob/v0.16.0/docs/design/multi-tenant.md#16-plan).
+Only PR 13, account closure (§13), remains open.
 
 Accepted (the owner delegated every decision; owner rulings of 2026-09-27, 2026-09-28,
 2026-09-29, and 2026-10-01 are applied). Scope: turn Phala Pay from Phala Cloud's internal cashier
 into a Stripe-shaped, API-only crypto payments **software service** for any merchant the operator
 onboards. Phala Cloud becomes an ordinary account. This document records decisions; the
-[architecture](../architecture.md) stays the specification and is rewritten by the PRs in §16.
+[architecture](../architecture.md) stays the specification.
 
 **Amendment of 2026-10-27 (owner decision): fixed-address quotes.** All quotes now use the
 customer's deposit-address network, with nonoverlapping `(window_start, expires_at]` windows
@@ -32,8 +35,7 @@ asset the settings do not accept is `rejected(asset_not_accepted)` and refundabl
 **Amendment of 2026-09-28 (owner ruling).** There is no merchant dashboard and no self-serve
 onboarding. The operator creates every account through the admin API after due diligence done
 offline; merchants manage everything else through the API and SDKs with secret keys. Users,
-login, passkeys, members, sessions, and email are removed; PRs 1–3 are implemented and the plan
-(§16) is re-numbered.
+login, passkeys, members, sessions, and email are removed.
 
 **Amendment of 2026-09-29 (owner ruling): self-hosted.** Phala Pay is open-source, self-hosted
 software ([self-hosting](../self-hosting.md)). Phala's instance serves only Phala Cloud; Phala
@@ -1048,99 +1050,3 @@ POST   /v1/admin/accounts/{acct}/api_keys {livemode, revoke_existing, reason}   
   `testmode_charges_only`, `rate_limit`, `resource_missing`, type `idempotency_error`, `doc_url`;
   business-state failures `400`, only `idempotency_key_in_use` `409`; API conformance amendment);
   `signature_*` errors stay admin-only.
-
-## 16. Plan
-
-Each PR is sized for one agent, has its own branch and green CI, and updates the docs it touches.
-The **launch set** (PRs 1–11) lands before any account takes live payments; then the security
-review and the HUMAN-ONLY factory deployments let the operator enable live mode.
-
-**Re-numbering (2026-09-28).** The dashboard PRs (old 5, users and login; old 12, dashboard and
-onboarding) are removed. Old 6–11 are now 5–10, old 13 is 11, old 14–15 are 12–13. Code comments
-citing old numbers are corrected by the PR that next touches them.
-
-| PR | Title | Launch set | Depends on | Status |
-|---|---|---|---|---|
-| 1 | Fast credit and reversal | ✓ | — | done (#187) |
-| 2 | Contracts and core address math | ✓ | — | done (#186) |
-| 3 | Schema reset and tenancy scope | ✓ | 1 | done (#188) |
-| 4 | Chain-sourced sweeps; remove the flusher | ✓ | 2, 3 | done (#190) |
-| 5 | Operator onboarding, API keys, idempotency, rate limits | ✓ | 3 | done (#191) |
-| 6 | Modes and per-account webhook keys | ✓ | 5 | done (#197) |
-| 7 | Treasuries through the API: proof, time-lock, events | ✓ | 4, 5 | done (#198) |
-| 8 | Webhook endpoints, account events, delivery | ✓ | 6 | done (#199) |
-| 9 | Refunds | ✓ | 4 | done (#192) |
-| 10 | API vocabulary, SDKs, sweep builder | ✓ | 5–9 | done (#200) |
-| 11 | Deploy, docs, staging reset | ✓ | 1–10 | done (#206) |
-| 12 | Restricted keys | ✓ (launch hardening) | 5 | done (#203) |
-| 13 | Account closure | | 5 | |
-
-**PR 4 — chain-sourced sweeps.** Index factory events at finality, whoever sent them, for known
-`(address, treasury)` pairs; per-forwarder reconciliation; delete the flusher, operator keys,
-`OPERATOR_ROLE` handling, gas alerts, and attestation operator records. Tests (Anvil): a third
-party's flush marks deposits swept only after finality; a failing target is reported.
-
-**PR 5 — operator onboarding and API keys.** Additive migration removing the dashboard schema
-(§14) and adding `accounts.contact`, `due_diligence`, `events.actor`; admin account creation and update
-(D8, D12) returning the first keys; admin recovery key issuance and revocation; `ppay_sk_` keys,
-Bearer auth, `/v1/api_keys` (create, list, roll with ≤ 7-day overlap, revoke) scoped to the key's
-mode, hashing, checksum pre-check; `api_key.*` and `account.updated` events written to the outbox
-with `actor`; per-account and platform rate limits; `idempotency_keys` for every POST; RFC 9421
-removed from merchant routes (`request_signing_keys` dropped). Tests: valid, unknown, expired,
-revoked, wrong-mode keys; a test key cannot list or create live keys; roll overlap; recovery
-audited; idempotent retries; `403 testmode_charges_only` until the operator enables live mode.
-
-**PR 6 — modes and webhook keys.** `livemode` end to end; per-account key derivation and
-signing with `webhook_key_version` and dual signatures during rotation; authenticated attestation
-with a new `report_data` vector; separate test and live workers. Tests: a key never sees the
-other mode; an event for A fails verification with B's key.
-
-**PR 7 — treasuries.** Challenge and proof endpoints; SIWE and EIP-1271 verification (both
-providers, `finalized`, ERC-6492 refused), nonce binding and expiry, 48 h time-lock with cancel
-through the API, `treasury.created|updated|canceled` events (named `account.treasury.*` until the
-API conformance amendment), screening; quotes take the
-effective treasury; supersede the chain's network of every deposit address of the account when a
-change takes effect on that chain, keeping the old network credited (§5a). Tests: EOA, deployed Safe with an off-chain Safe message and with
-`SignMessageLib`, undeployed Safe, expired message, reused nonce, cancel during the lock.
-
-**PR 8 — webhook endpoints.** Endpoints API, `enabled_events`, test event, smokescreen sidecar
-(scheme, port, and no-redirect checks in the service), fair per-endpoint scheduling, account
-events always delivered and self-notice on update or delete, retries until delivered with no
-automatic disable (owner decision of 2026-09-28, §11), `410` disabling with
-`webhook_endpoint.updated` to the other endpoints, resend, `/v1/events` with `type` filter.
-Tests: fan-out, smokescreen refusing private, CGNAT, and IPv4-mapped IPv6 targets, redirects
-refused, a slow endpoint not delaying another, a deleted endpoint receiving its own deletion.
-
-**PR 9 — refunds.** D5 flow. Tests: valid refund; non-final deposit and sanctioned destination
-refused; wrong sender (current treasury instead of the address's), destination, or amount; reused
-log; cancel; reversal cancelling a pending refund.
-
-**PR 10 — vocabulary and SDKs.** `client_reference_id`, `livemode`, `account`, Quote `treasury`,
-Deposit fields, `/v1/sweeps`, `/v1/addresses`, account policy and pause; OpenAPI regenerated.
-Python `phala-pay`: Bearer, `construct_event` with `expected_account`, address recompute failing
-closed, key management, endpoint management, treasury challenge and submit (EOA signing helper;
-Safe message guide), offline `flush_transaction`, `safe_batch` writing Transaction Builder JSON,
-`export_account`. JS `@phala/pay`: `<Checkout expected_address>`, `livemode`, reversal status, the
-same server-side helpers. Tests: SDK suites, recompute vectors, a `safe_batch` file matching the
-Transaction Builder `BatchFile` type and importing in the app (one manual check, recorded).
-
-**PR 11 — deploy and docs.** Compose with smokescreen (one domain, no email); route files with
-`livemode` and `confirmations`; architecture and integration rewritten (API-only merchant
-guide); runbooks: remove gas refill, flush-reverted, operator-key compromise, treasury change,
-product-key compromise, rejected funds at treasury, refund execution; add merchant onboarding
-(due diligence record, creation, key hand-over, live enablement), key recovery, sweep guide (EOA
-and Safe Transaction Builder), reversal handling, restore notice. HUMAN-ONLY, listed not
-executed: staging reset (`deploy/phala.md`, "Staging reset") and factory deployments.
-
-**PR 12 — restricted keys** follows §7 and the launch hardening amendment; **PR 13 — account
-closure** follows §13.
-
-**Phala Cloud** (monorepo draft PR, after the launch set) integrates like any merchant. The
-operator creates Phala Cloud's account (`charges_enabled`, due diligence noting it is Phala's
-own) and hands the first keys to its engineers, who roll them. Phala Cloud's finance sets Phala's
-Safe as treasury per chain with the SDK: the challenge message is signed as a Safe message by the
-owners and submitted. Its backend registers its endpoint, pins its account's webhook public keys,
-uses `client_reference_id` (team id), handles `deposit.reversed` like `deposit.refunded`, and
-passes `expected_address` to `<Checkout>`. Finance sweeps periodically by importing the SDK's
-`safe_batch` file in the Safe Transaction Builder and pays refunds from the Safe, recording them
-with `mark_paid`.

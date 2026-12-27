@@ -18,17 +18,9 @@ use serde_json::json;
 use sqlx::PgPool;
 use topup_adapters::attestation::AttestedWebhookKey;
 use topup_adapters::attestation::DstackAttestor;
-#[cfg(feature = "dev-signer")]
-use topup_adapters::attestation::report_data;
-#[cfg(feature = "dev-signer")]
-use topup_adapters::signer::DevSigner;
 use topup_adapters::signer::actor::SignerHandle;
 use topup_adapters::signer::dstack::DstackSigner;
-#[cfg(feature = "dev-signer")]
-use topup_core::SecretKey32;
 use topup_core::{DB_APP_KEY_DOMAIN, DB_OWNER_KEY_DOMAIN};
-#[cfg(feature = "dev-signer")]
-use topup_core::{Signer as _, WebhookKeyId};
 use tracing_subscriber::util::SubscriberInitExt as _;
 
 #[derive(Parser)]
@@ -49,10 +41,7 @@ enum TopupCommand {
     },
     Run(Box<RunArgs>),
     /// Apply the database migrations as the database owner.
-    Migrate {
-        #[command(subcommand)]
-        command: Option<MigrationCommand>,
-    },
+    Migrate,
     Route {
         #[command(subcommand)]
         command: RouteCommand,
@@ -97,41 +86,6 @@ enum GuestInfoCommand {
         #[arg(long, default_value = "0.0.0.0:8082")]
         bind: std::net::SocketAddr,
     },
-}
-
-#[derive(Subcommand)]
-enum MigrationCommand {
-    /// Encrypt and upload the fenced source archive from the private CVM tmpfs.
-    Export {
-        #[command(flatten)]
-        args: MigrationArgs,
-        /// Hold an exported database snapshot for pg_dump and manifest metadata.
-        #[arg(long, conflicts_with = "snapshot_check")]
-        snapshot: bool,
-        /// Health check for the snapshot holder, without database access.
-        #[arg(long)]
-        snapshot_check: bool,
-    },
-    /// Verify and decrypt a migration, or verify the restored database with --verify.
-    Import {
-        #[command(flatten)]
-        args: MigrationArgs,
-        #[arg(long)]
-        verify: bool,
-        /// Maximum time to wait for the source manifest (seconds).
-        #[arg(long, default_value_t = 172800, value_parser = clap::value_parser!(u64).range(1..))]
-        wait_s: u64,
-    },
-}
-
-#[derive(Args)]
-struct MigrationArgs {
-    /// Immutable, attested migration configuration.
-    #[arg(long)]
-    config: PathBuf,
-    /// Private tmpfs shared with the PostgreSQL dump/restore job only.
-    #[arg(long, default_value = "/run/migration")]
-    directory: PathBuf,
 }
 
 #[derive(Subcommand)]
@@ -287,9 +241,6 @@ struct AttestArgs {
     /// Key versions to attest, current first; repeat during a rotation.
     #[arg(long = "version", value_name = "N", default_value = "1")]
     versions: Vec<u32>,
-    #[cfg(feature = "dev-signer")]
-    #[arg(long, help = "Use development keys without a hardware quote")]
-    dev: bool,
 }
 
 #[derive(Args)]
@@ -431,10 +382,7 @@ async fn main() -> ExitCode {
         TopupCommand::Config {
             command: ConfigCommand::Show { file },
         } => return show_config(&file),
-        TopupCommand::Migrate { command: None } => migrate().await,
-        TopupCommand::Migrate {
-            command: Some(command),
-        } => migration_command(command).await,
+        TopupCommand::Migrate => migrate().await,
         TopupCommand::Route {
             command: RouteCommand::Validate { template, file },
         } => return validate_route(&file, template),
@@ -638,27 +586,6 @@ async fn attest(args: &AttestArgs) -> Result<(), &'static str> {
         })
     {
         return Err("account must be an acct_ id and every version at least 1");
-    }
-
-    #[cfg(feature = "dev-signer")]
-    if args.dev {
-        let signer = DevSigner::derive(&SecretKey32::new([1; 32]));
-        let mut keys = Vec::with_capacity(args.versions.len());
-        for &version in &args.versions {
-            let id = WebhookKeyId::new(&args.account, args.live, version)
-                .ok_or("account must be an acct_ id")?;
-            let public_key = signer
-                .webhook_public_key(&id)
-                .await
-                .map_err(|_| "development webhook key is invalid")?;
-            keys.push(AttestedWebhookKey {
-                version,
-                public_key,
-            });
-        }
-        let report_data = report_data(&nonce, &args.account, args.live, &keys)
-            .ok_or("nonce or account is too long")?;
-        return print_attestation(args, &keys, &report_data, &[], &[], &[]);
     }
 
     let evidence = DstackAttestor::new()
@@ -882,73 +809,6 @@ async fn check_payment_settings_migration(pool: &PgPool) -> anyhow::Result<()> {
         bail!("payment settings cutover is incomplete; upgrade through 0.9.x first");
     }
     Ok(())
-}
-
-async fn migration_command(command: MigrationCommand) -> anyhow::Result<ExitCode> {
-    let (MigrationCommand::Export { args, .. } | MigrationCommand::Import { args, .. }) = &command;
-    if matches!(
-        command,
-        MigrationCommand::Export {
-            snapshot_check: true,
-            ..
-        }
-    ) {
-        anyhow::ensure!(
-            args.directory.join("snapshot.id").try_exists()?,
-            "migration snapshot is not ready"
-        );
-        return Ok(ExitCode::SUCCESS);
-    }
-    if matches!(command, MigrationCommand::Export { snapshot: true, .. }) {
-        // Invalidate health readiness before any connection wait on a restarted snapshot job.
-        topup::migration::reset_snapshot(&args.directory)?;
-    }
-    let config = topup::migration::Config::load(&args.config)?;
-    let pool = connect_owner("migration", 2).await?;
-    let signer = DstackSigner::new();
-    match &command {
-        MigrationCommand::Export { args, snapshot, .. } => {
-            if *snapshot {
-                topup::migration::snapshot(&pool, &args.directory).await?;
-                return Ok(ExitCode::SUCCESS);
-            }
-            let config = config
-                .migration_export
-                .context("migration_export configuration is required")?;
-            let transfer = topup::migration::Transfer::s3(&config.object)?;
-            transfer
-                .export(&config, &signer, &DstackAttestor::new(), &args.directory)
-                .await?;
-        }
-        MigrationCommand::Import {
-            args,
-            verify,
-            wait_s,
-        } => {
-            let config = config
-                .migration_import
-                .context("migration_import configuration is required")?;
-            let identity = topup::migration::import_identity(&signer).await?;
-            if *verify {
-                topup::migration::verify_import(&config, &pool, &identity, &args.directory).await?;
-            } else {
-                let transfer = topup::migration::Transfer::s3(&config.object)?;
-                transfer
-                    .import(
-                        &config,
-                        &pool,
-                        &identity,
-                        &DstackAttestor::new(),
-                        &args.directory,
-                        Duration::from_secs(*wait_s),
-                    )
-                    .await?;
-            }
-        }
-    }
-    pool.close().await;
-    tracing::info!("migration job completed");
-    Ok(ExitCode::SUCCESS)
 }
 
 async fn migrate() -> anyhow::Result<ExitCode> {

@@ -61,8 +61,7 @@ jobs:
           jobSummary: false
 
   # The whole workspace once, with PostgreSQL and Foundry. The database and Anvil test helpers fail
-  # instead of skipping when CI=true (set by Actions). A pinned simulator and two additional
-  # isolated PostgreSQL clusters exercise attested logical migration and replay rejection.
+  # instead of skipping when CI=true (set by Actions).
   test-workspace:
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -91,8 +90,6 @@ jobs:
         uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1.9.2
         with:
           version: v1.8.3
-      # Missing simulator setup is fatal in CI; the default workspace suite exercises the real
-      # migration protocol.
       - uses: ./.github/actions/image
         with: &simulator
           tag: phala-pay-dstack-simulator:rehearsal
@@ -105,11 +102,11 @@ jobs:
           DATABASE_URL="$OWNER_DATABASE_URL" target/debug/topup migrate
           psql "$OWNER_DATABASE_URL" -v ON_ERROR_STOP=1 -c \
             "CREATE ROLE topup_ci LOGIN PASSWORD 'topup_ci' IN ROLE topup_app"
-      - name: Test the workspace on Anvil and PostgreSQL, including migration
+      - name: Test the dstack adapter on the pinned simulator
+        run: deploy/tests/dstack-simulator.sh phala-pay-dstack-simulator:rehearsal
+      - name: Test the workspace on Anvil and PostgreSQL
         timeout-minutes: 35
-        env:
-          TOPUP_MIGRATION_SIMULATOR_IMAGE: phala-pay-dstack-simulator:rehearsal
-        run: deploy/tests/migration-roundtrip.sh --workspace
+        run: cargo test --workspace --locked --all-features
 
   # The checks of the workspace's queries and tests that need builds of their own.
   test-rules:
