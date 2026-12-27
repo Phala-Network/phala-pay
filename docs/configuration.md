@@ -4,7 +4,7 @@ This page is the reference for the `topup` binary: its commands, its configurati
 and the environment variables it reads. A deployment's configuration file is committed in its
 environment directory in the operator's environment repository, for example
 `production/topup/topup.yaml` (Phala's staging:
-`deploy/environments/phala-network/staging/topup/topup.yaml`), and inlined into the attested
+`deploy/environments/phala-network/staging/topup-okms/topup.yaml`), and inlined into the attested
 compose. A change is therefore a pull request and a Deploy `upgrade`
 ([deploy/README.md, "Attested settings"](../deploy/README.md#attested-settings)). The only
 environment variables are the database login's and the two kinds of secret the owner seals into

@@ -10,7 +10,8 @@ records why each decision was made.
 Each operator runs its own instance in its own dstack confidential VM (CVM), for its own
 merchants, from a verified release of Phala Pay and a repository that holds only its settings.
 [Self-hosting](self-hosting.md) is the path from there to a credited deposit. Phala runs an
-instance for its own products: RedPill (live) and Phala Cloud (planned), with no third-party merchants.
+instance for its own products, with no third-party merchants: RedPill is live; Phala Cloud is
+integrated but has not taken a live payment yet.
 
 The operator onboards each merchant as an account (`acct_…`) through the admin API. The merchant
 does everything else with its API keys and the SDKs; there is no dashboard. RedPill is an

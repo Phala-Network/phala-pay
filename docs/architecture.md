@@ -50,7 +50,8 @@ An API-only, multi-tenant crypto payments **software service**, in Stripe's shap
 ([design](design/multi-tenant.md)). The operator onboards each merchant as an account (`acct_…`)
 through the admin API; there is no dashboard, signup, or user. It is open-source, self-hosted
 software: each operator runs its own instance ([self-hosting](self-hosting.md)), and Phala's
-serves Phala's own products: RedPill (live) and Phala Cloud (planned), with no third-party merchants.
+serves Phala's own products, with no third-party merchants: RedPill is live; Phala Cloud is
+integrated but has not taken a live payment yet.
 For every account the service
 turns confirmed and screened deposits of configured tokens into USD-valued credits and tells the
 merchant what to credit with one signed webhook per deposit, which the merchant fulfills once. It
@@ -2004,10 +2005,10 @@ response when available.
 
 ## 17. Delivery
 
-The launch set is shipped. RedPill was Phala's first live merchant; Phala Cloud onboarding and
-account closure (design PR 13) remain follow-ups. Production serves Ethereum USDC/USDT and Base
-USDC, with the factory deployed and verified on both mainnets. Current deployment and widening
-gates are in [post-launch status](plan.md).
+The launch set is shipped. RedPill was Phala's first live merchant. Phala Cloud is integrated;
+its first live payment and account closure (design PR 13) remain follow-ups. Production serves
+Ethereum USDC/USDT and Base USDC, with the factory deployed and verified on both mainnets. Current
+deployment and widening gates are in [post-launch status](plan.md).
 
 Merchant acceptance on mainnet must prove an address recomputed from its pins; an exact payment
 credited at the quote and late or wrong-amount payments at spot; recovery after restart and

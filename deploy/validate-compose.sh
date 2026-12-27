@@ -36,14 +36,10 @@ sealed() {
 
 staging="$root/deploy/environments/phala-network/staging"
 production="$root/deploy/environments/phala-network/production"
-render service "$staging/topup"
-render restore-check "$staging/topup" --restore-check
-render staging-okms "$staging/topup-okms"
-render staging-okms-restore-check "$staging/topup-okms" --restore-check
-render production "$production/topup"
-render production-restore-check "$production/topup" --restore-check
-render production-okms "$production/topup-okms"
-render production-okms-restore-check "$production/topup-okms" --restore-check
+render service "$staging/topup-okms"
+render restore-check "$staging/topup-okms" --restore-check
+render production "$production/topup-okms"
+render production-restore-check "$production/topup-okms" --restore-check
 render example "$root/deploy/environments/example/topup"
 render example-restore-check "$root/deploy/environments/example/topup" --restore-check
 render product "$staging/product"
@@ -64,14 +60,10 @@ done
 [[ "$(sealed restore-check)" == "$(sealed service)" ]] ||
     fail "staging's restore-check must use the service app's allowed names: $(sealed restore-check)"
 for environment in staging production; do
-    old_variant=service
-    [[ "$environment" != production ]] || old_variant=production
-    for variant in "$environment-okms" "$environment-okms-restore-check"; do
-        [[ "$(sealed "$variant")" == "$(sealed "$old_variant")" ]] ||
-            fail "$environment Base $variant must retain the old service's sealed names"
-    done
+    service=service
+    [[ "$environment" != production ]] || service=production
     jq -e --slurpfile names <(
-        "$compose" -f "$tmp/$environment-okms.yml" config --variables |
+        "$compose" -f "$tmp/$service.yml" config --variables |
             awk 'NR > 1 && NF > 0 { print $1 }' | jq -R . | jq -s .
     ) '(.allowed_envs | sort) == ($names[0] | sort)' \
         "$tmp/$environment-okms-baseline.json" >/dev/null || fail "$environment Base allowed_envs differ"
@@ -110,7 +102,7 @@ jq -e --slurpfile service "$tmp/service.json" '
     fail "the template variant differs from the service in more than its declared changes"
 jq -j '.configs | to_entries[] | select(.key | startswith("topup_")) | .value.content' \
     "$tmp/template.json" | sed -n '/^routes:$/,$p' |
-    cmp -s - <(sed -n '/^routes:$/,$p' "$staging/topup/topup.yaml" | sed 's/, twap: { max_sample_age_s: 900, max_sample_jump_bps: 1100 }//') ||
+    cmp -s - <(sed -n '/^routes:$/,$p' "$staging/topup-okms/topup.yaml" | sed 's/, twap: { max_sample_age_s: 900, max_sample_jump_bps: 1100 }//') ||
     fail "the template's routes must match staging except its PHA sampling limits"
 
 # The reference product calls staging's topup and pins its keys there; its demo API allows only

@@ -56,7 +56,7 @@ jobs:
         run: |
           mkdir -p reports
           cargo run --locked -q -p topup -- config show \
-            "deploy/environments/phala-network/$ENVIRONMENT/topup/topup.yaml" >reports/config.json
+            "deploy/environments/phala-network/$ENVIRONMENT/topup-okms/topup.yaml" >reports/config.json
 
       - name: Resolve public verification targets
         id: targets

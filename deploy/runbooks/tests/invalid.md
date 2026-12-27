@@ -5,11 +5,11 @@ not an operator runbook.
 
 ```sh
 topup bogus
-topup route bogus deploy/environments/phala-network/staging/topup/topup.yaml
+topup route bogus deploy/environments/phala-network/staging/topup-okms/topup.yaml
 topup route
 topup attest --bogus
 topup reconcile \
-  --no-such-flag --config deploy/environments/phala-network/staging/topup/topup.yaml
+  --no-such-flag --config deploy/environments/phala-network/staging/topup-okms/topup.yaml
 docker compose -f deploy/docker-compose.staging.yml exec -T topup topup restore-check --once
 cargo run --locked -q -p topup -- restore
 curl -sS -X POST "$BASE_URL/v1/admin/not-a-route"
