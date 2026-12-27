@@ -99,7 +99,10 @@ export function QuotePayment({
 
   return (
     // The form's fields apart; the checkout close to the bonus over it, as the receipt under it.
-    <div className={cn("flex flex-1 flex-col", choosing ? "gap-5" : "gap-3")}>
+    // On a phone, from the payer's click until the payment is credited, the checkout's place, so that
+    // nothing under it moves as the quote and its details arrive (src/index.css).
+    <div className={cn("flex flex-1 flex-col", choosing ? "gap-5" : "gap-3",
+      step !== null && step !== "options" && status !== "credited" && "max-sm:min-h-demo-checkout")}>
       {choosing && (
         <>
           <Field>

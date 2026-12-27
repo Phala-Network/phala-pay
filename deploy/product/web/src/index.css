@@ -80,7 +80,9 @@
        where they sit side by side, their row. Each is measured at its layout's narrowest width
        (sm, lg, xl; 2xl is no taller than xl), with about 1rem to spare: the tallest is the
        checkout's QR code tab, once test tokens are minted. On a phone the view is as tall as its content: a fixed height would leave the form a screen of empty card, and the view
-       changes there only on the payer's action. */
+       changes there only on the payer's action; the checkout alone, from the click that opens it,
+       takes its tallest tab's height at 320px. */
+    --spacing-demo-checkout: 56.25rem;
     --spacing-demo-view-sm: 76.25rem;
     --spacing-demo-lg: 82.25rem;
     --spacing-demo-xl: 76.25rem;
