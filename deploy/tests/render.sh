@@ -9,7 +9,7 @@ root=$(CDPATH='' cd -- "$(dirname "$0")/../.." && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT INT TERM
 compose=$("$root/deploy/pinned-compose.sh")
-staging="$root/deploy/environments/phala-network/staging/topup"
+staging="$root/deploy/environments/phala-network/staging/topup-okms"
 gateway=(--gateway-domain gateway.dstack-pha-prod5.phala.network)
 origin=(--restore-check --origin https://0123abcd-8081.dstack-pha-prod5.phala.network)
 

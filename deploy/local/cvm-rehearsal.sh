@@ -71,12 +71,12 @@ local_images=()
 environment="$tmp/environment"
 mkdir "$environment"
 {
-    sed -n '/^services:$/,$p' "$root/deploy/environments/phala-network/staging/topup/compose.yaml" |
+    sed -n '/^services:$/,$p' "$root/deploy/environments/phala-network/staging/topup-okms/compose.yaml" |
         sed -e 's|WALG_S3_PREFIX: .*|WALG_S3_PREFIX: s3://topup-backups/postgres|' \
             -e 's|AWS_ENDPOINT: .*|AWS_ENDPOINT: http://s3:3900|' \
             -e 's|AWS_REGION: .*|AWS_REGION: us-east-1|'
 } >"$environment/compose.yaml"
-cp "$root/deploy/environments/phala-network/staging/topup/topup.yaml" "$environment/topup.yaml"
+cp "$root/deploy/environments/phala-network/staging/topup-okms/topup.yaml" "$environment/topup.yaml"
 
 # Compose as the CVM runs it: the rendered file with its `.env`. The staging names are removed
 # from the calling environment so a developer's or CI's AWS_* or TOPUP_* cannot override
@@ -340,7 +340,7 @@ write_config() {
     # Anvils below provide Chainlink, Uniswap and sequencer fixture state; exchange calls, when
     # required by the PHA check, resolve only to the local stub.
     docker run --rm -i --network none "$TOPUP_IMAGE" topup config show /dev/stdin \
-        <"$root/deploy/environments/phala-network/staging/topup/topup.yaml" |
+        <"$root/deploy/environments/phala-network/staging/topup-okms/topup.yaml" |
         jq --arg id "$1" --arg key "$admin_public_key" --arg factory "$factory" \
             --arg implementation "$implementation" \
             --argjson assets "$(jq -n --arg pha "$token" --arg usdc "$second_token" \

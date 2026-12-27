@@ -16,7 +16,7 @@ trap 'rm -rf "$tmp"' EXIT INT TERM
 
 jq -n '{"phala-pay": "ghcr.io/phala-network/phala-pay@sha256:\("1" * 64)",
     "postgres-walg": "ghcr.io/phala-network/postgres-walg@sha256:\("2" * 64)"}' >"$tmp/images.json"
-staging="$root/deploy/environments/phala-network/staging/topup"
+staging="$root/deploy/environments/phala-network/staging/topup-okms"
 # A resolved live route on Ethereum (the route fixture), one line of JSON.
 "$TOPUP" route show "$root/crates/topup/tests/fixtures/phala-cloud-pha.yaml" | jq -c . >"$tmp/route.json"
 

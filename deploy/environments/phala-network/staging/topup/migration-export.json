@@ -1,6 +1,0 @@
-{
-  "migration_export": {
-    "recipient": "age1tfa5txj2jx6l57trstacydy2r02fyvfpqptxes6cn0ag45tjnvrq7cm6la",
-    "object": "s3://crypto-topup-test/staging-okms1-migration-20261108"
-  }
-}

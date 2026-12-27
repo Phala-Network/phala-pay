@@ -263,7 +263,7 @@ Deploy `upgrade`, never a runtime setting.
 - **The routes of Phala's staging** are test routes on Sepolia and Base Sepolia
   ([deploy/phala.md, "Staging routes"](../deploy/phala.md#staging-routes) lists them, with their
   tokens and faucets). Any instance can copy them from its
-  [topup.yaml](../deploy/environments/phala-network/staging/topup/topup.yaml) for a first
+  [topup.yaml](../deploy/environments/phala-network/staging/topup-okms/topup.yaml) for a first
   noncommercial instance with `environment: staging` (or `testnet`, `local`, `sandbox`) and the
   existing price-source opt-ins. In production, PermissionRequired sources need the route's explicit
   `allow_unclear_sources: true` owner acceptance; Prohibited, Unclear and unknown sources are refused.

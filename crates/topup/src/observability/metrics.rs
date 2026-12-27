@@ -522,9 +522,11 @@ mod tests {
     fn daily_limit_metrics_follow_attested_production_and_staging_configs() {
         for yaml in [
             include_str!(
-                "../../../../deploy/environments/phala-network/production/topup/topup.yaml"
+                "../../../../deploy/environments/phala-network/production/topup-okms/topup.yaml"
             ),
-            include_str!("../../../../deploy/environments/phala-network/staging/topup/topup.yaml"),
+            include_str!(
+                "../../../../deploy/environments/phala-network/staging/topup-okms/topup.yaml"
+            ),
         ] {
             let config = crate::config::Config::parse(yaml).expect("shipped configuration");
             let clients = config

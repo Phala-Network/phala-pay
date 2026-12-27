@@ -75,7 +75,7 @@ images = {"phala-pay": topup_image, "postgres-walg": postgres_image}
 for variant in ["source", "destination"]:
     environment = temporary / f"{variant}-env"
     environment.mkdir()
-    (environment / "topup.yaml").write_text((root / "deploy/environments/phala-network/staging/topup/topup.yaml").read_text())
+    (environment / "topup.yaml").write_text((root / "deploy/environments/phala-network/staging/topup-okms/topup.yaml").read_text())
     settings = {name: {"environment": {
         "WALG_S3_PREFIX": f"s3://topup-backups/{variant}", "AWS_ENDPOINT": "https://s3-tls:8443", "AWS_REGION": "us-east-1", "AWS_S3_FORCE_PATH_STYLE": "true"
     }} for name in ["postgres", "backup"]}
