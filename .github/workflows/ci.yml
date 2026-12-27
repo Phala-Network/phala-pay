@@ -161,6 +161,8 @@ jobs:
         run: make -C sdk/python sync
       - name: Lint, type-check, test, and check that client regeneration is a no-op
         run: make -C sdk/python check
+      - name: Lint and type-check the local drills' Python
+        run: make local-tools-check
 
   sdk-js:
     needs: sdk-js-react18

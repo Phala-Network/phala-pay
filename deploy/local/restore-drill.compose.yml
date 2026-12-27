@@ -1,16 +1,9 @@
-# Restore-drill overlay, applied after the local overlays by deploy/local/compose.sh, in both
-# variants; used locally and on CI alike.
-#
-# The org's self-hosted CI runner is a container that drives the host Docker daemon through its
-# socket, so the daemon cannot see the checkout: bind-mounting a workspace path fails with "path
-# does not exist". The drill therefore never bind-mounts. It creates these project volumes and
-# fills them with `docker cp`, which streams through the API. `!override` (Compose 2.24.4 or
-# newer) replaces each service's whole volume list, because the local overlay mounts host paths
-# that a named volume cannot shadow. The configuration and PostgreSQL's init script are inline
-# configs, which Compose copies into the containers, so they need no volume here.
-#
-# The drill talks to the stack only through `docker compose exec` and the compose network, so it
-# publishes no host ports; concurrent drills and sandbox runs on one host cannot collide.
+# Restore-drill overlay (restore_drill/), applied by deploy/local/compose.sh after the local
+# overlays and chains.compose.yml, in both variants. The Docker daemon may not see this checkout, so
+# nothing is bind-mounted: the drill fills project volumes through the API, and `!override` (Compose
+# 2.24.4 or newer) replaces the volume lists of the local overlay, which mount host paths. The drill
+# reaches the stack only through `docker compose exec` and the compose network, so it publishes no
+# port of the service, and concurrent drills on one host cannot collide.
 services:
   topup:
     ports: !reset []

@@ -5,7 +5,7 @@
 # on every start; the service archives;
 # TOPUP_RESTORE_FROM_BACKUP=on (the restore-check variant) forces archiving off even against
 # user-supplied flags, requires a base backup, and never touches a data directory that holds
-# anything. WAL-G's file storage stands in for object storage. deploy/local/restore-drill.sh runs
+# anything. WAL-G's file storage stands in for object storage. deploy/local/restore_drill runs
 # the restore itself end to end.
 set -eu
 
