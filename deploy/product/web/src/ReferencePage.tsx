@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import type { Field, OperationModel, ReferenceModel, TypeNode } from "../scripts/reference.ts";
 import { CodeBody, CodeWindow, HighlightedLines } from "@/components/code";
 import { cn } from "@/lib/utils";
-import { Eyebrow } from "./Site.js";
+import { Eyebrow } from "./siteParts.js";
 import { divided } from "./text.js";
 import { LONGEST_UNBROKEN_CODE } from "@/lib/typesetting";
 import { DocsMobileNav, LABEL, NAV_LINK, NAV_COLUMN, NAV_SCROLL, PAGE_COLUMN, PROSE, SIDEBAR_LAYOUT } from "./DocsPage.js";

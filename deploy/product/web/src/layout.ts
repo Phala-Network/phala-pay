@@ -2,7 +2,7 @@
 // (src/Demo.tsx), which loads on its own.
 
 /**
- * 12 columns across the page's content (src/Site.tsx, CONTAINER), 32px apart from lg,
+ * 12 columns across the page's content (src/siteParts.tsx, CONTAINER), 32px apart from lg,
  * 40px from xl, 48px from 2xl. A part in two columns marks them `data-column="left"` and
  * `data-column="right"`, and its grid names its layout (`data-layout`): every right column of one
  * layout starts on one line (e2e/demo.spec.ts measures it). Below lg, the columns stack.
