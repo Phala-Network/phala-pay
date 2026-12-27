@@ -56,6 +56,12 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
 - **Breaking:** no client works without pins any more. `TopupClient` in test mode could trust the
   service's treasury with a warning, or skip the address check without a forwarder. The API key's
   checksum is always checked too.
+- **Fixed:** expanded objects (`expand=`) and the snapshots in `pay.events` are checked against your
+  pins like any other response, as the JS server SDK does: the account and mode always, and the
+  address of an open quote. They were returned unchecked, so a compromised service could have passed
+  off another address in `deposit.quote`. Webhook resources get the same checks and fail with
+  `SignatureVerificationError`. Expired, paid and canceled quotes still pass whatever treasury they
+  name.
 - `PhalaPay` accepts `AddressPins`, the pins without `webhook_keys`, for a client that has yet to
   attest them. Such a client refuses every webhook.
 - `pay.attestation.retrieve(nonce)` fetches attestation evidence and checks that it binds the nonce,

@@ -12,8 +12,14 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from ._generated.models import Deposit, Quote, Refund
 from ._pins import AddressPins, Pins
 from ._secrets import protect
+from ._trust import Trust
 from ._types import EventType
-from .errors import ConfigurationError, SignatureError
+from .errors import (
+    AddressMismatchError,
+    ConfigurationError,
+    ResponseValidationError,
+    SignatureError,
+)
 from .webhooks import (
     DEFAULT_TOLERANCE_SECONDS,
     check_envelope,
@@ -170,13 +176,11 @@ class BoundWebhook:
                 expected_livemode=self._pins.livemode,
                 tolerance=tolerance,
             )
-            resource = event.data.object
-            if (
-                isinstance(resource, Deposit | Quote | Refund)
-                and resource.livemode != self._pins.livemode
-            ):
-                raise SignatureVerificationError("webhook resource is for the other mode")
+            if isinstance(event.data.object, Deposit | Quote | Refund):
+                Trust(self._pins).verify(event.data.object)
             return event
+        except (AddressMismatchError, ResponseValidationError) as error:
+            raise SignatureVerificationError(str(error)) from error
         except (ValueError, TypeError, KeyError, AttributeError):
             pass
         raise SignatureVerificationError("malformed webhook envelope or resource")

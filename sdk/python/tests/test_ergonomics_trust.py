@@ -17,9 +17,11 @@ from phala_pay import (
     ConfigurationError,
     LedgerSnapshotError,
     PhalaPay,
+    PhalaPayError,
     ResponseValidationError,
     SignatureVerificationError,
     balance_delta,
+    deposit_address,
     deposit_net_amount,
     encode_pins,
     parse_pins,
@@ -589,3 +591,133 @@ def test_webhook_request_and_previous_attributes_secret_reprs_are_redacted() -> 
     assert event.data.previous_attributes == {"client_secret": SECRET, "api_key": KEY}
     assert KEY not in repr(event)
     assert SECRET not in repr(event)
+
+
+OTHER = "0x" + "99" * 20
+REFUND = {
+    "id": "re_1",
+    "object": "refund",
+    "livemode": False,
+    "deposit": "dep_1",
+    "amount_atomic": "1",
+    "destination_address": OTHER,
+    "treasury": OTHER,
+    "status": "pending",
+    "created": 1,
+    "metadata": {},
+}
+# Every expandable field: the resource read, the object around the expanded one, and the field.
+EXPANDABLES = [
+    ("deposits", _deposit(), "quote"),
+    ("quotes", _quote(status="paid"), "deposit"),
+    ("refunds", REFUND, "deposit"),
+]
+
+
+def _expanded(field: str, **changes: object) -> dict[str, object]:
+    return {**(_quote() if field == "quote" else _deposit()), **changes}
+
+
+def _reads(resource: str, body: dict[str, object]) -> list[object]:
+    """`body` read on its own, in a page, and from a webhook."""
+    page = {"object": "list", "url": "u", "has_more": False, "data": [body]}
+    kind = {"deposits": "deposit.credited", "quotes": "quote.expired", "refunds": "refund.created"}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=page if request.url.path == f"/v1/{resource}" else body)
+
+    outcomes: list[object] = []
+    with pay(handler) as client:
+        for read in (
+            lambda: getattr(client, resource).retrieve("id"),
+            lambda: getattr(client, resource).list_page()["data"][0],
+            lambda: client.webhooks.construct_event(*_delivery(kind[resource], body)).data.object,
+        ):
+            try:
+                outcomes.append(read())
+            except PhalaPayError as error:
+                outcomes.append(type(error))
+    return outcomes
+
+
+@pytest.mark.parametrize(("resource", "around", "field"), EXPANDABLES)
+@pytest.mark.parametrize(
+    "changes",
+    [{"livemode": True}, {"account": "acct_" + "99" * 16}, {"chain_id": "1", "id": None}],
+    ids=["mode", "account", "malformed"],
+)
+def test_expanded_objects_of_another_mode_or_account_are_refused(
+    resource: str, around: dict[str, object], field: str, changes: dict[str, object]
+) -> None:
+    body = {**around, field: _expanded(field, **changes)}
+    refused = ResponseValidationError
+    assert _reads(resource, body) == [refused, refused, SignatureVerificationError]
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"address": OTHER},
+        {"treasury": OTHER},
+        {
+            "address": deposit_address(
+                pins().factory,
+                pins().implementation,
+                pins().treasuries[11155111],
+                account="acct_" + "99" * 16,
+                client_reference_id="team-42",
+                livemode=False,
+                version=1,
+            )
+        },
+    ],
+    ids=["address", "treasury", "account"],
+)
+def test_an_open_expanded_quote_must_have_the_pinned_address(changes: dict[str, object]) -> None:
+    # Directly on a deposit, and inside the deposit a quote or refund expands.
+    for resource, around, field in EXPANDABLES:
+        deposit = {**_deposit(), "quote": _expanded("quote", **changes)}
+        body = deposit if field == "quote" else {**around, field: deposit}
+        assert _reads(resource, body) == [
+            AddressMismatchError,
+            AddressMismatchError,
+            SignatureVerificationError,
+        ]
+
+
+@pytest.mark.parametrize(("resource", "around", "field"), EXPANDABLES)
+def test_historical_expanded_objects_pass(
+    resource: str, around: dict[str, object], field: str
+) -> None:
+    # A quote no longer open may name a treasury since replaced; new fields and statuses are kept.
+    old = {"address": OTHER, "treasury": OTHER} if field == "quote" else {"address": OTHER}
+    for status in ("paid", "expired", "canceled", "reversed", "future"):
+        body = {**around, field: _expanded(field, status=status, new_field={"a": 1}, **old)}
+        for read in _reads(resource, body):
+            nested = getattr(read, field)
+            assert (nested.status, nested.address) == (status, OTHER)
+            assert nested.additional_properties == {"new_field": {"a": 1}}
+
+
+@pytest.mark.parametrize(
+    ("snapshot", "expected"),
+    [
+        ({"object": "deposit", "livemode": True}, ResponseValidationError),
+        ({"object": "account", "id": "acct_" + "99" * 16}, ResponseValidationError),
+        (_quote(address=OTHER), AddressMismatchError),
+        ({"object": "quote", "status": "open"}, ResponseValidationError),
+        (_quote(address=OTHER, status="expired"), None),
+        ({"object": "deposit", "livemode": False, "id": "dep_of_an_older_release"}, None),
+        ({"object": "account", "id": ACCOUNT, "livemode": False}, None),
+    ],
+)
+def test_event_snapshots_are_checked_and_old_ones_pass(
+    snapshot: dict[str, object], expected: type[PhalaPayError] | None
+) -> None:
+    event = {**json.loads(_delivery()[0]), "pending_webhooks": 0, "data": {"object": snapshot}}
+    with pay(lambda _: httpx.Response(200, json=event)) as client:
+        if expected is None:
+            assert client.events.retrieve("evt_1").data.object_.to_dict() == snapshot
+        else:
+            with pytest.raises(expected):
+                client.events.retrieve("evt_1")
