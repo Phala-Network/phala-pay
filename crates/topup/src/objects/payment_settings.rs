@@ -80,8 +80,9 @@ pub struct PaymentSettingsAsset {
     #[schema(required = false)]
     pub quote_tolerance_bps: Option<u16>,
     /// The minimum credit in cents of a quote or a deposit valued at spot.
+    #[serde(serialize_with = "crate::objects::cents::serialize_option")]
     #[serde(default)]
-    #[schema(required = false)]
+    #[schema(required = false, maximum = 9007199254740991_u64)]
     pub min_amount: Option<u64>,
     /// The minimum creditable deposit in base units, a decimal string.
     #[serde(default)]
@@ -158,10 +159,16 @@ pub struct AvailableAsset {
 #[derive(Clone, Debug, Serialize, ToSchema)]
 pub struct BoundsU64 {
     /// The value when you set none.
+    #[serde(serialize_with = "crate::objects::cents::serialize")]
+    #[schema(maximum = 9007199254740991_u64)]
     pub default: u64,
     /// The lowest value you may set.
+    #[serde(serialize_with = "crate::objects::cents::serialize")]
+    #[schema(maximum = 9007199254740991_u64)]
     pub min: u64,
     /// The highest value you may set.
+    #[serde(serialize_with = "crate::objects::cents::serialize")]
+    #[schema(maximum = 9007199254740991_u64)]
     pub max: u64,
 }
 

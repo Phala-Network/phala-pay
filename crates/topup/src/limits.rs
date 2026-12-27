@@ -6,6 +6,7 @@
 
 use serde::Serialize;
 use sqlx::PgConnection;
+use topup_core::money::MAX_CENTS;
 use utoipa::ToSchema;
 
 use crate::tenancy::Scope;
@@ -16,8 +17,12 @@ pub struct Limits {
     /// Open quotes the account may hold in the mode.
     pub max_open_quotes: u64,
     /// Cap on the credit of the account's open quotes in the mode, in cents.
+    #[serde(serialize_with = "crate::objects::cents::serialize")]
+    #[schema(maximum = 9007199254740991_u64)]
     pub max_open_amount_per_account: u64,
     /// Cap on the credit of one customer's open quotes, in cents.
+    #[serde(serialize_with = "crate::objects::cents::serialize")]
+    #[schema(maximum = 9007199254740991_u64)]
     pub max_open_amount_per_customer: u64,
     /// Active deposit addresses the account may hold in the mode.
     pub max_active_deposit_addresses: u64,
@@ -125,7 +130,10 @@ pub async fn update(
     };
     let amount = |value: Option<u64>, field: &'static str| {
         value
-            .map(|value| i64::try_from(value).map_err(|_| LimitsError::OutOfRange(field)))
+            .map(|value| match i64::try_from(value) {
+                Ok(cents) if value <= MAX_CENTS => Ok(cents),
+                _ => Err(LimitsError::OutOfRange(field)),
+            })
             .transpose()
     };
     sqlx::query(

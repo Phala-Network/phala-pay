@@ -487,6 +487,37 @@ mod tests {
         }
     }
 
+    /// JavaScript reads integers exactly up to 2^53 - 1, and our Node SDK refuses larger ones.
+    #[test]
+    fn every_amount_in_cents_has_a_maximum_javascript_reads_exactly() {
+        let (merchant, admin) = documents();
+        let mut amounts = 0;
+        for document in [&merchant, &admin] {
+            let schemas = document["components"]["schemas"].as_object();
+            for (schema, component) in schemas.into_iter().flatten() {
+                let properties = component["properties"].as_object();
+                for (name, property) in properties.into_iter().flatten() {
+                    let kind = &property["type"];
+                    let integer = kind == "integer"
+                        || kind
+                            .as_array()
+                            .is_some_and(|kinds| kinds.contains(&json!("integer")));
+                    let cents = name.contains("amount") && !name.ends_with("decimals")
+                        || name == "max_unfinalized_credit"
+                        || schema == "BoundsU64";
+                    if integer && cents {
+                        amounts += 1;
+                        assert_eq!(
+                            property["maximum"], 9_007_199_254_740_991_u64,
+                            "{schema}.{name}"
+                        );
+                    }
+                }
+            }
+        }
+        assert!(amounts > 20, "{amounts}");
+    }
+
     #[test]
     fn an_updated_event_example_conforms() {
         let (merchant, _) = documents();

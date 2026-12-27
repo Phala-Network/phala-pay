@@ -649,6 +649,33 @@ async fn successful_delivery_marks_delivered_and_stores_response() -> Result<()>
     .await
 }
 
+/// v0.15.0 recorded `payment_settings.updated` events with a maximum of 2^64 - 1 cents, which a
+/// Node server refuses: they are sent with the largest integer JavaScript reads exactly.
+#[tokio::test]
+async fn a_recorded_amount_above_what_javascript_reads_exactly_is_sent_capped() -> Result<()> {
+    support::with_database(async |context| {
+        let pool = &context.app_pool;
+        let event_id = Uuid::new_v4();
+        let (signer, receiver) = pending_event(pool, event_id, vec![ResponsePlan::ok()]).await?;
+        sqlx::query(
+            "UPDATE events SET data = jsonb_set(data, '{object,amounts}', $2) WHERE id = $1",
+        )
+        .bind(event_id)
+        .bind(serde_json::json!([{ "min": 100, "max": u64::MAX }]))
+        .execute(&context.owner_pool)
+        .await?;
+        ensure!(worker(pool, signer)?.run_once().await? == 1);
+        let envelope = receiver.first_body().await.context("webhook body")?;
+        ensure!(
+            envelope["data"]["object"]["amounts"]
+                == serde_json::json!([{ "min": 100, "max": 9_007_199_254_740_991_u64 }]),
+            "{envelope}"
+        );
+        Ok(())
+    })
+    .await
+}
+
 /// An event reaches every enabled endpoint of its own account and mode, with one body, and no
 /// endpoint of another account or of the other mode.
 #[tokio::test]

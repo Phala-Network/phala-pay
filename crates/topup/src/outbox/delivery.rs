@@ -595,9 +595,11 @@ where
     }
 
     /// Returns the `webhook-id` and body. The event's `data` was rendered when the event was
-    /// recorded, so every endpoint, retry, and resend sends it unchanged.
+    /// recorded, so every endpoint, retry, and resend sends the same, with amounts at most
+    /// `MAX_CENTS`.
     fn event_body(event: &ClaimedEvent) -> Result<(String, Vec<u8>), &'static str> {
-        let data = event.data.clone();
+        let mut data = event.data.clone();
+        crate::objects::cents::cap(&mut data);
         let id = webhook_id(event.id);
         let envelope = Event {
             id: id.clone(),

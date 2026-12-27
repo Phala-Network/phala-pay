@@ -217,7 +217,10 @@ pub(crate) async fn idempotent_post(
     };
     match acquire(&state.pool, &claim, &fingerprint).await {
         Ok(Acquired::Claimed) => {}
-        Ok(Acquired::Replay(stored)) => return replay(&stored),
+        Ok(Acquired::Replay(mut stored)) => {
+            crate::objects::cents::cap(&mut stored);
+            return replay(&stored);
+        }
         Ok(Acquired::InUse) => return ApiError::idempotency_key_in_use().into_response(),
         Ok(Acquired::OtherRequest) => return ApiError::idempotency_key_reused().into_response(),
         Err(error) => return claim_error(error).into_response(),

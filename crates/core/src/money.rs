@@ -8,6 +8,10 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 /// The fixed number of decimal places used by scaled prices.
 pub const PRICE_SCALE: u8 = 8;
 
+/// The largest amount in cents: 2^53 - 1, the largest integer JavaScript reads exactly from JSON
+/// (`Number.MAX_SAFE_INTEGER`), since the API sends cents as JSON integers.
+pub const MAX_CENTS: u64 = 9_007_199_254_740_991;
+
 /// An amount in the asset's smallest on-chain unit.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct AtomicAmount(U256);

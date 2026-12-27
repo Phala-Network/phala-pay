@@ -27,6 +27,8 @@ pub struct Quote {
     /// Your identifier of the customer the quote credits.
     pub client_reference_id: String,
     /// Credit in the currency's minor unit.
+    #[serde(serialize_with = "crate::objects::cents::serialize")]
+    #[schema(maximum = 9007199254740991_u64)]
     pub amount: u64,
     /// `usd`.
     pub currency: String,
@@ -96,6 +98,8 @@ pub struct QuoteTerms {
     /// Token decimals `amount_atomic` was rounded up to.
     pub quote_amount_decimals: u8,
     /// Minimum credit in cents of a payment valued at spot.
+    #[serde(serialize_with = "crate::objects::cents::serialize")]
+    #[schema(maximum = 9007199254740991_u64)]
     pub min_amount: u64,
     /// Minimum creditable deposit in base units, as a decimal string.
     pub min_deposit_atomic: String,
