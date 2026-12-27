@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import { DOC_SECTIONS, DOCS, docPath, type DocEntry } from "./content/docs.js";
 import type { RenderedDoc, TocEntry } from "../scripts/markdown.ts";
-import { CONTAINER, Eyebrow, REPO } from "./Site.js";
+import { CONTAINER, Eyebrow, REPO } from "./siteParts.js";
 import { divided, unbroken } from "./text.js";
 
 /**

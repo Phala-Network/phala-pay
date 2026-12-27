@@ -31,7 +31,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from reference_product import server as transport
 from reference_product.demo import DemoConsole
-from reference_product.demo import Response as DemoResponse
+from reference_product.demo_http import Response as DemoResponse
 from reference_product.fulfillment import Answer
 from reference_product.guest_info import GuestInfo
 from reference_product.server import MAX_BODY_BYTES, ProductServer

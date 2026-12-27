@@ -5,7 +5,8 @@ import { hydrateRoot } from "react-dom/client";
 import { mountChrome } from "./chrome.js";
 import { DemoIsland } from "./DemoIsland.js";
 import { ISLAND_PREFIXES } from "./islands.js";
-import { DeployCommand, HeroCode } from "./Site.js";
+import { DeployCommand } from "./Site.js";
+import { HeroCode } from "./Hero.js";
 import "./index.css";
 
 mountChrome();

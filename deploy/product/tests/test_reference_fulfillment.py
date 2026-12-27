@@ -26,8 +26,9 @@ from starlette.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from reference_product import driver, server
+from reference_product import driver, webhook_keys
 from reference_product.__main__ import write_records
+from reference_product.accounts import AccountApi
 from reference_product.config import (
     DRIVER_KEYID,
     ChainConfig,
@@ -43,13 +44,8 @@ from reference_product.fulfillment import (
 )
 from reference_product.ledger import MIGRATIONS, SCHEMA_VERSION, Delivery, ProductLedger
 from reference_product.restore_records import export_restore_records
-from reference_product.server import (
-    AccountApi,
-    ProductServer,
-    WebhookKeys,
-    _make_product,
-    pin_webhook_keys,
-)
+from reference_product.server import ProductServer, _make_product
+from reference_product.webhook_keys import WebhookKeys, pin_webhook_keys
 from topup_client.models import Quote, TransactionSubmission
 from topup_sdk import (
     ApiError,
@@ -1238,7 +1234,7 @@ def test_webhook_key_fetch_failures_are_negative_cached(
             raise TransientError("attestation unavailable")
         return pinned
 
-    monkeypatch.setattr(server, "pin_webhook_keys", pin)
+    monkeypatch.setattr(webhook_keys, "pin_webhook_keys", pin)
     monkeypatch.setattr(time, "monotonic", lambda: now[0])
     keys = WebhookKeys(CONFIG)
     with ThreadPoolExecutor(max_workers=4) as workers:

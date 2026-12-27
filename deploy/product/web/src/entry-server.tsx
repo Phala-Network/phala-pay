@@ -12,7 +12,10 @@ import docs from "virtual:docs";
 import reference from "virtual:reference";
 import Demo from "./Demo.js";
 import { DemoIsland } from "./DemoIsland.js";
-import { ClosingCta, CompareTeaser, DEMO_ROOT, DemoSection, DeployCommand, Faq, Features, Hero, HeroCode, SiteFooter, WhereTheMoneyGoes, type Section } from "./Site.js";
+import { ClosingCta, CompareTeaser, DEMO_ROOT, DemoSection, DeployCommand, Faq, Features, WhereTheMoneyGoes } from "./Site.js";
+import { Hero, HeroCode } from "./Hero.js";
+import { SiteFooter } from "./SiteFooter.js";
+import type { Section } from "./SiteHeader.js";
 
 /**
  * An island: rendered on its own, with the identifier prefix its client root hydrates with, so the

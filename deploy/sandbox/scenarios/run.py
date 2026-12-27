@@ -26,7 +26,8 @@ import unsupported_asset
 from reference_product.config import ProductConfig
 from reference_product.driver import Payer
 from reference_product.ledger import ProductLedger
-from reference_product.server import ProductServer, pin_webhook_keys
+from reference_product.server import ProductServer
+from reference_product.webhook_keys import pin_webhook_keys
 
 SCENARIOS: dict[str, ModuleType] = {
     "happy_path": happy_path,

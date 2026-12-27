@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import math
 import os
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
-from typing import Any, TypedDict, Unpack
+from typing import Any, Unpack
 from weakref import ReferenceType, ref
 
 import httpx
@@ -33,11 +33,13 @@ from topup_client.models import (
 )
 from topup_client.types import UNSET, Unset
 from topup_sdk import TopupClient, export_account, sign_treasury_challenge
+from topup_sdk._core import _paginate  # noqa: F401 (stays importable from here)
 from topup_sdk._origin import normalize_origin
-from topup_sdk.client import Metadata, _paginate
+from topup_sdk.client import Metadata
 
 from ._errors import ConfigurationError, ResponseValidationError
 from ._pins import Pins, PinsError, key_livemode, parse_pins
+from ._resource import RequestOptions, Resource, _iterate, _request_options
 from ._types import (
     DepositAddressStatus,
     DepositStatus,
@@ -47,24 +49,6 @@ from ._types import (
     TreasuryStatus,
 )
 from ._webhook import SignatureVerificationError, Webhook
-
-
-class RequestOptions(TypedDict, total=False):
-    request_deadline: float | None
-    upgrade_tolerance: bool | None
-
-
-def _request_options(options: RequestOptions) -> RequestOptions:
-    for key in options:
-        if key not in RequestOptions.__optional_keys__:
-            raise TypeError(f"unexpected keyword argument {key!r}")
-    return options
-
-
-def _iterate(
-    page_fn: Callable[..., dict[str, Any]], starting_after: str | None, **filters: Any
-) -> Iterator[Any]:
-    return _paginate(lambda cursor: page_fn(starting_after=cursor, **filters), starting_after)
 
 
 class PhalaPay:
@@ -206,10 +190,7 @@ class PhalaPay:
         self.close()
 
 
-class AccountResource:
-    def __init__(self, client: TopupClient) -> None:
-        self._client = client
-
+class AccountResource(Resource):
     def retrieve(
         self,
         **options: Unpack[RequestOptions],
@@ -260,10 +241,7 @@ class AccountResource:
         )
 
 
-class PaymentSettingsResource:
-    def __init__(self, client: TopupClient) -> None:
-        self._client = client
-
+class PaymentSettingsResource(Resource):
     def retrieve(
         self,
         **options: Unpack[RequestOptions],
@@ -293,10 +271,7 @@ class PaymentSettingsResource:
         )
 
 
-class ConfigResource:
-    def __init__(self, client: TopupClient) -> None:
-        self._client = client
-
+class ConfigResource(Resource):
     def retrieve(
         self,
         **options: Unpack[RequestOptions],
@@ -307,13 +282,13 @@ class ConfigResource:
         )
 
 
-class Quotes:
+class Quotes(Resource):
     def __init__(
         self,
         client: TopupClient,
         issued_quotes: dict[int, tuple[ReferenceType[Quote], str | None]],
     ) -> None:
-        self._client = client
+        super().__init__(client)
         self._issued_quotes = issued_quotes
 
     def create(
@@ -455,10 +430,7 @@ class Quotes:
         )
 
 
-class Deposits:
-    def __init__(self, client: TopupClient) -> None:
-        self._client = client
-
+class Deposits(Resource):
     # Before `list`, whose name would shadow the builtin in later annotations.
     def retrieve(
         self,
@@ -560,7 +532,7 @@ class Deposits:
         )
 
 
-class DepositAddresses:
+class DepositAddresses(Resource):
     """A customer's persistent deposit address: one address for every supported token on every
     supported network. Show it like a bank account number; any amount of a supported token sent
     to it is credited at the market rate when it arrives. `networks` lists each chain's address
@@ -570,9 +542,6 @@ class DepositAddresses:
     `topup_sdk.deposit_address(...)` recomputes any version offline from its salt inputs and a
     network's treasury.
     """
-
-    def __init__(self, client: TopupClient) -> None:
-        self._client = client
 
     def create(
         self,
@@ -686,10 +655,7 @@ class DepositAddresses:
         )
 
 
-class Refunds:
-    def __init__(self, client: TopupClient) -> None:
-        self._client = client
-
+class Refunds(Resource):
     def create(
         self,
         *,
@@ -816,10 +782,7 @@ class Refunds:
         )
 
 
-class BalanceResource:
-    def __init__(self, client: TopupClient) -> None:
-        self._client = client
-
+class BalanceResource(Resource):
     def retrieve(
         self,
         **options: Unpack[RequestOptions],
@@ -830,14 +793,11 @@ class BalanceResource:
         )
 
 
-class Sweeps:
+class Sweeps(Resource):
     """Sweeps: finalized `Flushed` events that moved a forwarder's balance to its treasury.
     Build the `flush` calls offline with `topup_sdk.flush_transactions` from
     `forwarders.list(sweepable=token)`, and for a Safe treasury write them with
     `topup_sdk.safe_batch`."""
-
-    def __init__(self, client: TopupClient) -> None:
-        self._client = client
 
     def list(
         self,
@@ -880,10 +840,7 @@ class Sweeps:
         )
 
 
-class Forwarders:
-    def __init__(self, client: TopupClient) -> None:
-        self._client = client
-
+class Forwarders(Resource):
     def list(
         self,
         *,
@@ -931,13 +888,10 @@ class Forwarders:
         )
 
 
-class Treasuries:
+class Treasuries(Resource):
     """Treasuries, proven through the API (design D10): an EOA signs the challenge with
     `set_eoa`; a Safe's owners sign it as a Safe message and `create` submits it
     (docs/integration.md, "Set a Safe as treasury")."""
-
-    def __init__(self, client: TopupClient) -> None:
-        self._client = client
 
     def challenge(
         self,
@@ -1072,10 +1026,7 @@ class Treasuries:
         )
 
 
-class ApiKeys:
-    def __init__(self, client: TopupClient) -> None:
-        self._client = client
-
+class ApiKeys(Resource):
     def create(
         self,
         *,
@@ -1167,10 +1118,7 @@ class ApiKeys:
         )
 
 
-class WebhookEndpoints:
-    def __init__(self, client: TopupClient) -> None:
-        self._client = client
-
+class WebhookEndpoints(Resource):
     def create(
         self,
         *,
@@ -1275,11 +1223,8 @@ class WebhookEndpoints:
         )
 
 
-class Events:
+class Events(Resource):
     """Events of this mode: every webhook ever sent, and the account's audit log."""
-
-    def __init__(self, client: TopupClient) -> None:
-        self._client = client
 
     def retrieve(
         self,
