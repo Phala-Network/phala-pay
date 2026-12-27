@@ -5,7 +5,6 @@
 
 mod account;
 mod api_key;
-pub(crate) mod cents;
 mod deposit;
 mod payment;
 mod payment_settings;

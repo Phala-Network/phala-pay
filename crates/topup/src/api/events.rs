@@ -271,9 +271,8 @@ fn select(scope: Scope) -> QueryBuilder<Postgres> {
     builder
 }
 
-/// The row as the API shows it: its `data` as recorded with the change and as its webhooks send it.
-fn event_object(mut row: EventRow) -> ApiResult<EventObjectResponse> {
-    crate::objects::cents::cap(&mut row.data);
+/// The row as the API shows it: its `data` as recorded with the change.
+fn event_object(row: EventRow) -> ApiResult<EventObjectResponse> {
     let data = serde_json::from_value::<EventData>(row.data).map_err(|error| {
         tracing::error!(event_id = %crate::ids::format(crate::ids::EVENT, row.id), %error, "a stored event has no object");
         ApiError::internal()

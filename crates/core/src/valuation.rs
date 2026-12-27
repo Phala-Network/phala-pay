@@ -5,9 +5,7 @@ use std::fmt;
 
 use alloy_primitives::{Address, U512};
 
-use crate::money::{
-    AtomicAmount, Bps, CreditError, MAX_CENTS, MinorAmount, PRICE_SCALE, ScaledPrice, credit,
-};
+use crate::money::{AtomicAmount, Bps, CreditError, MinorAmount, PRICE_SCALE, ScaledPrice, credit};
 use crate::route::{AssetConfig, PricingConfig, UNIT_DECIMALS};
 
 const BASIS_POINTS: u128 = 10_000;
@@ -294,9 +292,6 @@ pub fn value_deposit(
     let credit_minor = credit(amount, spot_price, route.asset.decimals, UNIT_DECIMALS)?;
     if credit_minor.value() < route.min_credit_minor {
         return Err(ValuationError::BelowMinimum);
-    }
-    if credit_minor.value() > MAX_CENTS {
-        return Err(CreditError::OutOfRange.into());
     }
     Ok(Valuation {
         price: spot_price,
@@ -961,25 +956,6 @@ mod tests {
                 &route.valuation(),
                 None,
             ),
-            Err(ValuationError::Credit(CreditError::OutOfRange))
-        );
-
-        // A credit above the largest integer JavaScript reads exactly cannot be sent.
-        let at_one_dollar = |cents: u64| {
-            value_deposit(
-                AtomicAmount::new(U256::from(cents)),
-                price(PRICE_SCALE_FACTOR),
-                &route.valuation(),
-                None,
-            )
-            .map(|valuation| valuation.credit_minor.value())
-        };
-        assert_eq!(
-            at_one_dollar(9_007_199_254_740_991),
-            Ok(9_007_199_254_740_991)
-        );
-        assert_eq!(
-            at_one_dollar(9_007_199_254_740_992),
             Err(ValuationError::Credit(CreditError::OutOfRange))
         );
     }

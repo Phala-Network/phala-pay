@@ -569,21 +569,18 @@
           "default": {
             "description": "The value when you set none.",
             "format": "int64",
-            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "max": {
             "description": "The highest value you may set.",
             "format": "int64",
-            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "min": {
             "description": "The lowest value you may set.",
             "format": "int64",
-            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           }
@@ -779,7 +776,6 @@
           "amount": {
             "description": "Credit in the currency's minor unit.",
             "format": "int64",
-            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -790,7 +786,6 @@
           "amount_credited": {
             "description": "While `credited`: the credit of the payment in the currency's minor unit, the credited\ndeposit's `amount`. It differs from `amount` for a payment valued at spot (another amount,\nor paid late); otherwise `null`.",
             "format": "int64",
-            "maximum": 9007199254740991,
             "minimum": 0,
             "type": [
               "integer",
@@ -976,14 +971,12 @@
           "max_open_amount_per_account": {
             "description": "Cap on the credit of your open quotes in this mode, in cents. Test-mode quotes never\ncount against live mode's cap.",
             "format": "int64",
-            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "max_open_amount_per_customer": {
             "description": "Cap on the credit of one customer's open quotes, in cents; no single quote can exceed it.",
             "format": "int64",
-            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -1053,7 +1046,6 @@
           "min_amount": {
             "description": "Minimum credit in cents, for quotes and deposits; smaller deposits are not credited.",
             "format": "int64",
-            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -1497,7 +1489,6 @@
           "amount": {
             "description": "Credit in the currency's minor unit (cents), once valued.",
             "format": "int64",
-            "maximum": 9007199254740991,
             "minimum": 0,
             "type": [
               "integer",
@@ -1511,7 +1502,6 @@
           "amount_refunded": {
             "description": "Cents of `amount` its succeeded refunds take back: `amount` times `amount_refunded_atomic`\nover `amount_atomic`, rounded down, so it never exceeds the refunded share, and all of\n`amount` once fully refunded. Computed from the cumulative refunded amount, it only grows.\n`0` without `amount`.",
             "format": "int64",
-            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -1522,7 +1512,6 @@
           "amount_reversed": {
             "description": "Cents of `amount` the reversal takes back: `amount` once `status` is `reversed` (a\ndeposit is refunded only once final, and a final deposit is never reversed, so a reversed\ndeposit has no refunds); `0` otherwise.",
             "format": "int64",
-            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -1897,7 +1886,6 @@
           "min_amount": {
             "description": "Minimum per-transfer credit at view time, in the account currency's minor units (USD cents).\nEnforced independently of the atomic bounds; smaller spot-valued deposits are not credited.\nAlways populated from resolved terms in merchant and client deposit-address views;\nomitted (never null) in the admin restore response, which ignores held payment settings.",
             "format": "int64",
-            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -3341,7 +3329,6 @@
           "amount": {
             "description": "Credit in the currency's minor unit.",
             "format": "int64",
-            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -3647,7 +3634,6 @@
           "min_amount": {
             "description": "Minimum credit in cents of a payment valued at spot.",
             "format": "int64",
-            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },

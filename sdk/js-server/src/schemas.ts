@@ -383,17 +383,14 @@ export const schemas: Record<string, Schema> = {
   "BoundsU64": {
     "properties": {
       "default": {
-        "maximum": 9007199254740991,
         "minimum": 0,
         "type": "integer"
       },
       "max": {
-        "maximum": 9007199254740991,
         "minimum": 0,
         "type": "integer"
       },
       "min": {
-        "maximum": 9007199254740991,
         "minimum": 0,
         "type": "integer"
       }
@@ -534,7 +531,6 @@ export const schemas: Record<string, Schema> = {
         "type": "string"
       },
       "amount": {
-        "maximum": 9007199254740991,
         "minimum": 0,
         "type": "integer"
       },
@@ -542,7 +538,6 @@ export const schemas: Record<string, Schema> = {
         "type": "string"
       },
       "amount_credited": {
-        "maximum": 9007199254740991,
         "minimum": 0,
         "type": [
           "integer",
@@ -667,12 +662,10 @@ export const schemas: Record<string, Schema> = {
         "type": "boolean"
       },
       "max_open_amount_per_account": {
-        "maximum": 9007199254740991,
         "minimum": 0,
         "type": "integer"
       },
       "max_open_amount_per_customer": {
-        "maximum": 9007199254740991,
         "minimum": 0,
         "type": "integer"
       },
@@ -726,7 +719,6 @@ export const schemas: Record<string, Schema> = {
         "type": "string"
       },
       "min_amount": {
-        "maximum": 9007199254740991,
         "minimum": 0,
         "type": "integer"
       },
@@ -1004,7 +996,6 @@ export const schemas: Record<string, Schema> = {
         ]
       },
       "amount": {
-        "maximum": 9007199254740991,
         "minimum": 0,
         "type": [
           "integer",
@@ -1015,7 +1006,6 @@ export const schemas: Record<string, Schema> = {
         "type": "string"
       },
       "amount_refunded": {
-        "maximum": 9007199254740991,
         "minimum": 0,
         "type": "integer"
       },
@@ -1023,7 +1013,6 @@ export const schemas: Record<string, Schema> = {
         "type": "string"
       },
       "amount_reversed": {
-        "maximum": 9007199254740991,
         "minimum": 0,
         "type": "integer"
       },
@@ -1294,7 +1283,6 @@ export const schemas: Record<string, Schema> = {
         "type": "string"
       },
       "min_amount": {
-        "maximum": 9007199254740991,
         "minimum": 0,
         "type": "integer"
       },
@@ -2058,7 +2046,6 @@ export const schemas: Record<string, Schema> = {
         "type": "string"
       },
       "amount": {
-        "maximum": 9007199254740991,
         "minimum": 0,
         "type": "integer"
       },
@@ -2254,7 +2241,6 @@ export const schemas: Record<string, Schema> = {
         "type": "string"
       },
       "min_amount": {
-        "maximum": 9007199254740991,
         "minimum": 0,
         "type": "integer"
       },

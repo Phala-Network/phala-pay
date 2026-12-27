@@ -76,8 +76,6 @@ pub struct Deposit {
     /// Token amount in base units, as a decimal string.
     pub amount_atomic: String,
     /// Credit in the currency's minor unit (cents), once valued.
-    #[serde(serialize_with = "crate::objects::cents::serialize_option")]
-    #[schema(maximum = 9007199254740991_u64)]
     pub amount: Option<u64>,
     /// `usd`.
     pub currency: String,
@@ -115,14 +113,10 @@ pub struct Deposit {
     /// over `amount_atomic`, rounded down, so it never exceeds the refunded share, and all of
     /// `amount` once fully refunded. Computed from the cumulative refunded amount, it only grows.
     /// `0` without `amount`.
-    #[serde(serialize_with = "crate::objects::cents::serialize")]
-    #[schema(maximum = 9007199254740991_u64)]
     pub amount_refunded: u64,
     /// Cents of `amount` the reversal takes back: `amount` once `status` is `reversed` (a
     /// deposit is refunded only once final, and a final deposit is never reversed, so a reversed
     /// deposit has no refunds); `0` otherwise.
-    #[serde(serialize_with = "crate::objects::cents::serialize")]
-    #[schema(maximum = 9007199254740991_u64)]
     pub amount_reversed: u64,
     /// The reversed deposit whose place this one took, `dep_…`: its transaction was re-included
     /// before finality against other state (a router or swap output), and the transfer at the same

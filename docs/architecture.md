@@ -393,7 +393,7 @@ deposit to the payment settings of its account and mode (§9).
 Credit: `exp = asset_decimals + price_scale − unit_decimals`, where `unit_decimals` is 2 on every
 route (credit is USD cents, the API's `amount`; a route file cannot set it),
 `credit_minor = floor(amount_atomic × price_scaled / 10^exp)` (multiply when `exp < 0`),
-512-bit intermediate, checked to be at most 2^53 − 1 cents (exact in JavaScript) or `rejected(out_of_range)`. Property tests:
+512-bit intermediate, checked into `u64` or `rejected(out_of_range)`. Property tests:
 monotone; splitting into `n` parts loses at most `n − 1` minor units.
 
 ## 7. States and pump

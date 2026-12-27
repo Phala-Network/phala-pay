@@ -9,7 +9,7 @@ use anyhow::{Context, Result, ensure};
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 use topup::routes::RouteSet;
-use topup_core::money::AtomicAmount;
+use topup_core::money::{AtomicAmount, MAX_CENTS};
 use topup_core::route::{Confirmations, RouteFile};
 
 use crate::support::api::{self, Api, Merchant};
@@ -698,142 +698,60 @@ async fn a_merchant_pauses_its_own_quotes_and_never_lifts_the_operators_pause() 
     .await
 }
 
-/// The largest integer JavaScript reads exactly, and so the largest amount in cents of the API.
-const MAX_CENTS: u64 = 9_007_199_254_740_991;
-
-/// An amount in cents above [`MAX_CENTS`] is refused, and one v0.15.0 stored is sent as
-/// [`MAX_CENTS`].
+/// JavaScript reads integers exactly only up to 2^53 - 1, so no request sets a larger amount.
 #[tokio::test]
-async fn no_amount_in_cents_exceeds_what_javascript_reads_exactly() -> Result<()> {
+async fn an_amount_above_what_javascript_reads_exactly_is_refused() -> Result<()> {
     with_database(async |database| {
-        let pool = &database.app_pool;
-        let owner = &database.owner_pool;
-        let fixture = Fixture::new(pool).await?;
-        let terms = |min_amount: u64| {
-            json!({"chains": [{"chain_id": 1,
-                               "assets": [{"asset": "pha", "min_amount": min_amount}]}]})
-        };
-        let error = fixture
-            .live
-            .post("/v1/payment_settings", &terms(MAX_CENTS + 1))
-            .await?
-            .refused(StatusCode::BAD_REQUEST, "parameter_invalid")?;
-        ensure!(
-            error["param"] == "chains[0][assets][0][min_amount]",
-            "{error}"
-        );
-        let saved = fixture
-            .live
-            .post_keyed("/v1/payment_settings", &terms(MAX_CENTS), "largest")
-            .await?
-            .ok()?;
-        ensure!(saved["available"][0]["assets"][0]["min_amount"]["max"] == MAX_CENTS);
+        let fixture = Fixture::new(&database.app_pool).await?;
         fixture.accept_the_live_route().await?;
-        let quote = json!({"client_reference_id": "team-42", "amount": MAX_CENTS + 1,
-                           "currency": "usd", "chain_id": 1, "asset": "pha"});
-        fixture
-            .live
-            .post("/v1/quotes", &quote)
-            .await?
-            .refused(StatusCode::BAD_REQUEST, "amount_too_large")?;
+        let above = MAX_CENTS + 1;
         let account = format!("/v1/admin/accounts/{}", fixture.account.public_id);
-        for (change, param) in [
+        let live = &fixture.live;
+        for (answer, param) in [
             (
-                json!({"max_unfinalized_credit": MAX_CENTS + 1}),
+                live.post(
+                    "/v1/payment_settings",
+                    &json!({"chains": [
+                    {"chain_id": 1, "assets": [{"asset": "pha", "min_amount": above}]}]}),
+                )
+                .await?,
+                "chains[0][assets][0][min_amount]",
+            ),
+            (
+                live.post(
+                    "/v1/quotes",
+                    &json!({"client_reference_id": "team-42",
+                    "amount": above, "currency": "usd", "chain_id": 1, "asset": "pha"}),
+                )
+                .await?,
+                "amount",
+            ),
+            (
+                fixture
+                    .api
+                    .admin_post(
+                        &account,
+                        &json!({"reason": "typo",
+                    "max_unfinalized_credit": above}),
+                    )
+                    .await?,
                 "max_unfinalized_credit",
             ),
             (
-                json!({"limits": {"livemode": true,
-                                  "max_open_amount_per_account": MAX_CENTS + 1}}),
+                fixture
+                    .api
+                    .admin_post(
+                        &account,
+                        &json!({"reason": "typo",
+                    "limits": {"livemode": true, "max_open_amount_per_account": above}}),
+                    )
+                    .await?,
                 "limits.max_open_amount_per_account",
             ),
         ] {
-            let mut change = change;
-            change["reason"] = json!("no limit");
-            let body = fixture
-                .api
-                .admin_post(&account, &change)
-                .await?
-                .expect(StatusCode::BAD_REQUEST)?
-                .body;
+            let body = answer.expect(StatusCode::BAD_REQUEST)?.body;
             ensure!(body["error"]["param"] == param, "{body}");
         }
-
-        // What v0.15.0 could store: a revision, its event, a saved response, and the caps.
-        let mut document = topup::payment_config::Document::accepting_all(&fixture.routes, true);
-        document.chains[0].assets[0].min_amount = Some(u64::MAX);
-        let revision = uuid::Uuid::new_v4();
-        sqlx::query(
-            "INSERT INTO payment_settings_revisions \
-                 (id, account_id, livemode, kind, document, created_by) \
-                 VALUES ($1, $2, true, 'configured', $3, 'system')",
-        )
-        .bind(revision)
-        .bind(fixture.account.id)
-        .bind(sqlx::types::Json(&document))
-        .execute(owner)
-        .await?;
-        sqlx::query(
-            "UPDATE payment_settings_state SET current_revision_id = $2 \
-             WHERE account_id = $1 AND livemode",
-        )
-        .bind(fixture.account.id)
-        .bind(revision)
-        .execute(owner)
-        .await?;
-        for statement in [
-            "UPDATE events SET data = jsonb_set(data, \
-                 '{object,available,0,assets,0,min_amount,max}', '18446744073709551615') \
-             WHERE account_id = $1 AND type = 'payment_settings.updated'",
-            "UPDATE idempotency_keys SET response = jsonb_set(response, \
-                 '{body,available,0,assets,0,min_amount,max}', '18446744073709551615') \
-             WHERE account_id = $1 AND key = 'largest'",
-            "INSERT INTO account_limits \
-                 (account_id, livemode, max_open_minor_account, max_open_minor_customer) \
-             VALUES ($1, true, 9223372036854775807, 9223372036854775807)",
-            // The admin view also needs the records of an account an operator created.
-            "UPDATE accounts SET max_unfinalized_credit = 9223372036854775807, \
-                 contact = '{\"name\": \"Merchant\", \"email\": \"security@merchant.example\"}', \
-                 due_diligence = '{\"reference\": \"DD-1\", \"reviewed_at\": \"2026-10-01\", \
-                                   \"reviewed_by\": \"ops\"}' \
-             WHERE id = $1",
-        ] {
-            let changed = sqlx::query(statement)
-                .bind(fixture.account.id)
-                .execute(owner)
-                .await?
-                .rows_affected();
-            ensure!(changed > 0, "{statement}");
-        }
-
-        let settings = fixture.live.get("/v1/payment_settings").await?.ok()?;
-        ensure!(
-            settings["chains"][0]["assets"][0]["min_amount"] == MAX_CENTS,
-            "{settings}"
-        );
-        let config = fixture.live.get("/v1/config").await?.ok()?;
-        ensure!(config["assets"][0]["min_amount"] == MAX_CENTS, "{config}");
-        ensure!(config["max_open_amount_per_account"] == MAX_CENTS);
-        ensure!(config["max_open_amount_per_customer"] == MAX_CENTS);
-        let events = fixture
-            .live
-            .get("/v1/events?type=payment_settings.updated")
-            .await?
-            .ok()?;
-        let events = events["data"].as_array().context("events")?;
-        ensure!(events.len() == 2);
-        for event in events {
-            let asset = &event["data"]["object"]["available"][0]["assets"][0];
-            ensure!(asset["min_amount"]["max"] == MAX_CENTS, "{event}");
-        }
-        let replay = fixture
-            .live
-            .post_keyed("/v1/payment_settings", &terms(MAX_CENTS), "largest")
-            .await?;
-        ensure!(replay.replayed() && replay.ok()? == saved);
-        let admin = fixture.api.admin_get(&account).await?.ok()?;
-        ensure!(admin["max_unfinalized_credit"] == MAX_CENTS, "{admin}");
-        ensure!(admin["limits"]["live"]["max_open_amount_per_account"] == MAX_CENTS);
         Ok(())
     })
     .await

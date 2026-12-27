@@ -137,8 +137,6 @@ pub struct ClientQuote {
     /// `expires_at` has passed.
     pub status: String,
     /// Credit in the currency's minor unit.
-    #[serde(serialize_with = "crate::objects::cents::serialize")]
-    #[schema(maximum = 9007199254740991_u64)]
     pub amount: u64,
     /// `usd`.
     pub currency: String,
@@ -182,8 +180,7 @@ pub struct ClientQuote {
     /// While `credited`: the credit of the payment in the currency's minor unit, the credited
     /// deposit's `amount`. It differs from `amount` for a payment valued at spot (another amount,
     /// or paid late); otherwise `null`.
-    #[serde(serialize_with = "crate::objects::cents::serialize_option")]
-    #[schema(required = true, maximum = 9007199254740991_u64)]
+    #[schema(required = true)]
     pub amount_credited: Option<u64>,
     /// Typical time from payment to credit, in seconds, at the confirmation the quote's payments
     /// are credited at, as `GET /v1/config` reports it.
@@ -369,9 +366,8 @@ pub struct DepositAddressAsset {
     /// Enforced independently of the atomic bounds; smaller spot-valued deposits are not credited.
     /// Always populated from resolved terms in merchant and client deposit-address views;
     /// omitted (never null) in the admin restore response, which ignores held payment settings.
-    #[serde(serialize_with = "crate::objects::cents::serialize_option")]
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[schema(value_type = u64, required = false, maximum = 9007199254740991_u64)]
+    #[schema(value_type = u64, required = false)]
     pub min_amount: Option<u64>,
     /// Inclusive minimum per-transfer deposit at view time, in atomic units as a decimal string.
     /// A zero atomic minimum does not waive the independent `min_amount` credit minimum.
@@ -477,12 +473,8 @@ pub struct Config {
     pub max_open_quotes: u64,
     /// Cap on the credit of your open quotes in this mode, in cents. Test-mode quotes never
     /// count against live mode's cap.
-    #[serde(serialize_with = "crate::objects::cents::serialize")]
-    #[schema(maximum = 9007199254740991_u64)]
     pub max_open_amount_per_account: u64,
     /// Cap on the credit of one customer's open quotes, in cents; no single quote can exceed it.
-    #[serde(serialize_with = "crate::objects::cents::serialize")]
-    #[schema(maximum = 9007199254740991_u64)]
     pub max_open_amount_per_customer: u64,
     /// One customer's quote creations in a rolling minute, from your payment settings.
     pub quote_creations_per_customer_per_minute: u64,
@@ -506,8 +498,6 @@ pub struct ConfigAsset {
     /// `spot` or `stablecoin`.
     pub pricing: String,
     /// Minimum credit in cents, for quotes and deposits; smaller deposits are not credited.
-    #[serde(serialize_with = "crate::objects::cents::serialize")]
-    #[schema(maximum = 9007199254740991_u64)]
     pub min_amount: u64,
     /// Minimum creditable deposit in base units, as a decimal string.
     pub min_deposit_atomic: String,
@@ -665,8 +655,6 @@ pub struct AccountResponse {
     pub paused_scopes: Vec<String>,
     /// Cap, in cents and per mode, on the credit of the account's deposits credited before they
     /// are final; a deposit past it is credited once final.
-    #[serde(serialize_with = "crate::objects::cents::serialize")]
-    #[schema(maximum = 9007199254740991_u64)]
     pub max_unfinalized_credit: u64,
     /// The account's caps per mode.
     pub limits: AccountLimits,

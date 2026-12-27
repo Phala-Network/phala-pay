@@ -17,12 +17,8 @@ pub struct Limits {
     /// Open quotes the account may hold in the mode.
     pub max_open_quotes: u64,
     /// Cap on the credit of the account's open quotes in the mode, in cents.
-    #[serde(serialize_with = "crate::objects::cents::serialize")]
-    #[schema(maximum = 9007199254740991_u64)]
     pub max_open_amount_per_account: u64,
     /// Cap on the credit of one customer's open quotes, in cents.
-    #[serde(serialize_with = "crate::objects::cents::serialize")]
-    #[schema(maximum = 9007199254740991_u64)]
     pub max_open_amount_per_customer: u64,
     /// Active deposit addresses the account may hold in the mode.
     pub max_active_deposit_addresses: u64,
@@ -114,6 +110,11 @@ pub async fn load(connection: &mut PgConnection, scope: Scope) -> Result<Limits,
     })
 }
 
+/// An amount of a request as stored; `None` above [`MAX_CENTS`].
+pub(crate) fn cents(value: u64) -> Option<i64> {
+    i64::try_from(value).ok().filter(|_| value <= MAX_CENTS)
+}
+
 /// Stores `change` for `scope`, keeping the columns it leaves absent.
 pub async fn update(
     connection: &mut PgConnection,
@@ -130,10 +131,7 @@ pub async fn update(
     };
     let amount = |value: Option<u64>, field: &'static str| {
         value
-            .map(|value| match i64::try_from(value) {
-                Ok(cents) if value <= MAX_CENTS => Ok(cents),
-                _ => Err(LimitsError::OutOfRange(field)),
-            })
+            .map(|value| cents(value).ok_or(LimitsError::OutOfRange(field)))
             .transpose()
     };
     sqlx::query(
