@@ -581,10 +581,8 @@ use fresh processing-time prices and screening uses the verified local lists at 
 ## 6. DB changes and N-1
 
 Fresh rounds use the existing daily budget table; on-demand check admission adds the expand-only
-`quote_checks` history table, with SELECT/INSERT application grants and retained rollback history. The compatibility
-floor remains `20261112000000` (production v0.13.5). For binary rollback use v0.13.5's retained
-configuration without `discovery.fresh_quote_rounds_per_day` or `discovery.quote_checks_per_day`; rollback/restore does not erase F
-usage, and re-upgrade continues from persisted claims.
+`quote_checks` history table, with SELECT/INSERT application grants and retained rollback
+history. Rollback/restore does not erase F usage, and re-upgrade continues from persisted claims.
 
 Schema additions are expand-only with safe defaults/nullable confirmation fields and preserve
 N-1 reads and writes; compatibility floor = N-1's maximum migration. The chain-read schema is:
@@ -620,7 +618,8 @@ N-1 safety:
 - N-1 never reads the new tables or columns. Rows N-1 inserts get NULL markers, so N re-covers
   their addresses and re-verifies their deposits. A cancel-requested quote is `open` with a past
   `expires_at`; N-1 expires it as `expired` (no money effect).
-- N writes no `rpc_*` table and keeps `cursors.scanned_block/time` at the common complete
+- N writes no `rpc_*` table (`20261227000000` drops the unused ones) and keeps
+  `cursors.scanned_block/time` at the common complete
   boundary across addresses, never ahead of coverage,
   `confirmed_block` = fast cursor, `backfilled`/`backfilled_through` only for caught-up addresses,
   deposits, `flushed`, `flush_failures` with today's semantics; N-1's own sweeps, reconciliation
@@ -643,8 +642,8 @@ Deleted:
   `transport.rs`, `metrics.rs`), `chain/evm/window.rs`; `EvmClient::from_group*`, `group()`,
   `independent_review_available`, `read_window`, member pinning, `KnownTransfer` reuse.
 - `crates/topup/src/rpc_groups.rs` (and `psl`); `rpc_runtime.rs` probes, acceptance, anchors,
-  recovery, availability monitor; `db/rpc.rs` except the `rpc_chain_state` start check and
-  `sweep_epoch`; CLI `topup rpc recover`/`resume`.
+  recovery, availability monitor; `db/rpc.rs` except the `rpc_chain_state` start check;
+  CLI `topup rpc recover`/`resume`.
 - `scanner/mod.rs` single-source backstop, review loop and address sweeps; `scanner/head.rs`
   phase-locked head loop and reorg-range replay; `reconciler/mod.rs` `missing_deposits*`;
   `pricing/chainlink.rs` `confirm_block`/`agreed_block`; refund `finalized_nonce` "dropped" path;

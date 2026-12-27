@@ -14,6 +14,17 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
 
 ## [Unreleased]
 
+### Upgrading from v0.15.0
+
+- Binary rollback to v0.15.0 with its original images and configuration is supported.
+
+### Removed
+
+- The `20261227000000` migration drops five database tables that no release since v0.10.0 reads or
+  writes: `rpc_config_acceptances`, `rpc_member_validations`, `rpc_watermarks`, `rpc_role_bindings`
+  and `scan_address_sweeps`. The compatibility floor rises to `20261113000000`, so binary rollback
+  below v0.13.6 requires a restore.
+
 ## [0.15.0] - 2026-12-24
 
 ### Breaking (operators)

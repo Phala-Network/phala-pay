@@ -756,13 +756,9 @@ const DOCUMENTED_GRANTS: &[(&str, &[&str])] = &[
     ("restore_deposit_tombstones", &["SELECT", "INSERT"]),
     // Plus `UPDATE` of its discard columns only, checked below.
     ("restore_delivered_credits", &["SELECT", "INSERT"]),
-    ("rpc_config_acceptances", &["SELECT", "INSERT"]),
-    ("rpc_member_validations", &["SELECT", "INSERT"]),
     ("rpc_chain_state", &["SELECT", "INSERT"]),
     ("rpc_window_reviews", &["SELECT", "INSERT"]),
-    ("rpc_watermarks", &["SELECT", "INSERT", "UPDATE"]),
     ("rpc_recoveries", &["SELECT"]),
-    ("rpc_role_bindings", &["SELECT", "INSERT"]),
     ("rpc_reorg_ranges", &["SELECT", "INSERT"]),
     ("_sqlx_migrations", &["SELECT"]),
     ("topup_migration_compatibility", &[]),
@@ -793,7 +789,6 @@ const DOCUMENTED_GRANTS: &[(&str, &[&str])] = &[
     ("deposit_addresses", OPERATIONAL),
     ("addresses", OPERATIONAL),
     ("cursors", OPERATIONAL),
-    ("scan_address_sweeps", OPERATIONAL),
     ("sanctions_list_snapshots", &["SELECT", "INSERT", "UPDATE"]),
     ("sanctions_list_addresses", &["SELECT", "INSERT"]),
     ("sanctions_manual_entries", &["SELECT", "INSERT", "UPDATE"]),
@@ -854,7 +849,6 @@ async fn application_role_privileges_match_the_documented_grants() -> Result<()>
             }
             for (table, columns) in [
                 ("custody_opening_jobs", vec![("attempts",true),("next_attempt_at",true),("start_block",false),("created_at",false)]),
-                ("rpc_member_validations", vec![("validated_at",true),("genesis_hash",false)]),
                 ("rpc_chain_state", vec![("frozen",true),("awaiting_anchor",true),("epoch",false),("recovery_pending",false)]),
                 ("rpc_window_reviews", vec![("reviewed_at",true),("reviewed_by",true),("replayed_at",true),("epoch",false),("request",false),("end_hash",false)]),
                 ("rpc_reorg_ranges", vec![("replayed_through",true),("from_block",false),("epoch",false)]),
@@ -1632,11 +1626,13 @@ async fn scale_indexes_resume_unrecorded_builds_and_round_trip() -> Result<()> {
             "SELECT count(*) FROM _sqlx_migrations m \
              JOIN topup_migration_compatibility c ON c.version=m.version AND c.checksum=m.checksum \
              WHERE m.version BETWEEN 20261029030000 AND 20261029030005 \
-               AND m.success AND c.compatibility_floor=20261112000000",
+               AND m.success AND c.compatibility_floor=20261113000000",
         )
         .fetch_one(pool)
         .await?;
         ensure!(compatible == 6, "scale migrations must use the declared compatibility floor");
+        // The scale migration's down drops scan_address_sweeps: restore it first.
+        db::MIGRATOR.undo(pool,20261113000000).await?;
         undo_legacy_indexes(pool,20261028000002).await?;
         ensure!(objects().await?.is_empty());
         // Queries shipped by the previous release still work with the old or new schema.
@@ -1694,7 +1690,7 @@ async fn service_indexes_resume_unrecorded_builds_and_round_trip() -> Result<()>
                 "SELECT count(*) FROM _sqlx_migrations m \
                  JOIN topup_migration_compatibility c ON c.version=m.version AND c.checksum=m.checksum \
                  WHERE m.version BETWEEN 20261029040000 AND 20261029040003 \
-                   AND m.success AND c.compatibility_floor=20261112000000",
+                   AND m.success AND c.compatibility_floor=20261113000000",
             )
             .fetch_one(pool)
             .await?;
@@ -1750,7 +1746,7 @@ async fn discovery_indexes_resume_completed_builds_with_expand_only_compatibilit
             "SELECT count(*) FROM _sqlx_migrations m JOIN topup_migration_compatibility c \
              ON c.version=m.version AND c.checksum=m.checksum \
              WHERE m.version IN (20261106000000,20261106000001) AND m.success \
-             AND c.compatibility_floor <= 20261112000000",
+             AND c.compatibility_floor <= 20261113000000",
         ).fetch_one(pool).await?;
         ensure!(compatible == 2, "discovery indexes must use the declared release floor");
         Ok::<_, anyhow::Error>(())
