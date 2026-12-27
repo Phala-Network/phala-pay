@@ -49,6 +49,7 @@ ALLOWED_RTO_S = 3600
 ARCHIVE_WINDOW_S = 30
 # What the crash drill's writer must commit, so that PostgreSQL is killed under real writes.
 MIN_CRASH_SAMPLES = 5
+SAMPLE_TIMEOUT_S = 30
 # Services only the service variant runs (deploy/compose.service.yaml).
 BACKGROUND_SERVICES = {"heartbeat", "backup", "smokescreen", "dstack-ingress"}
 INSERT_SAMPLE = """INSERT INTO heartbeat DEFAULT VALUES;
@@ -71,13 +72,15 @@ class Loss:
 
 def add_sample(stack: Stack, mode: str, returning: str = "id") -> str:
     """Commits one heartbeat and one marker, in one statement batch."""
-    return stack.sql(INSERT_SAMPLE.format(mode=mode) + returning).splitlines()[-1]
+    statement = INSERT_SAMPLE.format(mode=mode) + returning
+    return stack.sql(statement, timeout=SAMPLE_TIMEOUT_S).splitlines()[-1]
 
 
 @contextmanager
 def sampling(stack: Stack, mode: str, markers: list[int]) -> Iterator[None]:
     """Appends a committed marker to `markers` every second, until the block ends and at least
-    MIN_CRASH_SAMPLES are committed. Any failure of the writer fails the drill."""
+    MIN_CRASH_SAMPLES are committed. Any failure of the writer, or a sample that takes over
+    SAMPLE_TIMEOUT_S, fails the drill."""
     stopped = threading.Event()
     enough = len(markers) + MIN_CRASH_SAMPLES
 
