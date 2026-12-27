@@ -2,56 +2,33 @@
 //! head scan, reorg removal, the finalized hand-off, and the quote `payment` object. The head scan
 //! writes no events.
 
+use crate::support::api::{self, Api, Merchant};
+use crate::support::atomic;
+use crate::support::client_quote;
+use crate::support::fakes::DOLLAR_QUOTE;
+use crate::support::routes;
 use crate::support::sql;
+use std::collections::BTreeMap;
 use std::str::FromStr;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
-use alloy_primitives::{Address, B256, U256};
+use alloy_primitives::{Address, B256};
 use anyhow::{Context, Result, ensure};
-use async_trait::async_trait;
-use axum::body::to_bytes;
-use axum::http::{Method, StatusCode};
 use chrono::{DateTime, Utc};
-use ed25519_dalek::SigningKey;
 use serde_json::{Value, json};
-use topup::api::{AppState, PublicOrigin, VerificationKey};
+use topup::api::AppState;
 use topup::db::NewPendingTransfer;
-use topup::locks::QuoteProvider;
-use topup::locks::pricing::ValidatedQuote;
-use topup::routes::RouteSet;
 use topup::scanner::{chain_routes, coverage_once, fast_once};
-use topup_adapters::attestation::DstackAttestor;
 use topup_adapters::chain::evm::{EvmClient, FinalizedReader};
-use topup_core::money::{AtomicAmount, PRICE_SCALE, ScaledPrice};
-use topup_core::route::RouteFile;
-use tower::ServiceExt;
 use uuid::Uuid;
 
 use crate::support::chain::{ANVIL_PRIVATE_KEY, Anvil, CHAIN_ID, forge_create, run_checked};
 use crate::support::seed::{self, NewAccount, NewAddress};
-use crate::support::{
-    TEST_ORIGIN, TestDatabase, merchant_request, public_key_base64, with_database,
-};
+use crate::support::{TestDatabase, with_database};
 
 const ANVIL_DEPLOYER: &str = "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266";
 /// With 32-slot epochs anvil reports `finalized = latest - 64`.
 const FINALITY_LAG: u64 = 64;
-
-struct FixedQuote;
-
-#[async_trait]
-impl QuoteProvider for FixedQuote {
-    async fn quote(
-        &self,
-        _route: &RouteFile,
-        _deadline: tokio::time::Instant,
-    ) -> Result<ValidatedQuote, Value> {
-        Ok(ValidatedQuote {
-            price: ScaledPrice::new(100_000_000, PRICE_SCALE).expect("fixed quote"),
-            evidence: json!({"mode": "spot"}),
-        })
-    }
-}
 
 #[tokio::test]
 async fn pending_transfers_are_display_only_until_final() -> Result<()> {
@@ -73,43 +50,19 @@ async fn run_scenario(database: &TestDatabase, anvil: &Anvil) -> Result<()> {
     let other_token = forge_create(&anvil.rpc_url, MOCK_ERC20, &[])?;
     anvil.mine(FINALITY_LAG + 2)?;
 
-    let route = test_route(token);
-    let route_set = Arc::new(RouteSet::new(vec![route.clone()]).map_err(anyhow::Error::msg)?);
+    let route = routes::in_cents(routes::test_mode(CHAIN_ID, token));
+    let route_set = api::route_set(vec![route.clone()]);
     let chain_routes = chain_routes(&route_set)
         .into_iter()
         .next()
         .context("one chain")?;
-    let admin_key = SigningKey::from_bytes(&[62; 32]);
-    let product_key = seed_account(pool).await?;
-    let app = topup::api::router(AppState {
-        pool: pool.clone(),
-        max_attached_pending_refunds_per_account: std::num::NonZeroU32::new(2)
-            .expect("positive account refund limit"),
-        max_attached_pending_refunds: std::num::NonZeroU32::new(2).expect("positive refund limit"),
-        max_refund_attachments_per_day: 1,
-        routes: Arc::clone(&route_set),
-        maintenance_keys: Vec::new(),
-        admin_key: VerificationKey::from_base64(
-            "admin/v1".to_owned(),
-            &public_key_base64(&admin_key),
-        )
-        .map_err(anyhow::Error::msg)?,
-        public_origin: PublicOrigin::parse(TEST_ORIGIN)?,
-        attestor: Arc::new(DstackAttestor::new()),
-        rate_lock_quotes: Arc::new(FixedQuote),
-        client_reads: Arc::default(),
-        rate_limits: Arc::default(),
-        hint_limits: Arc::default(),
-        transaction_hints: Arc::default(),
-        screening: Arc::new(topup::refunds::UnavailableDestinationScreener),
-        sanctions_rescreen: Arc::default(),
-        contract_signatures: Arc::new(topup::treasuries::UnavailableContractSignatures),
-    })
-    .0;
-    let api = Api {
-        app,
-        key: product_key,
-        quotes: std::sync::Mutex::default(),
+    let api = Checkout {
+        merchant: Api::new(AppState {
+            rate_lock_quotes: Arc::new(DOLLAR_QUOTE),
+            ..api::state(pool, Arc::clone(&route_set))
+        })
+        .merchant(&seed_account(pool).await?),
+        quotes: Mutex::default(),
     };
     let reader = FinalizedReader::new(Arc::new(EvmClient::new(&anvil.rpc_url)?));
     topup::checkpoint::advance(pool, CHAIN_ID, &reader, &reader).await?;
@@ -226,23 +179,27 @@ async fn run_scenario(database: &TestDatabase, anvil: &Anvil) -> Result<()> {
     ensure!(api.client_progress("checkout-1").await? == ("confirming".to_owned(), None));
     // A deposit reversed before finality is no payment; the page says it was reversed rather
     // than asking for a payment again.
-    sqlx::query("UPDATE deposits SET state = 'reversed' WHERE address_id = $1")
-        .bind(api.address_id(pool, "checkout-1").await?)
-        .execute(pool)
-        .await?;
+    sql::execute_for(
+        pool,
+        "UPDATE deposits SET state = 'reversed' WHERE address_id = $1",
+        api.address_id(pool, "checkout-1").await?,
+    )
+    .await?;
     ensure!(api.client_progress("checkout-1").await? == ("reversed".to_owned(), None));
     // Other assets and transfers outside this quote's window must not mark it reversed.
     let address_id = api.address_id(pool, "checkout-1").await?;
-    let (window_start, expires_at): (DateTime<Utc>, DateTime<Utc>) =
-        sqlx::query_as("SELECT window_start, expires_at FROM quotes WHERE address_id=$1")
-            .bind(address_id)
-            .fetch_one(pool)
-            .await?;
-    let canonical_time: DateTime<Utc> =
-        sqlx::query_scalar("SELECT block_time FROM deposits WHERE address_id=$1")
-            .bind(address_id)
-            .fetch_one(pool)
-            .await?;
+    let (window_start, expires_at): (DateTime<Utc>, DateTime<Utc>) = sql::row_for(
+        pool,
+        "SELECT window_start, expires_at FROM quotes WHERE address_id=$1",
+        address_id,
+    )
+    .await?;
+    let canonical_time: DateTime<Utc> = sql::value_for(
+        pool,
+        "SELECT block_time FROM deposits WHERE address_id=$1",
+        address_id,
+    )
+    .await?;
     for (asset, block_time) in [
         (Address::repeat_byte(0xee), canonical_time),
         (token, window_start),
@@ -283,11 +240,17 @@ async fn run_scenario(database: &TestDatabase, anvil: &Anvil) -> Result<()> {
             payment["status"] == "seen"
                 && payment["amount_atomic"] == "100"
                 && payment["matches_quote"] == true,
-            "{lock_ref} does not show the payment that consumes it: {payment}; window=({}, {}]; pending block times={:?}",
-            quote["window_start"], quote["expires_at"],
+            "{lock_ref} does not show the payment that consumes it: {payment}; window=({}, \
+                {}]; pending block times={:?}",
+            quote["window_start"],
+            quote["expires_at"],
             sqlx::query_scalar::<_, DateTime<Utc>>(
-                "SELECT block_time FROM pending_transfers WHERE address_id=$1 ORDER BY block_number",
-            ).bind(api.address_id(pool, lock_ref).await?).fetch_all(pool).await?
+                "SELECT block_time FROM pending_transfers WHERE address_id=$1 ORDER BY \
+                    block_number",
+            )
+            .bind(api.address_id(pool, lock_ref).await?)
+            .fetch_all(pool)
+            .await?
         );
     }
 
@@ -298,15 +261,22 @@ async fn run_scenario(database: &TestDatabase, anvil: &Anvil) -> Result<()> {
     anvil.mine(FINALITY_LAG)?;
     topup::checkpoint::advance(pool, CHAIN_ID, &reader, &reader).await?;
     coverage_once(pool, &reader, &reader, &chain_routes).await?;
-    let underpayment: Uuid =
-        sqlx::query_scalar("SELECT id FROM deposits WHERE address_id = $1 AND amount_atomic = 50")
-            .bind(api.address_id(pool, "checkout-2").await?)
-            .fetch_one(pool)
-            .await?;
+    let underpayment: Uuid = sql::value_for(
+        pool,
+        "SELECT id FROM deposits WHERE address_id = $1 AND amount_atomic = 50",
+        api.address_id(pool, "checkout-2").await?,
+    )
+    .await?;
     let quote_id =
         topup::ids::parse(topup::ids::QUOTE, &api.id("checkout-2")?).context("quote id")?;
-    sqlx::query("UPDATE quotes SET status='consumed',consumed_by=$1,exposure_reserved=false,closed_at=now() WHERE id=$2")
-        .bind(underpayment).bind(quote_id).execute(pool).await?;
+    sqlx::query(
+        "UPDATE quotes SET status='consumed',consumed_by=$1,exposure_reserved=false,\
+        closed_at=now() WHERE id=$2",
+    )
+    .bind(underpayment)
+    .bind(quote_id)
+    .execute(pool)
+    .await?;
     sqlx::query("UPDATE deposits SET quote_id=$2 WHERE id=$1")
         .bind(underpayment)
         .bind(quote_id)
@@ -322,24 +292,20 @@ async fn run_scenario(database: &TestDatabase, anvil: &Anvil) -> Result<()> {
     let deposit_id = topup::ids::format(topup::ids::DEPOSIT, underpayment);
     let quote_id = api.id("checkout-2")?;
     let quote = api
-        .call(
-            Method::GET,
-            &format!("/v1/quotes/{quote_id}?expand[]=deposit"),
-            Value::Null,
-        )
-        .await?;
+        .merchant
+        .get(&format!("/v1/quotes/{quote_id}?expand[]=deposit"))
+        .await?
+        .ok()?;
     ensure!(quote["status"] == "complete", "{quote}");
     ensure!(
         quote["deposit"]["id"] == deposit_id && quote["deposit"]["quote"] == quote_id,
         "{quote}"
     );
     let deposit = api
-        .call(
-            Method::GET,
-            &format!("/v1/deposits/{deposit_id}?expand[]=quote"),
-            Value::Null,
-        )
-        .await?;
+        .merchant
+        .get(&format!("/v1/deposits/{deposit_id}?expand[]=quote"))
+        .await?
+        .ok()?;
     ensure!(
         deposit["quote"]["id"] == quote_id && deposit["quote"]["deposit"] == deposit_id,
         "{deposit}"
@@ -349,12 +315,10 @@ async fn run_scenario(database: &TestDatabase, anvil: &Anvil) -> Result<()> {
     // A cancelled lock credits every payment at spot, so none is in time or within tolerance.
     let cancelled = api.lock("checkout-4", anvil).await?;
     let id = api.id("checkout-4")?;
-    api.call(
-        Method::POST,
-        &format!("/v1/quotes/{id}/cancel"),
-        Value::Null,
-    )
-    .await?;
+    api.merchant
+        .post(&format!("/v1/quotes/{id}/cancel"), &Value::Null)
+        .await?
+        .ok()?;
     next_block_after(
         anvil,
         api.quote("checkout-4").await?["expires_at"]
@@ -381,26 +345,20 @@ async fn a_lagging_head_leaves_pending_rows_above_it() -> Result<()> {
 }
 
 async fn run_lagging_head_scenario(pool: &sqlx::PgPool) -> Result<()> {
-    let (account, customer) = seed::create_account_and_customer(
-        pool,
-        &NewAccount {
-            livemode: false,
-            ..NewAccount::named("watch")
-        },
-        "ws-0",
-    )
-    .await?;
+    let (account, customer) =
+        seed::create_account_and_customer(pool, &NewAccount::named("watch").in_test_mode(), "ws-0")
+            .await?;
     seed::accept_assets(pool, account.id, false, CHAIN_ID, &["pha"]).await?;
     let address_id = Uuid::new_v4();
     seed::insert_address(
         pool,
         &NewAddress {
             id: address_id,
-            customer_id: customer.id,
             chain_id: CHAIN_ID,
             route: "r".to_owned(),
             salt: B256::ZERO,
             address: Address::ZERO,
+            ..NewAddress::of(customer.id, 0)
         },
     )
     .await?;
@@ -418,7 +376,7 @@ async fn run_lagging_head_scenario(pool: &sqlx::PgPool) -> Result<()> {
         address_id,
         asset_contract: Address::repeat_byte(0x53),
         from_address: Address::repeat_byte(0x54),
-        amount_atomic: AtomicAmount::new(U256::from(1_u64)),
+        amount_atomic: atomic(1),
     };
     topup::db::commit_head_scan(pool, CHAIN_ID, 10, 60, std::slice::from_ref(&row)).await?;
     let lagging = topup::db::commit_head_scan(pool, CHAIN_ID, 10, 40, &[]).await?;
@@ -453,25 +411,25 @@ impl Ledger {
     }
 }
 
-struct Api {
-    app: axum::Router,
-    /// The account's test secret key.
-    key: String,
+/// The payer-facing side of one merchant's quotes.
+struct Checkout {
+    merchant: Merchant,
     /// Quote ids and client secrets by the test's name for them.
-    quotes: std::sync::Mutex<std::collections::BTreeMap<String, (String, String)>>,
+    quotes: Mutex<BTreeMap<String, (String, String)>>,
 }
 
-impl Api {
+impl Checkout {
     /// Creates a 100-cent quote for the named customer and returns its address.
     async fn lock(&self, name: &str, anvil: &Anvil) -> Result<Address> {
         let quote = self
-            .call(
-                Method::POST,
+            .merchant
+            .post(
                 "/v1/quotes",
-                json!({"client_reference_id": name, "amount": 100, "currency": "usd",
+                &json!({"client_reference_id": name, "amount": 100, "currency": "usd",
                        "chain_id": CHAIN_ID, "asset": "pha"}),
             )
-            .await?;
+            .await?
+            .ok()?;
         let id = quote["id"].as_str().context("quote id")?.to_owned();
         let secret = quote["client_secret"]
             .as_str()
@@ -505,18 +463,8 @@ impl Api {
 
     /// The payment progress the payer's page reads with the client secret.
     async fn client_progress(&self, name: &str) -> Result<(String, Option<u64>)> {
-        let (id, secret) = self.quote_entry(name)?;
-        let response = self
-            .app
-            .clone()
-            .oneshot(
-                axum::http::Request::get(format!("/v1/quotes/{id}?client_secret={secret}"))
-                    .body(axum::body::Body::empty())?,
-            )
-            .await?;
-        ensure!(response.status() == StatusCode::OK);
-        let quote: Value =
-            serde_json::from_slice(&to_bytes(response.into_body(), 1_048_576).await?)?;
+        let (_, secret) = self.quote_entry(name)?;
+        let quote = client_quote(&self.merchant.api, &secret).await?;
         Ok((
             quote["payment_status"]
                 .as_str()
@@ -528,43 +476,16 @@ impl Api {
 
     async fn address_id(&self, pool: &sqlx::PgPool, name: &str) -> Result<Uuid> {
         let quote = topup::ids::parse(topup::ids::QUOTE, &self.id(name)?).context("quote id")?;
-        Ok(
-            sqlx::query_scalar("SELECT address_id FROM quotes WHERE id = $1")
-                .bind(quote)
-                .fetch_one(pool)
-                .await?,
-        )
+        Ok(sql::value_for(pool, "SELECT address_id FROM quotes WHERE id = $1", quote).await?)
     }
 
     async fn quote(&self, name: &str) -> Result<Value> {
         let id = self.id(name)?;
-        self.call(Method::GET, &format!("/v1/quotes/{id}"), Value::Null)
-            .await
+        self.merchant.get(&format!("/v1/quotes/{id}")).await?.ok()
     }
 
     async fn payment(&self, name: &str) -> Result<Value> {
         Ok(self.quote(name).await?["payment"].clone())
-    }
-
-    async fn call(&self, method: Method, path: &str, body: Value) -> Result<Value> {
-        let body = if body.is_null() {
-            Vec::new()
-        } else {
-            serde_json::to_vec(&body)?
-        };
-        let response = self
-            .app
-            .clone()
-            .oneshot(merchant_request(method, path, body, &self.key))
-            .await?;
-        let status = response.status();
-        let bytes = to_bytes(response.into_body(), 1_048_576).await?;
-        ensure!(
-            status == StatusCode::OK,
-            "{path} returned {status}: {}",
-            String::from_utf8_lossy(&bytes)
-        );
-        Ok(serde_json::from_slice(&bytes)?)
     }
 }
 
@@ -577,48 +498,27 @@ async fn outbox_rows(pool: &sqlx::PgPool) -> Result<i64> {
 }
 
 async fn pending_block_time(pool: &sqlx::PgPool, tx_hash: &str) -> Result<DateTime<Utc>> {
-    Ok(
-        sqlx::query_scalar("SELECT block_time FROM pending_transfers WHERE tx_hash = $1")
-            .bind(tx_hash)
-            .fetch_one(pool)
-            .await?,
+    Ok(sql::value_for(
+        pool,
+        "SELECT block_time FROM pending_transfers WHERE tx_hash = $1",
+        tx_hash,
     )
+    .await?)
 }
 
 /// Seeds a test-mode account and its customer `ws-pending`; returns the account's test key.
 async fn seed_account(pool: &sqlx::PgPool) -> Result<String> {
     let (account, _) = seed::create_account_and_customer(
         pool,
-        &NewAccount {
-            livemode: false,
-            webhook_url: "https://product.test/webhooks".to_owned(),
-            ..NewAccount::named("phala-cloud")
-        },
+        &NewAccount::named("phala-cloud")
+            .in_test_mode()
+            .with_webhook("https://product.test/webhooks"),
         "ws-pending",
     )
     .await?;
     seed::set_treasury(pool, account.id, false, CHAIN_ID, seed::FIXTURE_TREASURY).await?;
     seed::accept_assets(pool, account.id, false, CHAIN_ID, &["pha"]).await?;
     Ok(seed::create_api_key(pool, account.id, false).await?)
-}
-
-fn test_route(token: Address) -> RouteFile {
-    let yaml = include_str!("../fixtures/phala-cloud-pha.yaml")
-        .replace("chain_id: 1", &format!("chain_id: {CHAIN_ID}"))
-        .replace("livemode: true", "livemode: false")
-        .replace(
-            "0x6c5bA91642F10282b576d91922Ae6448C9d52f4E",
-            &format!("{token:#x}"),
-        );
-    let mut route: RouteFile = serde_saphyr::from_str(&yaml).expect("route fixture");
-    route.asset.decimals = 2;
-    route.asset.quote_amount_decimals = 2;
-    route.merchant.quote_spread_bps =
-        topup_core::route::Bounded::at(topup_core::money::Bps::new(0).expect("zero bps"));
-    route.merchant.min_deposit_atomic =
-        topup_core::route::Bounded::at(AtomicAmount::new(U256::from(1_u64)));
-    route.merchant.min_amount = topup_core::route::Bounded::at(1);
-    route
 }
 
 const MOCK_ERC20: &str = "test/mocks/MockTokens.sol:MockERC20";

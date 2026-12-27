@@ -12,27 +12,45 @@ async fn observation_index_resumes_completed_concurrent_build() -> Result<()> {
         let pool = &database.owner_pool;
         let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations");
         let mut previous = sqlx::migrate::Migrator::new(directory.as_path()).await?;
-        previous.migrations.to_mut().retain(|m| m.version < 20261111000001);
+        previous
+            .migrations
+            .to_mut()
+            .retain(|m| m.version < 20261111000001);
         previous.run(pool).await?;
-        sqlx::query(include_str!("../../migrations/20261111000001_deposits_observed_day.up.sql"))
-            .execute(pool).await?;
+        sqlx::query(include_str!(
+            "../../migrations/20261111000001_deposits_observed_day.up.sql"
+        ))
+        .execute(pool)
+        .await?;
         let index = || async {
             sqlx::query_as::<_, (i64, bool)>(
                 "SELECT c.oid::bigint,i.indisvalid FROM pg_class c \
                  JOIN pg_index i ON i.indexrelid=c.oid WHERE c.relname='deposits_observed_day_idx'",
-            ).fetch_one(pool).await
+            )
+            .fetch_one(pool)
+            .await
         };
         let before = index().await?;
         ensure!(before.1);
         topup::db::migrate(pool).await?;
         topup::db::migrate(pool).await?;
-        ensure!(index().await? == before, "completed observation index was rebuilt");
-        let floor: i64 = sqlx::query_scalar(
-            "SELECT compatibility_floor FROM topup_migration_compatibility WHERE version=20261111000001",
-        ).fetch_one(pool).await?;
-        ensure!(floor == 20261113000000, "observation index must use the declared release floor");
+        ensure!(
+            index().await? == before,
+            "completed observation index was rebuilt"
+        );
+        let floor: i64 = sql::value(
+            pool,
+            "SELECT compatibility_floor FROM topup_migration_compatibility WHERE \
+                version=20261111000001",
+        )
+        .await?;
+        ensure!(
+            floor == 20261113000000,
+            "observation index must use the declared release floor"
+        );
         Ok::<_, anyhow::Error>(())
-    }).await
+    })
+    .await
 }
 
 #[tokio::test]

@@ -1,91 +1,31 @@
 //! Stripe-style `metadata` on quotes, deposits, and refunds, through the API and PostgreSQL.
 
+use crate::support::fakes::{CLEAR, DOLLAR_QUOTE};
 use crate::support::sql;
 use std::sync::Arc;
 
-use alloy_primitives::{Address, B256, U256};
+use alloy_primitives::{Address, B256};
 use anyhow::{Context, Result, ensure};
-use async_trait::async_trait;
-use axum::body::{Body, to_bytes};
-use axum::http::{Method, StatusCode};
-use chrono::Utc;
-use ed25519_dalek::SigningKey;
+use axum::http::StatusCode;
 use serde_json::{Map, Value, json};
-use topup::api::{AppState, PublicOrigin, VerificationKey};
+use topup::api::AppState;
 use topup::db::NewDeposit;
-use topup::locks::QuoteProvider;
-use topup::locks::pricing::ValidatedQuote;
-use topup_adapters::attestation::DstackAttestor;
 use topup_core::deposit::{DepositState, RejectReason};
 use topup_core::identity::deposit_id;
-use topup_core::money::{AtomicAmount, PRICE_SCALE, ScaledPrice};
-use topup_core::route::RouteFile;
-use tower::ServiceExt;
 use uuid::Uuid;
 
 use crate::support;
+use crate::support::api::{self, Answer, Api};
+use crate::support::routes;
 use crate::support::seed::{self, NewAccount};
-use crate::support::{TEST_ORIGIN, merchant_request, merchant_request_with_key, public_key_base64};
-
-struct FixedQuote;
-
-#[async_trait]
-impl QuoteProvider for FixedQuote {
-    async fn quote(
-        &self,
-        _route: &RouteFile,
-        _deadline: tokio::time::Instant,
-    ) -> Result<ValidatedQuote, Value> {
-        let price = ScaledPrice::new(100_000_000, PRICE_SCALE).map_err(|_| json!("price"))?;
-        Ok(ValidatedQuote {
-            price,
-            evidence: json!({ "mode": "spot" }),
-        })
-    }
-}
-
-/// The account's API client.
-struct Merchant {
-    app: axum::Router,
-    api_key: String,
-}
-
-impl Merchant {
-    async fn call(
-        &self,
-        method: Method,
-        path: &str,
-        body: &Value,
-        idempotency_key: Option<&str>,
-    ) -> Result<(StatusCode, Value)> {
-        let body = if body.is_null() {
-            Vec::new()
-        } else {
-            serde_json::to_vec(body)?
-        };
-        let request = match idempotency_key {
-            Some(key) => merchant_request_with_key(method, path, body, &self.api_key, key),
-            None => merchant_request(method, path, body, &self.api_key),
-        };
-        let response = self.app.clone().oneshot(request).await?;
-        let status = response.status();
-        let bytes = to_bytes(response.into_body(), 1_048_576).await?;
-        Ok((status, serde_json::from_slice(&bytes)?))
-    }
-
-    async fn ok(&self, method: Method, path: &str, body: &Value) -> Result<Value> {
-        let (status, answer) = self.call(method.clone(), path, body, None).await?;
-        ensure!(
-            status == StatusCode::OK,
-            "{method} {path}: {status} {answer}"
-        );
-        Ok(answer)
-    }
-}
 
 fn quote_body(metadata: Option<Value>) -> Value {
     let mut body = json!({
-        "client_reference_id": "team-42", "amount": 100, "currency": "usd", "chain_id": 1, "asset": "pha"
+        "client_reference_id": "team-42",
+        "amount": 100,
+        "currency": "usd",
+        "chain_id": 1,
+        "asset": "pha",
     });
     if let Some(metadata) = metadata {
         body["metadata"] = metadata;
@@ -116,13 +56,13 @@ fn invalid_metadata() -> Vec<(Value, String)> {
     ]
 }
 
-fn ensure_invalid(status: StatusCode, answer: &Value, param: &str) -> Result<()> {
-    ensure!(status == StatusCode::BAD_REQUEST, "{status} {answer}");
+/// The answer must refuse the parameter `param`.
+#[track_caller]
+fn ensure_invalid(answer: Answer, param: &str) -> Result<()> {
+    let error = answer.refused(StatusCode::BAD_REQUEST, "parameter_invalid")?;
     ensure!(
-        answer["error"]["type"] == "invalid_request_error"
-            && answer["error"]["code"] == "parameter_invalid"
-            && answer["error"]["param"] == param,
-        "{param}: {answer}"
+        error["type"] == "invalid_request_error" && error["param"] == param,
+        "{param}: {error}"
     );
     Ok(())
 }
@@ -132,42 +72,37 @@ async fn metadata_is_set_merged_unset_and_copied_from_deposit_address() -> Resul
     support::with_database(async |database| {
         let pool = &database.app_pool;
         seed::initialize_dual_chain(pool, 1).await?;
-        let account = seed::create_account(
+        let route = routes::in_cents(routes::pha());
+        let (_, key) = seed::merchant(
             pool,
-            &NewAccount {
-                webhook_url: "https://product.test/webhooks".to_owned(),
-                ..NewAccount::named("metadata")
-            },
+            &NewAccount::named("metadata").with_webhook("https://product.test/webhooks"),
+            &route,
         )
         .await?;
-        seed::set_treasury(pool, account.id, true, 1, seed::FIXTURE_TREASURY).await?;
-        seed::accept_routes(pool, account.id, true, &[&test_route()]).await?;
-        let route = test_route();
-        let merchant = Merchant {
-            app: router(pool, &route)?,
-            api_key: seed::create_api_key(pool, account.id, true).await?,
-        };
+        let merchant = Api::new(AppState {
+            rate_lock_quotes: Arc::new(DOLLAR_QUOTE),
+            screening: Arc::new(CLEAR),
+            ..api::state(pool, api::route_set(vec![route.clone()]))
+        })
+        .merchant(&key);
 
         for (metadata, param) in invalid_metadata() {
-            let (status, answer) = merchant
-                .call(
-                    Method::POST,
-                    "/v1/quotes",
-                    &quote_body(Some(metadata)),
-                    None,
-                )
-                .await?;
-            ensure_invalid(status, &answer, &param)?;
+            ensure_invalid(
+                merchant
+                    .post("/v1/quotes", &quote_body(Some(metadata)))
+                    .await?,
+                &param,
+            )?;
         }
         let quotes = sql::count(pool, "SELECT count(*) FROM quotes").await?;
         ensure!(quotes == 0);
 
         // Set on create; a key whose value is empty is not stored.
         let body = quote_body(Some(json!({ "order_id": "6735", "unset": "" })));
-        let (status, quote) = merchant
-            .call(Method::POST, "/v1/quotes", &body, Some("order-6735"))
-            .await?;
-        ensure!(status == StatusCode::OK, "{quote}");
+        let quote = merchant
+            .post_keyed("/v1/quotes", &body, "order-6735")
+            .await?
+            .ok()?;
         ensure!(
             quote["metadata"] == json!({ "order_id": "6735" }),
             "{quote}"
@@ -176,10 +111,11 @@ async fn metadata_is_set_merged_unset_and_copied_from_deposit_address() -> Resul
         let path = format!("/v1/quotes/{quote_id}");
 
         // An Idempotency-Key repeat must carry the same metadata.
-        let (status, repeat) = merchant
-            .call(Method::POST, "/v1/quotes", &body, Some("order-6735"))
-            .await?;
-        ensure!(status == StatusCode::OK && repeat["id"] == quote_id.as_str());
+        let repeat = merchant
+            .post_keyed("/v1/quotes", &body, "order-6735")
+            .await?
+            .ok()?;
+        ensure!(repeat["id"] == quote_id.as_str());
         ensure!(repeat["metadata"] == json!({ "order_id": "6735" }));
         // The repeat's secret replaced the first one.
         let client_secret = repeat["client_secret"]
@@ -187,68 +123,64 @@ async fn metadata_is_set_merged_unset_and_copied_from_deposit_address() -> Resul
             .context("secret")?
             .to_owned();
         let other = quote_body(Some(json!({ "order_id": "6736" })));
-        let (status, conflict) = merchant
-            .call(Method::POST, "/v1/quotes", &other, Some("order-6735"))
-            .await?;
+        let conflict = merchant
+            .post_keyed("/v1/quotes", &other, "order-6735")
+            .await?
+            .expect(StatusCode::BAD_REQUEST)?
+            .body;
         ensure!(
-            status == StatusCode::BAD_REQUEST && conflict["error"]["type"] == "idempotency_error",
+            conflict["error"]["type"] == "idempotency_error",
             "{conflict}"
         );
 
         // Updates merge: a value sets its key, `""` unsets it, other keys stay.
         let updated = merchant
-            .ok(
-                Method::POST,
+            .post(
                 &path,
                 &json!({ "metadata": { "cart": "9", "order_id": "" } }),
             )
-            .await?;
+            .await?
+            .ok()?;
         ensure!(updated["metadata"] == json!({ "cart": "9" }), "{updated}");
         ensure!(updated["id"] == quote_id.as_str() && updated["client_secret"].is_null());
-        let unchanged = merchant.ok(Method::POST, &path, &json!({})).await?;
+        let unchanged = merchant.post(&path, &json!({})).await?.ok()?;
         ensure!(unchanged["metadata"] == json!({ "cart": "9" }));
         let unchanged = merchant
-            .ok(Method::POST, &path, &json!({ "metadata": {} }))
-            .await?;
+            .post(&path, &json!({ "metadata": {} }))
+            .await?
+            .ok()?;
         ensure!(unchanged["metadata"] == json!({ "cart": "9" }));
         let updated = merchant
-            .ok(
-                Method::POST,
-                &path,
-                &json!({ "metadata": { "order_id": "6735" } }),
-            )
-            .await?;
+            .post(&path, &json!({ "metadata": { "order_id": "6735" } }))
+            .await?
+            .ok()?;
         let quoted = json!({ "cart": "9", "order_id": "6735" });
         ensure!(updated["metadata"] == quoted);
-        let read = merchant.ok(Method::GET, &path, &Value::Null).await?;
+        let read = merchant.get(&path).await?.ok()?;
         ensure!(read["metadata"] == quoted);
 
         for (metadata, param) in invalid_metadata() {
-            let (status, answer) = merchant
-                .call(Method::POST, &path, &json!({ "metadata": metadata }), None)
-                .await?;
-            ensure_invalid(status, &answer, &param)?;
+            ensure_invalid(
+                merchant
+                    .post(&path, &json!({ "metadata": metadata }))
+                    .await?,
+                &param,
+            )?;
         }
         // The 50-key limit applies to the merged metadata.
         let forty_nine: Map<String, Value> =
             (0..49).map(|n| (format!("k{n}"), json!("v"))).collect();
-        let (status, answer) = merchant
-            .call(
-                Method::POST,
-                &path,
-                &json!({ "metadata": forty_nine }),
-                None,
-            )
-            .await?;
-        ensure_invalid(status, &answer, "metadata")?;
-        let (status, answer) = merchant
-            .call(Method::POST, &path, &json!({ "amount": 5 }), None)
-            .await?;
-        ensure!(
-            status == StatusCode::BAD_REQUEST && answer["error"]["code"] == "parameter_unknown",
-            "{answer}"
-        );
-        let read = merchant.ok(Method::GET, &path, &Value::Null).await?;
+        ensure_invalid(
+            merchant
+                .post(&path, &json!({ "metadata": forty_nine }))
+                .await?,
+            "metadata",
+        )?;
+        merchant
+            .post(&path, &json!({ "amount": 5 }))
+            .await?
+            .refused(StatusCode::BAD_REQUEST, "parameter_unknown")?;
+        let read = merchant.get(&path).await?.ok()?;
         ensure!(
             read["metadata"] == quoted,
             "a refused update changes nothing"
@@ -257,15 +189,10 @@ async fn metadata_is_set_merged_unset_and_copied_from_deposit_address() -> Resul
         // The payer's view by client secret carries no metadata, as Stripe redacts it from
         // publishable-key reads.
         let public = merchant
-            .app
-            .clone()
-            .oneshot(
-                axum::http::Request::get(format!("{path}?client_secret={client_secret}"))
-                    .body(Body::empty())?,
-            )
-            .await?;
-        ensure!(public.status() == StatusCode::OK);
-        let public: Value = serde_json::from_slice(&to_bytes(public.into_body(), 65_536).await?)?;
+            .api
+            .public_get(&format!("{path}?client_secret={client_secret}"))
+            .await?
+            .ok()?;
         ensure!(public.get("metadata").is_none(), "{public}");
 
         // A transfer starts with address metadata; quote metadata is copied only on consumption.
@@ -276,77 +203,60 @@ async fn metadata_is_set_merged_unset_and_copied_from_deposit_address() -> Resul
                 .context("deposit address")?
         );
         merchant
-            .ok(Method::POST, &address_path, &json!({"metadata": quoted}))
-            .await?;
-        let address_id: Uuid = sqlx::query_scalar("SELECT address_id FROM quotes WHERE id = $1")
-            .bind(topup::ids::parse(topup::ids::QUOTE, &quote_id).context("quote id")?)
-            .fetch_one(pool)
-            .await?;
-        let tx_hash = B256::repeat_byte(0x81);
-        ensure!(
-            topup::db::insert_deposit(
-                pool,
-                &NewDeposit {
-                    chain_id: route.chain.chain_id,
-                    tx_hash,
-                    log_index: 0,
-                    receipt_log_index: 0,
-                    tx_from: Address::ZERO,
-                    tx_nonce: 0,
-                    is_final: true,
-                    block_number: 10,
-                    block_hash: B256::repeat_byte(0x82),
-                    block_time: Utc::now(),
-                    address_id,
-                    route: Some(route.route.clone()),
-                    route_version: Some(route.version),
-                    asset_contract: Address::repeat_byte(0x83),
-                    from_address: Address::repeat_byte(0x84),
-                    amount_atomic: AtomicAmount::new(U256::from(1_000_u64)),
-                    state: DepositState::Rejected,
-                    reason: Some(RejectReason::OutOfBounds),
-                    next_attempt_at: Utc::now(),
-                },
-            )
+            .post(&address_path, &json!({"metadata": quoted}))
             .await?
-        );
+            .ok()?;
+        let address_id: Uuid = sql::value_for(
+            pool,
+            "SELECT address_id FROM quotes WHERE id = $1",
+            topup::ids::parse(topup::ids::QUOTE, &quote_id).context("quote id")?,
+        )
+        .await?;
+        let tx_hash = B256::repeat_byte(0x81);
+        seed::insert_deposit(
+            pool,
+            &NewDeposit {
+                chain_id: route.chain.chain_id,
+                tx_hash,
+                block_number: 10,
+                asset_contract: Address::repeat_byte(0x83),
+                state: DepositState::Rejected,
+                reason: Some(RejectReason::OutOfBounds),
+                ..seed::new_deposit(address_id, 1)
+            },
+        )
+        .await?;
         let deposit = topup::ids::format(
             topup::ids::DEPOSIT,
             deposit_id(route.chain.chain_id, tx_hash, 0),
         );
         let deposit_path = format!("/v1/deposits/{deposit}");
-        let read = merchant
-            .ok(Method::GET, &deposit_path, &Value::Null)
-            .await?;
+        let read = merchant.get(&deposit_path).await?.ok()?;
         ensure!(read["metadata"] == quoted, "{read}");
-        let listed = merchant
-            .ok(Method::GET, "/v1/deposits", &Value::Null)
-            .await?;
+        let listed = merchant.get("/v1/deposits").await?.ok()?;
         ensure!(listed["data"][0]["metadata"] == quoted);
 
         // From then on the two are independent.
         let updated = merchant
-            .ok(
-                Method::POST,
+            .post(
                 &deposit_path,
                 &json!({ "metadata": { "fulfilled": "yes", "cart": "" } }),
             )
-            .await?;
+            .await?
+            .ok()?;
         let deposited = json!({ "fulfilled": "yes", "order_id": "6735" });
         ensure!(updated["metadata"] == deposited, "{updated}");
-        let read = merchant.ok(Method::GET, &path, &Value::Null).await?;
+        let read = merchant.get(&path).await?.ok()?;
         ensure!(read["metadata"] == quoted);
         let cleared = merchant
-            .ok(Method::POST, &path, &json!({ "metadata": "" }))
-            .await?;
+            .post(&path, &json!({ "metadata": "" }))
+            .await?
+            .ok()?;
         ensure!(cleared["metadata"] == json!({}));
         let read = merchant
-            .ok(
-                Method::GET,
-                &format!("{deposit_path}?expand[]=quote"),
-                &Value::Null,
-            )
-            .await?;
+            .get(&format!("{deposit_path}?expand[]=quote"))
+            .await?
+            .ok()?;
         ensure!(read["metadata"] == deposited && read["quote"].is_null());
 
         // Refunds: set on create, part of an Idempotency-Key repeat, updated like the others.
@@ -359,46 +269,46 @@ async fn metadata_is_set_merged_unset_and_copied_from_deposit_address() -> Resul
             })
         };
         for (metadata, param) in invalid_metadata() {
-            let (status, answer) = merchant
-                .call(Method::POST, "/v1/refunds", &refund_body(metadata), None)
-                .await?;
-            ensure_invalid(status, &answer, &param)?;
+            ensure_invalid(
+                merchant.post("/v1/refunds", &refund_body(metadata)).await?,
+                &param,
+            )?;
         }
         let body = refund_body(json!({ "reason": "duplicate" }));
-        let (status, refund) = merchant
-            .call(Method::POST, "/v1/refunds", &body, Some("refund-1"))
-            .await?;
-        ensure!(status == StatusCode::OK, "{refund}");
+        let refund = merchant
+            .post_keyed("/v1/refunds", &body, "refund-1")
+            .await?
+            .ok()?;
         ensure!(refund["metadata"] == json!({ "reason": "duplicate" }));
         let refund_id = refund["id"].as_str().context("refund id")?.to_owned();
-        let (status, repeat) = merchant
-            .call(Method::POST, "/v1/refunds", &body, Some("refund-1"))
-            .await?;
-        ensure!(status == StatusCode::OK && repeat["id"] == refund_id.as_str());
-        let (status, conflict) = merchant
-            .call(
-                Method::POST,
+        let repeat = merchant
+            .post_keyed("/v1/refunds", &body, "refund-1")
+            .await?
+            .ok()?;
+        ensure!(repeat["id"] == refund_id.as_str());
+        let conflict = merchant
+            .post_keyed(
                 "/v1/refunds",
                 &refund_body(json!({ "reason": "other" })),
-                Some("refund-1"),
+                "refund-1",
             )
-            .await?;
+            .await?
+            .expect(StatusCode::BAD_REQUEST)?
+            .body;
         ensure!(
-            status == StatusCode::BAD_REQUEST && conflict["error"]["type"] == "idempotency_error",
+            conflict["error"]["type"] == "idempotency_error",
             "{conflict}"
         );
         let refund_path = format!("/v1/refunds/{refund_id}");
         let updated = merchant
-            .ok(
-                Method::POST,
-                &refund_path,
-                &json!({ "metadata": { "ticket": "T-1" } }),
-            )
-            .await?;
+            .post(&refund_path, &json!({ "metadata": { "ticket": "T-1" } }))
+            .await?
+            .ok()?;
         ensure!(updated["metadata"] == json!({ "reason": "duplicate", "ticket": "T-1" }));
         let cleared = merchant
-            .ok(Method::POST, &refund_path, &json!({ "metadata": "" }))
-            .await?;
+            .post(&refund_path, &json!({ "metadata": "" }))
+            .await?
+            .ok()?;
         ensure!(cleared["metadata"] == json!({}));
 
         // An update of an object that does not exist is `404`.
@@ -417,18 +327,10 @@ async fn metadata_is_set_merged_unset_and_copied_from_deposit_address() -> Resul
             ),
             "/v1/quotes/not-an-id".to_owned(),
         ] {
-            let (status, answer) = merchant
-                .call(
-                    Method::POST,
-                    &missing,
-                    &json!({ "metadata": { "a": "b" } }),
-                    None,
-                )
-                .await?;
-            ensure!(
-                status == StatusCode::NOT_FOUND && answer["error"]["code"] == "resource_missing",
-                "{missing}: {answer}"
-            );
+            merchant
+                .post(&missing, &json!({ "metadata": { "a": "b" } }))
+                .await?
+                .refused(StatusCode::NOT_FOUND, "resource_missing")?;
         }
 
         // The database holds the same rules as the API.
@@ -462,51 +364,4 @@ async fn metadata_is_set_merged_unset_and_copied_from_deposit_address() -> Resul
         Ok(())
     })
     .await
-}
-
-fn router(pool: &sqlx::PgPool, route: &RouteFile) -> Result<axum::Router> {
-    let admin_key = SigningKey::from_bytes(&[89; 32]);
-    Ok(topup::api::router(AppState {
-        pool: pool.clone(),
-        max_attached_pending_refunds_per_account: std::num::NonZeroU32::new(2)
-            .expect("positive account refund limit"),
-        max_attached_pending_refunds: std::num::NonZeroU32::new(2).expect("positive refund limit"),
-        max_refund_attachments_per_day: 1,
-        routes: Arc::new(
-            topup::routes::RouteSet::new(vec![route.clone()]).map_err(anyhow::Error::msg)?,
-        ),
-        maintenance_keys: Vec::new(),
-        admin_key: VerificationKey::from_base64(
-            "admin/v1".to_owned(),
-            &public_key_base64(&admin_key),
-        )
-        .map_err(anyhow::Error::msg)?,
-        public_origin: PublicOrigin::parse(TEST_ORIGIN)?,
-        attestor: Arc::new(DstackAttestor::new()),
-        rate_lock_quotes: Arc::new(FixedQuote),
-        client_reads: Arc::default(),
-        rate_limits: Arc::default(),
-        hint_limits: Arc::default(),
-        transaction_hints: Arc::default(),
-        screening: Arc::new(support::ClearScreener),
-        sanctions_rescreen: Arc::default(),
-        contract_signatures: Arc::new(topup::treasuries::UnavailableContractSignatures),
-    })
-    .0)
-}
-
-fn test_route() -> RouteFile {
-    let mut route: RouteFile =
-        serde_saphyr::from_str(include_str!("../fixtures/phala-cloud-pha.yaml"))
-            .expect("route fixture");
-    route.asset.decimals = 2;
-    route.asset.quote_amount_decimals = 2;
-    route.merchant.quote_spread_bps =
-        topup_core::route::Bounded::at(topup_core::money::Bps::new(0).expect("zero bps"));
-    route.merchant.min_deposit_atomic =
-        topup_core::route::Bounded::at(AtomicAmount::new(U256::from(1_u64)));
-    route.merchant.max_deposit_atomic =
-        topup_core::route::Bounded::at(AtomicAmount::new(U256::from(1_000_000_u64)));
-    route.merchant.min_amount = topup_core::route::Bounded::at(1);
-    route
 }

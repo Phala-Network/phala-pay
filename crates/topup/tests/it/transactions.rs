@@ -1,13 +1,16 @@
 //! Hint endpoints and worker against independent typed RPC fixtures and isolated Postgres.
 
 use crate::support;
-use crate::support::seed::{self, NewAccount, NewAddress, NewCustomer};
+use crate::support::api::{self, Api};
+use crate::support::routes;
+use crate::support::seed::{self, NewAccount, NewAddress};
+use crate::support::server::Server;
 use crate::support::sql;
 use alloy_primitives::{Address, B256};
 use anyhow::{Context, Result, ensure};
 use axum::{
     Json, Router,
-    body::{Body, to_bytes},
+    body::Body,
     extract::{ConnectInfo, State},
     http::{Request, StatusCode},
     routing::post,
@@ -25,12 +28,8 @@ use std::{
 };
 use tokio_util::sync::CancellationToken;
 use topup::{api::AppState, chain_rpc::ChainRpc, hints::HintQueue, routes::RouteSet};
-use topup_adapters::{
-    attestation::DstackAttestor,
-    chain::evm::{ChainReader, EvmClient, FinalizedReader},
-};
-use topup_core::route::{Confirmations, RouteFile};
-use tower::ServiceExt;
+use topup_adapters::chain::evm::{ChainReader, EvmClient, FinalizedReader};
+use topup_core::route::Confirmations;
 use uuid::Uuid;
 
 const TX: &str = "0x4b6cf1a33019535930118d535e51966a0405d78874213f5e34e5df2eb223902f";
@@ -77,6 +76,20 @@ impl Rpc {
         }
     }
 }
+impl Rpc {
+    /// How many requests the endpoint got.
+    fn calls(&self) -> usize {
+        self.calls.load(Ordering::SeqCst)
+    }
+
+    fn asked(&self, method: &str) -> bool {
+        self.methods
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|asked| asked == method)
+    }
+}
 async fn rpc(State(state): State<Rpc>, Json(request): Json<Value>) -> Json<Value> {
     state.calls.fetch_add(1, Ordering::SeqCst);
     state
@@ -85,9 +98,11 @@ async fn rpc(State(state): State<Rpc>, Json(request): Json<Value>) -> Json<Value
         .unwrap()
         .push(request["method"].as_str().unwrap().into());
     if state.failure.load(Ordering::SeqCst) {
-        return Json(
-            json!({"jsonrpc":"2.0","id":request["id"],"error":{"code":-32603,"message":"fixture endpoint failure"}}),
-        );
+        return Json(json!({
+            "jsonrpc": "2.0",
+            "id": request["id"],
+            "error": {"code": -32603, "message": "fixture endpoint failure"},
+        }));
     }
     if request["method"] == "eth_getTransactionReceipt" {
         while state.receipt_gate.load(Ordering::SeqCst) {
@@ -125,26 +140,18 @@ impl Drop for Task {
         self.0.abort();
     }
 }
-async fn node(state: Rpc, label: &str) -> Result<(Arc<EvmClient>, Task)> {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
-    let client = EvmClient::new(&format!("http://{}", listener.local_addr()?))?
+async fn node(state: Rpc, label: &str) -> Result<(Arc<EvmClient>, Server)> {
+    let node = Server::start(Router::new().route("/", post(rpc)).with_state(state)).await?;
+    let client = EvmClient::new(&node.url)?
         .with_provider(label)
         .with_chain_id(CHAIN);
     // Readiness is normally established by startup self-tests, not the hint worker.
-    let server = tokio::spawn(async move {
-        axum::serve(
-            listener,
-            Router::new().route("/", post(rpc)).with_state(state),
-        )
-        .await
-        .unwrap();
-    });
     client.latest_head().await?;
-    Ok((Arc::new(client), Task(server)))
+    Ok((Arc::new(client), node))
 }
 struct Harness {
-    app: Router,
-    read_only_app: Router,
+    api: Api,
+    read_only: Api,
     queue: Arc<HintQueue>,
     routes: Arc<RouteSet>,
     read: Arc<EvmClient>,
@@ -153,7 +160,7 @@ struct Harness {
     quote_id: String,
     secret: String,
     read_label: String,
-    _nodes: Vec<Task>,
+    _nodes: Vec<Server>,
 }
 type PositionHistory = (
     Uuid,
@@ -193,8 +200,7 @@ async fn harness_with_policy_and_hint_budget(
     let verify_label = format!("hint-verify-{}", Uuid::new_v4());
     let (read, read_task) = node(read_rpc, &read_label).await?;
     let (verify, verify_task) = node(verify_rpc, &verify_label).await?;
-    let mut route: RouteFile =
-        serde_saphyr::from_str(include_str!("../fixtures/phala-cloud-pha.yaml"))?;
+    let mut route = routes::pha();
     route.chain.chain_id = CHAIN;
     route.livemode = false;
     route.pricing.sequencer_uptime = Some(topup_core::price::Sequencer {
@@ -224,37 +230,18 @@ async fn harness_with_policy_and_hint_budget(
         )
         .map_err(anyhow::Error::msg)?,
     );
-    let account = seed::create_account(
-        pool,
-        &NewAccount {
-            livemode: false,
-            ..NewAccount::named("hint merchant")
-        },
-    )
-    .await?;
-    let customer = seed::create_customer(
-        pool,
-        &NewCustomer {
-            id: Uuid::new_v4(),
-            account_id: account.id,
-            livemode: false,
-            client_reference_id: "hint customer".into(),
-            paused_scopes: Vec::new(),
-        },
-    )
-    .await?;
+    let account =
+        seed::create_account(pool, &NewAccount::named("hint merchant").in_test_mode()).await?;
+    let customer = seed::customer(pool, account.id, false, "hint customer").await?;
     seed::accept_routes(pool, account.id, false, &[&route]).await?;
     seed::initialize_dual_chain(pool, CHAIN).await?;
     let key = seed::create_api_key(pool, account.id, false).await?;
     let address = seed::insert_address(
         pool,
         &NewAddress {
-            id: Uuid::new_v4(),
-            customer_id: customer.id,
             chain_id: CHAIN,
-            route: route.route.clone(),
-            salt: B256::repeat_byte(3),
             address: RECIPIENT.parse()?,
+            ..NewAddress::of(customer.id, 3)
         },
     )
     .await?;
@@ -272,33 +259,14 @@ async fn harness_with_policy_and_hint_budget(
         .await?;
     let queue = Arc::new(HintQueue::default());
     let state = AppState {
-        pool: pool.clone(),
-        max_attached_pending_refunds_per_account: std::num::NonZeroU32::new(2)
-            .expect("positive account refund limit"),
-        max_attached_pending_refunds: std::num::NonZeroU32::new(2).expect("positive refund limit"),
-        max_refund_attachments_per_day: 1,
-        routes: routes.clone(),
-        admin_key: topup::api::VerificationKey::from_base64(
-            "hint/admin".into(),
-            &support::public_key_base64(&ed25519_dalek::SigningKey::from_bytes(&[71; 32])),
-        )
-        .map_err(anyhow::Error::msg)?,
-        maintenance_keys: vec![],
-        public_origin: topup::api::PublicOrigin::parse(support::TEST_ORIGIN)?,
-        attestor: Arc::new(DstackAttestor::new()),
-        rate_lock_quotes: Arc::new(topup::locks::UnavailableQuoteProvider),
         client_reads,
-        rate_limits: Arc::default(),
-        hint_limits: Arc::default(),
         transaction_hints: queue.clone(),
-        screening: Arc::new(topup::refunds::UnavailableDestinationScreener),
-        sanctions_rescreen: Arc::default(),
-        contract_signatures: Arc::new(topup::treasuries::UnavailableContractSignatures),
+        ..api::state(pool, routes.clone())
     };
-    let read_only_app = topup::api::read_only_router(state.clone(), None);
+    let read_only = Api::of(topup::api::read_only_router(state.clone(), None));
     Ok(Harness {
-        read_only_app,
-        app: topup::api::router(state).0,
+        read_only,
+        api: Api::new(state),
         queue,
         routes,
         read,
@@ -311,6 +279,16 @@ async fn harness_with_policy_and_hint_budget(
     })
 }
 impl Harness {
+    fn quote_path(&self) -> String {
+        format!("/v1/quotes/{}/transactions", self.quote_id)
+    }
+
+    /// The account hints that the fixture's transaction pays its quote.
+    async fn hint(&self) -> Result<Value> {
+        let hint = json!({"transaction_hash": TX});
+        self.submit(&self.quote_path(), Some(&self.key), hint).await
+    }
+
     async fn submit(&self, path: &str, key: Option<&str>, body: Value) -> Result<Value> {
         let mut request = Request::builder()
             .method("POST")
@@ -323,10 +301,10 @@ impl Harness {
         request
             .extensions_mut()
             .insert(ConnectInfo("192.0.2.1:1234".parse::<SocketAddr>()?));
-        let response = self.app.clone().oneshot(request).await?;
-        ensure!(response.status() == StatusCode::ACCEPTED);
-        ensure!(response.headers()["access-control-allow-origin"] == "*");
-        let value: Value = serde_json::from_slice(&to_bytes(response.into_body(), 4096).await?)?;
+        let response = self.api.send(request).await?;
+        ensure!(response.status == StatusCode::ACCEPTED);
+        ensure!(response.headers["access-control-allow-origin"] == "*");
+        let value = response.body;
         if path
             .split('?')
             .next()
@@ -336,7 +314,11 @@ impl Harness {
         } else {
             ensure!(
                 value
-                    == json!({"object":"transaction_submission","transaction_hash":body["transaction_hash"],"status":"received"})
+                    == json!({
+                        "object": "transaction_submission",
+                        "transaction_hash": body["transaction_hash"],
+                        "status": "received",
+                    })
             );
         }
         Ok(value)
@@ -371,7 +353,8 @@ async fn deposits(pool: &sqlx::PgPool) -> Result<i64> {
 #[tokio::test]
 async fn quote_check_is_object_authenticated_quiet_cors_bounded_and_read_only_safe() -> Result<()> {
     support::with_database(async |db| {
-        let h = harness(&db.app_pool, Rpc::new(), Rpc::new()).await?;
+        let pool = &db.app_pool;
+        let h = harness(pool, Rpc::new(), Rpc::new()).await?;
         let path = format!("/v1/quotes/{}/check", h.quote_id);
         h.submit(&format!("{path}?client_secret=wrong"), None, json!({}))
             .await?;
@@ -384,15 +367,14 @@ async fn quote_check_is_object_authenticated_quiet_cors_bounded_and_read_only_sa
         )
         .await?;
         ensure!(h.queue.checks.pending() == 0);
-        sqlx::query(
+        sql::execute(
+            pool,
             "UPDATE quotes SET status='open',closed_at=NULL,expires_at=now()+interval '1 hour'",
         )
-        .execute(&db.app_pool)
         .await?;
         let response = h
-            .app
-            .clone()
-            .oneshot(
+            .api
+            .send(
                 Request::builder()
                     .method("OPTIONS")
                     .uri(&path)
@@ -400,8 +382,8 @@ async fn quote_check_is_object_authenticated_quiet_cors_bounded_and_read_only_sa
             )
             .await?;
         ensure!(
-            response.status() == StatusCode::NO_CONTENT
-                && response.headers()["access-control-allow-origin"] == "*"
+            response.status == StatusCode::NO_CONTENT
+                && response.headers["access-control-allow-origin"] == "*"
         );
         h.submit(
             &format!("{path}?client_secret={}", h.secret),
@@ -416,20 +398,19 @@ async fn quote_check_is_object_authenticated_quiet_cors_bounded_and_read_only_sa
             "concurrent same-address checks were not coalesced"
         );
         ensure!(
-            sql::count(&db.app_pool, "SELECT count(*) FROM quote_checks").await? == 0,
+            sql::count(pool, "SELECT count(*) FROM quote_checks").await? == 0,
             "admission queue performed RPC work inline"
         );
         let response = h
-            .read_only_app
-            .clone()
-            .oneshot(
+            .read_only
+            .send(
                 Request::builder()
                     .method("POST")
                     .uri(format!("{path}?client_secret={}", h.secret))
                     .body(Body::empty())?,
             )
             .await?;
-        ensure!(response.status() == StatusCode::ACCEPTED);
+        ensure!(response.status == StatusCode::ACCEPTED);
         Ok(())
     })
     .await
@@ -439,7 +420,7 @@ async fn quote_check_is_object_authenticated_quiet_cors_bounded_and_read_only_sa
 async fn merchant_key_hints_share_the_pre_auth_database_gate() -> Result<()> {
     support::with_database(async |db| {
         let h = harness(&db.app_pool, Rpc::new(), Rpc::new()).await?;
-        let path = format!("/v1/quotes/{}/transactions", h.quote_id);
+        let path = h.quote_path();
         let unknown = topup::api_keys::generate(topup::api_keys::KeyKind::Secret, false)?;
         let mut lock = db.owner_pool.begin().await?;
         sqlx::query("LOCK TABLE restores IN ACCESS EXCLUSIVE MODE")
@@ -458,14 +439,15 @@ async fn merchant_key_hints_share_the_pre_auth_database_gate() -> Result<()> {
                     &unknown,
                 )
             };
-            pending.spawn(h.app.clone().oneshot(request));
+            pending.spawn(h.api.send(request));
         }
         wait_until(async || {
-            let waiting: i64 = sqlx::query_scalar(
-                "SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() \
-                 AND wait_event_type='Lock' AND query LIKE 'SELECT EXISTS (SELECT 1 FROM restores%'",
+            let waiting: i64 = sql::value(
+                &db.owner_pool,
+                "SELECT count(*) FROM pg_stat_activity WHERE \
+                    datname=current_database() AND wait_event_type='Lock' AND \
+                    query LIKE 'SELECT EXISTS (SELECT 1 FROM restores%'",
             )
-            .fetch_one(&db.owner_pool)
             .await?;
             Ok(waiting == i64::from(slots))
         })
@@ -478,7 +460,11 @@ async fn merchant_key_hints_share_the_pre_auth_database_gate() -> Result<()> {
             let started = std::time::Instant::now();
             tokio::time::timeout(
                 Duration::from_secs(1),
-                h.submit(path, Some(&h.key), json!({"transaction_hash":TX,"chain_id":CHAIN})),
+                h.submit(
+                    path,
+                    Some(&h.key),
+                    json!({"transaction_hash":TX,"chain_id":CHAIN}),
+                ),
             )
             .await
             .context("hint bypassed the shared authentication slot bound")??;
@@ -493,43 +479,49 @@ async fn merchant_key_hints_share_the_pre_auth_database_gate() -> Result<()> {
         }
         let response = tokio::time::timeout(
             Duration::from_secs(1),
-            h.app.clone().oneshot(support::merchant_request(
-                axum::http::Method::GET, "/v1/account", vec![], &h.key,
-            )),
+            h.api
+                .merchant(&h.key)
+                .call(axum::http::Method::GET, "/v1/account", &Value::Null),
         )
         .await??;
-        ensure!(response.status() == StatusCode::SERVICE_UNAVAILABLE);
-        ensure!(response.headers()["retry-after"] == "1");
+        ensure!(response.status == StatusCode::SERVICE_UNAVAILABLE);
+        ensure!(response.headers["retry-after"] == "1");
         lock.rollback().await?;
         while let Some(response) = pending.join_next().await {
-            ensure!(matches!(response??.status(), StatusCode::UNAUTHORIZED | StatusCode::ACCEPTED));
+            ensure!(matches!(
+                response??.status,
+                StatusCode::UNAUTHORIZED | StatusCode::ACCEPTED
+            ));
         }
-        h.submit(&path, Some(&h.key), json!({"transaction_hash":TX})).await?;
-        ensure!(h.queue.pending() == 1, "gate did not release authentication slots");
+        h.hint().await?;
+        ensure!(
+            h.queue.pending() == 1,
+            "gate did not release authentication slots"
+        );
         Ok(())
-    }).await
+    })
+    .await
 }
 
 #[tokio::test]
 async fn browser_hints_share_client_read_slots_and_touch_no_database_when_saturated() -> Result<()>
 {
     support::with_database(async |db| {
-        let h = harness(&db.app_pool, Rpc::new(), Rpc::new()).await?;
-        let account: Uuid =
-            sql::value(&db.app_pool, "SELECT account_id FROM quotes LIMIT 1").await?;
-        seed::set_treasury(&db.app_pool, account, false, CHAIN, Address::repeat_byte(9)).await?;
+        let pool = &db.app_pool;
+        let h = harness(pool, Rpc::new(), Rpc::new()).await?;
+        let account: Uuid = sql::value(pool, "SELECT account_id FROM quotes LIMIT 1").await?;
+        seed::set_treasury(pool, account, false, CHAIN, Address::repeat_byte(9)).await?;
         let response = h
-            .app
-            .clone()
-            .oneshot(support::merchant_request(
+            .api
+            .merchant(&h.key)
+            .call(
                 axum::http::Method::POST,
                 "/v1/deposit_addresses",
-                serde_json::to_vec(&json!({"client_reference_id":"browser hint admission"}))?,
-                &h.key,
-            ))
+                &json!({"client_reference_id":"browser hint admission"}),
+            )
             .await?;
-        ensure!(response.status().is_success());
-        let address: Value = serde_json::from_slice(&to_bytes(response.into_body(), 65536).await?)?;
+        ensure!(response.status.is_success());
+        let address: Value = response.body;
         let address_id = address["id"].as_str().context("address id")?;
         let address_secret = address["client_secret"]
             .as_str()
@@ -551,11 +543,11 @@ async fn browser_hints_share_client_read_slots_and_touch_no_database_when_satura
         sqlx::query("LOCK TABLE quotes, restores IN ACCESS EXCLUSIVE MODE")
             .execute(&mut *lock)
             .await?;
-        let slots = db.app_pool.options().get_max_connections() / 2;
+        let slots = pool.options().get_max_connections() / 2;
         let mut pending = tokio::task::JoinSet::new();
         for _ in 0..slots {
             pending.spawn(
-                h.app.clone().oneshot(
+                h.api.send(
                     Request::get(format!(
                         "/v1/quotes/{}?client_secret={}",
                         h.quote_id, h.secret
@@ -565,11 +557,11 @@ async fn browser_hints_share_client_read_slots_and_touch_no_database_when_satura
             );
         }
         wait_until(async || {
-            let waiting: i64 = sqlx::query_scalar(
+            let waiting: i64 = sql::value(
+                &db.owner_pool,
                 "SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() \
                  AND wait_event_type='Lock' AND query LIKE '%FROM quotes%'",
             )
-            .fetch_one(&db.owner_pool)
             .await?;
             Ok(waiting == i64::from(slots))
         })
@@ -584,11 +576,11 @@ async fn browser_hints_share_client_read_slots_and_touch_no_database_when_satura
             .context("browser hint touched the database with client-read slots saturated")??;
             ensure!(started.elapsed() >= Duration::from_millis(250));
             ensure!(h.queue.pending() == 0);
-            let waiting: i64 = sqlx::query_scalar(
+            let waiting: i64 = sql::value(
+                &db.owner_pool,
                 "SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() \
                  AND wait_event_type='Lock'",
             )
-            .fetch_one(&db.owner_pool)
             .await?;
             ensure!(
                 waiting == i64::from(slots),
@@ -597,7 +589,7 @@ async fn browser_hints_share_client_read_slots_and_touch_no_database_when_satura
         }
         lock.rollback().await?;
         while let Some(response) = pending.join_next().await {
-            ensure!(response??.status() == StatusCode::OK);
+            ensure!(response??.status == StatusCode::OK);
         }
         // Permits release after GETs, and the hint-specific 3/min cap still applies to
         // browser credentials independently of the shared client-read admission.
@@ -624,69 +616,99 @@ async fn browser_hints_share_client_read_slots_and_touch_no_database_when_satura
 async fn reversal_history_written_during_hint_rpc_never_reenters_as_fresh_evidence() -> Result<()> {
     for case in ["identical", "different", "older-matching"] {
         support::with_database(async |db| {
+            let pool = &db.app_pool;
             let read = Rpc::new();
             let verify = Rpc::new();
-            let h = harness(&db.app_pool, read.clone(), verify.clone()).await?;
-            let evidence = FinalizedReader::new(h.read.clone()).receipt_transfer(TX.parse()?, 0).await?;
+            let h = harness(pool, read.clone(), verify.clone()).await?;
+            let evidence = FinalizedReader::new(h.read.clone())
+                .receipt_transfer(TX.parse()?, 0)
+                .await?;
             let log = evidence.transfer().context("fixture transfer")?;
-            let (address_id, route, version): (Uuid, String, i64) = sqlx::query_as(
-                "SELECT a.id,q.route,q.route_version FROM addresses a JOIN quotes q ON q.id=a.quote_id",
-            ).fetch_one(&db.app_pool).await?;
+            let (address_id, route, version): (Uuid, String, i64) = sql::row(
+                pool,
+                "SELECT a.id,q.route,q.route_version FROM addresses a JOIN quotes q ON \
+                    q.id=a.quote_id",
+            )
+            .await?;
             let mut old = topup::db::NewDeposit {
-                chain_id: CHAIN, tx_hash: log.tx_hash, receipt_log_index: log.receipt_log_index,
-                log_index: log.log_index, block_number: log.block_number, block_hash: log.block_hash,
-                block_time: log.block_time, address_id, route: Some(route),
-                route_version: Some(u64::try_from(version)?), asset_contract: log.token,
-                from_address: log.from, amount_atomic: log.amount,
-                state: topup_core::deposit::DepositState::Detected, reason: None,
-                next_attempt_at: chrono::Utc::now(), tx_from: log.tx_from,
-                tx_nonce: log.tx_nonce, is_final: false,
+                chain_id: CHAIN,
+                route: Some(route),
+                route_version: Some(u64::try_from(version)?),
+                ..seed::scanned_deposit(address_id, &log)
             };
             if case == "different" {
                 old.tx_nonce += 1;
             }
             read.receipt_gate.store(true, Ordering::SeqCst);
-            let start = read.calls.load(Ordering::SeqCst);
-            let path = format!("/v1/quotes/{}/transactions", h.quote_id);
-            h.submit(&path, Some(&h.key), json!({"transaction_hash":TX})).await?;
-            let (cancel, mut worker) = h.worker(&db.app_pool);
-            wait_until(async || Ok(read.calls.load(Ordering::SeqCst) > start)).await?;
+            let start = read.calls();
+            h.hint().await?;
+            let (cancel, mut worker) = h.worker(pool);
+            wait_until(async || Ok(read.calls() > start)).await?;
             // These writes must acquire the chain lock while hint RPC is still blocked.
             tokio::time::timeout(Duration::from_secs(1), async {
                 let mut tx = db.owner_pool.begin().await?;
                 topup::db::rpc::guard_in(&mut tx, CHAIN).await?;
-                let id = topup::db::insert_scanned_deposit_in(&mut tx, &old, topup::db::Evidence::Confirmed)
-                    .await?.context("transient scanner deposit")?;
-                sqlx::query("UPDATE deposits SET state='reversed',dual_verified_at=now() WHERE id=$1")
-                    .bind(id).execute(&mut *tx).await?;
+                let id = topup::db::insert_scanned_deposit_in(
+                    &mut tx,
+                    &old,
+                    topup::db::Evidence::Confirmed,
+                )
+                .await?
+                .context("transient scanner deposit")?;
+                sqlx::query(
+                    "UPDATE deposits SET state='reversed',dual_verified_at=now() WHERE id=$1",
+                )
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
                 if case == "older-matching" {
                     old.tx_nonce += 1;
                     let successor = topup::db::insert_scanned_deposit_in(
-                        &mut tx, &old, topup::db::Evidence::Successor { replaces: id },
-                    ).await?.context("history successor")?;
+                        &mut tx,
+                        &old,
+                        topup::db::Evidence::Successor { replaces: id },
+                    )
+                    .await?
+                    .context("history successor")?;
                     sqlx::query("UPDATE deposits SET state='reversed' WHERE id=$1")
-                        .bind(successor).execute(&mut *tx).await?;
+                        .bind(successor)
+                        .execute(&mut *tx)
+                        .await?;
                 }
                 tx.commit().await?;
                 Ok::<_, anyhow::Error>(())
-            }).await.context("hint held the chain lock during RPC")??;
-            let history: Vec<PositionHistory> =
-                sqlx::query_as("SELECT id,state,revision,replaces,dual_verified_at FROM deposits ORDER BY revision")
-                    .fetch_all(&db.app_pool).await?;
-            h.submit(&path, Some(&h.key), json!({"transaction_hash":TX})).await?;
+            })
+            .await
+            .context("hint held the chain lock during RPC")??;
+            let history: Vec<PositionHistory> = sqlx::query_as(
+                "SELECT id,state,revision,replaces,dual_verified_at FROM deposits ORDER BY \
+                    revision",
+            )
+            .fetch_all(pool)
+            .await?;
+            h.hint().await?;
             ensure!(h.queue.pending() == 1);
             read.receipt_gate.store(false, Ordering::SeqCst);
             wait_until(async || Ok(h.queue.pending() == 0)).await?;
             cancel.cancel();
             (&mut worker.0).await?;
-            let after = sqlx::query_as("SELECT id,state,revision,replaces,dual_verified_at FROM deposits ORDER BY revision")
-                .fetch_all(&db.app_pool).await?;
+            let after = sqlx::query_as(
+                "SELECT id,state,revision,replaces,dual_verified_at FROM deposits ORDER BY \
+                revision",
+            )
+            .fetch_all(pool)
+            .await?;
             ensure!(history == after, "hint rewrote reversal history in {case}");
-            ensure!(topup::db::claim_deposit(&db.app_pool, Uuid::new_v4()).await?.is_none());
+            ensure!(
+                topup::db::claim_deposit(pool, Uuid::new_v4())
+                    .await?
+                    .is_none()
+            );
             ensure!(disagreements(&h) == 0);
-            ensure!(sql::value::<bool>(&db.app_pool, "SELECT through_block=0 FROM chain_coverage").await?);
+            ensure!(sql::value::<bool>(pool, "SELECT through_block=0 FROM chain_coverage").await?);
             Ok(())
-        }).await?;
+        })
+        .await?;
     }
     Ok(())
 }
@@ -695,15 +717,14 @@ async fn reversal_history_written_during_hint_rpc_never_reenters_as_fresh_eviden
 async fn changed_address_snapshot_during_hint_rpc_defers_even_when_transfer_remains_eligible()
 -> Result<()> {
     support::with_database(async |db| {
+        let pool = &db.app_pool;
         let read = Rpc::new();
         read.receipt_gate.store(true, Ordering::SeqCst);
-        let h = harness(&db.app_pool, read.clone(), Rpc::new()).await?;
-        let start = read.calls.load(Ordering::SeqCst);
-        let path = format!("/v1/quotes/{}/transactions", h.quote_id);
-        h.submit(&path, Some(&h.key), json!({"transaction_hash":TX}))
-            .await?;
-        let (cancel, mut worker) = h.worker(&db.app_pool);
-        wait_until(async || Ok(read.calls.load(Ordering::SeqCst) > start)).await?;
+        let h = harness(pool, read.clone(), Rpc::new()).await?;
+        let start = read.calls();
+        h.hint().await?;
+        let (cancel, mut worker) = h.worker(pool);
+        wait_until(async || Ok(read.calls() > start)).await?;
         let block = u64::from_str_radix(
             read.receipt.lock().unwrap()["blockNumber"]
                 .as_str()
@@ -712,7 +733,7 @@ async fn changed_address_snapshot_during_hint_rpc_defers_even_when_transfer_rema
             16,
         )?;
         tokio::time::timeout(Duration::from_secs(1), async {
-            let mut tx = db.app_pool.begin().await?;
+            let mut tx = pool.begin().await?;
             topup::db::rpc::guard_in(&mut tx, CHAIN).await?;
             sqlx::query("UPDATE addresses SET created_block=$1")
                 .bind(i64::try_from(block)?)
@@ -723,15 +744,14 @@ async fn changed_address_snapshot_during_hint_rpc_defers_even_when_transfer_rema
         })
         .await
         .context("hint held the chain lock during RPC")??;
-        h.submit(&path, Some(&h.key), json!({"transaction_hash":TX}))
-            .await?;
+        h.hint().await?;
         ensure!(h.queue.pending() == 1);
         read.receipt_gate.store(false, Ordering::SeqCst);
         wait_until(async || Ok(h.queue.pending() == 0)).await?;
         cancel.cancel();
         (&mut worker.0).await?;
         ensure!(
-            deposits(&db.app_pool).await? == 0,
+            deposits(pool).await? == 0,
             "changed snapshot admitted cached hint evidence"
         );
         ensure!(disagreements(&h) == 0);
@@ -743,8 +763,9 @@ async fn changed_address_snapshot_during_hint_rpc_defers_even_when_transfer_rema
 #[tokio::test]
 async fn browser_and_server_auth_are_object_scoped_and_every_response_is_quiet() -> Result<()> {
     support::with_database(async |db| {
-        let h = harness(&db.app_pool, Rpc::new(), Rpc::new()).await?;
-        let path = format!("/v1/quotes/{}/transactions", h.quote_id);
+        let pool = &db.app_pool;
+        let h = harness(pool, Rpc::new(), Rpc::new()).await?;
+        let path = h.quote_path();
         for auth in [None, Some("invalid")] {
             h.submit(&path, auth, json!({"transaction_hash":TX}))
                 .await?;
@@ -763,8 +784,7 @@ async fn browser_and_server_auth_are_object_scoped_and_every_response_is_quiet()
         )
         .await?;
         ensure!(h.queue.pending() == 1);
-        h.submit(&path, Some(&h.key), json!({"transaction_hash":TX}))
-            .await?;
+        h.hint().await?;
         ensure!(h.queue.pending() == 1);
         h.submit(
             &path,
@@ -773,7 +793,7 @@ async fn browser_and_server_auth_are_object_scoped_and_every_response_is_quiet()
         )
         .await?;
         ensure!(h.queue.pending() == 1);
-        ensure!(deposits(&db.app_pool).await? == 0);
+        ensure!(deposits(pool).await? == 0);
         Ok(())
     })
     .await
@@ -783,39 +803,89 @@ async fn browser_and_server_auth_are_object_scoped_and_every_response_is_quiet()
 async fn hints_record_only_dual_verified_confirmed_positive_facts_and_scanner_duplicates_are_safe()
 -> Result<()> {
     support::with_database(async |db| {
-        let h = harness(&db.app_pool, Rpc::new(), Rpc::new()).await?;
+        let pool = &db.app_pool;
+        let h = harness(pool, Rpc::new(), Rpc::new()).await?;
         // A quote stays on its original customer network after a treasury change. The hint
         // must follow quotes.address_id even though the network has been superseded.
-        let address_id: Uuid=sqlx::query_scalar("SELECT address_id FROM quotes WHERE id=$1")
-            .bind(topup::ids::parse(topup::ids::QUOTE,&h.quote_id).context("quote id")?)
-            .fetch_one(&db.app_pool).await?;
-        let deposit_address=Uuid::new_v4();
-        sqlx::query("INSERT INTO deposit_addresses(id,account_id,livemode,customer_id,version)
-            SELECT $2,q.account_id,q.livemode,q.customer_id,1 FROM quotes q WHERE address_id=$1")
-            .bind(address_id).bind(deposit_address).execute(&db.app_pool).await?;
-        sqlx::query("UPDATE addresses SET quote_id=NULL,deposit_address_id=$2,superseded_at=now() WHERE id=$1")
-            .bind(address_id).bind(deposit_address).execute(&db.app_pool).await?;
-        h.submit(&format!("/v1/quotes/{}/transactions", h.quote_id), Some(&h.key), json!({"transaction_hash":TX})).await?;
-        let (cancel, _worker) = h.worker(&db.app_pool);
-        wait_until(async || Ok(deposits(&db.app_pool).await? == 1)).await?;
+        let address_id: Uuid = sql::value_for(
+            pool,
+            "SELECT address_id FROM quotes WHERE id=$1",
+            topup::ids::parse(topup::ids::QUOTE, &h.quote_id).context("quote id")?,
+        )
+        .await?;
+        let deposit_address = Uuid::new_v4();
+        sqlx::query(
+            "INSERT INTO deposit_addresses(id,account_id,livemode,customer_id,version)
+            SELECT $2,q.account_id,q.livemode,q.customer_id,1 FROM quotes q WHERE address_id=$1",
+        )
+        .bind(address_id)
+        .bind(deposit_address)
+        .execute(pool)
+        .await?;
+        sqlx::query(
+            "UPDATE addresses SET quote_id=NULL,deposit_address_id=$2,superseded_at=now() \
+            WHERE id=$1",
+        )
+        .bind(address_id)
+        .bind(deposit_address)
+        .execute(pool)
+        .await?;
+        h.hint().await?;
+        let (cancel, _worker) = h.worker(pool);
+        wait_until(async || Ok(deposits(pool).await? == 1)).await?;
         cancel.cancel();
-        ensure!(sqlx::query_scalar::<_, bool>("SELECT state='detected' AND final_at IS NULL AND dual_verified_at IS NOT NULL AND receipt_log_index=0 AND log_index=35 FROM deposits").fetch_one(&db.app_pool).await?);
-        ensure!(sqlx::query_scalar::<_, i32>("SELECT used FROM daily_budgets WHERE name='hints'").fetch_one(&db.app_pool).await? == 1);
-        let deposit: topup::db::Deposit = topup::db::get_deposit(&db.app_pool, sqlx::query_scalar("SELECT id FROM deposits").fetch_one(&db.app_pool).await?).await?.context("hint deposit")?;
-        ensure!(sqlx::query_scalar::<_,bool>("SELECT quote_id IS NULL FROM deposits").fetch_one(&db.app_pool).await?, "hint bound a quote before confirmation");
+        ensure!(
+            sql::value::<bool>(
+                pool,
+                "SELECT state='detected' AND final_at IS NULL AND dual_verified_at IS NOT NULL \
+            AND receipt_log_index=0 AND log_index=35 FROM deposits"
+            )
+            .await?
+        );
+        ensure!(
+            sql::value::<i32>(pool, "SELECT used FROM daily_budgets WHERE name='hints'").await?
+                == 1
+        );
+        let deposit: topup::db::Deposit =
+            seed::deposit(pool, sql::value(pool, "SELECT id FROM deposits").await?).await?;
+        ensure!(
+            sql::value::<bool>(pool, "SELECT quote_id IS NULL FROM deposits").await?,
+            "hint bound a quote before confirmation"
+        );
         // Normal scanner insertion at the same receipt position cannot create a second deposit.
-        let mut tx = db.app_pool.begin().await?;
-        let duplicate = topup::db::NewDeposit { chain_id: CHAIN, tx_hash: deposit.tx_hash, receipt_log_index: 0, log_index: deposit.log_index,
-            block_number: deposit.block_number, block_hash: deposit.block_hash, block_time: deposit.block_time,
-            address_id: deposit.address_id, route: deposit.route, route_version: deposit.route_version,
-            asset_contract: deposit.asset_contract, from_address: deposit.from_address, amount_atomic: deposit.amount_atomic,
-            state: topup_core::deposit::DepositState::Detected, reason: None, next_attempt_at: chrono::Utc::now(),
-            tx_from: deposit.tx_from.context("sender")?, tx_nonce: deposit.tx_nonce.context("nonce")?, is_final: false };
-        ensure!(topup::db::insert_scanned_deposit_in(&mut tx, &duplicate, topup::db::Evidence::Confirmed).await?.is_none());
+        let mut tx = pool.begin().await?;
+        let duplicate = topup::db::NewDeposit {
+            chain_id: CHAIN,
+            receipt_log_index: 0,
+            route: deposit.route,
+            route_version: deposit.route_version,
+            asset_contract: deposit.asset_contract,
+            from_address: deposit.from_address,
+            amount_atomic: deposit.amount_atomic,
+            tx_from: deposit.tx_from.context("sender")?,
+            tx_nonce: deposit.tx_nonce.context("nonce")?,
+            tx_hash: deposit.tx_hash,
+            log_index: deposit.log_index,
+            block_number: deposit.block_number,
+            block_hash: deposit.block_hash,
+            block_time: deposit.block_time,
+            is_final: false,
+            ..seed::new_deposit(deposit.address_id, 0)
+        };
+        ensure!(
+            topup::db::insert_scanned_deposit_in(
+                &mut tx,
+                &duplicate,
+                topup::db::Evidence::Confirmed
+            )
+            .await?
+            .is_none()
+        );
         tx.commit().await?;
-        ensure!(deposits(&db.app_pool).await? == 1);
+        ensure!(deposits(pool).await? == 1);
         Ok(())
-    }).await
+    })
+    .await
 }
 
 struct UnavailablePrice;
@@ -845,56 +915,107 @@ async fn pump_reuses_durable_hint_confirmation_but_falls_back_on_reorg_or_identi
 -> Result<()> {
     for change in ["none", "reorg", "identity"] {
         support::with_database(async |db| {
+            let pool = &db.app_pool;
             let read = Rpc::new();
             let verify = Rpc::new();
-            let h = harness(&db.app_pool, read.clone(), verify.clone()).await?;
-            h.submit(&format!("/v1/quotes/{}/transactions", h.quote_id), Some(&h.key),
-                json!({"transaction_hash":TX})).await?;
-            let (cancel, _worker) = h.worker(&db.app_pool);
-            wait_until(async || Ok(deposits(&db.app_pool).await? == 1)).await?;
+            let h = harness(pool, read.clone(), verify.clone()).await?;
+            h.hint().await?;
+            let (cancel, _worker) = h.worker(pool);
+            wait_until(async || Ok(deposits(pool).await? == 1)).await?;
             cancel.cancel();
-            let proof: Value = sqlx::query_scalar("SELECT hint_confirmation_evidence FROM deposits")
-                .fetch_one(&db.app_pool).await?;
+            let proof: Value =
+                sql::value(pool, "SELECT hint_confirmation_evidence FROM deposits").await?;
             ensure!(proof["terminal"] == false, "a depth hint asserted finality");
-            ensure!(proof["heads"].as_array().context("hint heads")?.iter()
-                .all(|head| head["finalized"] == 0), "hint retained a finality horizon");
+            ensure!(
+                proof["heads"]
+                    .as_array()
+                    .context("hint heads")?
+                    .iter()
+                    .all(|head| head["finalized"] == 0),
+                "hint retained a finality horizon"
+            );
             ensure!(proof["receipts"][0] == proof["receipts"][1]);
             if change == "reorg" {
                 verify.block.lock().unwrap()["hash"] = json!(B256::repeat_byte(0xe9));
             } else if change == "identity" {
-                sql::execute(&db.app_pool, "UPDATE deposits SET amount_atomic=amount_atomic+1").await?;
-                ensure!(sqlx::query_scalar::<_, bool>("SELECT hint_confirmation_evidence IS NULL FROM deposits")
-                    .fetch_one(&db.app_pool).await?, "identity update retained stale hint evidence");
+                sql::execute(pool, "UPDATE deposits SET amount_atomic=amount_atomic+1").await?;
+                ensure!(
+                    sql::value::<bool>(
+                        pool,
+                        "SELECT hint_confirmation_evidence IS NULL FROM deposits"
+                    )
+                    .await?,
+                    "identity update retained stale hint evidence"
+                );
             }
-            for rpc in [&read, &verify] { rpc.methods.lock().unwrap().clear(); }
+            for rpc in [&read, &verify] {
+                rpc.methods.lock().unwrap().clear();
+            }
             let route = h.routes.routes().first().context("hint route")?.clone();
-            let confirm = topup::steps::confirm::ConfirmStep::single(db.app_pool.clone(), route,
-                FinalizedReader::new(h.read.clone()), FinalizedReader::new(h.verify.clone()),
-                Arc::new(UnavailablePrice), None, None);
-            let pump = topup::pump::Pump::new(db.app_pool.clone(), h.routes.clone(),
-                Arc::new(topup::pump::StepSet::new(Box::new(confirm), Box::new(Paused))),
-                topup::pump::PumpConfig::default())?;
-            ensure!(matches!(pump.run_once().await?, topup::pump::RunOnceResult::Applied {..}));
-            ensure!(sqlx::query_scalar::<_, bool>("SELECT final_at IS NULL FROM deposits")
-                .fetch_one(&db.app_pool).await?, "reused depth evidence marked finality");
+            let confirm = topup::steps::confirm::ConfirmStep::single(
+                pool.clone(),
+                route,
+                FinalizedReader::new(h.read.clone()),
+                FinalizedReader::new(h.verify.clone()),
+                Arc::new(UnavailablePrice),
+                None,
+                None,
+            );
+            let pump = topup::pump::Pump::new(
+                pool.clone(),
+                h.routes.clone(),
+                Arc::new(topup::pump::StepSet::new(
+                    Box::new(confirm),
+                    Box::new(Paused),
+                )),
+                topup::pump::PumpConfig::default(),
+            )?;
+            ensure!(matches!(
+                pump.run_once().await?,
+                topup::pump::RunOnceResult::Applied { .. }
+            ));
+            ensure!(
+                sql::value::<bool>(pool, "SELECT final_at IS NULL FROM deposits").await?,
+                "reused depth evidence marked finality"
+            );
             for rpc in [&read, &verify] {
                 let methods = rpc.methods.lock().unwrap();
                 if change == "none" {
-                    ensure!(*methods == vec!["eth_getBlockByNumber".to_owned()],
-                        "pump reconfirmed a proven hint: {methods:?}");
+                    ensure!(
+                        *methods == vec!["eth_getBlockByNumber".to_owned()],
+                        "pump reconfirmed a proven hint: {methods:?}"
+                    );
                 } else {
-                    ensure!(methods.iter().any(|method| method == "eth_getTransactionReceipt"),
-                        "invalid hint proof did not fall back to fresh receipt reads: {methods:?}");
+                    ensure!(
+                        methods
+                            .iter()
+                            .any(|method| method == "eth_getTransactionReceipt"),
+                        "invalid hint proof did not fall back to fresh receipt reads: {methods:?}"
+                    );
                 }
             }
             if change == "none" {
-                ensure!(sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM transitions WHERE evidence ? 'chain_confirmation')")
-                    .fetch_one(&db.app_pool).await?, "pump did not retain the hint confirmation proof");
+                ensure!(
+                    sql::value::<bool>(
+                        pool,
+                        "SELECT EXISTS(SELECT 1 FROM transitions WHERE evidence ? \
+                    'chain_confirmation')"
+                    )
+                    .await?,
+                    "pump did not retain the hint confirmation proof"
+                );
             }
-            ensure!(sqlx::query_scalar::<_, bool>("SELECT hint_confirmation_evidence IS NULL FROM deposits")
-                .fetch_one(&db.app_pool).await?, "consumed or invalid hint proof was retained");
+            ensure!(
+                sql::value::<bool>(
+                    pool,
+                    "SELECT hint_confirmation_evidence IS NULL FROM deposits"
+                )
+                .await?,
+                "consumed or invalid hint proof was retained"
+            );
             Ok(())
-        }).await?;
+        })
+        .await?;
     }
     Ok(())
 }
@@ -902,30 +1023,26 @@ async fn pump_reuses_durable_hint_confirmation_but_falls_back_on_reorg_or_identi
 #[tokio::test]
 async fn finalized_policy_hints_leave_finality_to_the_pumps_full_dual_path() -> Result<()> {
     support::with_database(async |db| {
+        let pool = &db.app_pool;
         let read = Rpc::new();
         let verify = Rpc::new();
         let h = harness_with_policy_and_hint_budget(
-            &db.app_pool,
+            pool,
             read.clone(),
             verify.clone(),
             topup::hints::HINTS_PER_DAY,
             Confirmations::Finalized,
         )
         .await?;
-        h.submit(
-            &format!("/v1/quotes/{}/transactions", h.quote_id),
-            Some(&h.key),
-            json!({"transaction_hash":TX}),
-        )
-        .await?;
-        let (cancel, _worker) = h.worker(&db.app_pool);
-        wait_until(async || Ok(deposits(&db.app_pool).await? == 1)).await?;
+        h.hint().await?;
+        let (cancel, _worker) = h.worker(pool);
+        wait_until(async || Ok(deposits(pool).await? == 1)).await?;
         cancel.cancel();
         ensure!(
-            sqlx::query_scalar::<_, bool>(
+            sql::value::<bool>(
+                pool,
                 "SELECT hint_confirmation_evidence IS NULL AND final_at IS NULL FROM deposits"
             )
-            .fetch_one(&db.app_pool)
             .await?,
             "Finalized hint stored a finality proof"
         );
@@ -934,7 +1051,7 @@ async fn finalized_policy_hints_leave_finality_to_the_pumps_full_dual_path() -> 
         }
         let route = h.routes.routes().first().context("hint route")?.clone();
         let confirm = topup::steps::confirm::ConfirmStep::single(
-            db.app_pool.clone(),
+            pool.clone(),
             route,
             FinalizedReader::new(h.read.clone()),
             FinalizedReader::new(h.verify.clone()),
@@ -943,7 +1060,7 @@ async fn finalized_policy_hints_leave_finality_to_the_pumps_full_dual_path() -> 
             None,
         );
         let pump = topup::pump::Pump::new(
-            db.app_pool.clone(),
+            pool.clone(),
             h.routes.clone(),
             Arc::new(topup::pump::StepSet::new(
                 Box::new(confirm),
@@ -970,7 +1087,7 @@ async fn finalized_policy_hints_leave_finality_to_the_pumps_full_dual_path() -> 
             );
         }
         ensure!(
-            sql::value::<bool>(&db.app_pool, "SELECT final_at IS NOT NULL FROM deposits").await?,
+            sql::value::<bool>(pool, "SELECT final_at IS NOT NULL FROM deposits").await?,
             "normal dual Finalized confirmation did not persist finality"
         );
         Ok(())
@@ -982,6 +1099,7 @@ async fn finalized_policy_hints_leave_finality_to_the_pumps_full_dual_path() -> 
 async fn hints_ignore_transfers_before_created_block_and_include_the_boundary() -> Result<()> {
     for before_creation in [true, false] {
         support::with_database(async |db| {
+            let pool = &db.app_pool;
             let read = Rpc::new();
             let verify = Rpc::new();
             let block = u64::from_str_radix(
@@ -992,71 +1110,66 @@ async fn hints_ignore_transfers_before_created_block_and_include_the_boundary() 
                 16,
             )?;
             read.receipt_gate.store(true, Ordering::SeqCst);
-            let h = harness(&db.app_pool, read.clone(), verify.clone()).await?;
-            sqlx::query("UPDATE addresses SET created_block=$1")
-                .bind(i64::try_from(block + u64::from(before_creation))?)
-                .execute(&db.app_pool)
-                .await?;
-            let markers: (Option<i64>, Option<i64>, bool) = sqlx::query_as(
+            let h = harness(pool, read.clone(), verify.clone()).await?;
+            sql::execute_for(
+                pool,
+                "UPDATE addresses SET created_block=$1",
+                i64::try_from(block + u64::from(before_creation))?,
+            )
+            .await?;
+            let markers: (Option<i64>, Option<i64>, bool) = sql::row(
+                pool,
                 "SELECT dual_covered_through,backfilled_through,backfilled FROM addresses",
             )
-            .fetch_one(&db.app_pool)
             .await?;
-            h.submit(
-                &format!("/v1/quotes/{}/transactions", h.quote_id),
-                Some(&h.key),
-                json!({"transaction_hash":TX}),
-            )
-            .await?;
-            let (cancel, mut worker) = h.worker(&db.app_pool);
-            wait_until(async || {
-                Ok(read.methods.lock().unwrap().iter().any(|method| {
-                    method == "eth_getTransactionReceipt"
-                }))
-            })
-            .await?;
+            h.hint().await?;
+            let (cancel, mut worker) = h.worker(pool);
+            wait_until(async || Ok(read.asked("eth_getTransactionReceipt"))).await?;
             // A queued duplicate disappears only when the running task finishes. This
             // proves the excluded case completed, rather than merely checking before insert.
-            h.submit(
-                &format!("/v1/quotes/{}/transactions", h.quote_id),
-                Some(&h.key),
-                json!({"transaction_hash":TX}),
-            )
-            .await?;
+            h.hint().await?;
             ensure!(h.queue.pending() == 1);
             read.receipt_gate.store(false, Ordering::SeqCst);
             wait_until(async || Ok(h.queue.pending() == 0)).await?;
             // Both sources finish decoding; the creation boundary alone excludes the log.
-            ensure!(verify.methods.lock().unwrap().iter().any(|method| {
-                method == "eth_getTransactionByHash"
-            }));
+            ensure!(verify.asked("eth_getTransactionByHash"));
             if before_creation {
-                ensure!(deposits(&db.app_pool).await? == 0);
+                ensure!(deposits(pool).await? == 0);
             } else {
-                ensure!(deposits(&db.app_pool).await? == 1);
-                ensure!(sqlx::query_scalar::<_, bool>(
-                    "SELECT block_number=$1 AND dual_verified_at=created_at FROM deposits",
-                )
-                .bind(i64::try_from(block)?)
-                .fetch_one(&db.app_pool)
-                .await?);
+                ensure!(deposits(pool).await? == 1);
+                ensure!(
+                    sql::value_for::<bool, _>(
+                        pool,
+                        "SELECT block_number=$1 AND dual_verified_at=created_at FROM deposits",
+                        i64::try_from(block)?
+                    )
+                    .await?
+                );
             }
             cancel.cancel();
             (&mut worker.0).await?;
             ensure!(disagreements(&h) == 0);
-            ensure!(sql::value::<bool>(&db.app_pool, "SELECT through_block=0 FROM chain_coverage").await?);
-            ensure!(markers == sqlx::query_as::<_, (Option<i64>, Option<i64>, bool)>(
-                "SELECT dual_covered_through,backfilled_through,backfilled FROM addresses",
-            )
-            .fetch_one(&db.app_pool)
-            .await?);
-            ensure!(sqlx::query_scalar::<_, i64>(
-                "SELECT count(*) FROM events WHERE type IN ('quote.canceled','quote.expired','deposit.rejected')",
-            )
-            .fetch_one(&db.app_pool)
-            .await? == 0);
+            ensure!(sql::value::<bool>(pool, "SELECT through_block=0 FROM chain_coverage").await?);
+            ensure!(
+                markers
+                    == sql::row::<(Option<i64>, Option<i64>, bool)>(
+                        pool,
+                        "SELECT dual_covered_through,backfilled_through,backfilled FROM addresses"
+                    )
+                    .await?
+            );
+            ensure!(
+                sql::count(
+                    pool,
+                    "SELECT count(*) FROM events WHERE type IN ('quote.canceled','quote.expired',\
+                'deposit.rejected')"
+                )
+                .await?
+                    == 0
+            );
             Ok(())
-        }).await?;
+        })
+        .await?;
     }
     Ok(())
 }
@@ -1076,34 +1189,66 @@ async fn unrelated_reverted_unsupported_and_disagreed_receipts_never_record_or_c
         "verify-nonce",
     ] {
         support::with_database(async |db| {
-            let read = Rpc::new(); let verify = Rpc::new();
+            let pool = &db.app_pool;
+            let read = Rpc::new();
+            let verify = Rpc::new();
             match case {
-                "other-object" => read.receipt.lock().unwrap()["logs"][0]["topics"][2] = json!(format!("0x{}", "99".repeat(32))),
+                "other-object" => {
+                    read.receipt.lock().unwrap()["logs"][0]["topics"][2] =
+                        json!(format!("0x{}", "99".repeat(32)))
+                }
                 "reverted" => read.receipt.lock().unwrap()["status"] = json!("0x0"),
-                "unsupported" => read.receipt.lock().unwrap()["logs"][0]["address"] = json!(format!("0x{}", "99".repeat(20))),
+                "unsupported" => {
+                    read.receipt.lock().unwrap()["logs"][0]["address"] =
+                        json!(format!("0x{}", "99".repeat(20)))
+                }
                 "zero" => {
-                    for rpc in [&read,&verify] {
-                        rpc.receipt.lock().unwrap()["logs"][0]["data"] = json!(format!("0x{:064x}",0));
+                    for rpc in [&read, &verify] {
+                        rpc.receipt.lock().unwrap()["logs"][0]["data"] =
+                            json!(format!("0x{:064x}", 0));
                     }
                 }
                 "wrong-chain" => read.transaction.lock().unwrap()["chainId"] = json!("0x1"),
-                "forged-hash" => read.receipt.lock().unwrap()["transactionHash"] = json!(format!("0x{}", "99".repeat(32))),
-                "verify-amount" => verify.receipt.lock().unwrap()["logs"][0]["data"] = json!(format!("0x{:064x}", 1)),
+                "forged-hash" => {
+                    read.receipt.lock().unwrap()["transactionHash"] =
+                        json!(format!("0x{}", "99".repeat(32)))
+                }
+                "verify-amount" => {
+                    verify.receipt.lock().unwrap()["logs"][0]["data"] =
+                        json!(format!("0x{:064x}", 1))
+                }
                 "verify-time" => verify.block.lock().unwrap()["timestamp"] = json!("0x6abb4dc7"),
                 "verify-nonce" => verify.transaction.lock().unwrap()["nonce"] = json!("0xffff"),
                 _ => unreachable!(),
             }
-            let h = harness(&db.app_pool, read.clone(), verify.clone()).await?;
-            h.submit(&format!("/v1/quotes/{}/transactions", h.quote_id), Some(&h.key), json!({"transaction_hash":TX})).await?;
-            let (cancel, _worker) = h.worker(&db.app_pool);
-            wait_until(async || Ok(sqlx::query_scalar::<_, i32>("SELECT used FROM daily_budgets WHERE name='hints'").fetch_optional(&db.app_pool).await? == Some(1))).await?;
+            let h = harness(pool, read.clone(), verify.clone()).await?;
+            h.hint().await?;
+            let (cancel, _worker) = h.worker(pool);
+            wait_until(async || {
+                Ok(sqlx::query_scalar::<_, i32>(
+                    "SELECT used FROM daily_budgets WHERE name='hints'",
+                )
+                .fetch_optional(pool)
+                .await?
+                    == Some(1))
+            })
+            .await?;
             tokio::time::sleep(Duration::from_millis(100)).await;
             cancel.cancel();
-            ensure!(deposits(&db.app_pool).await? == 0, "case {case}");
-            ensure!(sql::value::<bool>(&db.app_pool, "SELECT through_block=0 FROM chain_coverage").await?);
-            ensure!(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM events WHERE type IN ('quote.canceled','quote.expired','deposit.rejected')").fetch_one(&db.app_pool).await? == 0);
+            ensure!(deposits(pool).await? == 0, "case {case}");
+            ensure!(sql::value::<bool>(pool, "SELECT through_block=0 FROM chain_coverage").await?);
+            ensure!(
+                sql::count(
+                    pool,
+                    "SELECT count(*) FROM events WHERE type IN ('quote.canceled','quote.expired',\
+                'deposit.rejected')"
+                )
+                .await?
+                    == 0
+            );
             Ok(())
-        }).await?;
+        })
+        .await?;
     }
     Ok(())
 }
@@ -1111,31 +1256,27 @@ async fn unrelated_reverted_unsupported_and_disagreed_receipts_never_record_or_c
 #[tokio::test]
 async fn not_ready_parks_without_spending_daily_budget_then_resumes() -> Result<()> {
     support::with_database(async |db| {
+        let pool = &db.app_pool;
         let verify = Rpc::new();
-        let h = harness(&db.app_pool, Rpc::new(), verify.clone()).await?;
+        let h = harness(pool, Rpc::new(), verify.clone()).await?;
         ensure!(h.read.ready());
         fail_endpoint(&h.verify, &verify).await?;
-        h.submit(
-            &format!("/v1/quotes/{}/transactions", h.quote_id),
-            Some(&h.key),
-            json!({"transaction_hash":TX}),
-        )
-        .await?;
-        let (cancel, _worker) = h.worker(&db.app_pool);
+        h.hint().await?;
+        let (cancel, _worker) = h.worker(pool);
         tokio::time::sleep(Duration::from_millis(100)).await;
         ensure!(h.queue.pending() == 1);
         ensure!(
             sql::count(
-                &db.app_pool,
+                pool,
                 "SELECT count(*) FROM daily_budgets WHERE name='hints'"
             )
             .await?
                 == 0
         );
-        ensure!(deposits(&db.app_pool).await? == 0);
+        ensure!(deposits(pool).await? == 0);
         verify.failure.store(false, Ordering::SeqCst);
         h.verify.latest_head().await?;
-        wait_until(async || Ok(deposits(&db.app_pool).await? == 1)).await?;
+        wait_until(async || Ok(deposits(pool).await? == 1)).await?;
         cancel.cancel();
         Ok(())
     })
@@ -1146,6 +1287,7 @@ async fn not_ready_parks_without_spending_daily_budget_then_resumes() -> Result<
 async fn whole_task_caps_include_unmined_receipt_polls_and_confirmation_head_polls() -> Result<()> {
     for case in ["unmined", "read-behind", "verify-behind"] {
         support::with_database(async |db| {
+            let pool = &db.app_pool;
             let read = Rpc::new();
             let verify = Rpc::new();
             match case {
@@ -1157,21 +1299,16 @@ async fn whole_task_caps_include_unmined_receipt_polls_and_confirmation_head_pol
                 "verify-behind" => *verify.head.lock().unwrap() = json!("0x2d3f773"),
                 _ => unreachable!(),
             }
-            let h = harness(&db.app_pool, read.clone(), verify.clone()).await?;
-            let read_start = read.calls.load(Ordering::SeqCst);
-            let verify_start = verify.calls.load(Ordering::SeqCst);
-            h.submit(
-                &format!("/v1/quotes/{}/transactions", h.quote_id),
-                Some(&h.key),
-                json!({"transaction_hash":TX}),
-            )
-            .await?;
-            let (cancel, _worker) = h.worker(&db.app_pool);
+            let h = harness(pool, read.clone(), verify.clone()).await?;
+            let read_start = read.calls();
+            let verify_start = verify.calls();
+            h.hint().await?;
+            let (cancel, _worker) = h.worker(pool);
             let limit = tokio::time::Instant::now() + Duration::from_secs(20);
             while if case == "verify-behind" {
-                verify.calls.load(Ordering::SeqCst) < verify_start + 8
+                verify.calls() < verify_start + 8
             } else {
-                read.calls.load(Ordering::SeqCst) < read_start + 12
+                read.calls() < read_start + 12
             } {
                 ensure!(
                     tokio::time::Instant::now() < limit,
@@ -1180,23 +1317,23 @@ async fn whole_task_caps_include_unmined_receipt_polls_and_confirmation_head_pol
                 tokio::time::sleep(Duration::from_millis(100)).await;
             }
             tokio::time::sleep(Duration::from_secs(2)).await;
-            ensure!(read.calls.load(Ordering::SeqCst) <= read_start + 12);
-            ensure!(verify.calls.load(Ordering::SeqCst) <= verify_start + 8);
+            ensure!(read.calls() <= read_start + 12);
+            ensure!(verify.calls() <= verify_start + 8);
             if case == "verify-behind" {
                 // One discovery receipt and eight read heads; either exhausted side
                 // stops both transports before another read head can be sent.
-                ensure!(read.calls.load(Ordering::SeqCst) == read_start + 9);
-                ensure!(verify.calls.load(Ordering::SeqCst) == verify_start + 8);
+                ensure!(read.calls() == read_start + 9);
+                ensure!(verify.calls() == verify_start + 8);
             } else {
-                ensure!(read.calls.load(Ordering::SeqCst) == read_start + 12);
-                ensure!(verify.calls.load(Ordering::SeqCst) == verify_start);
+                ensure!(read.calls() == read_start + 12);
+                ensure!(verify.calls() == verify_start);
             }
             ensure!(disagreements(&h) == 0, "budget exhaustion must not alert");
             ensure!(
                 h.read.ready() && h.verify.ready(),
                 "task budget exhaustion changed endpoint health"
             );
-            ensure!(deposits(&db.app_pool).await? == 0);
+            ensure!(deposits(pool).await? == 0);
             cancel.cancel();
             Ok(())
         })
@@ -1234,16 +1371,13 @@ async fn daily_budget_is_atomic_hard_counter_and_81st_task_per_utc_day_is_ignore
             .await?
         );
         let h = harness(&db.app_pool, Rpc::new(), Rpc::new()).await?;
-        sqlx::query("INSERT INTO daily_budgets(day,name,used) VALUES($1,'hints',80)")
-            .bind(chrono::Utc::now().date_naive())
-            .execute(&db.app_pool)
-            .await?;
-        h.submit(
-            &format!("/v1/quotes/{}/transactions", h.quote_id),
-            Some(&h.key),
-            json!({"transaction_hash":TX}),
+        sql::execute_for(
+            &db.app_pool,
+            "INSERT INTO daily_budgets(day,name,used) VALUES($1,'hints',80)",
+            chrono::Utc::now().date_naive(),
         )
         .await?;
+        h.hint().await?;
         let (cancel, _worker) = h.worker(&db.app_pool);
         tokio::time::sleep(Duration::from_millis(100)).await;
         ensure!(deposits(&db.app_pool).await? == 0);
@@ -1265,31 +1399,55 @@ async fn daily_budget_is_atomic_hard_counter_and_81st_task_per_utc_day_is_ignore
 async fn configured_hint_budget_admits_the_last_task_and_refuses_further_rpc() -> Result<()> {
     for limit in [1, 200] {
         support::with_database(async |db| {
+            let pool = &db.app_pool;
             let read_rpc = Rpc::new();
             let verify_rpc = Rpc::new();
-            let h = harness_with_hint_budget(&db.app_pool, read_rpc.clone(), verify_rpc.clone(), limit).await?;
-            sqlx::query("INSERT INTO daily_budgets(day,name,used) VALUES ((now() AT TIME ZONE 'UTC')::date,'hints',$1)")
-                .bind(limit - 1).execute(&db.app_pool).await?;
-            let path = format!("/v1/quotes/{}/transactions", h.quote_id);
-            h.submit(&path, Some(&h.key), json!({"transaction_hash":TX})).await?;
-            let (cancel, worker) = h.worker(&db.app_pool);
-            wait_until(async || Ok(deposits(&db.app_pool).await? == 1)).await?;
+            let h =
+                harness_with_hint_budget(pool, read_rpc.clone(), verify_rpc.clone(), limit).await?;
+            sql::execute_for(
+                pool,
+                "INSERT INTO daily_budgets(day,name,used) VALUES ((now() AT TIME ZONE \
+                'UTC')::date,'hints',$1)",
+                limit - 1,
+            )
+            .await?;
+            let path = h.quote_path();
+            h.hint().await?;
+            let (cancel, worker) = h.worker(pool);
+            wait_until(async || Ok(deposits(pool).await? == 1)).await?;
             cancel.cancel();
             drop(worker);
-            ensure!(sqlx::query_scalar::<_,i32>("SELECT used FROM daily_budgets WHERE name='hints'").fetch_one(&db.app_pool).await? == limit);
+            ensure!(
+                sql::value::<i32>(pool, "SELECT used FROM daily_budgets WHERE name='hints'")
+                    .await?
+                    == limit
+            );
 
-            let calls_before = read_rpc.calls.load(Ordering::SeqCst) + verify_rpc.calls.load(Ordering::SeqCst);
-            h.submit(&path, Some(&h.key), json!({"transaction_hash":format!("{:#x}",B256::repeat_byte(9))})).await?;
+            let calls_before = read_rpc.calls() + verify_rpc.calls();
+            h.submit(
+                &path,
+                Some(&h.key),
+                json!({"transaction_hash":format!("{:#x}",B256::repeat_byte(9))}),
+            )
+            .await?;
             ensure!(h.queue.pending() == 1);
-            let (cancel, _worker) = h.worker(&db.app_pool);
+            let (cancel, _worker) = h.worker(pool);
             wait_until(async || Ok(h.queue.pending() == 0)).await?;
             tokio::time::sleep(Duration::from_millis(100)).await;
             cancel.cancel();
-            ensure!(deposits(&db.app_pool).await? == 1);
-            ensure!(sqlx::query_scalar::<_,i32>("SELECT used FROM daily_budgets WHERE name='hints'").fetch_one(&db.app_pool).await? == limit);
-            ensure!(read_rpc.calls.load(Ordering::SeqCst) + verify_rpc.calls.load(Ordering::SeqCst) == calls_before, "exhausted hints must not issue RPC");
+            ensure!(deposits(pool).await? == 1);
+            ensure!(
+                sql::value::<i32>(pool, "SELECT used FROM daily_budgets WHERE name='hints'")
+                    .await?
+                    == limit
+            );
+            ensure!(
+                read_rpc.calls() + verify_rpc.calls() == calls_before,
+                "exhausted hints must not issue RPC"
+            );
             Ok(())
-        }).await?;
+        })
+        .await?;
     }
     Ok(())
 }
@@ -1298,14 +1456,13 @@ async fn configured_hint_budget_admits_the_last_task_and_refuses_further_rpc() -
 async fn deposit_address_requires_an_issued_chain_and_its_secret_or_write_permission() -> Result<()>
 {
     support::with_database(async |db| {
-        let h = harness(&db.app_pool, Rpc::new(), Rpc::new()).await?;
-        let account: Uuid =
-            sql::value(&db.app_pool, "SELECT account_id FROM quotes LIMIT 1").await?;
-        seed::set_treasury(&db.app_pool, account, false, CHAIN, Address::repeat_byte(9)).await?;
+        let pool = &db.app_pool;
+        let h = harness(pool, Rpc::new(), Rpc::new()).await?;
+        let account: Uuid = sql::value(pool, "SELECT account_id FROM quotes LIMIT 1").await?;
+        seed::set_treasury(pool, account, false, CHAIN, Address::repeat_byte(9)).await?;
         let response = h
-            .app
-            .clone()
-            .oneshot(
+            .api
+            .send(
                 Request::builder()
                     .method("POST")
                     .uri("/v1/deposit_addresses")
@@ -1315,10 +1472,10 @@ async fn deposit_address_requires_an_issued_chain_and_its_secret_or_write_permis
             )
             .await?;
         ensure!(
-            response.status().is_success(),
+            response.status.is_success(),
             "deposit address creation failed"
         );
-        let address: Value = serde_json::from_slice(&to_bytes(response.into_body(), 65536).await?)?;
+        let address: Value = response.body;
         let id = address["id"].as_str().context("address id")?;
         let secret = address["client_secret"]
             .as_str()
@@ -1350,11 +1507,11 @@ async fn deposit_address_requires_an_issued_chain_and_its_secret_or_write_permis
         )
         .await?;
         ensure!(h.queue.pending() == 1);
-        let (cancel, _worker) = h.worker(&db.app_pool);
+        let (cancel, _worker) = h.worker(pool);
         tokio::time::sleep(Duration::from_millis(150)).await;
         cancel.cancel();
         ensure!(
-            deposits(&db.app_pool).await? == 0,
+            deposits(pool).await? == 0,
             "caller recipient redirected the hint"
         );
         Ok(())
@@ -1365,7 +1522,9 @@ async fn deposit_address_requires_an_issued_chain_and_its_secret_or_write_permis
 #[tokio::test]
 async fn one_transaction_can_pay_two_objects_and_each_task_gets_its_own_dedup_key() -> Result<()> {
     support::with_database(async |db| {
-        let read = Rpc::new(); let verify = Rpc::new();
+        let pool = &db.app_pool;
+        let read = Rpc::new();
+        let verify = Rpc::new();
         let recipient = Address::repeat_byte(8);
         for state in [&read, &verify] {
             let mut receipt = state.receipt.lock().unwrap();
@@ -1374,44 +1533,63 @@ async fn one_transaction_can_pay_two_objects_and_each_task_gets_its_own_dedup_ke
             second["logIndex"] = json!("0x24");
             receipt["logs"].as_array_mut().unwrap().push(second);
         }
-        let h = harness(&db.app_pool, read, verify).await?;
-        let customer_id: Uuid = sql::value(&db.app_pool, "SELECT customer_id FROM quotes LIMIT 1").await?;
-        let route: String = sql::value(&db.app_pool, "SELECT route FROM quotes LIMIT 1").await?;
-        let address = seed::insert_address(&db.app_pool, &NewAddress { id:Uuid::new_v4(), customer_id, chain_id:CHAIN, route, salt:B256::repeat_byte(8), address:recipient }).await?;
+        let h = harness(pool, read, verify).await?;
+        let customer_id: Uuid = sql::value(pool, "SELECT customer_id FROM quotes LIMIT 1").await?;
+        let route: String = sql::value(pool, "SELECT route FROM quotes LIMIT 1").await?;
+        let address = seed::insert_address(
+            pool,
+            &NewAddress {
+                chain_id: CHAIN,
+                route,
+                address: recipient,
+                ..NewAddress::of(customer_id, 8)
+            },
+        )
+        .await?;
         let other = topup::ids::format(topup::ids::QUOTE, address.quote_id.unwrap());
-        h.submit(&format!("/v1/quotes/{}/transactions", h.quote_id), Some(&h.key), json!({"transaction_hash":TX})).await?;
-        let (cancel, _worker) = h.worker(&db.app_pool);
-        wait_until(async || Ok(deposits(&db.app_pool).await? == 1)).await?;
+        h.hint().await?;
+        let (cancel, _worker) = h.worker(pool);
+        wait_until(async || Ok(deposits(pool).await? == 1)).await?;
         // The first object's already recorded transfer must not deduplicate the second object.
-        h.submit(&format!("/v1/quotes/{other}/transactions"), Some(&h.key), json!({"transaction_hash":TX})).await?;
-        wait_until(async || Ok(deposits(&db.app_pool).await? == 2)).await?;
+        h.submit(
+            &format!("/v1/quotes/{other}/transactions"),
+            Some(&h.key),
+            json!({"transaction_hash":TX}),
+        )
+        .await?;
+        wait_until(async || Ok(deposits(pool).await? == 2)).await?;
         cancel.cancel();
-        ensure!(sqlx::query_scalar::<_, i64>("SELECT count(DISTINCT receipt_log_index) FROM deposits WHERE dual_verified_at IS NOT NULL").fetch_one(&db.app_pool).await? == 2);
+        ensure!(
+            sql::count(
+                pool,
+                "SELECT count(DISTINCT receipt_log_index) FROM deposits WHERE dual_verified_at \
+            IS NOT NULL"
+            )
+            .await?
+                == 2
+        );
         Ok(())
-    }).await
+    })
+    .await
 }
 
 #[tokio::test]
 async fn only_four_hint_tasks_can_be_in_flight_even_with_more_ready_objects() -> Result<()> {
     support::with_database(async |db| {
+        let pool = &db.app_pool;
         let read = Rpc::new();
         let verify = Rpc::new();
         read.receipt_gate.store(true, Ordering::SeqCst);
-        let h = harness(&db.app_pool, read.clone(), verify).await?;
+        let h = harness(pool, read.clone(), verify).await?;
         let (customer_id, route): (Uuid, String) =
-            sqlx::query_as("SELECT customer_id,route FROM quotes LIMIT 1")
-                .fetch_one(&db.app_pool)
-                .await?;
+            sql::row(pool, "SELECT customer_id,route FROM quotes LIMIT 1").await?;
         for index in 1_u8..=6 {
             let address = seed::insert_address(
-                &db.app_pool,
+                pool,
                 &NewAddress {
-                    id: Uuid::new_v4(),
-                    customer_id,
                     chain_id: CHAIN,
                     route: route.clone(),
-                    salt: B256::repeat_byte(index),
-                    address: Address::repeat_byte(index),
+                    ..NewAddress::of(customer_id, index)
                 },
             )
             .await?;
@@ -1423,11 +1601,11 @@ async fn only_four_hint_tasks_can_be_in_flight_even_with_more_ready_objects() ->
             )
             .await?;
         }
-        let start = read.calls.load(Ordering::SeqCst);
-        let (cancel, _worker) = h.worker(&db.app_pool);
-        wait_until(async || Ok(read.calls.load(Ordering::SeqCst) == start + 4)).await?;
+        let start = read.calls();
+        let (cancel, _worker) = h.worker(pool);
+        wait_until(async || Ok(read.calls() == start + 4)).await?;
         tokio::time::sleep(Duration::from_millis(150)).await;
-        ensure!(read.calls.load(Ordering::SeqCst) == start + 4);
+        ensure!(read.calls() == start + 4);
         ensure!(h.queue.pending() == 2);
         cancel.cancel();
         read.receipt_gate.store(false, Ordering::SeqCst);
@@ -1439,11 +1617,11 @@ async fn only_four_hint_tasks_can_be_in_flight_even_with_more_ready_objects() ->
 #[tokio::test]
 async fn read_only_restricted_keys_and_other_accounts_cannot_submit_tasks() -> Result<()> {
     support::with_database(async |db| {
-        let h = harness(&db.app_pool, Rpc::new(), Rpc::new()).await?;
+        let pool = &db.app_pool;
+        let h = harness(pool, Rpc::new(), Rpc::new()).await?;
         let response = h
-            .app
-            .clone()
-            .oneshot(
+            .api
+            .send(
                 Request::builder()
                     .method("POST")
                     .uri("/v1/api_keys")
@@ -1454,25 +1632,19 @@ async fn read_only_restricted_keys_and_other_accounts_cannot_submit_tasks() -> R
                     ))?,
             )
             .await?;
-        ensure!(response.status().is_success());
-        let key: Value = serde_json::from_slice(&to_bytes(response.into_body(), 65536).await?)?;
-        let other_account = seed::create_account(
-            &db.app_pool,
-            &NewAccount {
-                livemode: false,
-                ..NewAccount::named("another merchant")
-            },
-        )
-        .await?;
-        let other_key = seed::create_api_key(&db.app_pool, other_account.id, false).await?;
-        let path = format!("/v1/quotes/{}/transactions", h.quote_id);
+        ensure!(response.status.is_success());
+        let key: Value = response.body;
+        let other_account =
+            seed::create_account(pool, &NewAccount::named("another merchant").in_test_mode())
+                .await?;
+        let other_key = seed::create_api_key(pool, other_account.id, false).await?;
+        let path = h.quote_path();
         for key in [key["secret"].as_str().unwrap(), &other_key] {
             h.submit(&path, Some(key), json!({"transaction_hash":TX}))
                 .await?;
             ensure!(h.queue.pending() == 0);
         }
-        h.submit(&path, Some(&h.key), json!({"transaction_hash":TX}))
-            .await?;
+        h.hint().await?;
         ensure!(h.queue.pending() == 1);
         Ok(())
     })
@@ -1482,15 +1654,15 @@ async fn read_only_restricted_keys_and_other_accounts_cannot_submit_tasks() -> R
 #[tokio::test]
 async fn browser_preflight_and_read_only_requests_keep_quiet_acknowledgements() -> Result<()> {
     support::with_database(async |db| {
-        let h = harness(&db.app_pool, Rpc::new(), Rpc::new()).await?;
+        let pool = &db.app_pool;
+        let h = harness(pool, Rpc::new(), Rpc::new()).await?;
         let path = format!(
             "/v1/quotes/{}/transactions?client_secret={}",
             h.quote_id, h.secret
         );
         let preflight = h
-            .app
-            .clone()
-            .oneshot(
+            .api
+            .send(
                 Request::builder()
                     .method("OPTIONS")
                     .uri(&path)
@@ -1500,16 +1672,15 @@ async fn browser_preflight_and_read_only_requests_keep_quiet_acknowledgements() 
                     .body(Body::empty())?,
             )
             .await?;
-        ensure!(preflight.status() == StatusCode::NO_CONTENT);
-        ensure!(preflight.headers()["access-control-allow-origin"] == "*");
-        ensure!(preflight.headers()["access-control-allow-methods"] == "POST, OPTIONS");
-        ensure!(preflight.headers()["access-control-allow-headers"] == "Content-Type");
-        ensure!(preflight.headers()["access-control-max-age"] == "600");
-        ensure!(to_bytes(preflight.into_body(), 4096).await?.is_empty());
+        ensure!(preflight.status == StatusCode::NO_CONTENT);
+        ensure!(preflight.headers["access-control-allow-origin"] == "*");
+        ensure!(preflight.headers["access-control-allow-methods"] == "POST, OPTIONS");
+        ensure!(preflight.headers["access-control-allow-headers"] == "Content-Type");
+        ensure!(preflight.headers["access-control-max-age"] == "600");
+        ensure!(preflight.body.is_null());
         let response = h
-            .read_only_app
-            .clone()
-            .oneshot(
+            .read_only
+            .send(
                 Request::builder()
                     .method("POST")
                     .uri(&path)
@@ -1519,9 +1690,9 @@ async fn browser_preflight_and_read_only_requests_keep_quiet_acknowledgements() 
                     )?))?,
             )
             .await?;
-        ensure!(response.status() == StatusCode::ACCEPTED);
+        ensure!(response.status == StatusCode::ACCEPTED);
         ensure!(h.queue.pending() == 0);
-        ensure!(deposits(&db.app_pool).await? == 0);
+        ensure!(deposits(pool).await? == 0);
         Ok(())
     })
     .await
@@ -1548,32 +1719,20 @@ fn disagreements(h: &Harness) -> u64 {
 async fn verify_lagging_for_one_and_a_half_seconds_records_within_whole_task_budget() -> Result<()>
 {
     support::with_database(async |db| {
+        let pool = &db.app_pool;
         let read = Rpc::new();
         let verify = Rpc::new();
         let receipt = verify.receipt.lock().unwrap().clone();
         *verify.receipt.lock().unwrap() = Value::Null;
-        let h = harness(&db.app_pool, read.clone(), verify.clone()).await?;
-        let read_start = read.calls.load(Ordering::SeqCst);
-        let verify_start = verify.calls.load(Ordering::SeqCst);
-        h.submit(
-            &format!("/v1/quotes/{}/transactions", h.quote_id),
-            Some(&h.key),
-            json!({"transaction_hash":TX}),
-        )
-        .await?;
+        let h = harness(pool, read.clone(), verify.clone()).await?;
+        let read_start = read.calls();
+        let verify_start = verify.calls();
+        h.hint().await?;
         let started = tokio::time::Instant::now();
-        let (cancel, _worker) = h.worker(&db.app_pool);
-        wait_until(async || {
-            Ok(verify
-                .methods
-                .lock()
-                .unwrap()
-                .iter()
-                .any(|method| method == "eth_getTransactionReceipt"))
-        })
-        .await?;
+        let (cancel, _worker) = h.worker(pool);
+        wait_until(async || Ok(verify.asked("eth_getTransactionReceipt"))).await?;
         tokio::time::sleep(Duration::from_millis(1500)).await;
-        ensure!(deposits(&db.app_pool).await? == 0);
+        ensure!(deposits(pool).await? == 0);
         for rpc in [&read, &verify] {
             ensure!(!rpc.methods.lock().unwrap().iter().any(|method| matches!(
                 method.as_str(),
@@ -1581,15 +1740,15 @@ async fn verify_lagging_for_one_and_a_half_seconds_records_within_whole_task_bud
             )));
         }
         *verify.receipt.lock().unwrap() = receipt;
-        wait_until(async || Ok(deposits(&db.app_pool).await? == 1)).await?;
+        wait_until(async || Ok(deposits(pool).await? == 1)).await?;
         ensure!(
             started.elapsed() < Duration::from_secs(5),
             "hint waited for the five-minute discovery cadence"
         );
         ensure!(started.elapsed() < topup::scanner::FAST_INTERVAL);
         cancel.cancel();
-        ensure!(read.calls.load(Ordering::SeqCst) <= read_start + 12);
-        ensure!(verify.calls.load(Ordering::SeqCst) <= verify_start + 8);
+        ensure!(read.calls() <= read_start + 12);
+        ensure!(verify.calls() <= verify_start + 8);
         ensure!(disagreements(&h) == 0);
         Ok(())
     })
@@ -1599,24 +1758,20 @@ async fn verify_lagging_for_one_and_a_half_seconds_records_within_whole_task_bud
 #[tokio::test]
 async fn reorg_during_confirmation_wait_uses_fresh_independent_evidence() -> Result<()> {
     support::with_database(async |db| {
+        let pool = &db.app_pool;
         let read = Rpc::new();
         let verify = Rpc::new();
         for rpc in [&read, &verify] {
             *rpc.head.lock().unwrap() = json!("0x2d3f773");
         }
-        let h = harness(&db.app_pool, read.clone(), verify.clone()).await?;
-        let read_start = read.calls.load(Ordering::SeqCst);
-        let verify_start = verify.calls.load(Ordering::SeqCst);
-        h.submit(
-            &format!("/v1/quotes/{}/transactions", h.quote_id),
-            Some(&h.key),
-            json!({"transaction_hash":TX}),
-        )
-        .await?;
-        let (cancel, _worker) = h.worker(&db.app_pool);
-        wait_until(async || Ok(read.calls.load(Ordering::SeqCst) >= read_start + 2)).await?;
-        ensure!(verify.calls.load(Ordering::SeqCst) == verify_start);
-        ensure!(deposits(&db.app_pool).await? == 0);
+        let h = harness(pool, read.clone(), verify.clone()).await?;
+        let read_start = read.calls();
+        let verify_start = verify.calls();
+        h.hint().await?;
+        let (cancel, _worker) = h.worker(pool);
+        wait_until(async || Ok(read.calls() >= read_start + 2)).await?;
+        ensure!(verify.calls() == verify_start);
+        ensure!(deposits(pool).await? == 0);
         let new_hash = format!("0x{}", "88".repeat(32));
         for rpc in [&read, &verify] {
             ensure!(!rpc.methods.lock().unwrap().iter().any(|method| matches!(
@@ -1631,12 +1786,12 @@ async fn reorg_during_confirmation_wait_uses_fresh_independent_evidence() -> Res
         ensure!(disagreements(&h) == 0);
         reinclude(&verify, &new_hash);
         *verify.head.lock().unwrap() = json!("0x2d3f77a");
-        wait_until(async || Ok(deposits(&db.app_pool).await? == 1)).await?;
+        wait_until(async || Ok(deposits(pool).await? == 1)).await?;
         cancel.cancel();
-        let (hash, amount, signature): (String, String, bool) = sqlx::query_as(
+        let (hash, amount, signature): (String, String, bool) = sql::row(
+            pool,
             "SELECT block_hash,amount_atomic::text,dual_verified_at=created_at FROM deposits",
         )
-        .fetch_one(&db.app_pool)
         .await?;
         ensure!(hash == new_hash && amount == "23" && signature);
         ensure!(disagreements(&h) == 0);
@@ -1657,22 +1812,16 @@ fn reinclude(rpc: &Rpc, hash: &str) {
 #[tokio::test]
 async fn independent_evidence_disagreement_at_depth_alerts_without_recording() -> Result<()> {
     support::with_database(async |db| {
+        let pool = &db.app_pool;
         let verify = Rpc::new();
         verify.transaction.lock().unwrap()["nonce"] = json!("0xffff");
-        let h = harness(&db.app_pool, Rpc::new(), verify).await?;
-        h.submit(
-            &format!("/v1/quotes/{}/transactions", h.quote_id),
-            Some(&h.key),
-            json!({"transaction_hash":TX}),
-        )
-        .await?;
-        let (cancel, _worker) = h.worker(&db.app_pool);
+        let h = harness(pool, Rpc::new(), verify).await?;
+        h.hint().await?;
+        let (cancel, _worker) = h.worker(pool);
         wait_until(async || Ok(disagreements(&h) == 1)).await?;
         cancel.cancel();
-        ensure!(deposits(&db.app_pool).await? == 0);
-        ensure!(
-            sql::value::<bool>(&db.app_pool, "SELECT through_block=0 FROM chain_coverage").await?
-        );
+        ensure!(deposits(pool).await? == 0);
+        ensure!(sql::value::<bool>(pool, "SELECT through_block=0 FROM chain_coverage").await?);
         Ok(())
     })
     .await
@@ -1688,12 +1837,7 @@ async fn readiness_loss_after_dequeue_parks_then_resumes_without_spending_budget
             .connect(&db.app_url)
             .await?;
         let held = pool.begin().await?;
-        h.submit(
-            &format!("/v1/quotes/{}/transactions", h.quote_id),
-            Some(&h.key),
-            json!({"transaction_hash":TX}),
-        )
-        .await?;
+        h.hint().await?;
         let (cancel, _worker) = h.worker(&pool);
         wait_until(async || Ok(h.queue.pending() == 0)).await?;
         fail_endpoint(&h.verify, &verify).await?;
@@ -1720,30 +1864,26 @@ async fn readiness_loss_after_dequeue_parks_then_resumes_without_spending_budget
 #[tokio::test]
 async fn frozen_chain_defers_before_claiming_budget_or_reading_rpc() -> Result<()> {
     support::with_database(async |db| {
+        let pool = &db.app_pool;
         let read = Rpc::new();
         let verify = Rpc::new();
-        let h = harness(&db.app_pool, read.clone(), verify.clone()).await?;
-        topup::db::chain_reads::freeze(&db.app_pool, CHAIN, "hint-test").await?;
-        h.submit(
-            &format!("/v1/quotes/{}/transactions", h.quote_id),
-            Some(&h.key),
-            json!({"transaction_hash":TX}),
-        )
-        .await?;
-        let (cancel, _worker) = h.worker(&db.app_pool);
+        let h = harness(pool, read.clone(), verify.clone()).await?;
+        topup::db::chain_reads::freeze(pool, CHAIN, "hint-test").await?;
+        h.hint().await?;
+        let (cancel, _worker) = h.worker(pool);
         wait_until(async || Ok(h.queue.pending() == 0)).await?;
         tokio::time::sleep(Duration::from_millis(100)).await;
         cancel.cancel();
-        ensure!(read.calls.load(Ordering::SeqCst) == 1 && verify.calls.load(Ordering::SeqCst) == 1);
+        ensure!(read.calls() == 1 && verify.calls() == 1);
         ensure!(
             sql::count(
-                &db.app_pool,
+                pool,
                 "SELECT count(*) FROM daily_budgets WHERE name='hints'"
             )
             .await?
                 == 0
         );
-        ensure!(deposits(&db.app_pool).await? == 0);
+        ensure!(deposits(pool).await? == 0);
         Ok(())
     })
     .await
@@ -1752,21 +1892,17 @@ async fn frozen_chain_defers_before_claiming_budget_or_reading_rpc() -> Result<(
 #[tokio::test]
 async fn same_ingress_peer_does_not_globally_limit_hints_but_object_credentials_do() -> Result<()> {
     support::with_database(async |db| {
-        let h = harness(&db.app_pool, Rpc::new(), Rpc::new()).await?;
+        let pool = &db.app_pool;
+        let h = harness(pool, Rpc::new(), Rpc::new()).await?;
         let (customer_id, route): (Uuid, String) =
-            sqlx::query_as("SELECT customer_id,route FROM quotes LIMIT 1")
-                .fetch_one(&db.app_pool)
-                .await?;
+            sql::row(pool, "SELECT customer_id,route FROM quotes LIMIT 1").await?;
         for index in 1_u8..=25 {
             let address = seed::insert_address(
-                &db.app_pool,
+                pool,
                 &NewAddress {
-                    id: Uuid::new_v4(),
-                    customer_id,
                     chain_id: CHAIN,
                     route: route.clone(),
-                    salt: B256::repeat_byte(index),
-                    address: Address::repeat_byte(index),
+                    ..NewAddress::of(customer_id, index)
                 },
             )
             .await?;
@@ -1779,7 +1915,7 @@ async fn same_ingress_peer_does_not_globally_limit_hints_but_object_credentials_
             .await?;
         }
         ensure!(h.queue.pending() == 25);
-        let path = format!("/v1/quotes/{}/transactions", h.quote_id);
+        let path = h.quote_path();
         h.submit(&path, Some("invalid"), json!({"transaction_hash":TX}))
             .await?;
         for byte in 30..=33 {
@@ -1803,28 +1939,71 @@ async fn same_ingress_peer_does_not_globally_limit_hints_but_object_credentials_
 async fn hinted_in_window_payment_blocks_cancel_and_cancel_requested_closure() -> Result<()> {
     for cancel_requested in [false, true] {
         support::with_database(async |db| {
-            let h = harness(&db.app_pool, Rpc::new(), Rpc::new()).await?;
-            let (id, account): (Uuid, Uuid) = sqlx::query_as("SELECT id,account_id FROM quotes LIMIT 1").fetch_one(&db.app_pool).await?;
-            sqlx::query("UPDATE quotes SET status='open',closed_at=NULL,expires_at=now()+interval '1 hour'").execute(&db.app_pool).await?;
-            if cancel_requested { sqlx::query("UPDATE quotes SET cancel_requested_at=now(),expires_at=now()-interval '1 second'").execute(&db.app_pool).await?; }
-            h.submit(&format!("/v1/quotes/{}/transactions", h.quote_id), Some(&h.key), json!({"transaction_hash":TX})).await?;
-            let (cancel, _worker) = h.worker(&db.app_pool);
-            wait_until(async || Ok(deposits(&db.app_pool).await? == 1)).await?; cancel.cancel();
+            let pool = &db.app_pool;
+            let h = harness(pool, Rpc::new(), Rpc::new()).await?;
+            let (id, account): (Uuid, Uuid) =
+                sql::row(pool, "SELECT id,account_id FROM quotes LIMIT 1").await?;
+            sql::execute(
+                pool,
+                "UPDATE quotes SET status='open',closed_at=NULL,expires_at=now()+interval '1 \
+                hour'",
+            )
+            .await?;
             if cancel_requested {
-                cover_past_now(&db.app_pool).await?;
-                ensure!(topup::locks::expire_once(&db.app_pool, &h.routes).await? == 0);
-                ensure!(sqlx::query_scalar::<_, bool>("SELECT status='open' AND cancel_requested_at IS NOT NULL FROM quotes").fetch_one(&db.app_pool).await?);
+                sql::execute(
+                    pool,
+                    "UPDATE quotes SET cancel_requested_at=now(),expires_at=now()-interval '1 \
+                second'",
+                )
+                .await?;
+            }
+            h.hint().await?;
+            let (cancel, _worker) = h.worker(pool);
+            wait_until(async || Ok(deposits(pool).await? == 1)).await?;
+            cancel.cancel();
+            if cancel_requested {
+                cover_past_now(pool).await?;
+                ensure!(topup::locks::expire_once(pool, &h.routes).await? == 0);
+                ensure!(
+                    sql::value::<bool>(
+                        pool,
+                        "SELECT status='open' AND cancel_requested_at IS NOT NULL FROM quotes"
+                    )
+                    .await?
+                );
             } else {
-                ensure!(matches!(topup::locks::cancel(&db.app_pool, &h.routes, topup::tenancy::Scope::new(account, false), &topup::audit::Actor::system("hint-test"), id).await, Err(topup::locks::RateLockError::PendingPayment)));
+                ensure!(matches!(
+                    topup::locks::cancel(
+                        pool,
+                        &h.routes,
+                        topup::tenancy::Scope::new(account, false),
+                        &topup::audit::Actor::system("hint-test"),
+                        id
+                    )
+                    .await,
+                    Err(topup::locks::RateLockError::PendingPayment)
+                ));
             }
             Ok(())
-        }).await?;
+        })
+        .await?;
     }
     Ok(())
 }
 async fn cover_past_now(pool: &sqlx::PgPool) -> Result<()> {
-    sqlx::query("UPDATE chain_coverage SET through_time=now()+interval '1 second',through_block=through_block+1").execute(pool).await?;
-    sqlx::query("UPDATE addresses SET dual_covered_through=(SELECT through_block FROM chain_coverage WHERE chain_id=$1)").bind(i64::try_from(CHAIN)?).execute(pool).await?;
+    sql::execute(
+        pool,
+        "UPDATE chain_coverage SET through_time=now()+interval '1 second',\
+        through_block=through_block+1",
+    )
+    .await?;
+    sql::execute_for(
+        pool,
+        "UPDATE addresses SET dual_covered_through=(SELECT through_block FROM \
+        chain_coverage WHERE chain_id=$1)",
+        i64::try_from(CHAIN)?,
+    )
+    .await?;
     Ok(())
 }
 #[tokio::test]
@@ -1832,21 +2011,48 @@ async fn late_payment_hint_records_a_positive_fact_without_reopening_or_preventi
 -> Result<()> {
     for already_expired in [false, true] {
         support::with_database(async |db| {
+            let pool = &db.app_pool;
             let rpc = Rpc::new();
-            let block_time = i64::from_str_radix(rpc.block.lock().unwrap()["timestamp"].as_str().unwrap().trim_start_matches("0x"), 16)?;
-            let h = harness(&db.app_pool, rpc, Rpc::new()).await?;
-            sqlx::query("UPDATE quotes SET expires_at=to_timestamp($1),status=$2,closed_at=CASE WHEN $3 THEN now() ELSE NULL END")
-                .bind((block_time - 1) as f64).bind(if already_expired { "expired" } else { "open" }).bind(already_expired).execute(&db.app_pool).await?;
-            h.submit(&format!("/v1/quotes/{}/transactions", h.quote_id), Some(&h.key), json!({"transaction_hash":TX})).await?;
-            let (cancel, _worker) = h.worker(&db.app_pool);
-            wait_until(async || Ok(deposits(&db.app_pool).await? == 1)).await?; cancel.cancel();
-            ensure!(sqlx::query_scalar::<_, bool>("SELECT state='detected' AND dual_verified_at=created_at FROM deposits").fetch_one(&db.app_pool).await?);
-            ensure!(topup::locks::expire_once(&db.app_pool, &h.routes).await? == 0, "hint cannot supply negative coverage");
-            cover_past_now(&db.app_pool).await?;
-            ensure!(topup::locks::expire_once(&db.app_pool, &h.routes).await? == u64::from(!already_expired));
-            ensure!(sql::value::<bool>(&db.app_pool, "SELECT status='expired' FROM quotes").await?);
+            let block_time = i64::from_str_radix(
+                rpc.block.lock().unwrap()["timestamp"]
+                    .as_str()
+                    .unwrap()
+                    .trim_start_matches("0x"),
+                16,
+            )?;
+            let h = harness(pool, rpc, Rpc::new()).await?;
+            sqlx::query(
+                "UPDATE quotes SET expires_at=to_timestamp($1),status=$2,closed_at=CASE WHEN \
+                $3 THEN now() ELSE NULL END",
+            )
+            .bind((block_time - 1) as f64)
+            .bind(if already_expired { "expired" } else { "open" })
+            .bind(already_expired)
+            .execute(pool)
+            .await?;
+            h.hint().await?;
+            let (cancel, _worker) = h.worker(pool);
+            wait_until(async || Ok(deposits(pool).await? == 1)).await?;
+            cancel.cancel();
+            ensure!(
+                sql::value::<bool>(
+                    pool,
+                    "SELECT state='detected' AND dual_verified_at=created_at FROM deposits"
+                )
+                .await?
+            );
+            ensure!(
+                topup::locks::expire_once(pool, &h.routes).await? == 0,
+                "hint cannot supply negative coverage"
+            );
+            cover_past_now(pool).await?;
+            ensure!(
+                topup::locks::expire_once(pool, &h.routes).await? == u64::from(!already_expired)
+            );
+            ensure!(sql::value::<bool>(pool, "SELECT status='expired' FROM quotes").await?);
             Ok(())
-        }).await?;
+        })
+        .await?;
     }
     Ok(())
 }

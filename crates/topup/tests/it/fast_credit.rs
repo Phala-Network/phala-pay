@@ -8,11 +8,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use alloy_primitives::{Address, B256, U256};
 use anyhow::{Context, Result, bail, ensure};
-use async_trait::async_trait;
 use chrono::Utc;
 use serde_json::Value;
 use sqlx::{PgPool, Row};
-use topup::api::{AppState, ClientReadLimiter, PublicOrigin, VerificationKey};
+use topup::api::{AppState, ClientReadLimiter};
 use topup::audit::Actor;
 use topup::db;
 use topup::deposit_addresses;
@@ -23,25 +22,27 @@ use topup::scanner::{ChainRoutes, chain_routes, coverage_once, fast_once};
 use topup::steps::confirm::ConfirmStep;
 use topup::steps::screen::{ScreenRoute, ScreenStep};
 use topup::tenancy::Scope;
-use topup_adapters::attestation::DstackAttestor;
 use topup_adapters::chain::evm::{
     ChainError, ChainReader, EvmClient, FinalizedHead, FinalizedReader, ReceiptLookup, TransferLog,
 };
-use topup_adapters::pricing::{Observation, PriceError, PriceSource};
-use topup_adapters::risk::SanctionsSource;
+use topup_adapters::pricing::{Observation, PriceSource};
 use topup_core::deposit::DepositState;
 use topup_core::identity::{credited_event_id, deposit_id, reversed_event_id};
 use topup_core::money::{AtomicAmount, PRICE_SCALE, ScaledPrice};
-use topup_core::route::{ChainHeads, Confirmations, RouteFile};
-use topup_core::screening::{SanctionsResult, SanctionsVerdict};
+use topup_core::route::{Bounded, ChainHeads, Confirmations, RouteFile};
+use topup_core::screening::SanctionsVerdict;
 use topup_core::valuation::{SourceId, UnixSeconds};
 use tracing_test::traced_test;
 use uuid::Uuid;
 
 use crate::support;
+use crate::support::TestDatabase;
+use crate::support::api::{self, Api};
 use crate::support::chain::{ANVIL_PRIVATE_KEY, Anvil, CHAIN_ID, forge_create, run_checked};
+use crate::support::fakes::{self, FixedPrice, FixedQuote, Sanctions};
+use crate::support::routes;
 use crate::support::seed::{self, NewAccount, NewAddress};
-use crate::support::{TEST_ORIGIN, TestDatabase, public_key_base64};
+use crate::support::sql;
 
 /// Anvil's second and third default accounts: the payer, and a sender whose transaction shifts
 /// the payer's log within a re-mined block.
@@ -78,10 +79,12 @@ const OP_STACK: Network = Network {
 #[tokio::test]
 async fn cold_payment_skips_fast_discovery_but_hourly_coverage_credits_it() -> Result<()> {
     run(&[], async |chain| {
-        sqlx::query("UPDATE quotes SET created_at=now()-interval '2 days' WHERE address_id=$1")
-            .bind(chain.address_id)
-            .execute(&chain.pool)
-            .await?;
+        sql::execute_for(
+            &chain.pool,
+            "UPDATE quotes SET created_at=now()-interval '2 days' WHERE address_id=$1",
+            chain.address_id,
+        )
+        .await?;
         let tx = chain.pay(AMOUNT)?;
         chain.anvil.mine(1)?;
         ensure!(
@@ -97,11 +100,11 @@ async fn cold_payment_skips_fast_discovery_but_hourly_coverage_credits_it() -> R
         ensure!(covered.inserted == 1);
         chain.settle().await?;
         ensure!(chain.deposit(tx).await?.state == DepositState::Credited);
-        let verified: bool = sqlx::query_scalar(
+        let verified: bool = sql::value_for(
+            &chain.pool,
             "SELECT dual_verified_at IS NOT NULL FROM deposits WHERE address_id=$1",
+            chain.address_id,
         )
-        .bind(chain.address_id)
-        .fetch_one(&chain.pool)
         .await?;
         ensure!(verified);
         ensure!(chain.events("deposit.credited").await?.len() == 1);
@@ -187,116 +190,167 @@ async fn a_re_included_transaction_keeps_its_deposit_and_is_followed_not_reverse
 #[tokio::test]
 async fn a_transaction_replaced_with_the_same_nonce_is_reversed_once() -> Result<()> {
     run(&[], async |chain| {
-            let nonce = chain.payer_nonce()?;
-            let tx = chain.pay(AMOUNT)?;
-            chain.anvil.mine(1)?;
-            ensure!(chain.scan().await? == 1);
-            chain.settle().await?;
-            let credited = chain.deposit(tx).await?;
-            ensure!(credited.state == DepositState::Credited);
-            ensure!(credited.price_source.as_deref() == Some("lock"));
-            ensure!(chain.quote_status().await? == ("consumed".to_owned(), Some(credited.id)));
+        let nonce = chain.payer_nonce()?;
+        let tx = chain.pay(AMOUNT)?;
+        chain.anvil.mine(1)?;
+        ensure!(chain.scan().await? == 1);
+        chain.settle().await?;
+        let credited = chain.deposit(tx).await?;
+        ensure!(credited.state == DepositState::Credited);
+        ensure!(credited.price_source.as_deref() == Some("lock"));
+        ensure!(chain.quote_status().await? == ("consumed".to_owned(), Some(credited.id)));
 
-            // The API refunds only final deposits; a pending refund of this one is written
-            // directly, to show a reversal cancels it.
-            let refund = Uuid::new_v4();
-            sqlx::query(
-                "INSERT INTO refunds (id, account_id, livemode, chain_id, deposit_id, \
+        // The API refunds only final deposits; a pending refund of this one is written
+        // directly, to show a reversal cancels it.
+        let refund = Uuid::new_v4();
+        sqlx::query(
+            "INSERT INTO refunds (id, account_id, livemode, chain_id, deposit_id, \
                  amount_atomic, destination_address, status) \
                  SELECT $1, account_id, livemode, chain_id, id, 1, $3, 'pending' \
                  FROM deposits WHERE id = $2",
-            )
-            .bind(refund)
-            .bind(credited.id)
-            .bind(OTHER.to_lowercase())
-            .execute(&chain.pool)
-            .await?;
+        )
+        .bind(refund)
+        .bind(credited.id)
+        .bind(OTHER.to_lowercase())
+        .execute(&chain.pool)
+        .await?;
 
-            // The payer's nonce is spent on another transaction instead.
-            let replacement = chain.payer_replacement(nonce)?;
-            chain.reorg(2, &[(&replacement, 0)])?;
-            ensure!(chain.receipt_block(tx)?.is_none());
+        // The payer's nonce is spent on another transaction instead.
+        let replacement = chain.payer_replacement(nonce)?;
+        chain.reorg(2, &[(&replacement, 0)])?;
+        ensure!(chain.receipt_block(tx)?.is_none());
 
-            // Not final yet: the deposit is not read, and it may still come back.
-            let stats = chain.watch().await?;
-            ensure!(stats.watched == 0, "{stats:?}");
-            ensure!(chain.deposit(tx).await?.state == DepositState::Credited);
+        // Not final yet: the deposit is not read, and it may still come back.
+        let stats = chain.watch().await?;
+        ensure!(stats.watched == 0, "{stats:?}");
+        ensure!(chain.deposit(tx).await?.state == DepositState::Credited);
 
-            let customer = db::get_customer(&chain.pool,chain.customer_id).await?.context("customer")?;
-            let account=db::get_account(&chain.pool,customer.account_id).await?.context("account")?;
-            seed::set_treasury(&chain.pool,account.id,false,chain.chain_id,seed::FIXTURE_TREASURY).await?;
-            let quotes: Arc<dyn topup::locks::QuoteProvider>=Arc::new(FixedQuotePrice);
-            let (new_quote,_)=topup::locks::create(&chain.pool,&quotes,
-                &topup::client_secret::ClientSecretKey::ephemeral(),&account,&customer,&chain.route, 1000,
-                topup_core::money::MinorAmount::new(90),&Default::default()).await?;
-            let cut=new_quote.window_start;
-            chain.anvil.mine(FINALITY_DEPTH + 2)?;
-            chain.record_known_replacement(&replacement).await?;
-            let stats = chain.watch().await?;
-            ensure!(stats.reversed == 1, "{stats:?}");
-            let reversed = chain.deposit(tx).await?;
-            ensure!(reversed.state == DepositState::Reversed);
-            ensure!(reversed.final_at.is_none());
-            ensure!(
-                chain.events("deposit.reversed").await? == vec![reversed_event_id(credited.id)]
-            );
-            // Its snapshot takes the whole credit back: the deposit nets to zero, whichever of
-            // `deposit.credited` and `deposit.reversed` a merchant receives first.
-            let snapshot: Value = sqlx::query_scalar(
-                "SELECT data -> 'object' FROM events WHERE type = 'deposit.reversed'",
-            )
-            .fetch_one(&chain.pool)
-            .await?;
-            ensure!(
-                snapshot["status"] == "reversed"
-                    && snapshot["amount"].as_u64().is_some_and(|amount| amount > 0)
-                    && snapshot["amount_reversed"] == snapshot["amount"]
-                    && snapshot["amount_refunded"] == 0,
-                "{snapshot}"
-            );
-            let evidence: Value = sqlx::query_scalar(
-                "SELECT evidence FROM transitions \
+        let customer = db::get_customer(&chain.pool, chain.customer_id)
+            .await?
+            .context("customer")?;
+        let account = db::get_account(&chain.pool, customer.account_id)
+            .await?
+            .context("account")?;
+        seed::set_treasury(
+            &chain.pool,
+            account.id,
+            false,
+            chain.chain_id,
+            seed::FIXTURE_TREASURY,
+        )
+        .await?;
+        let quotes: Arc<dyn topup::locks::QuoteProvider> = Arc::new(FixedQuote(9_000_000));
+        let (new_quote, _) = topup::locks::create(
+            &chain.pool,
+            &quotes,
+            &topup::client_secret::ClientSecretKey::ephemeral(),
+            &account,
+            &customer,
+            &chain.route,
+            1000,
+            topup_core::money::MinorAmount::new(90),
+            &Default::default(),
+        )
+        .await?;
+        let cut = new_quote.window_start;
+        chain.anvil.mine(FINALITY_DEPTH + 2)?;
+        chain.record_known_replacement(&replacement).await?;
+        let stats = chain.watch().await?;
+        ensure!(stats.reversed == 1, "{stats:?}");
+        let reversed = chain.deposit(tx).await?;
+        ensure!(reversed.state == DepositState::Reversed);
+        ensure!(reversed.final_at.is_none());
+        ensure!(chain.events("deposit.reversed").await? == vec![reversed_event_id(credited.id)]);
+        // Its snapshot takes the whole credit back: the deposit nets to zero, whichever of
+        // `deposit.credited` and `deposit.reversed` a merchant receives first.
+        let snapshot: Value = sql::value(
+            &chain.pool,
+            "SELECT data -> 'object' FROM events WHERE type = 'deposit.reversed'",
+        )
+        .await?;
+        ensure!(
+            snapshot["status"] == "reversed"
+                && snapshot["amount"].as_u64().is_some_and(|amount| amount > 0)
+                && snapshot["amount_reversed"] == snapshot["amount"]
+                && snapshot["amount_refunded"] == 0,
+            "{snapshot}"
+        );
+        let evidence: Value = sql::value_for(
+            &chain.pool,
+            "SELECT evidence FROM transitions \
                  WHERE deposit_id = $1 AND from_state = 'credited' AND to_state = 'reversed'",
-            )
-            .bind(credited.id)
-            .fetch_one(&chain.pool)
+            credited.id,
+        )
+        .await?;
+        ensure!(evidence["result"] == "known_finalized_replacement");
+        let refund_status: String = sql::value_for(
+            &chain.pool,
+            "SELECT status FROM refunds WHERE id = $1",
+            refund,
+        )
+        .await?;
+        ensure!(refund_status == "canceled");
+        // Even past wall-clock expiry, reversal restores open and the reservation;
+        // only complete dual coverage may close the quote afterward.
+        ensure!(chain.quote_status().await? == ("open".to_owned(), None));
+        let reserved: bool = sql::value_for(
+            &chain.pool,
+            "SELECT exposure_reserved FROM quotes WHERE id=(SELECT quote_id FROM addresses \
+                WHERE id=$1)",
+            chain.address_id,
+        )
+        .await?;
+        ensure!(reserved);
+        let reopened: (chrono::DateTime<Utc>, Option<Uuid>) = sql::row_for(
+            &chain.pool,
+            "SELECT expires_at,replaced_by FROM quotes WHERE id=(SELECT quote_id FROM \
+                addresses WHERE id=$1)",
+            chain.address_id,
+        )
+        .await?;
+        ensure!(
+            reopened == (cut, Some(new_quote.id)),
+            "reversal changed the cut window"
+        );
+
+        ensure!(chain.events("quote.expired").await?.is_empty());
+        chain.anvil.mine(80)?;
+        chain.anvil.mine(1)?;
+        run_checked(
+            "cast",
+            &[
+                "rpc",
+                "evm_increaseTime",
+                "60",
+                "--rpc-url",
+                &chain.anvil.rpc_url,
+            ],
+            None,
+        )?;
+        chain.anvil.mine(FINALITY_DEPTH + 2)?;
+        topup::checkpoint::advance(&chain.pool, chain.chain_id, &chain.reader, &chain.reader)
             .await?;
-            ensure!(evidence["result"] == "known_finalized_replacement");
-            let refund_status: String =
-                sqlx::query_scalar("SELECT status FROM refunds WHERE id = $1")
-                    .bind(refund)
-                    .fetch_one(&chain.pool)
-                    .await?;
-            ensure!(refund_status == "canceled");
-            // Even past wall-clock expiry, reversal restores open and the reservation;
-            // only complete dual coverage may close the quote afterward.
-            ensure!(chain.quote_status().await? == ("open".to_owned(), None));
-            let reserved:bool=sqlx::query_scalar("SELECT exposure_reserved FROM quotes WHERE id=(SELECT quote_id FROM addresses WHERE id=$1)").bind(chain.address_id).fetch_one(&chain.pool).await?;
-            ensure!(reserved);
-            let reopened: (chrono::DateTime<Utc>,Option<Uuid>)=sqlx::query_as("SELECT expires_at,replaced_by FROM quotes WHERE id=(SELECT quote_id FROM addresses WHERE id=$1)")
-                .bind(chain.address_id).fetch_one(&chain.pool).await?;
-            ensure!(reopened==(cut,Some(new_quote.id)), "reversal changed the cut window");
+        coverage_once(&chain.pool, &chain.reader, &chain.reader, &chain.routes).await?;
+        ensure!(
+            topup::locks::expire_once(
+                &chain.pool,
+                &RouteSet::new(vec![chain.route.clone()]).unwrap()
+            )
+            .await?
+                == 1
+        );
+        ensure!(chain.events("quote.expired").await?.len() == 1);
 
-            ensure!(chain.events("quote.expired").await?.is_empty());
-            chain.anvil.mine(80)?;
-            chain.anvil.mine(1)?;
-            run_checked("cast", &["rpc", "evm_increaseTime", "60", "--rpc-url", &chain.anvil.rpc_url], None)?;
-            chain.anvil.mine(FINALITY_DEPTH + 2)?;
-            topup::checkpoint::advance(&chain.pool, chain.chain_id, &chain.reader, &chain.reader).await?;
-            coverage_once(&chain.pool,&chain.reader,&chain.reader,&chain.routes).await?;
-            ensure!(topup::locks::expire_once(&chain.pool,&RouteSet::new(vec![chain.route.clone()]).unwrap()).await?==1);
-            ensure!(chain.events("quote.expired").await?.len()==1);
-
-            // Terminal: later passes and pumps leave it alone, and the event stays single.
-            let again = chain.watch().await?;
-            // The service-known candidate is still normal pump work, not unresolved stock.
-            ensure!(again.watched == 0 && again.reversed == 0, "{again:?}");
-            ensure!(chain.watch().await?.watched == 0);
-            chain.settle().await?;
-            ensure!(chain.pump.run_once().await? == RunOnceResult::Idle);
-            ensure!(chain.events("deposit.reversed").await?.len() == 1);
-            Ok(())
-        })
+        // Terminal: later passes and pumps leave it alone, and the event stays single.
+        let again = chain.watch().await?;
+        // The service-known candidate is still normal pump work, not unresolved stock.
+        ensure!(again.watched == 0 && again.reversed == 0, "{again:?}");
+        ensure!(chain.watch().await?.watched == 0);
+        chain.settle().await?;
+        ensure!(chain.pump.run_once().await? == RunOnceResult::Idle);
+        ensure!(chain.events("deposit.reversed").await?.len() == 1);
+        Ok(())
+    })
     .await
 }
 
@@ -375,10 +429,7 @@ async fn payments_to_active_and_retired_deposit_addresses_are_credited_at_spot()
     run(&[], async |chain| {
         let (account, customer) = seed::create_account_and_customer(
             &chain.pool,
-            &NewAccount {
-                livemode: false,
-                ..NewAccount::named("deposit-address-merchant")
-            },
+            &NewAccount::named("deposit-address-merchant").in_test_mode(),
             "team-da",
         )
         .await?;
@@ -455,10 +506,7 @@ async fn a_treasury_change_moves_the_chains_address_and_the_old_address_still_cr
     run(&[], async |chain| {
         let (account, customer) = seed::create_account_and_customer(
             &chain.pool,
-            &NewAccount {
-                livemode: false,
-                ..NewAccount::named("treasury-change-merchant")
-            },
+            &NewAccount::named("treasury-change-merchant").in_test_mode(),
             "team-tc",
         )
         .await?;
@@ -493,8 +541,7 @@ async fn a_treasury_change_moves_the_chains_address_and_the_old_address_still_cr
         .await?;
         let routes = RouteSet::new(vec![chain.route.clone()]).map_err(anyhow::Error::msg)?;
         ensure!(
-            topup::treasuries::apply_due(&chain.pool, &routes, &support::ClearScreener, Utc::now())
-                .await?
+            topup::treasuries::apply_due(&chain.pool, &routes, &fakes::CLEAR, Utc::now()).await?
                 == 1
         );
         let after = deposit_addresses::get(&chain.pool, Scope::new(account.id, false), before.id)
@@ -561,20 +608,21 @@ async fn a_lagging_provider_b_delays_the_credit_until_it_reaches_the_depth() -> 
             ensure!(chain.pump.run_once().await? == RunOnceResult::Applied { deposit_id: id });
             let waiting = chain.deposit(tx).await?;
             ensure!(waiting.state == DepositState::Detected);
-            let evidence: Value = sqlx::query_scalar(
+            let evidence: Value = sql::value_for(
+                &chain.pool,
                 "SELECT evidence FROM transitions WHERE deposit_id = $1 \
                      ORDER BY created_at DESC LIMIT 1",
+                id,
             )
-            .bind(id)
-            .fetch_one(&chain.pool)
             .await?;
             ensure!(evidence["result"] == "not_confirmed", "{evidence}");
             // The fixed first position follows the estimated depth anchor by four seconds.
-            let deadline: chrono::DateTime<Utc> =
-                sqlx::query_scalar("SELECT confirm_deadline_at FROM deposits WHERE id=$1")
-                    .bind(id)
-                    .fetch_one(&chain.pool)
-                    .await?;
+            let deadline: chrono::DateTime<Utc> = sql::value_for(
+                &chain.pool,
+                "SELECT confirm_deadline_at FROM deposits WHERE id=$1",
+                id,
+            )
+            .await?;
             ensure!(waiting.next_attempt_at == deadline - chrono::Duration::seconds(120));
 
             lag.store(0, Ordering::SeqCst);
@@ -812,7 +860,7 @@ struct FastChain {
     reader: FinalizedReader,
     pump: Pump,
     watch: FinalityWatch,
-    api: axum::Router,
+    api: Api,
     client_reads: Arc<ClientReadLimiter>,
 }
 
@@ -847,15 +895,7 @@ impl FastChain {
 
         let chain_id = network.chain_id;
         let (customer_id, address_id, address) = seed_address(&pool, chain_id).await?;
-        let mut route: RouteFile = serde_saphyr::from_str(
-            &include_str!("../fixtures/phala-cloud-pha.yaml")
-                .replace("chain_id: 1", &format!("chain_id: {chain_id}"))
-                .replace("livemode: true", "livemode: false")
-                .replace(
-                    "0x6c5bA91642F10282b576d91922Ae6448C9d52f4E",
-                    &format!("{token:#x}"),
-                ),
-        )?;
+        let mut route = routes::in_cents(routes::test_mode(chain_id, token));
         if matches!(chain_id, 8453 | 84532) {
             route.pricing.sequencer_uptime = Some(topup_core::price::Sequencer {
                 feed: "BASE_SEQUENCER_UPTIME".into(),
@@ -863,11 +903,7 @@ impl FastChain {
             });
         }
         route.chain.confirmations = network.confirmations;
-        route.asset.decimals = 2;
-        route.asset.quote_amount_decimals = 2;
-        route.merchant.min_amount = topup_core::route::Bounded::at(1);
-        route.merchant.min_deposit_atomic =
-            topup_core::route::Bounded::at(AtomicAmount::new(U256::ZERO));
+        route.merchant.min_deposit_atomic = Bounded::at(AtomicAmount::new(U256::ZERO));
         route.validate()?;
         let route_set = Arc::new(RouteSet::new(vec![route.clone()]).map_err(anyhow::Error::msg)?);
         let routes = chain_routes(&route_set)
@@ -894,7 +930,10 @@ impl FastChain {
         );
         let screen = ScreenStep::new(
             pool.clone(),
-            [ScreenRoute::new(route.clone(), Arc::new(ClearSanctions))],
+            [ScreenRoute::new(
+                route.clone(),
+                Arc::new(Sanctions(SanctionsVerdict::Clear)),
+            )],
         )?;
         let pump = Pump::new(
             pool.clone(),
@@ -911,32 +950,10 @@ impl FastChain {
         )
         .with_pump(Arc::new(pump.clone()));
         let client_reads = Arc::new(ClientReadLimiter::default());
-        let api = topup::api::router(AppState {
-            pool: pool.clone(),
-            max_attached_pending_refunds_per_account: std::num::NonZeroU32::new(2)
-                .expect("positive account refund limit"),
-            max_attached_pending_refunds: std::num::NonZeroU32::new(2)
-                .expect("positive refund limit"),
-            max_refund_attachments_per_day: 1,
-            routes: route_set,
-            maintenance_keys: Vec::new(),
-            admin_key: VerificationKey::from_base64(
-                "admin/v1".to_owned(),
-                &public_key_base64(&ed25519_dalek::SigningKey::from_bytes(&[49; 32])),
-            )
-            .map_err(anyhow::Error::msg)?,
-            public_origin: PublicOrigin::parse(TEST_ORIGIN)?,
-            attestor: Arc::new(DstackAttestor::new()),
-            rate_lock_quotes: Arc::new(topup::locks::UnavailableQuoteProvider),
+        let api = Api::new(AppState {
             client_reads: Arc::clone(&client_reads),
-            rate_limits: Arc::default(),
-            hint_limits: Arc::default(),
-            transaction_hints: Arc::default(),
-            screening: Arc::new(topup::refunds::UnavailableDestinationScreener),
-            sanctions_rescreen: Arc::default(),
-            contract_signatures: Arc::new(topup::treasuries::UnavailableContractSignatures),
-        })
-        .0;
+            ..api::state(&pool, route_set)
+        });
         let reader = reader(&anvil.rpc_url)?;
         // The finalized scanner's first pass writes the cursor the fast scan starts above.
         coverage_once(&pool, &reader, &reader, &routes).await?;
@@ -1122,10 +1139,10 @@ impl FastChain {
     /// Runs the pump until nothing is due.
     async fn settle(&self) -> Result<()> {
         for _ in 0..10 {
-            let clock: chrono::DateTime<Utc> = sqlx::query_scalar(
+            let clock: chrono::DateTime<Utc> = sql::value(
+                &self.pool,
                 "SELECT GREATEST(now(),COALESCE(max(next_attempt_at),now())) FROM deposits",
             )
-            .fetch_one(&self.pool)
             .await?;
             if self.pump.run_once_at(clock).await? == RunOnceResult::Idle {
                 return Ok(());
@@ -1150,12 +1167,10 @@ impl FastChain {
             let row = seed::insert_address(
                 &self.pool,
                 &NewAddress {
-                    id: Uuid::new_v4(),
-                    customer_id: self.customer_id,
                     chain_id: self.chain_id,
                     route: self.route.route.clone(),
-                    salt: B256::repeat_byte(0x71),
                     address: transfer.to,
+                    ..NewAddress::of(self.customer_id, 0x71)
                 },
             )
             .await?;
@@ -1167,23 +1182,17 @@ impl FastChain {
             &db::NewDeposit {
                 chain_id: self.chain_id,
                 tx_hash: hash,
-                receipt_log_index: 0,
                 log_index: transfer.log_index,
                 block_number: transfer.block_number,
                 block_hash: transfer.block_hash,
                 block_time: transfer.block_time,
-                address_id,
-                route: Some(self.route.route.clone()),
-                route_version: Some(self.route.version),
                 asset_contract: transfer.token,
                 from_address: transfer.from,
                 amount_atomic: transfer.amount,
-                state: DepositState::Detected,
-                reason: None,
-                next_attempt_at: Utc::now(),
                 tx_from: transfer.tx_from,
                 tx_nonce: transfer.tx_nonce,
                 is_final: false,
+                ..seed::new_deposit(address_id, 1)
             },
             db::Evidence::Confirmed,
         )
@@ -1195,11 +1204,11 @@ impl FastChain {
     async fn watch(&self) -> Result<topup::finality::WatchStats> {
         let verify = FinalizedReader::new(Arc::new(EvmClient::new(&self.anvil.rpc_url)?));
         topup::checkpoint::advance(&self.pool, self.chain_id, &self.reader, &verify).await?;
-        let clock: chrono::DateTime<Utc> = sqlx::query_scalar(
+        let clock: chrono::DateTime<Utc> = sql::value(
+            &self.pool,
             "SELECT GREATEST(now(),COALESCE(max(finality_check_at),now())) \
              FROM deposits WHERE deposit_finality_pending(deposits)",
         )
-        .fetch_one(&self.pool)
         .await?;
         Ok(self.watch.watch_once_at(self.chain_id, clock).await?)
     }
@@ -1247,10 +1256,12 @@ impl FastChain {
 
     /// The payer's view of the address's quote, read with a client secret issued for it.
     async fn client_quote(&self) -> Result<Value> {
-        let quote: Uuid = sqlx::query_scalar("SELECT quote_id FROM addresses WHERE id = $1")
-            .bind(self.address_id)
-            .fetch_one(&self.pool)
-            .await?;
+        let quote: Uuid = sql::value_for(
+            &self.pool,
+            "SELECT quote_id FROM addresses WHERE id = $1",
+            self.address_id,
+        )
+        .await?;
         let secret = support::issue_client_secret(&self.pool, &self.client_reads, quote).await?;
         support::client_quote(&self.api, &secret).await
     }
@@ -1299,11 +1310,9 @@ fn reader(rpc_url: &str) -> Result<FinalizedReader> {
 async fn seed_address(pool: &PgPool, chain_id: u64) -> Result<(Uuid, Uuid, Address)> {
     let (account, customer) = seed::create_account_and_customer(
         pool,
-        &NewAccount {
-            livemode: false,
-            webhook_url: "https://product.test/webhooks".to_owned(),
-            ..NewAccount::named("phala-cloud")
-        },
+        &NewAccount::named("phala-cloud")
+            .in_test_mode()
+            .with_webhook("https://product.test/webhooks"),
         "workspace-fast",
     )
     .await?;
@@ -1325,11 +1334,9 @@ async fn issue_address(
         pool,
         &NewAddress {
             id: address_id,
-            customer_id,
             chain_id,
-            route: "phala-cloud-ethereum-pha-usd".to_owned(),
-            salt: B256::repeat_byte(byte),
             address,
+            ..NewAddress::of(customer_id, byte)
         },
     )
     .await?;
@@ -1408,39 +1415,6 @@ impl ChainReader for LaggingReader {
     }
 }
 
-struct FixedPrice(Observation);
-
-#[async_trait]
-impl PriceSource for FixedPrice {
-    async fn observe(&self) -> Result<Observation, PriceError> {
-        Ok(self.0.clone())
-    }
-}
-
-struct ClearSanctions;
-
-#[async_trait]
-impl SanctionsSource for ClearSanctions {
-    async fn sanctions(&self, _address: Address, _block_number: u64) -> SanctionsResult {
-        topup_core::screening::SanctionsResult::new(SanctionsVerdict::Clear)
-    }
-}
-
-struct FixedQuotePrice;
-#[async_trait]
-impl topup::locks::QuoteProvider for FixedQuotePrice {
-    async fn quote(
-        &self,
-        _route: &RouteFile,
-        _deadline: tokio::time::Instant,
-    ) -> Result<topup::locks::pricing::ValidatedQuote, Value> {
-        Ok(topup::locks::pricing::ValidatedQuote {
-            price: ScaledPrice::new(9_000_000, PRICE_SCALE).expect("fixture price"),
-            evidence: serde_json::json!({"fixture":true}),
-        })
-    }
-}
-
 #[tokio::test]
 async fn wallet_paid_fixed_address_uses_one_lock_then_spot_and_requote_cuts_window() -> Result<()> {
     run(&[], async |chain| {
@@ -1451,7 +1425,7 @@ async fn wallet_paid_fixed_address_uses_one_lock_then_spot_and_requote_cuts_wind
             .await?
             .context("account")?;
         let key = topup::client_secret::ClientSecretKey::ephemeral();
-        let prices: Arc<dyn topup::locks::QuoteProvider> = Arc::new(FixedQuotePrice);
+        let prices: Arc<dyn topup::locks::QuoteProvider> = Arc::new(FixedQuote(9_000_000));
         let metadata =
             std::collections::BTreeMap::from([("order_id".to_owned(), "fixed-wallet".to_owned())]);
         seed::set_treasury(
@@ -1495,11 +1469,12 @@ async fn wallet_paid_fixed_address_uses_one_lock_then_spot_and_requote_cuts_wind
         ensure!(
             paid.state == DepositState::Credited && paid.price_source.as_deref() == Some("lock")
         );
-        let stored: (Option<Uuid>, Value) =
-            sqlx::query_as("SELECT quote_id,metadata FROM deposits WHERE id=$1")
-                .bind(paid.id)
-                .fetch_one(&chain.pool)
-                .await?;
+        let stored: (Option<Uuid>, Value) = sql::row_for(
+            &chain.pool,
+            "SELECT quote_id,metadata FROM deposits WHERE id=$1",
+            paid.id,
+        )
+        .await?;
         ensure!(stored.0 == Some(first.id) && stored.1["order_id"] == "fixed-wallet");
         // The same wallet pays the same address and amount again; only the first uses the lock.
         let tx2 = chain.pay_to(first.address, amount)?;
@@ -1511,11 +1486,12 @@ async fn wallet_paid_fixed_address_uses_one_lock_then_spot_and_requote_cuts_wind
             second.state == DepositState::Credited
                 && second.price_source.as_deref() == Some("spot")
         );
-        let associated: Option<Uuid> =
-            sqlx::query_scalar("SELECT quote_id FROM deposits WHERE id=$1")
-                .bind(second.id)
-                .fetch_one(&chain.pool)
-                .await?;
+        let associated: Option<Uuid> = sql::value_for(
+            &chain.pool,
+            "SELECT quote_id FROM deposits WHERE id=$1",
+            second.id,
+        )
+        .await?;
         ensure!(associated.is_none());
         let (replacement, _) = topup::locks::create(
             &chain.pool,

@@ -1,22 +1,32 @@
 //! End-to-end checks for the command-line scaffold.
 
-use std::process::{Command, Output};
+use std::process::Command;
 
-fn topup(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_topup"))
+/// The `topup` command with the RPC keys the fixture configuration names.
+fn command(args: &[&str]) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_topup"));
+    command
         .env("TOPUP_RPC_ANKR_KEY", "test-sealed-0123456789")
         .env("TOPUP_RPC_INFURA_KEY", "test-sealed-0123456789")
-        .args(args)
-        .output()
-        .expect("topup process should start")
+        .args(args);
+    command
 }
 
-#[test]
-fn help_and_version_succeed() {
-    for args in [["--help"].as_slice(), ["--version"].as_slice()] {
-        let output = topup(args);
-        assert!(output.status.success(), "{args:?} should exit successfully");
-    }
+/// Runs the command, which must succeed, and returns what it printed.
+#[track_caller]
+fn succeeds(command: &mut Command) -> String {
+    let output = command.output().expect("topup process should start");
+    assert!(output.status.success(), "{command:?}: {output:?}");
+    String::from_utf8(output.stdout).expect("UTF-8 output")
+}
+
+/// Runs the command, which must fail with `message` on standard error.
+#[track_caller]
+fn fails(command: &mut Command, message: &str) {
+    let output = command.output().expect("topup process should start");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "{command:?}: {output:?}");
+    assert!(stderr.contains(message), "{command:?}: {stderr}");
 }
 
 /// A service configuration around the route fixture, written to a temporary file removed on drop.
@@ -33,9 +43,15 @@ impl ConfigFile {
         std::fs::write(
             &path,
             format!(
-                "environment: staging\nmax_attached_pending_refunds: 2\nmax_refund_attachments_per_day: 1\npublic_origin: {origin}\nadmin_key:\n  id: admin/v1\n  \
-                 public_key: 11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=\n{rpc}\nroutes:\n  -\n{route}\n",
-            rpc=include_str!("../fixtures/chain-rpc.yaml")
+                "environment: staging\n\
+                 max_attached_pending_refunds: 2\n\
+                 max_refund_attachments_per_day: 1\n\
+                 public_origin: {origin}\n\
+                 admin_key:\n  \
+                   id: admin/v1\n  \
+                   public_key: 11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=\n\
+                 {rpc}\nroutes:\n  -\n{route}\n",
+                rpc = include_str!("../fixtures/chain-rpc.yaml")
             ),
         )
         .expect("write the configuration");
@@ -53,88 +69,68 @@ impl Drop for ConfigFile {
     }
 }
 
-fn output_text(output: &Output) -> String {
-    format!(
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    )
+/// The path of a file of the repository, from this crate's directory.
+fn repository(path: &str) -> String {
+    format!("{}/{path}", env!("CARGO_MANIFEST_DIR"))
+}
+
+fn json(printed: &str) -> serde_json::Value {
+    serde_json::from_str(printed).expect("JSON output")
+}
+
+const ROUTE: &str = "tests/fixtures/phala-cloud-pha.yaml";
+const STAGING: &str = "../../deploy/environments/phala-network/staging/topup/topup.yaml";
+const ACCOUNT: &str = "acct_0123456789abcdef0123456789abcdef";
+
+#[test]
+fn help_and_version_succeed() {
+    for argument in ["--help", "--version"] {
+        succeeds(&mut command(&[argument]));
+    }
 }
 
 #[test]
-fn heartbeat_requires_a_database_url() {
-    let output = Command::new(env!("CARGO_BIN_EXE_topup"))
-        .env("TOPUP_RPC_ANKR_KEY", "test-sealed-0123456789")
-        .env("TOPUP_RPC_INFURA_KEY", "test-sealed-0123456789")
-        .arg("heartbeat")
-        .env_remove("DATABASE_URL")
-        .output()
-        .expect("topup process should start");
-    assert!(!output.status.success());
-    assert!(output_text(&output).contains("required for heartbeat"));
-}
-
-#[test]
-fn run_requires_a_database_url() {
+fn commands_on_the_database_require_its_url() {
     let config = ConfigFile::new("https://topup.example");
-    let output = Command::new(env!("CARGO_BIN_EXE_topup"))
-        .env("TOPUP_RPC_ANKR_KEY", "test-sealed-0123456789")
-        .env("TOPUP_RPC_INFURA_KEY", "test-sealed-0123456789")
-        .args(["run", "--config", config.path()])
-        .env_remove("DATABASE_URL")
-        .output()
-        .expect("topup process should start");
-    assert!(!output.status.success());
-    assert!(output_text(&output).contains("DATABASE_URL is required for run"));
+    for arguments in [
+        ["heartbeat"].as_slice(),
+        &["migrate"],
+        &["run", "--config", config.path()],
+    ] {
+        fails(
+            command(arguments).env_remove("DATABASE_URL"),
+            &format!("DATABASE_URL is required for {}", arguments[0]),
+        );
+    }
 }
 
 #[test]
 fn run_refuses_an_invalid_configuration_or_origin() {
+    let database = "postgres://unused@127.0.0.1:1/unused";
     let config = ConfigFile::new("https://topup.example/v1");
-    let output = Command::new(env!("CARGO_BIN_EXE_topup"))
-        .env("TOPUP_RPC_ANKR_KEY", "test-sealed-0123456789")
-        .env("TOPUP_RPC_INFURA_KEY", "test-sealed-0123456789")
-        .args(["run", "--config", config.path()])
-        .env("DATABASE_URL", "postgres://unused@127.0.0.1:1/unused")
-        .output()
-        .expect("topup process should start");
-    assert!(!output.status.success());
-    let text = output_text(&output);
-    assert!(
-        text.contains("public origin must not include a path, query, or fragment"),
-        "{text}"
+    fails(
+        command(&["run", "--config", config.path()]).env("DATABASE_URL", database),
+        "public origin must not include a path, query, or fragment",
     );
 
     let config = ConfigFile::new("https://topup.example");
-    let output = Command::new(env!("CARGO_BIN_EXE_topup"))
-        .env("TOPUP_RPC_ANKR_KEY", "test-sealed-0123456789")
-        .env("TOPUP_RPC_INFURA_KEY", "test-sealed-0123456789")
-        .args([
-            "run",
-            "--config",
-            config.path(),
-            "--public-origin",
-            "ftp://topup.example",
-        ])
-        .env("DATABASE_URL", "postgres://unused@127.0.0.1:1/unused")
-        .output()
-        .expect("topup process should start");
-    assert!(!output.status.success());
-    assert!(output_text(&output).contains("invalid --public-origin"));
+    let origin = ["--public-origin", "ftp://topup.example"];
+    fails(
+        command(&["run", "--config", config.path()])
+            .args(origin)
+            .env("DATABASE_URL", database),
+        "invalid --public-origin",
+    );
 }
 
 /// The restore report is part of the read-only service only.
 #[test]
 fn restore_report_requires_read_only() {
-    let output = topup(&[
-        "run",
-        "--config",
-        "unused.yaml",
-        "--restore-report",
-        "/tmp/report.json",
-    ]);
-    assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("--read-only"));
+    let report = ["--restore-report", "/tmp/report.json"];
+    fails(
+        command(&["run", "--config", "unused.yaml"]).args(report),
+        "--read-only",
+    );
 }
 
 /// A failed check is published to --report too, for the read-only `/healthz`.
@@ -144,19 +140,14 @@ fn restore_check_reports_failures() {
     let report =
         std::env::temp_dir().join(format!("topup-restore-check-{}.json", std::process::id()));
     let _ = std::fs::remove_file(&report);
-    let output = Command::new(env!("CARGO_BIN_EXE_topup"))
-        .env("TOPUP_RPC_ANKR_KEY", "test-sealed-0123456789")
-        .env("TOPUP_RPC_INFURA_KEY", "test-sealed-0123456789")
-        .args(["restore-check", "--config", config.path(), "--report"])
+    let output = command(&["restore-check", "--config", config.path(), "--report"])
         .arg(&report)
         .args(["--failure-at", "2026-10-06T00:00:00Z"])
         .env_remove("DATABASE_URL")
         .output()
         .expect("topup process should start");
     assert!(!output.status.success());
-    let written: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(&report).expect("report written"))
-            .expect("report is JSON");
+    let written = json(&std::fs::read_to_string(&report).expect("report written"));
     std::fs::remove_file(&report).expect("report removed");
     assert_eq!(written["status"], "failed");
     assert_eq!(
@@ -167,40 +158,22 @@ fn restore_check_reports_failures() {
 
 #[test]
 fn restore_check_needs_a_failure_instant_for_an_lsn() {
-    let output = topup(&[
-        "restore-check",
-        "--expected-lsn",
-        "0/0",
-        "--config",
-        "unused.yaml",
-    ]);
-    assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("--failure-at"));
+    fails(
+        command(&["restore-check", "--expected-lsn", "0/0"]).args(["--config", "unused.yaml"]),
+        "--failure-at",
+    );
 }
 
 /// `config check` and `config show` need no secret; `--secrets` checks each key against its URL
 /// and prints no value.
 #[test]
 fn config_commands_validate_without_secrets_and_check_them_on_request() {
+    let sealed = ("TOPUP_RPC_ANKR_KEY", "sealed-key-0123456789");
     let config = ConfigFile::new("https://topup.example");
-    let checked = Command::new(env!("CARGO_BIN_EXE_topup"))
-        .env("TOPUP_RPC_ANKR_KEY", "test-sealed-0123456789")
-        .env("TOPUP_RPC_INFURA_KEY", "test-sealed-0123456789")
-        .args(["config", "check", config.path()])
-        .env_remove("TOPUP_RPC_ANKR_KEY")
-        .output()
-        .expect("topup process should start");
-    assert!(checked.status.success(), "{}", output_text(&checked));
+    succeeds(command(&["config", "check", config.path()]).env_remove(sealed.0));
 
-    let shown = Command::new(env!("CARGO_BIN_EXE_topup"))
-        .env("TOPUP_RPC_ANKR_KEY", "test-sealed-0123456789")
-        .env("TOPUP_RPC_INFURA_KEY", "test-sealed-0123456789")
-        .args(["config", "show", config.path()])
-        .env("TOPUP_RPC_ANKR_KEY", "sealed-key-0123456789")
-        .output()
-        .expect("topup process should start");
-    assert!(shown.status.success());
-    let resolved: serde_json::Value = serde_json::from_slice(&shown.stdout).expect("JSON");
+    let shown = succeeds(command(&["config", "show", config.path()]).env(sealed.0, sealed.1));
+    let resolved = json(&shown);
     assert_eq!(
         resolved["rpc"][0]["read"]["url"],
         "https://rpc.ankr.com/eth/{key}"
@@ -209,176 +182,119 @@ fn config_commands_validate_without_secrets_and_check_them_on_request() {
         resolved["routes"][0]["merchant"]["quote_ttl_seconds"]["default"],
         900
     );
-    assert!(!String::from_utf8_lossy(&shown.stdout).contains("sealed-key"));
+    assert!(!shown.contains("sealed-key"));
 
-    let missing = Command::new(env!("CARGO_BIN_EXE_topup"))
-        .env("TOPUP_RPC_ANKR_KEY", "test-sealed-0123456789")
-        .env("TOPUP_RPC_INFURA_KEY", "test-sealed-0123456789")
-        .args(["config", "check", "--secrets", config.path()])
-        .env_remove("TOPUP_RPC_ANKR_KEY")
-        .output()
-        .expect("topup process should start");
-    assert!(!missing.status.success());
-    assert!(output_text(&missing).contains("TOPUP_RPC_ANKR_KEY is required"));
-
-    let sealed = Command::new(env!("CARGO_BIN_EXE_topup"))
-        .env("TOPUP_RPC_ANKR_KEY", "test-sealed-0123456789")
-        .env("TOPUP_RPC_INFURA_KEY", "test-sealed-0123456789")
-        .args(["config", "check", "--secrets", config.path()])
-        .env("TOPUP_RPC_ANKR_KEY", "sealed-key-0123456789")
-        .output()
-        .expect("topup process should start");
-    assert!(sealed.status.success(), "{}", output_text(&sealed));
-    assert!(!output_text(&sealed).contains("sealed-key"));
-
-    let staging = format!(
-        "{}/../../deploy/environments/phala-network/staging/topup/topup.yaml",
-        env!("CARGO_MANIFEST_DIR")
+    let check = ["config", "check", "--secrets", config.path()];
+    fails(
+        command(&check).env_remove(sealed.0),
+        "TOPUP_RPC_ANKR_KEY is required",
     );
-    assert!(topup(&["config", "check", &staging]).status.success());
-}
+    let output = command(&check)
+        .env(sealed.0, sealed.1)
+        .output()
+        .expect("topup process should start");
+    assert!(output.status.success(), "{output:?}");
+    for printed in [output.stdout, output.stderr] {
+        assert!(!String::from_utf8_lossy(&printed).contains("sealed-key"));
+    }
 
-const ACCOUNT: &str = "acct_0123456789abcdef0123456789abcdef";
+    succeeds(&mut command(&["config", "check", &repository(STAGING)]));
+}
 
 #[test]
 fn config_check_reports_the_configured_twap_sampler_interval() {
     let config = ConfigFile::new("https://topup.example");
+    let staging = std::fs::read_to_string(repository(STAGING)).unwrap();
     std::fs::write(
         config.path(),
-        format!(
-            "twap_sample_interval_s: 120\n{}",
-            include_str!("../../../../deploy/environments/phala-network/staging/topup/topup.yaml")
-        ),
+        format!("twap_sample_interval_s: 120\n{staging}"),
     )
     .unwrap();
-    let checked = topup(&["config", "check", config.path()]);
-    assert!(checked.status.success(), "{}", output_text(&checked));
-    let output = output_text(&checked);
-    assert!(output.contains("sample_interval_s=120"));
-    assert!(!output.contains("sample_interval_s=300"));
-    let shown = topup(&["config", "show", config.path()]);
-    assert!(shown.status.success());
-    let resolved: serde_json::Value = serde_json::from_slice(&shown.stdout).unwrap();
-    assert_eq!(resolved["twap_sample_interval_s"], 120);
+    let checked = succeeds(&mut command(&["config", "check", config.path()]));
+    assert!(checked.contains("sample_interval_s=120"));
+    assert!(!checked.contains("sample_interval_s=300"));
+    let shown = succeeds(&mut command(&["config", "show", config.path()]));
+    assert_eq!(json(&shown)["twap_sample_interval_s"], 120);
 }
 
 #[test]
 fn attest_requires_a_hex_nonce_and_an_account() {
-    let missing = topup(&["attest", "--account", ACCOUNT]);
-    assert!(!missing.status.success());
-    assert!(String::from_utf8_lossy(&missing.stderr).contains("--nonce"));
-
-    let no_account = topup(&["attest", "--nonce", "00"]);
-    assert!(!no_account.status.success());
-    assert!(String::from_utf8_lossy(&no_account.stderr).contains("--account"));
-
-    let invalid = topup(&["attest", "--account", ACCOUNT, "--nonce", "not-hex"]);
-    assert!(!invalid.status.success());
-    assert!(String::from_utf8_lossy(&invalid.stderr).contains("valid hexadecimal"));
-
-    let empty = topup(&["attest", "--account", ACCOUNT, "--nonce", ""]);
-    assert!(!empty.status.success());
-    assert!(String::from_utf8_lossy(&empty.stderr).contains("non-empty hexadecimal"));
-
     let oversized = "ab".repeat(33);
-    let oversized = topup(&["attest", "--account", ACCOUNT, "--nonce", &oversized]);
-    assert!(!oversized.status.success());
-    assert!(String::from_utf8_lossy(&oversized.stderr).contains("at most 32 bytes"));
-
-    for (account, version) in [("cus_1", "1"), (ACCOUNT, "0")] {
-        let output = topup(&[
-            "attest",
-            "--account",
-            account,
-            "--version",
-            version,
-            "--nonce",
-            "00",
-        ]);
-        assert!(!output.status.success(), "{account} v{version}");
-        assert!(String::from_utf8_lossy(&output.stderr).contains("acct_ id"));
+    for (arguments, message) in [
+        (["--account", ACCOUNT].as_slice(), "--nonce"),
+        (&["--nonce", "00"], "--account"),
+        (
+            &["--account", ACCOUNT, "--nonce", "not-hex"],
+            "valid hexadecimal",
+        ),
+        (
+            &["--account", ACCOUNT, "--nonce", ""],
+            "non-empty hexadecimal",
+        ),
+        (
+            &["--account", ACCOUNT, "--nonce", &oversized],
+            "at most 32 bytes",
+        ),
+        (
+            &["--account", "cus_1", "--version", "1", "--nonce", "00"],
+            "acct_ id",
+        ),
+        (
+            &["--account", ACCOUNT, "--version", "0", "--nonce", "00"],
+            "acct_ id",
+        ),
+    ] {
+        fails(command(&["attest"]).args(arguments), message);
     }
 }
 
 #[test]
-fn migrate_requires_a_database_url() {
-    let output = Command::new(env!("CARGO_BIN_EXE_topup"))
-        .env("TOPUP_RPC_ANKR_KEY", "test-sealed-0123456789")
-        .env("TOPUP_RPC_INFURA_KEY", "test-sealed-0123456789")
-        .arg("migrate")
-        .env_remove("DATABASE_URL")
-        .output()
-        .expect("topup process should start");
-    assert!(!output.status.success());
-    assert!(output_text(&output).contains("DATABASE_URL is required for migrate"));
-}
-
-#[test]
 fn route_validate_accepts_the_valid_fixture() {
-    let route = format!(
-        "{}/tests/fixtures/phala-cloud-pha.yaml",
-        env!("CARGO_MANIFEST_DIR")
-    );
-    let output = topup(&["route", "validate", &route]);
-
-    assert!(output.status.success());
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(stdout.contains("valid at schema level"));
-    assert!(stdout.contains("on-chain deployment and Safe control were not checked"));
+    let printed = succeeds(&mut command(&["route", "validate", &repository(ROUTE)]));
+    assert!(printed.contains("valid at schema level"));
+    assert!(printed.contains("on-chain deployment and Safe control were not checked"));
 }
 
 #[test]
 fn route_validate_requires_template_mode_for_placeholders() {
-    let template = format!(
-        "{}/../../examples/phala-cloud-pha.yaml",
-        env!("CARGO_MANIFEST_DIR")
+    let template = repository("../../examples/phala-cloud-pha.yaml");
+    fails(
+        &mut command(&["route", "validate", &template]),
+        "forwarder_factory",
     );
-    let normal_output = topup(&["route", "validate", &template]);
-    assert!(!normal_output.status.success());
-    assert!(String::from_utf8_lossy(&normal_output.stderr).contains("forwarder_factory"));
-
-    let template_output = topup(&["route", "validate", "--template", &template]);
-    assert!(template_output.status.success());
-    assert!(String::from_utf8_lossy(&template_output.stdout).contains("route template"));
+    let printed = succeeds(&mut command(&[
+        "route",
+        "validate",
+        "--template",
+        &template,
+    ]));
+    assert!(printed.contains("route template"));
 }
 
 #[test]
 fn route_show_prints_the_resolved_route_as_json() {
-    let route = format!(
-        "{}/tests/fixtures/phala-cloud-pha.yaml",
-        env!("CARGO_MANIFEST_DIR")
+    let shown = succeeds(&mut command(&["route", "show", &repository(ROUTE)]));
+    assert_eq!(
+        json(&shown)["merchant"]["quote_ttl_seconds"]["default"],
+        900
     );
-    let output = topup(&["route", "show", &route]);
-    assert!(output.status.success());
-    let resolved: serde_json::Value =
-        serde_json::from_slice(&output.stdout).expect("route show prints JSON");
-    assert_eq!(resolved["merchant"]["quote_ttl_seconds"]["default"], 900);
-
-    let invalid = topup(&["route", "show", "/definitely/missing/route.yaml"]);
-    assert!(!invalid.status.success());
-    assert!(String::from_utf8_lossy(&invalid.stderr).contains("failed to read"));
 }
 
 #[test]
-fn route_validate_rejects_invalid_content_and_missing_files() {
-    let invalid = format!(
-        "{}/../../contracts/test-vectors/create2.json",
-        env!("CARGO_MANIFEST_DIR")
-    );
-    let invalid_output = topup(&["route", "validate", &invalid]);
-    assert!(!invalid_output.status.success());
-    assert!(String::from_utf8_lossy(&invalid_output.stderr).contains("is invalid"));
-
-    let missing_output = topup(&["route", "validate", "/definitely/missing/route.yaml"]);
-    assert!(!missing_output.status.success());
-    assert!(String::from_utf8_lossy(&missing_output.stderr).contains("failed to read"));
+fn route_commands_refuse_invalid_content_and_missing_files() {
+    let invalid = repository("../../contracts/test-vectors/create2.json");
+    fails(&mut command(&["route", "validate", &invalid]), "is invalid");
+    for action in ["validate", "show"] {
+        fails(
+            &mut command(&["route", action, "/definitely/missing/route.yaml"]),
+            "failed to read",
+        );
+    }
 }
 
 #[test]
 fn restore_check_help_requires_a_stopped_service() {
-    let output = topup(&["restore-check", "--help"]);
-    assert!(output.status.success());
-    let help = String::from_utf8_lossy(&output.stdout);
+    let help = succeeds(&mut command(&["restore-check", "--help"]));
     assert!(help.contains("--config"));
     assert!(help.contains("processes are stopped"));
 }

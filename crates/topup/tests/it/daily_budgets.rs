@@ -1,5 +1,6 @@
 //! The price snapshot cap survives concurrent workers and resets only on the next UTC day.
 
+use crate::support::sql;
 use crate::support::with_database;
 use anyhow::{Result, ensure};
 use chrono::NaiveDate;
@@ -46,11 +47,12 @@ async fn snapshot_budget_is_atomic_scoped_and_resets_next_utc_day() -> Result<()
             )
             .await?
         );
-        let used: i32 =
-            sqlx::query_scalar("SELECT used FROM daily_budgets WHERE day=$1 AND name='price:1'")
-                .bind(day)
-                .fetch_one(&context.app_pool)
-                .await?;
+        let used: i32 = sql::value_for(
+            &context.app_pool,
+            "SELECT used FROM daily_budgets WHERE day=$1 AND name='price:1'",
+            day,
+        )
+        .await?;
         ensure!(
             used == 60,
             "refused attempts must leave the counter unchanged"

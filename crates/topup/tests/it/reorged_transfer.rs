@@ -5,6 +5,7 @@
 //! at the position is a new deposit, credited once, whichever of the scanners and the finality
 //! watch reads it first, and each deposit names the other (`replaces`, `replaced_by`).
 
+use crate::support::atomic;
 use std::sync::{Arc, Mutex};
 
 use alloy_primitives::{Address, B256, U256};
@@ -37,6 +38,7 @@ use uuid::Uuid;
 use crate::support;
 use crate::support::TestDatabase;
 use crate::support::seed::{self, NewAccount, NewAddress};
+use crate::support::sql;
 
 const CHAIN_ID: u64 = 31_337;
 const TOKEN: Address = Address::repeat_byte(0x55);
@@ -227,7 +229,7 @@ fn transfer(to: Address, block_number: u64, hash_byte: u8, amount: u64) -> Trans
         token: TOKEN,
         from: ROUTER,
         to,
-        amount: AtomicAmount::new(U256::from(amount)),
+        amount: atomic(amount),
     }
 }
 
@@ -371,11 +373,9 @@ impl Scenario {
         let pool = database.app_pool.clone();
         let (account, customer) = seed::create_account_and_customer(
             &pool,
-            &NewAccount {
-                livemode: false,
-                webhook_url: "https://product.test/webhooks".to_owned(),
-                ..NewAccount::named("reorg")
-            },
+            &NewAccount::named("reorg")
+                .in_test_mode()
+                .with_webhook("https://product.test/webhooks"),
             "workspace-reorg",
         )
         .await?;
@@ -401,12 +401,9 @@ impl Scenario {
             let route = route.route.clone();
             async move {
                 let address = NewAddress {
-                    id: Uuid::new_v4(),
-                    customer_id: customer.id,
                     chain_id: CHAIN_ID,
                     route,
-                    salt: B256::repeat_byte(byte),
-                    address: Address::repeat_byte(byte),
+                    ..NewAddress::of(customer.id, byte)
                 };
                 seed::insert_address(&pool, &address).await?;
                 Ok::<_, anyhow::Error>((address.address, address.id))
@@ -526,28 +523,15 @@ impl Scenario {
         let routed = transfer.token == TOKEN;
         Ok(NewDeposit {
             chain_id: CHAIN_ID,
-            tx_hash: transfer.tx_hash,
-            receipt_log_index: transfer.receipt_log_index,
-            log_index: transfer.log_index,
-            block_number: transfer.block_number,
-            block_hash: transfer.block_hash,
-            block_time: transfer.block_time,
-            address_id,
             route: routed.then(|| self.route.route.clone()),
             route_version: routed.then_some(self.route.version),
-            asset_contract: transfer.token,
-            from_address: transfer.from,
-            amount_atomic: transfer.amount,
             state: if routed {
                 DepositState::Detected
             } else {
                 DepositState::Rejected
             },
             reason: (!routed).then_some(RejectReason::UnsupportedAsset),
-            next_attempt_at: Utc::now(),
-            tx_from: transfer.tx_from,
-            tx_nonce: transfer.tx_nonce,
-            is_final: false,
+            ..seed::scanned_deposit(address_id, &transfer)
         })
     }
 
@@ -564,19 +548,22 @@ impl Scenario {
             },
         )
         .await?;
-        let clock: DateTime<Utc> = sqlx::query_scalar(
-            "SELECT GREATEST(now(),COALESCE(max(finality_check_at),now())) FROM deposits WHERE deposit_finality_pending(deposits)",
-        ).fetch_one(&self.pool).await?;
+        let clock: DateTime<Utc> = sql::value(
+            &self.pool,
+            "SELECT GREATEST(now(),COALESCE(max(finality_check_at),now())) FROM deposits \
+                WHERE deposit_finality_pending(deposits)",
+        )
+        .await?;
         Ok(self.watch.watch_once_at(CHAIN_ID, clock).await?)
     }
 
     /// Runs the pump until nothing is due.
     async fn settle(&self) -> Result<()> {
         for _ in 0..10 {
-            let clock: DateTime<Utc> = sqlx::query_scalar(
+            let clock: DateTime<Utc> = sql::value(
+                &self.pool,
                 "SELECT GREATEST(now(),COALESCE(max(next_attempt_at),now())) FROM deposits",
             )
-            .fetch_one(&self.pool)
             .await?;
             if self.pump.run_once_at(clock).await? == RunOnceResult::Idle {
                 return Ok(());
@@ -593,7 +580,7 @@ impl Scenario {
         let deposit = self.deposit(id).await?;
         ensure!(deposit.state == DepositState::Confirmed);
         ensure!(deposit.address_id == address_id);
-        ensure!(deposit.amount_atomic == AtomicAmount::new(U256::from(amount)));
+        ensure!(deposit.amount_atomic == atomic(amount));
         ensure!(deposit.block_number == 11 && deposit.receipt_log_index == 0);
         Ok(id)
     }
@@ -623,7 +610,7 @@ impl Scenario {
         ensure!(credited.state == DepositState::Credited);
         ensure!(credited.final_at.is_some());
         ensure!(credited.address_id == address_id);
-        ensure!(credited.amount_atomic == AtomicAmount::new(U256::from(amount)));
+        ensure!(credited.amount_atomic == atomic(amount));
 
         ensure!(self.count("SELECT count(*) FROM deposits").await? == 2);
         ensure!(
@@ -648,11 +635,11 @@ impl Scenario {
     }
 
     async fn reversal_evidence(&self, id: Uuid) -> Result<serde_json::Value> {
-        Ok(sqlx::query_scalar(
+        Ok(sql::value_for(
+            &self.pool,
             "SELECT evidence FROM transitions WHERE deposit_id = $1 AND to_state = 'reversed'",
+            id,
         )
-        .bind(id)
-        .fetch_one(&self.pool)
         .await?)
     }
 
@@ -692,23 +679,23 @@ impl Scenario {
 
     /// Moves the recipient's quote window into the past; the transfers stay inside it.
     async fn close_quote_window(&self) -> Result<()> {
-        sqlx::query(
+        sql::execute_for(
+            &self.pool,
             "UPDATE quotes SET expires_at = now() - interval '1 minute' \
              WHERE id = (SELECT quote_id FROM addresses WHERE id = $1)",
+            self.recipient_id,
         )
-        .bind(self.recipient_id)
-        .execute(&self.pool)
         .await?;
         Ok(())
     }
 
     async fn quote_consumed_by(&self) -> Result<(String, Option<Uuid>)> {
-        Ok(sqlx::query_as(
+        Ok(sql::row_for(
+            &self.pool,
             "SELECT quote.status, quote.consumed_by FROM quotes AS quote \
              JOIN addresses AS address ON address.quote_id = quote.id WHERE address.id = $1",
+            self.recipient_id,
         )
-        .bind(self.recipient_id)
-        .fetch_one(&self.pool)
         .await?)
     }
 

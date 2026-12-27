@@ -5,6 +5,7 @@ use std::str::FromStr;
 
 use crate::support;
 use crate::support::chain::{Anvil, forge_create, run_checked};
+use crate::support::sql;
 use alloy_primitives::Address;
 use anyhow::{Context, Result, ensure};
 use topup_core::route::RouteFile;
@@ -89,42 +90,55 @@ async fn dual_contract_check_detects_route_build_and_multicall_mismatches() -> R
 #[tokio::test]
 async fn run_refuses_an_incomplete_payment_settings_cutover() -> Result<()> {
     support::with_database(async |database| {
-            sqlx::query("UPDATE payment_settings_cutover SET recording_resumed_at = NULL")
-                .execute(&database.owner_pool)
-                .await?;
-            let route = FIXTURE.lines().map(|line| format!("    {line}")).collect::<Vec<_>>().join("\n");
-            let config = format!(
-                "environment: staging\nmax_attached_pending_refunds: 2\nmax_refund_attachments_per_day: 1\npublic_origin: http://127.0.0.1:8080\nadmin_key:\n  id: admin/v1\n  \
-                 public_key: 11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=\n{rpc}\nroutes:\n  -\n{route}\n",
-                rpc = include_str!("../fixtures/chain-rpc.yaml")
-            );
-            // backfilled_at remains set: completing the backfill alone is insufficient.
-            for read_only in [false, true] {
-                let mut service = StartupService::start(
-                    &config,
-                    &database.app_url,
-                    None,
-                    read_only,
-                    Some("test-sealed-0123456789"),
-                    None,
-                )?;
-                let status = tokio::time::timeout(std::time::Duration::from_secs(20), async {
-                    loop {
-                        if let Some(status) = service.child.try_wait()? {
-                            return anyhow::Ok(status);
-                        }
-                        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        sql::execute(
+            &database.owner_pool,
+            "UPDATE payment_settings_cutover SET recording_resumed_at = NULL",
+        )
+        .await?;
+        let route = FIXTURE
+            .lines()
+            .map(|line| format!("    {line}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let config = format!(
+            "environment: staging\nmax_attached_pending_refunds: \
+                    2\nmax_refund_attachments_per_day: 1\npublic_origin: \
+                    http://127.0.0.1:8080\nadmin_key:\n  id: admin/v1\n  public_key: \
+                    11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=\n{rpc}\nroutes:\n  -\n{route}\n",
+            rpc = include_str!("../fixtures/chain-rpc.yaml")
+        );
+        // backfilled_at remains set: completing the backfill alone is insufficient.
+        for read_only in [false, true] {
+            let mut service = StartupService::start(
+                &config,
+                &database.app_url,
+                None,
+                read_only,
+                Some("test-sealed-0123456789"),
+                None,
+            )?;
+            let status = tokio::time::timeout(std::time::Duration::from_secs(20), async {
+                loop {
+                    if let Some(status) = service.child.try_wait()? {
+                        return anyhow::Ok(status);
                     }
-                })
-                .await
-                .context("incomplete cutover did not refuse startup")??;
-                let logs = service.logs()?;
-                ensure!(!status.success(), "{logs}");
-                ensure!(logs.contains("payment settings cutover is incomplete; upgrade through 0.9.x first"), "{logs}");
-                ensure!(!logs.contains("deposit pump started"), "{logs}");
-            }
-            Ok(())
-        })
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                }
+            })
+            .await
+            .context("incomplete cutover did not refuse startup")??;
+            let logs = service.logs()?;
+            ensure!(!status.success(), "{logs}");
+            ensure!(
+                logs.contains(
+                    "payment settings cutover is incomplete; upgrade through 0.9.x first"
+                ),
+                "{logs}"
+            );
+            ensure!(!logs.contains("deposit pump started"), "{logs}");
+        }
+        Ok(())
+    })
     .await
 }
 
@@ -134,77 +148,94 @@ async fn run_refuses_an_incomplete_payment_settings_cutover() -> Result<()> {
 #[tokio::test]
 async fn recording_starts_immediately_on_a_migrated_database() -> Result<()> {
     support::with_database(async |database| {
-            let Some(anvil) = Anvil::start_if_available(&[]).await? else {
-                return Ok(());
-            };
-            let factory = forge_create(
-                &anvil.rpc_url,
-                "src/ForwarderFactory.sol:ForwarderFactory",
-                &[],
-            )?;
-            let token = forge_create(&anvil.rpc_url, "test/mocks/MockTokens.sol:MockERC20", &[])?;
-            let oracle = forge_create(
-                &anvil.rpc_url,
-                "test/mocks/MockSanctionsOracle.sol:MockSanctionsOracle",
-                &[],
-            )?;
-            cast(&["rpc", "anvil_mine", "0x80", "--rpc-url", &anvil.rpc_url])?;
-            let tls = support::tls::RpcTlsProxy::start(&anvil.rpc_url)?;
-            let config = config_yaml(factory, TREASURY, Some(&tls))
-                .replace("chain_id: 1", "chain_id: 31337")
-                .replace("livemode: true", "livemode: false")
-                .replace(
-                    "0x6c5bA91642F10282b576d91922Ae6448C9d52f4E",
-                    &format!("{token:#x}"),
-                )
-                .replace(
-                    "0x40C57923924B5c5c5455c48D93317139ADDaC8fb",
-                    &format!("{oracle:#x}"),
-                );
-            // The guest-agent stub uses the same documented /GetKey contract as dstack_domains.
-            let fixture = support::sanctions::Fixture::with_routes(include_str!("../fixtures/sdn.xml"),
-                axum::Router::new().route("/GetKey", axum::routing::post(|| async {
-                    axum::Json(serde_json::json!({"key": hex::encode([1;32]), "signature_chain": []}))
-                }))).await?;
-            let endpoint = fixture.origin.clone();
-            let result = async {
-                let mut service = StartupService::start(
-                    &config,
-                    &database.app_url,
-                    Some(&endpoint),
-                    false,
-                    Some("test-key"),
-                    Some(&tls.certificate),
-                )?;
-                tokio::time::timeout(std::time::Duration::from_secs(30), async {
-                    loop {
-                        let logs = service.logs()?;
-                        ensure!(
-                            service.child.try_wait()?.is_none(),
-                            "service exited: {logs}"
-                        );
-                        if logs.contains("deposit pump started") {
-                            return anyhow::Ok(());
-                        }
-                        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-                    }
-                })
-                .await
-                .with_context(|| {
-                    format!(
-                        "recording did not start: {}",
-                        service.logs().unwrap_or_default()
+        let Some(anvil) = Anvil::start_if_available(&[]).await? else {
+            return Ok(());
+        };
+        let factory = forge_create(
+            &anvil.rpc_url,
+            "src/ForwarderFactory.sol:ForwarderFactory",
+            &[],
+        )?;
+        let token = forge_create(&anvil.rpc_url, "test/mocks/MockTokens.sol:MockERC20", &[])?;
+        let oracle = forge_create(
+            &anvil.rpc_url,
+            "test/mocks/MockSanctionsOracle.sol:MockSanctionsOracle",
+            &[],
+        )?;
+        cast(&["rpc", "anvil_mine", "0x80", "--rpc-url", &anvil.rpc_url])?;
+        let tls = support::tls::RpcTlsProxy::start(&anvil.rpc_url)?;
+        let config = config_yaml(factory, TREASURY, Some(&tls))
+            .replace("chain_id: 1", "chain_id: 31337")
+            .replace("livemode: true", "livemode: false")
+            .replace(
+                "0x6c5bA91642F10282b576d91922Ae6448C9d52f4E",
+                &format!("{token:#x}"),
+            )
+            .replace(
+                "0x40C57923924B5c5c5455c48D93317139ADDaC8fb",
+                &format!("{oracle:#x}"),
+            );
+        // The guest-agent stub uses the same documented /GetKey contract as dstack_domains.
+        let fixture = support::sanctions::Fixture::with_routes(
+            include_str!("../fixtures/sdn.xml"),
+            axum::Router::new().route(
+                "/GetKey",
+                axum::routing::post(|| async {
+                    axum::Json(
+                        serde_json::json!({"key": hex::encode([1;32]), "signature_chain": []}),
                     )
-                })??;
-                let ready: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM chain_coverage c JOIN chain_checkpoints p USING(chain_id) WHERE c.chain_id=31337 AND c.through_block>0 AND c.through_block=p.block_number)")
-                    .fetch_one(&database.app_pool).await?;
-                ensure!(ready,"coverage and checkpoint initialized before recording: {}", service.logs()?);
-                Ok(())
-            }
-            .await;
-            drop(fixture);
-            result
-        })
+                }),
+            ),
+        )
+        .await?;
+        let endpoint = fixture.origin.clone();
+        let result = async {
+            let mut service = StartupService::start(
+                &config,
+                &database.app_url,
+                Some(&endpoint),
+                false,
+                Some("test-key"),
+                Some(&tls.certificate),
+            )?;
+            tokio::time::timeout(std::time::Duration::from_secs(30), async {
+                loop {
+                    let logs = service.logs()?;
+                    ensure!(
+                        service.child.try_wait()?.is_none(),
+                        "service exited: {logs}"
+                    );
+                    if logs.contains("deposit pump started") {
+                        return anyhow::Ok(());
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                }
+            })
+            .await
+            .with_context(|| {
+                format!(
+                    "recording did not start: {}",
+                    service.logs().unwrap_or_default()
+                )
+            })??;
+            let ready: bool = sql::value(
+                &database.app_pool,
+                "SELECT EXISTS(SELECT 1 FROM chain_coverage c JOIN chain_checkpoints p \
+                    USING(chain_id) WHERE c.chain_id=31337 AND c.through_block>0 AND \
+                    c.through_block=p.block_number)",
+            )
+            .await?;
+            ensure!(
+                ready,
+                "coverage and checkpoint initialized before recording: {}",
+                service.logs()?
+            );
+            Ok(())
+        }
+        .await;
+        drop(fixture);
+        result
+    })
     .await
 }
 
@@ -329,7 +360,10 @@ fn config_yaml(
             );
     }
     format!(
-        "environment: staging\nmax_attached_pending_refunds: 2\nmax_refund_attachments_per_day: 1\npublic_origin: http://127.0.0.1:8080\nadmin_key:\n  id: admin/v1\n  public_key: 11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=\n{rpc}\nroutes:\n  -\n{route}\n"
+        "environment: staging\nmax_attached_pending_refunds: \
+            2\nmax_refund_attachments_per_day: 1\npublic_origin: \
+            http://127.0.0.1:8080\nadmin_key:\n  id: admin/v1\n  public_key: \
+            11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=\n{rpc}\nroutes:\n  -\n{route}\n"
     )
 }
 

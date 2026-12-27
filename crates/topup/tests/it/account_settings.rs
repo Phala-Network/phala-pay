@@ -4,225 +4,280 @@
 
 use std::sync::Arc;
 
+use alloy_primitives::U256;
 use anyhow::{Context, Result, ensure};
-use axum::Router;
-use axum::body::to_bytes;
-use axum::http::{Method, StatusCode};
-use ed25519_dalek::SigningKey;
+use axum::http::StatusCode;
 use serde_json::{Value, json};
-use topup::api::{AppState, PublicOrigin, VerificationKey};
-use topup_adapters::attestation::DstackAttestor;
-use topup_core::route::RouteFile;
-use tower::ServiceExt;
+use topup::routes::RouteSet;
+use topup_core::money::AtomicAmount;
+use topup_core::route::{Confirmations, RouteFile};
 
+use crate::support::api::{self, Api, Merchant};
+use crate::support::routes;
 use crate::support::seed::{self, NewAccount};
-use crate::support::{
-    TEST_ORIGIN, merchant_request, public_key_base64, signed_request, with_database,
-};
+use crate::support::sql;
+use crate::support::with_database;
 
 const TEST_CHAIN: u64 = 11_155_111;
 
 #[tokio::test]
 async fn a_new_account_accepts_nothing_until_it_configures_its_payment_settings() -> Result<()> {
     with_database(async |database| {
-            let pool = &database.app_pool;
-            let fixture = Fixture::new(pool).await?;
-            let (status, settings) = fixture
-                .request(Method::GET, "/v1/payment_settings", Value::Null)
-                .await?;
-            ensure!(status == StatusCode::OK, "{settings}");
-            ensure!(settings["status"] == "unconfigured" && settings["chains"] == json!([]));
-            ensure!(settings["available"][0]["status"] == "not_configured", "{settings}");
-            ensure!(settings["available"][0]["assets"][0]["accepted"] == false);
-            ensure!(fixture.config_assets().await?.is_empty());
-            ensure!(fixture.quote_error().await? == "asset_not_accepted");
-            let (status, body) = fixture
-                .post(
-                    "/v1/deposit_addresses",
-                    json!({"client_reference_id": "team-42"}),
-                )
-                .await?;
-            ensure!(status == StatusCode::BAD_REQUEST, "{body}");
-            ensure!(body["error"]["code"] == "asset_not_accepted", "{body}");
-
-            // Accepting the asset offers it with the merchant's terms, within the route's bounds.
-            let (status, settings) = fixture
-                .post(
-                    "/v1/payment_settings",
-                    json!({"chains": [{"chain_id": 1, "confirmations": "12",
-                                       "assets": [{"asset": "pha", "quote_spread_bps": 100}]}]}),
-                )
-                .await?;
-            ensure!(status == StatusCode::OK, "{settings}");
-            ensure!(settings["status"] == "configured", "{settings}");
-            ensure!(
-                settings["chains"]
-                    == json!([{"chain_id": 1, "confirmations": "12",
-                               "assets": [{"asset": "pha", "quote_ttl_seconds": null,
-                                           "quote_spread_bps": 100, "quote_tolerance_bps": null,
-                                           "min_amount": null, "min_deposit_atomic": null,
-                                           "max_deposit_atomic": null, "min_refund_atomic": null}]}]),
-                "{settings}"
-            );
-            ensure!(settings["available"][0]["status"] == "active");
-            let assets = fixture.config_assets().await?;
-            ensure!(assets.len() == 1, "{assets:?}");
-            ensure!(assets[0]["confirmations"] == "12" && assets[0]["typical_credit_seconds"] == 150);
-            ensure!(assets[0]["quote_spread_bps"] == 100 && assets[0]["quote_ttl_seconds"] == 900);
-            ensure!(fixture.quote_error().await? == "price_unavailable");
-
-            // Each change is one revision and one `payment_settings.updated` in the key's mode, with
-            // what changed; a repeat writes nothing.
-            let revision = settings["revision"].clone();
-            let (status, repeated) = fixture
-                .post(
-                    "/v1/payment_settings",
-                    json!({"chains": [{"chain_id": 1, "confirmations": "12",
-                                       "assets": [{"asset": "pha", "quote_spread_bps": 100}]}]}),
-                )
-                .await?;
-            ensure!(status == StatusCode::OK && repeated["revision"] == revision);
-            let (status, changed) = fixture
-                .post(
-                    "/v1/payment_settings",
-                    json!({"chains": [{"chain_id": 1, "assets": [{"asset": "pha"}]}]}),
-                )
-                .await?;
-            ensure!(status == StatusCode::OK && changed["revision"] != revision);
-            let events: Vec<(bool, Value)> = sqlx::query_as(
-                "SELECT livemode, data FROM events \
-                 WHERE account_id = $1 AND type = 'payment_settings.updated' ORDER BY created, id",
+        let pool = &database.app_pool;
+        let fixture = Fixture::new(pool).await?;
+        let settings = fixture.live.get("/v1/payment_settings").await?.ok()?;
+        ensure!(settings["status"] == "unconfigured" && settings["chains"] == json!([]));
+        ensure!(
+            settings["available"][0]["status"] == "not_configured",
+            "{settings}"
+        );
+        ensure!(settings["available"][0]["assets"][0]["accepted"] == false);
+        ensure!(fixture.config_assets().await?.is_empty());
+        ensure!(fixture.quote_error().await? == "asset_not_accepted");
+        fixture
+            .live
+            .post(
+                "/v1/deposit_addresses",
+                &json!({"client_reference_id": "team-42"}),
             )
-            .bind(fixture.account.id)
-            .fetch_all(pool)
-            .await?;
-            ensure!(events.len() == 2 && events.iter().all(|(livemode, _)| *livemode));
-            ensure!(events[0].1["previous_attributes"]["status"] == "unconfigured");
-            ensure!(events[1].1["previous_attributes"]["chains"][0]["confirmations"] == "12");
-            ensure!(fixture.config_assets().await?[0]["confirmations"] == "2");
+            .await?
+            .refused(StatusCode::BAD_REQUEST, "asset_not_accepted")?;
 
-            // `[]` accepts nothing again.
-            let (status, cleared) = fixture
-                .post("/v1/payment_settings", json!({"chains": []}))
-                .await?;
-            ensure!(status == StatusCode::OK && cleared["status"] == "configured");
-            ensure!(fixture.config_assets().await?.is_empty());
-            ensure!(fixture.quote_error().await? == "asset_not_accepted");
-            Ok(())
-        })
+        // Accepting the asset offers it with the merchant's terms, within the route's bounds.
+        let terms = json!({
+            "chains": [
+                {
+                    "chain_id": 1,
+                    "confirmations": "12",
+                    "assets": [{"asset": "pha", "quote_spread_bps": 100}],
+                },
+            ],
+        });
+        let settings = fixture
+            .live
+            .post("/v1/payment_settings", &terms)
+            .await?
+            .ok()?;
+        ensure!(settings["status"] == "configured", "{settings}");
+        ensure!(
+            settings["chains"]
+                == json!([
+                    {
+                        "chain_id": 1,
+                        "confirmations": "12",
+                        "assets": [
+                            {
+                                "asset": "pha",
+                                "quote_ttl_seconds": null,
+                                "quote_spread_bps": 100,
+                                "quote_tolerance_bps": null,
+                                "min_amount": null,
+                                "min_deposit_atomic": null,
+                                "max_deposit_atomic": null,
+                                "min_refund_atomic": null,
+                            },
+                        ],
+                    },
+                ]),
+            "{settings}"
+        );
+        ensure!(settings["available"][0]["status"] == "active");
+        let assets = fixture.config_assets().await?;
+        ensure!(assets.len() == 1, "{assets:?}");
+        ensure!(assets[0]["confirmations"] == "12" && assets[0]["typical_credit_seconds"] == 150);
+        ensure!(assets[0]["quote_spread_bps"] == 100 && assets[0]["quote_ttl_seconds"] == 900);
+        ensure!(fixture.quote_error().await? == "price_unavailable");
+
+        // Each change is one revision and one `payment_settings.updated` in the key's mode, with
+        // what changed; a repeat writes nothing.
+        let revision = settings["revision"].clone();
+        let repeated = fixture
+            .live
+            .post("/v1/payment_settings", &terms)
+            .await?
+            .ok()?;
+        ensure!(repeated["revision"] == revision);
+        let changed = fixture
+            .live
+            .post(
+                "/v1/payment_settings",
+                &json!({"chains": [{"chain_id": 1, "assets": [{"asset": "pha"}]}]}),
+            )
+            .await?
+            .ok()?;
+        ensure!(changed["revision"] != revision);
+        let events: Vec<(bool, Value)> = sqlx::query_as(
+            "SELECT livemode, data FROM events \
+                 WHERE account_id = $1 AND type = 'payment_settings.updated' ORDER BY created, id",
+        )
+        .bind(fixture.account.id)
+        .fetch_all(pool)
+        .await?;
+        ensure!(events.len() == 2 && events.iter().all(|(livemode, _)| *livemode));
+        ensure!(events[0].1["previous_attributes"]["status"] == "unconfigured");
+        ensure!(events[1].1["previous_attributes"]["chains"][0]["confirmations"] == "12");
+        ensure!(fixture.config_assets().await?[0]["confirmations"] == "2");
+
+        // `[]` accepts nothing again.
+        let cleared = fixture
+            .live
+            .post("/v1/payment_settings", &json!({"chains": []}))
+            .await?
+            .ok()?;
+        ensure!(cleared["status"] == "configured");
+        ensure!(fixture.config_assets().await?.is_empty());
+        ensure!(fixture.quote_error().await? == "asset_not_accepted");
+        Ok(())
+    })
     .await
 }
 
 #[tokio::test]
 async fn payment_settings_are_validated_against_the_catalog_and_its_bounds() -> Result<()> {
     with_database(async |database| {
-            let pool = &database.app_pool;
-            let fixture = Fixture::new(pool).await?;
-            let asset = |extra: Value| {
-                let mut asset = json!({"asset": "pha"});
-                if let (Some(asset), Some(extra)) = (asset.as_object_mut(), extra.as_object()) {
-                    asset.extend(extra.clone());
-                }
-                json!({"chains": [{"chain_id": 1, "assets": [asset]}]})
-            };
-            for (request, param, message) in [
-                (
-                    json!({"chains": [{"chain_id": TEST_CHAIN, "assets": [{"asset": "pha"}]}]}),
-                    "chains[0][chain_id]",
-                    "not a chain of the key's mode",
-                ),
-                (
-                    json!({"chains": [{"chain_id": 1, "assets": [{"asset": "usdc"}]}]}),
-                    "chains[0][assets][0][asset]",
-                    "routed: pha",
-                ),
-                (
-                    json!({"chains": [{"chain_id": 1, "assets": [{"asset": "pha"}]},
-                                      {"chain_id": 1, "assets": [{"asset": "pha"}]}]}),
-                    "chains[1][chain_id]",
-                    "once",
-                ),
-                (
-                    json!({"chains": [{"chain_id": 1, "assets": [{"asset": "pha"}, {"asset": "pha"}]}]}),
-                    "chains[0][assets][1][asset]",
-                    "once",
-                ),
-                (
-                    json!({"chains": [{"chain_id": 1, "assets": []}]}),
-                    "chains[0][assets]",
-                    "at least one",
-                ),
-                // Weaker than the floor, of another chain family, or malformed.
-                (
-                    json!({"chains": [{"chain_id": 1, "confirmations": "1", "assets": [{"asset": "pha"}]}]}),
-                    "chains[0][confirmations]",
-                    "floor",
-                ),
-                (
-                    json!({"chains": [{"chain_id": 1, "confirmations": "safe", "assets": [{"asset": "pha"}]}]}),
-                    "chains[0][confirmations]",
-                    "Ethereum",
-                ),
-                (
-                    json!({"chains": [{"chain_id": 1, "confirmations": "02", "assets": [{"asset": "pha"}]}]}),
-                    "chains[0][confirmations]",
-                    "depth",
-                ),
-                // Outside the route's bounds.
-                (
-                    asset(json!({"quote_spread_bps": 600})),
-                    "chains[0][assets][0][quote_spread_bps]",
-                    "between 0 and 500",
-                ),
-                (
-                    asset(json!({"quote_ttl_seconds": 10})),
-                    "chains[0][assets][0][quote_ttl_seconds]",
-                    "between 30 and 3600",
-                ),
-                (
-                    asset(json!({"min_amount": 50})),
-                    "chains[0][assets][0][min_amount]",
-                    "between 100",
-                ),
-                (
-                    asset(json!({"min_refund_atomic": "1"})),
-                    "chains[0][assets][0][min_refund_atomic]",
-                    "between 20 and 20",
-                ),
-                (
-                    asset(json!({"max_deposit_atomic": "1e3"})),
-                    "chains[0][assets][0][max_deposit_atomic]",
-                    "decimal string",
-                ),
-                // Terms that cannot be used together.
-                (
-                    asset(json!({"min_deposit_atomic": "200000000000000000000000",
-                                 "max_deposit_atomic": "100"})),
-                    "chains[0][assets][0]",
-                    "min_deposit_atomic exceeds max_deposit_atomic",
-                ),
-                (
-                    json!({"quote_creations_per_customer_per_minute": 61}),
-                    "quote_creations_per_customer_per_minute",
-                    "between 1 and 60",
-                ),
-            ] {
-                let (status, body) = fixture.post("/v1/payment_settings", request.clone()).await?;
-                ensure!(status == StatusCode::BAD_REQUEST, "{request}: {body}");
-                ensure!(body["error"]["param"] == param, "{request}: {body}");
-                ensure!(
-                    body["error"]["message"]
-                        .as_str()
-                        .is_some_and(|text| text.contains(message)),
-                    "{request}: {body}"
-                );
+        let pool = &database.app_pool;
+        let fixture = Fixture::new(pool).await?;
+        let asset = |extra: Value| {
+            let mut asset = json!({"asset": "pha"});
+            if let (Some(asset), Some(extra)) = (asset.as_object_mut(), extra.as_object()) {
+                asset.extend(extra.clone());
             }
-            let (_, settings) = fixture
-                .request(Method::GET, "/v1/payment_settings", Value::Null)
-                .await?;
-            ensure!(settings["status"] == "unconfigured", "nothing was written: {settings}");
-            Ok(())
-        })
+            json!({"chains": [{"chain_id": 1, "assets": [asset]}]})
+        };
+        for (request, param, message) in [
+            (
+                json!({"chains": [{"chain_id": TEST_CHAIN, "assets": [{"asset": "pha"}]}]}),
+                "chains[0][chain_id]",
+                "not a chain of the key's mode",
+            ),
+            (
+                json!({"chains": [{"chain_id": 1, "assets": [{"asset": "usdc"}]}]}),
+                "chains[0][assets][0][asset]",
+                "routed: pha",
+            ),
+            (
+                json!({"chains": [{"chain_id": 1, "assets": [{"asset": "pha"}]},
+                                      {"chain_id": 1, "assets": [{"asset": "pha"}]}]}),
+                "chains[1][chain_id]",
+                "once",
+            ),
+            (
+                json!({
+                    "chains": [
+                        {
+                            "chain_id": 1,
+                            "assets": [{"asset": "pha"}, {"asset": "pha"}],
+                        },
+                    ],
+                }),
+                "chains[0][assets][1][asset]",
+                "once",
+            ),
+            (
+                json!({"chains": [{"chain_id": 1, "assets": []}]}),
+                "chains[0][assets]",
+                "at least one",
+            ),
+            // Weaker than the floor, of another chain family, or malformed.
+            (
+                json!({
+                    "chains": [
+                        {
+                            "chain_id": 1,
+                            "confirmations": "1",
+                            "assets": [{"asset": "pha"}],
+                        },
+                    ],
+                }),
+                "chains[0][confirmations]",
+                "floor",
+            ),
+            (
+                json!({
+                    "chains": [
+                        {
+                            "chain_id": 1,
+                            "confirmations": "safe",
+                            "assets": [{"asset": "pha"}],
+                        },
+                    ],
+                }),
+                "chains[0][confirmations]",
+                "Ethereum",
+            ),
+            (
+                json!({
+                    "chains": [
+                        {
+                            "chain_id": 1,
+                            "confirmations": "02",
+                            "assets": [{"asset": "pha"}],
+                        },
+                    ],
+                }),
+                "chains[0][confirmations]",
+                "depth",
+            ),
+            // Outside the route's bounds.
+            (
+                asset(json!({"quote_spread_bps": 600})),
+                "chains[0][assets][0][quote_spread_bps]",
+                "between 0 and 500",
+            ),
+            (
+                asset(json!({"quote_ttl_seconds": 10})),
+                "chains[0][assets][0][quote_ttl_seconds]",
+                "between 30 and 3600",
+            ),
+            (
+                asset(json!({"min_amount": 50})),
+                "chains[0][assets][0][min_amount]",
+                "between 100",
+            ),
+            (
+                asset(json!({"min_refund_atomic": "1"})),
+                "chains[0][assets][0][min_refund_atomic]",
+                "between 20 and 20",
+            ),
+            (
+                asset(json!({"max_deposit_atomic": "1e3"})),
+                "chains[0][assets][0][max_deposit_atomic]",
+                "decimal string",
+            ),
+            // Terms that cannot be used together.
+            (
+                asset(json!({"min_deposit_atomic": "200000000000000000000000",
+                                 "max_deposit_atomic": "100"})),
+                "chains[0][assets][0]",
+                "min_deposit_atomic exceeds max_deposit_atomic",
+            ),
+            (
+                json!({"quote_creations_per_customer_per_minute": 61}),
+                "quote_creations_per_customer_per_minute",
+                "between 1 and 60",
+            ),
+        ] {
+            let body = fixture
+                .live
+                .post("/v1/payment_settings", &request.clone())
+                .await?
+                .expect(StatusCode::BAD_REQUEST)?
+                .body;
+            ensure!(body["error"]["param"] == param, "{request}: {body}");
+            ensure!(
+                body["error"]["message"]
+                    .as_str()
+                    .is_some_and(|text| text.contains(message)),
+                "{request}: {body}"
+            );
+        }
+        let settings = fixture.live.get("/v1/payment_settings").await?.ok()?;
+        ensure!(
+            settings["status"] == "unconfigured",
+            "nothing was written: {settings}"
+        );
+        Ok(())
+    })
     .await
 }
 
@@ -233,35 +288,37 @@ async fn a_chain_is_offered_only_with_both_its_settings_and_a_treasury() -> Resu
         let fixture = Fixture::new(pool).await?;
         // The test mode's chain is configured, but has no treasury yet.
         let test_key = seed::create_api_key(pool, fixture.account.id, false).await?;
-        let (status, settings) = fixture
-            .request_with(
-                &test_key,
-                Method::POST,
+        let settings = fixture
+            .api
+            .merchant(&test_key)
+            .post(
                 "/v1/payment_settings",
-                json!({"chains": [{"chain_id": TEST_CHAIN, "assets": [{"asset": "pha"}]}]}),
+                &json!({"chains": [{"chain_id": TEST_CHAIN, "assets": [{"asset": "pha"}]}]}),
             )
-            .await?;
-        ensure!(status == StatusCode::OK, "{settings}");
+            .await?
+            .ok()?;
         ensure!(settings["livemode"] == false);
         ensure!(
             settings["available"][0]["status"] == "treasury_not_set",
             "{settings}"
         );
-        let (_, config) = fixture
-            .request_with(&test_key, Method::GET, "/v1/config", Value::Null)
-            .await?;
+        let config = fixture
+            .api
+            .merchant(&test_key)
+            .get("/v1/config")
+            .await?
+            .ok()?;
         ensure!(config["assets"] == json!([]), "{config}");
-        let (status, body) = fixture
-            .request_with(
-                &test_key,
-                Method::POST,
+        fixture
+            .api
+            .merchant(&test_key)
+            .post(
                 "/v1/quotes",
-                json!({"client_reference_id": "team-42", "amount": 1000, "currency": "usd",
+                &json!({"client_reference_id": "team-42", "amount": 1000, "currency": "usd",
                            "chain_id": TEST_CHAIN, "asset": "pha"}),
             )
-            .await?;
-        ensure!(status == StatusCode::BAD_REQUEST, "{body}");
-        ensure!(body["error"]["code"] == "treasury_not_set", "{body}");
+            .await?
+            .refused(StatusCode::BAD_REQUEST, "treasury_not_set")?;
 
         // With a treasury the chain is active; the live mode's settings are untouched.
         seed::set_treasury(
@@ -272,13 +329,19 @@ async fn a_chain_is_offered_only_with_both_its_settings_and_a_treasury() -> Resu
             seed::FIXTURE_TREASURY,
         )
         .await?;
-        let (_, settings) = fixture
-            .request_with(&test_key, Method::GET, "/v1/payment_settings", Value::Null)
-            .await?;
+        let settings = fixture
+            .api
+            .merchant(&test_key)
+            .get("/v1/payment_settings")
+            .await?
+            .ok()?;
         ensure!(settings["available"][0]["status"] == "active", "{settings}");
-        let (_, config) = fixture
-            .request_with(&test_key, Method::GET, "/v1/config", Value::Null)
-            .await?;
+        let config = fixture
+            .api
+            .merchant(&test_key)
+            .get("/v1/config")
+            .await?
+            .ok()?;
         ensure!(config["assets"][0]["chain_id"] == TEST_CHAIN, "{config}");
         ensure!(fixture.config_assets().await?.is_empty());
         Ok(())
@@ -290,18 +353,16 @@ async fn a_chain_is_offered_only_with_both_its_settings_and_a_treasury() -> Resu
 async fn the_account_has_no_confirmation_policies_any_more() -> Result<()> {
     with_database(async |database| {
         let fixture = Fixture::new(&database.app_pool).await?;
-        let (status, account) = fixture
-            .request(Method::GET, "/v1/account", Value::Null)
-            .await?;
-        ensure!(status == StatusCode::OK, "{account}");
+        let account = fixture.live.get("/v1/account").await?.ok()?;
         ensure!(account.get("confirmation_policies").is_none(), "{account}");
-        let (status, body) = fixture
+        fixture
+            .live
             .post(
                 "/v1/account",
-                json!({"confirmation_policies": [{"chain_id": 1, "confirmations": "12"}]}),
+                &json!({"confirmation_policies": [{"chain_id": 1, "confirmations": "12"}]}),
             )
-            .await?;
-        ensure!(status == StatusCode::NOT_FOUND, "{body}");
+            .await?
+            .expect(StatusCode::NOT_FOUND)?;
         Ok(())
     })
     .await
@@ -330,7 +391,7 @@ async fn legacy_revisions_keep_the_terms_of_their_bound_deposits() -> Result<()>
             .chains
             .first_mut()
             .context("accepted chain")?
-            .confirmations = Some(topup_core::route::Confirmations::Depth(12));
+            .confirmations = Some(Confirmations::Depth(12));
         let legacy = uuid::Uuid::new_v4();
         sqlx::query(
             "INSERT INTO payment_settings_revisions \
@@ -360,10 +421,9 @@ async fn legacy_revisions_keep_the_terms_of_their_bound_deposits() -> Result<()>
         let terms = topup::payment_config::deposit_terms(&mut connection, &fixture.routes, deposit)
             .await?
             .context("the legacy revision accepts the deposit")?;
-        ensure!(terms.confirmations == topup_core::route::Confirmations::Depth(12));
+        ensure!(terms.confirmations == Confirmations::Depth(12));
         let path = format!("/v1/admin/accounts/{}", fixture.account.public_id);
-        let (status, account) = fixture.admin(Method::GET, &path, Value::Null).await?;
-        ensure!(status == StatusCode::OK, "{account}");
+        let account = fixture.api.admin_get(&path).await?.ok()?;
         let settings = account["payment_settings"]
             .as_object()
             .context("payment settings")?;
@@ -387,21 +447,8 @@ async fn concurrent_payment_settings_writes_apply_one_after_the_other() -> Resul
         let mut recorder = pool.begin().await?;
         topup::payment_config::load_for_share(&mut recorder, scope).await?;
         let post = |document: Value| {
-            let app = fixture.app.clone();
-            let key = fixture.live_key.clone();
-            tokio::spawn(async move {
-                let response = app
-                    .oneshot(merchant_request(
-                        Method::POST,
-                        "/v1/payment_settings",
-                        serde_json::to_vec(&document)?,
-                        &key,
-                    ))
-                    .await?;
-                let status = response.status();
-                let bytes = to_bytes(response.into_body(), 1_048_576).await?;
-                anyhow::Ok((status, serde_json::from_slice::<Value>(&bytes)?))
-            })
+            let live = fixture.live.clone();
+            tokio::spawn(async move { live.post("/v1/payment_settings", &document).await?.ok() })
         };
         let first = post(json!({"chains": [{"chain_id": 1,
                                                  "assets": [{"asset": "pha"}]}]}));
@@ -409,33 +456,27 @@ async fn concurrent_payment_settings_writes_apply_one_after_the_other() -> Resul
         let second = post(json!({"chains": []}));
         wait_for_settings_writers(&database.owner_pool, 2).await?;
         recorder.commit().await?;
-        let (status, settings) =
-            tokio::time::timeout(std::time::Duration::from_secs(5), first).await???;
-        ensure!(status == StatusCode::OK, "{settings}");
+        let settings = tokio::time::timeout(std::time::Duration::from_secs(5), first).await???;
         ensure!(settings["chains"][0]["chain_id"] == 1, "{settings}");
-        let (status, settings) =
-            tokio::time::timeout(std::time::Duration::from_secs(5), second).await???;
-        ensure!(status == StatusCode::OK, "{settings}");
+        let settings = tokio::time::timeout(std::time::Duration::from_secs(5), second).await???;
         ensure!(settings["chains"] == json!([]), "{settings}");
-        let (_, current) = fixture
-            .request(Method::GET, "/v1/payment_settings", Value::Null)
-            .await?;
+        let current = fixture.live.get("/v1/payment_settings").await?.ok()?;
         ensure!(current["revision"] == settings["revision"], "{current}");
         ensure!(current["chains"] == json!([]), "{current}");
-        let events: i64 = sqlx::query_scalar(
+        let events: i64 = sql::value_for(
+            pool,
             "SELECT count(*) FROM events WHERE account_id = $1 AND livemode \
                  AND type = 'payment_settings.updated'",
+            fixture.account.id,
         )
-        .bind(fixture.account.id)
-        .fetch_one(pool)
         .await?;
         ensure!(events == 2);
-        let written: i64 = sqlx::query_scalar(
+        let written: i64 = sql::value_for(
+            pool,
             "SELECT count(*) FROM payment_settings_revisions \
                  WHERE account_id = $1 AND livemode AND kind = 'configured'",
+            fixture.account.id,
         )
-        .bind(fixture.account.id)
-        .fetch_one(pool)
         .await?;
         ensure!(written == 2);
         Ok(())
@@ -446,12 +487,12 @@ async fn concurrent_payment_settings_writes_apply_one_after_the_other() -> Resul
 async fn wait_for_settings_writers(pool: &sqlx::PgPool, count: i64) -> Result<()> {
     tokio::time::timeout(std::time::Duration::from_secs(5), async {
         loop {
-            let waiting: i64 = sqlx::query_scalar(
+            let waiting: i64 = sql::value(
+                pool,
                 "SELECT count(*) FROM pg_stat_activity \
                  WHERE datname = current_database() AND wait_event_type = 'Lock' \
                  AND query LIKE '%FROM payment_settings_state AS state%'",
             )
-            .fetch_one(pool)
             .await?;
             if waiting == count {
                 return anyhow::Ok(());
@@ -470,12 +511,14 @@ async fn a_quote_shows_the_terms_it_was_issued_with_after_the_floor_rises() -> R
     with_database(async |database| {
         let pool = &database.app_pool;
         let (account, live_key) = Fixture::seed_account(pool).await?;
-        let issued = live_route(1, "2", "")?;
+        let issued = live_route(1, 2);
         let (address_id, _) = seed_payment(pool, account.id, &issued, 0x31).await?;
-        let quote: uuid::Uuid = sqlx::query_scalar("SELECT quote_id FROM addresses WHERE id = $1")
-            .bind(address_id)
-            .fetch_one(pool)
-            .await?;
+        let quote: uuid::Uuid = sql::value_for(
+            pool,
+            "SELECT quote_id FROM addresses WHERE id = $1",
+            address_id,
+        )
+        .await?;
         sqlx::query("UPDATE quotes SET terms = $2 WHERE id = $1")
             .bind(quote)
             .bind(serde_json::to_value(
@@ -487,17 +530,14 @@ async fn a_quote_shows_the_terms_it_was_issued_with_after_the_floor_rises() -> R
         let fixture = Fixture::for_account(
             pool,
             account,
-            live_key,
-            Fixture::catalog(vec![live_route(1, "5", "")?])?,
-        )?;
-        let (status, object) = fixture
-            .request(
-                Method::GET,
-                &format!("/v1/quotes/{}", topup::locks::quote_id(quote)),
-                Value::Null,
-            )
-            .await?;
-        ensure!(status == StatusCode::OK, "{object}");
+            &live_key,
+            Fixture::catalog(vec![live_route(1, 5)]),
+        );
+        let object = fixture
+            .live
+            .get(&format!("/v1/quotes/{}", topup::locks::quote_id(quote)))
+            .await?
+            .ok()?;
         ensure!(object["terms"]["confirmations"] == "2", "{object}");
         Ok(())
     })
@@ -513,55 +553,45 @@ async fn the_operator_tightens_the_floor_and_a_bound_in_a_new_route_version() ->
     with_database(async |database| {
         let pool = &database.app_pool;
         let (account, live_key) = Fixture::seed_account(pool).await?;
-        let v1 = live_route(
-            1,
-            "2",
-            "merchant:\n  min_amount: { default: 100 }\n  \
-                 min_deposit_atomic: { default: \"20000000000000000000\", \
-                 max: \"1000000000000000000000\" }\n  \
-                 max_deposit_atomic: { default: \"200000000000000000000000\" }\n  \
-                 min_refund_atomic: { default: \"20\" }\n",
-        )?;
-        let v2 = live_route(
-            2,
-            "5",
-            "merchant:\n  min_amount: { default: 100 }\n  \
-                 min_deposit_atomic: { default: \"20000000000000000000\", \
-                 max: \"1000000000000000000000\" }\n  \
-                 max_deposit_atomic: { default: \"100000000000000000000\", \
-                 max: \"100000000000000000000\" }\n  \
-                 min_refund_atomic: { default: \"20\" }\n",
-        )?;
+        let pha = |tokens: u128| AtomicAmount::new(U256::from(tokens * 10_u128.pow(18)));
+        let mut v1 = live_route(1, 2);
+        v1.merchant.min_deposit_atomic.max = pha(1_000);
+        let mut v2 = v1.clone();
+        v2.version = 2;
+        v2.chain.confirmations = Confirmations::Depth(5);
+        v2.merchant.max_deposit_atomic.default = pha(100);
+        v2.merchant.max_deposit_atomic.max = pha(100);
         let before = Fixture::for_account(
             pool,
             account.clone(),
-            live_key.clone(),
-            Fixture::catalog(vec![v1.clone()])?,
-        )?;
-        let (status, settings) = before
+            &live_key,
+            Fixture::catalog(vec![v1.clone()]),
+        );
+        before
+            .live
             .post(
                 "/v1/payment_settings",
-                json!({"chains": [{"chain_id": 1, "confirmations": "3", "assets": [
+                &json!({"chains": [{"chain_id": 1, "confirmations": "3", "assets": [
                         {"asset": "pha", "min_deposit_atomic": "500000000000000000000"}]}]}),
             )
-            .await?;
-        ensure!(status == StatusCode::OK, "{settings}");
+            .await?
+            .ok()?;
         let (_, deposit) = seed_payment(pool, account.id, &v1, 0x32).await?;
 
         let after = Fixture::for_account(
             pool,
             account.clone(),
-            live_key,
-            Fixture::catalog(vec![v1.clone(), v2.clone()])?,
-        )?;
+            &live_key,
+            Fixture::catalog(vec![v1.clone(), v2.clone()]),
+        );
         let floor = after.routes.chain(1).context("chain 1")?.confirmations;
-        ensure!(floor == topup_core::route::Confirmations::Depth(5));
+        ensure!(floor == Confirmations::Depth(5));
         let mut connection = pool.acquire().await?;
         let binding = topup::payment_config::deposit_binding(&mut connection, deposit).await?;
-        ensure!(binding.confirmations(1) == Some(topup_core::route::Confirmations::Depth(3)));
+        ensure!(binding.confirmations(1) == Some(Confirmations::Depth(3)));
         ensure!(
             topup::payment_config::required_confirmations(floor, binding.confirmations(1))
-                == topup_core::route::Confirmations::Depth(5)
+                == Confirmations::Depth(5)
         );
         // The deposit keeps its version's terms: v1 accepts its merchant's minimum.
         let terms = topup::payment_config::deposit_terms(&mut connection, &after.routes, deposit)
@@ -569,10 +599,7 @@ async fn the_operator_tightens_the_floor_and_a_bound_in_a_new_route_version() ->
             .context("the deposit's version accepts it")?;
         ensure!(terms.max_deposit_atomic == v1.merchant.max_deposit_atomic.default);
 
-        let (status, settings) = after
-            .request(Method::GET, "/v1/payment_settings", Value::Null)
-            .await?;
-        ensure!(status == StatusCode::OK, "{settings}");
+        let settings = after.live.get("/v1/payment_settings").await?.ok()?;
         ensure!(
             settings["available"][0]["confirmations"]["floor"] == "5",
             "{settings}"
@@ -592,14 +619,16 @@ async fn the_operator_tightens_the_floor_and_a_bound_in_a_new_route_version() ->
             "{invalid:?}"
         );
         // A requirement below the new floor is refused.
-        let (status, refused) = after
+        let refused = after
+            .live
             .post(
                 "/v1/payment_settings",
-                json!({"chains": [{"chain_id": 1, "confirmations": "3",
+                &json!({"chains": [{"chain_id": 1, "confirmations": "3",
                                        "assets": [{"asset": "pha"}]}]}),
             )
-            .await?;
-        ensure!(status == StatusCode::BAD_REQUEST, "{refused}");
+            .await?
+            .expect(StatusCode::BAD_REQUEST)?
+            .body;
         ensure!(
             refused["error"]["param"] == "chains[0][confirmations]",
             "{refused}"
@@ -615,26 +644,29 @@ async fn a_merchant_pauses_its_own_quotes_and_never_lifts_the_operators_pause() 
         let pool = &database.app_pool;
         let fixture = Fixture::new(pool).await?;
         fixture.accept_the_live_route().await?;
-        let (status, account) = fixture
-            .post("/v1/account/pause", json!({"scopes": ["quotes"]}))
-            .await?;
-        ensure!(status == StatusCode::OK, "{account}");
+        let account = fixture
+            .live
+            .post("/v1/account/pause", &json!({"scopes": ["quotes"]}))
+            .await?
+            .ok()?;
         ensure!(account["paused_scopes"] == json!(["quotes"]), "{account}");
         ensure!(fixture.quote_error().await? == "paused");
-        let (status, body) = fixture
+        fixture
+            .live
             .post(
                 "/v1/deposit_addresses",
-                json!({"client_reference_id": "team-42"}),
+                &json!({"client_reference_id": "team-42"}),
             )
-            .await?;
-        ensure!(status == StatusCode::BAD_REQUEST && body["error"]["code"] == "paused");
+            .await?
+            .refused(StatusCode::BAD_REQUEST, "paused")?;
 
         // The operator pauses too; the merchant's resume lifts only its own pause.
         seed::set_account_paused_scopes(pool, fixture.account.id, &["quotes".to_owned()]).await?;
-        let (status, account) = fixture
-            .post("/v1/account/resume", json!({"scopes": ["quotes"]}))
-            .await?;
-        ensure!(status == StatusCode::OK, "{account}");
+        let account = fixture
+            .live
+            .post("/v1/account/resume", &json!({"scopes": ["quotes"]}))
+            .await?
+            .ok()?;
         ensure!(account["paused_scopes"] == json!(["quotes"]), "{account}");
         ensure!(fixture.quote_error().await? == "paused");
         let own: Vec<String> =
@@ -653,10 +685,12 @@ async fn a_merchant_pauses_its_own_quotes_and_never_lifts_the_operators_pause() 
             json!([]),
             json!(["quotes", "refunds"]),
         ] {
-            let (status, body) = fixture
-                .post("/v1/account/pause", json!({"scopes": scopes}))
-                .await?;
-            ensure!(status == StatusCode::BAD_REQUEST, "{body}");
+            let body = fixture
+                .live
+                .post("/v1/account/pause", &json!({"scopes": scopes}))
+                .await?
+                .expect(StatusCode::BAD_REQUEST)?
+                .body;
             ensure!(body["error"]["param"] == "scopes");
         }
         Ok(())
@@ -665,17 +699,16 @@ async fn a_merchant_pauses_its_own_quotes_and_never_lifts_the_operators_pause() 
 }
 
 struct Fixture {
-    app: Router,
-    routes: Arc<topup::routes::RouteSet>,
-    admin_key: SigningKey,
+    api: Api,
+    routes: Arc<RouteSet>,
     account: topup::db::Account,
-    live_key: String,
+    live: Merchant,
 }
 
 impl Fixture {
     async fn new(pool: &sqlx::PgPool) -> Result<Self> {
         let (account, live_key) = Self::seed_account(pool).await?;
-        Self::for_account(pool, account, live_key, Self::routes()?)
+        Ok(Self::for_account(pool, account, &live_key, Self::routes()))
     }
 
     /// A live merchant account with a key and a treasury on chain 1.
@@ -687,174 +720,72 @@ impl Fixture {
     }
 
     /// The catalog: the fixture's PHA route on chain 1 (live) and on Sepolia (test).
-    fn routes() -> Result<Arc<topup::routes::RouteSet>> {
-        Self::catalog(vec![live_route(1, "2", "")?])
+    fn routes() -> Arc<RouteSet> {
+        Self::catalog(vec![live_route(1, 2)])
     }
 
     /// `live` and the test route on Sepolia.
-    fn catalog(live: Vec<RouteFile>) -> Result<Arc<topup::routes::RouteSet>> {
-        let test_route: RouteFile = serde_saphyr::from_str(
-            &include_str!("../fixtures/phala-cloud-pha.yaml")
-                .replace(
-                    "route: phala-cloud-ethereum-pha-usd",
-                    "route: phala-cloud-sepolia-pha",
-                )
-                .replace("chain_id: 1", &format!("chain_id: {TEST_CHAIN}"))
-                .replace("livemode: true", "livemode: false"),
-        )?;
-        Ok(Arc::new(
-            topup::routes::RouteSet::new(live.into_iter().chain([test_route]).collect())
-                .map_err(anyhow::Error::msg)?,
-        ))
+    fn catalog(mut live: Vec<RouteFile>) -> Arc<RouteSet> {
+        live.push(routes::named("phala-cloud-sepolia-pha", TEST_CHAIN, false));
+        api::route_set(live)
     }
 
     fn for_account(
         pool: &sqlx::PgPool,
         account: topup::db::Account,
-        live_key: String,
-        routes: Arc<topup::routes::RouteSet>,
-    ) -> Result<Self> {
-        let admin_key = SigningKey::from_bytes(&[48; 32]);
-        let app = topup::api::router(AppState {
-            pool: pool.clone(),
-            max_attached_pending_refunds_per_account: std::num::NonZeroU32::new(2)
-                .expect("positive account refund limit"),
-            max_attached_pending_refunds: std::num::NonZeroU32::new(2)
-                .expect("positive refund limit"),
-            max_refund_attachments_per_day: 1,
-            routes: Arc::clone(&routes),
-            maintenance_keys: Vec::new(),
-            admin_key: VerificationKey::from_base64(
-                "admin/v1".to_owned(),
-                &public_key_base64(&admin_key),
-            )
-            .map_err(anyhow::Error::msg)?,
-            public_origin: PublicOrigin::parse(TEST_ORIGIN)?,
-            attestor: Arc::new(DstackAttestor::new()),
-            rate_lock_quotes: Arc::new(topup::locks::UnavailableQuoteProvider),
-            client_reads: Arc::default(),
-            rate_limits: Arc::default(),
-            hint_limits: Arc::default(),
-            transaction_hints: Arc::default(),
-            screening: Arc::new(topup::refunds::UnavailableDestinationScreener),
-            sanctions_rescreen: Arc::default(),
-            contract_signatures: Arc::new(topup::treasuries::UnavailableContractSignatures),
-        })
-        .0;
-        Ok(Self {
-            app,
+        live_key: &str,
+        routes: Arc<RouteSet>,
+    ) -> Self {
+        let api = Api::new(api::state(pool, Arc::clone(&routes)));
+        Self {
+            live: api.merchant(live_key),
+            api,
             routes,
-            admin_key,
             account,
-            live_key,
-        })
-    }
-
-    async fn admin(&self, method: Method, path: &str, body: Value) -> Result<(StatusCode, Value)> {
-        let body = if body.is_null() {
-            Vec::new()
-        } else {
-            serde_json::to_vec(&body)?
-        };
-        let request = signed_request(
-            method,
-            path,
-            body,
-            "admin/v1",
-            &self.admin_key,
-            chrono::Utc::now().timestamp(),
-        );
-        let response = self.app.clone().oneshot(request).await?;
-        let status = response.status();
-        let bytes = to_bytes(response.into_body(), 1_048_576).await?;
-        Ok((status, serde_json::from_slice(&bytes)?))
-    }
-
-    async fn request_with(
-        &self,
-        key: &str,
-        method: Method,
-        path: &str,
-        body: Value,
-    ) -> Result<(StatusCode, Value)> {
-        let body = if body.is_null() {
-            Vec::new()
-        } else {
-            serde_json::to_vec(&body)?
-        };
-        let response = self
-            .app
-            .clone()
-            .oneshot(merchant_request(method, path, body, key))
-            .await?;
-        let status = response.status();
-        let bytes = to_bytes(response.into_body(), 1_048_576).await?;
-        Ok((status, serde_json::from_slice(&bytes)?))
-    }
-
-    async fn request(
-        &self,
-        method: Method,
-        path: &str,
-        body: Value,
-    ) -> Result<(StatusCode, Value)> {
-        self.request_with(&self.live_key, method, path, body).await
-    }
-
-    async fn post(&self, path: &str, body: Value) -> Result<(StatusCode, Value)> {
-        self.request(Method::POST, path, body).await
+        }
     }
 
     async fn accept_the_live_route(&self) -> Result<()> {
-        let (status, body) = self
+        self.live
             .post(
                 "/v1/payment_settings",
-                json!({"chains": [{"chain_id": 1, "assets": [{"asset": "pha"}]}]}),
+                &json!({"chains": [{"chain_id": 1, "assets": [{"asset": "pha"}]}]}),
             )
-            .await?;
-        ensure!(status == StatusCode::OK, "{body}");
+            .await?
+            .ok()?;
         Ok(())
     }
 
     async fn config_assets(&self) -> Result<Vec<Value>> {
-        let (status, config) = self.request(Method::GET, "/v1/config", Value::Null).await?;
-        ensure!(status == StatusCode::OK, "{config}");
+        let config = self.live.get("/v1/config").await?.ok()?;
         config["assets"].as_array().cloned().context("assets")
     }
 
     /// The error code of a quote request; pricing is unavailable in these tests, so an accepted,
     /// unpaused request fails later with `unavailable`.
     async fn quote_error(&self) -> Result<String> {
-        let (status, body) = self
+        let answer = self
+            .live
             .post(
                 "/v1/quotes",
-                json!({"client_reference_id": "team-42", "amount": 1000, "currency": "usd",
-                       "chain_id": 1, "asset": "pha"}),
+                &json!({"client_reference_id": "team-42", "amount": 1000, "currency": "usd",
+                        "chain_id": 1, "asset": "pha"}),
             )
             .await?;
-        ensure!(!status.is_success(), "{body}");
-        body["error"]["code"]
+        ensure!(!answer.status.is_success(), "{answer:?}");
+        answer.body["error"]["code"]
             .as_str()
             .map(str::to_owned)
             .context("error code")
     }
 }
 
-/// Version `version` of the fixture's live PHA route, crediting at `confirmations`, with
-/// `merchant` replacing its merchant section when not empty.
-fn live_route(version: u64, confirmations: &str, merchant: &str) -> Result<RouteFile> {
-    let mut yaml = include_str!("../fixtures/phala-cloud-pha.yaml")
-        .replace("version: 1", &format!("version: {version}"))
-        .replace(
-            "confirmations: finalized",
-            &format!("confirmations: {confirmations}"),
-        );
-    if !merchant.is_empty() {
-        let start = yaml.find("merchant:").context("merchant section")?;
-        yaml.truncate(start);
-        yaml.push_str(merchant);
-    }
-    Ok(serde_saphyr::from_str(&yaml)?)
+/// Version `version` of the fixture's live PHA route, crediting `depth` blocks deep.
+fn live_route(version: u64, depth: u64) -> RouteFile {
+    let mut route = routes::pha();
+    route.version = version;
+    route.chain.confirmations = Confirmations::Depth(depth);
+    route
 }
 
 /// A customer's forwarder on `route` (with a canceled quote, as `seed::insert_address` gives it)
@@ -865,58 +796,12 @@ async fn seed_payment(
     route: &RouteFile,
     byte: u8,
 ) -> Result<(uuid::Uuid, uuid::Uuid)> {
-    let customer = seed::create_customer(
-        pool,
-        &seed::NewCustomer {
-            id: uuid::Uuid::new_v4(),
-            account_id,
-            livemode: true,
-            client_reference_id: format!("team-{byte}"),
-            paused_scopes: Vec::new(),
-        },
-    )
-    .await?;
-    let address = seed::insert_address(
-        pool,
-        &seed::NewAddress {
-            id: uuid::Uuid::new_v4(),
-            customer_id: customer.id,
-            chain_id: 1,
-            route: route.route.clone(),
-            salt: alloy_primitives::B256::repeat_byte(byte),
-            address: alloy_primitives::Address::repeat_byte(byte),
-        },
-    )
-    .await?;
-    let tx_hash = alloy_primitives::B256::repeat_byte(byte.wrapping_add(1));
-    ensure!(
-        topup::db::insert_deposit(
-            pool,
-            &topup::db::NewDeposit {
-                chain_id: 1,
-                tx_hash,
-                receipt_log_index: 0,
-                log_index: 0,
-                block_number: 100,
-                block_hash: alloy_primitives::B256::repeat_byte(9),
-                block_time: chrono::Utc::now(),
-                address_id: address.id,
-                route: Some(route.route.clone()),
-                route_version: Some(route.version),
-                asset_contract: route.asset.contract,
-                from_address: alloy_primitives::Address::repeat_byte(10),
-                amount_atomic: topup_core::money::AtomicAmount::new(alloy_primitives::U256::from(
-                    1_000_u64
-                ),),
-                state: topup_core::deposit::DepositState::Detected,
-                reason: None,
-                next_attempt_at: chrono::Utc::now(),
-                tx_from: alloy_primitives::Address::repeat_byte(10),
-                tx_nonce: 0,
-                is_final: false,
-            },
-        )
-        .await?
-    );
-    Ok((address.id, topup_core::identity::deposit_id(1, tx_hash, 0)))
+    let customer = seed::customer(pool, account_id, true, &format!("team-{byte}")).await?;
+    let address = seed::insert_address(pool, &seed::NewAddress::of(customer.id, byte)).await?;
+    let deposit = topup::db::NewDeposit {
+        route_version: Some(route.version),
+        is_final: false,
+        ..seed::new_deposit(address.id, byte.wrapping_add(1))
+    };
+    Ok((address.id, seed::insert_deposit(pool, &deposit).await?))
 }

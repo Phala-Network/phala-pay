@@ -86,14 +86,23 @@ impl Api {
         }
     }
 
+    /// A caller of `router` on the same database: the two never repeat an admin signature.
+    pub fn beside(&self, router: Router) -> Self {
+        Self {
+            router,
+            signed_at: Arc::clone(&self.signed_at),
+        }
+    }
+
     /// Sends `request` as it is.
     #[track_caller]
     pub fn send(&self, request: Request<Body>) -> impl Future<Output = Result<Answer>> + use<> {
         let at = Location::caller();
         let request_line = format!("{} {}", request.method(), request.uri());
+        let path = request.uri().path().to_owned();
         let response = self.router.clone().oneshot(request);
         async move {
-            Answer::read(response.await?, request_line)
+            Answer::read(response.await?, request_line, &path)
                 .await
                 .with_context(|| format!("the request sent at {at}"))
         }
@@ -207,22 +216,40 @@ fn body_bytes(body: &Value) -> Vec<u8> {
     }
 }
 
-/// A response, read whole. Its checks fail with the request, the response and the test's line.
+/// A response, read whole; one under `/v1` must forbid caches to store it. Its checks fail with the request, the response and the test's line.
 #[derive(Clone, Debug)]
 pub struct Answer {
     pub status: StatusCode,
     pub headers: HeaderMap,
-    /// The JSON body; null when it is empty.
+    /// The JSON body; null when it is empty, and a string when it is plain text.
     pub body: Value,
     request_line: String,
 }
 
 impl Answer {
-    async fn read(response: axum::response::Response, request_line: String) -> Result<Self> {
+    async fn read(
+        response: axum::response::Response,
+        request_line: String,
+        path: &str,
+    ) -> Result<Self> {
         let (head, body) = response.into_parts();
+        ensure!(
+            !path.starts_with("/v1/")
+                || head
+                    .headers
+                    .get("cache-control")
+                    .is_some_and(|value| value == "no-store"),
+            "{request_line}: caches may store the response: {:?}",
+            head.headers
+        );
         let bytes = to_bytes(body, 4 * 1_048_576).await?;
         let body = if bytes.is_empty() {
             Value::Null
+        } else if head.headers.get("content-type").is_some_and(|kind| {
+            kind.to_str()
+                .is_ok_and(|kind| kind.starts_with("text/plain"))
+        }) {
+            Value::String(String::from_utf8(bytes.to_vec())?)
         } else {
             serde_json::from_slice(&bytes).with_context(|| {
                 format!(

@@ -5,33 +5,29 @@
 //! holding a sanctioned deposit or paying a sanctioned treasury. The operator's deposit view is
 //! the merchant's with `admin` internals.
 
+use crate::support::atomic;
+use crate::support::fakes::Screening;
+use crate::support::sql;
 use std::sync::Arc;
 
-use alloy_primitives::{Address, B256, U256};
+use alloy_primitives::{Address, B256};
 use anyhow::{Context, Result, ensure};
-use axum::Router;
-use axum::body::to_bytes;
 use axum::http::{Method, StatusCode};
 use chrono::Utc;
-use ed25519_dalek::SigningKey;
 use serde_json::{Value, json};
-use topup::api::{AppState, PublicOrigin, VerificationKey};
-use topup::db::{self, NewDeposit};
-use topup::refunds::{DestinationScreener, DestinationScreening};
-use topup_adapters::attestation::DstackAttestor;
+use topup::api::AppState;
+use topup::db::NewDeposit;
+use topup::refunds::DestinationScreening;
 use topup_core::deposit::{DepositState, RejectReason};
-use topup_core::money::AtomicAmount;
 use topup_core::route::RouteFile;
-use tower::ServiceExt;
 use uuid::Uuid;
 
+use crate::support::api::{self, ADMIN_KID, Answer, Api};
+use crate::support::routes;
 use crate::support::seed::{self, NewAccount, NewAddress};
 use crate::support::{
-    SignatureOptions, SignatureParameter, TEST_ORIGIN, merchant_request, public_key_base64,
-    signed_request, signed_request_with_options, with_database,
+    SignatureOptions, SignatureParameter, signed_request_with_options, with_database,
 };
-
-const ADMIN_KEY: [u8; 32] = [49; 32];
 
 #[tokio::test]
 async fn balance_sweeps_and_sweepable_forwarders_follow_final_deposits_and_flushes() -> Result<()> {
@@ -45,19 +41,13 @@ async fn balance_sweeps_and_sweepable_forwarders_follow_final_deposits_and_flush
         let b = fixture.address(2).await?;
         let c = fixture.address(3).await?;
         let d = fixture.address(4).await?;
-        fixture
-            .deposit(&a, 1, 100, DepositState::Credited, None, true)
-            .await?;
+        fixture.credited(&a, 1, 100).await?;
         fixture.flushed(&a, 30).await?;
-        fixture
-            .deposit(&b, 2, 50, DepositState::Credited, None, true)
-            .await?;
+        fixture.credited(&b, 2, 50).await?;
         fixture
             .deposit(&b, 3, 20, DepositState::Credited, None, false)
             .await?;
-        fixture
-            .deposit(&c, 4, 10, DepositState::Credited, None, true)
-            .await?;
+        fixture.credited(&c, 4, 10).await?;
         fixture
             .deposit(
                 &c,
@@ -72,8 +62,7 @@ async fn balance_sweeps_and_sweepable_forwarders_follow_final_deposits_and_flush
             .deposit(&d, 6, 40, DepositState::Reversed, None, true)
             .await?;
 
-        let (status, balance) = fixture.get("/v1/balance", Clear).await?;
-        ensure!(status == StatusCode::OK, "{balance}");
+        let balance = fixture.get("/v1/balance").await?.ok()?;
         ensure!(
             balance
                 == json!({
@@ -85,14 +74,16 @@ async fn balance_sweeps_and_sweepable_forwarders_follow_final_deposits_and_flush
                 }),
             "{balance}"
         );
-        let (_, test_mode) = fixture
-            .get_with("/v1/balance", Clear, &fixture.test_key)
-            .await?;
+        let test_mode = fixture
+            .api()
+            .merchant(&fixture.test_key)
+            .get("/v1/balance")
+            .await?
+            .ok()?;
         ensure!(test_mode["unswept"] == json!([]));
 
         // The sweep is the finalized Flushed event, and it marks the deposit before it swept.
-        let (status, sweeps) = fixture.get("/v1/sweeps", Clear).await?;
-        ensure!(status == StatusCode::OK, "{sweeps}");
+        let sweeps = fixture.get("/v1/sweeps").await?.ok()?;
         let sweep = &sweeps["data"][0];
         ensure!(
             sweeps["data"].as_array().map(Vec::len) == Some(1),
@@ -109,13 +100,13 @@ async fn balance_sweeps_and_sweepable_forwarders_follow_final_deposits_and_flush
             ("/v1/sweeps?chain_id=10".to_owned(), 0),
             (format!("/v1/sweeps?token={token}"), 1),
         ] {
-            let (_, page) = fixture.get(&path, Clear).await?;
+            let page = fixture.get(&path).await?.ok()?;
             ensure!(
                 page["data"].as_array().map(Vec::len) == Some(count),
                 "{path}"
             );
         }
-        let (_, deposits) = fixture.get("/v1/deposits", Clear).await?;
+        let deposits = fixture.get("/v1/deposits").await?.ok()?;
         for deposit in deposits["data"].as_array().context("data")? {
             let swept = deposit["address"] == format!("{:#x}", a.address);
             ensure!(deposit["swept"] == swept, "{deposit}");
@@ -123,8 +114,7 @@ async fn balance_sweeps_and_sweepable_forwarders_follow_final_deposits_and_flush
 
         // Sweepable forwarders: final unswept, never sanctioned, only to a clear treasury.
         let sweepable = format!("/v1/forwarders?sweepable={token}");
-        let (status, page) = fixture.get(&sweepable, Clear).await?;
-        ensure!(status == StatusCode::OK, "{page}");
+        let page = fixture.get(&sweepable).await?.ok()?;
         let mut listed: Vec<&str> = page["data"]
             .as_array()
             .context("data")?
@@ -138,12 +128,24 @@ async fn balance_sweeps_and_sweepable_forwarders_follow_final_deposits_and_flush
         ];
         expected.sort();
         ensure!(listed == expected, "{page}");
-        let (_, sanctioned) = fixture.get(&sweepable, Sanctioned).await?;
+        let sanctioned = fixture
+            .screened(DestinationScreening::Sanctioned)
+            .merchant(&fixture.live_key)
+            .get(&sweepable)
+            .await?
+            .ok()?;
         ensure!(sanctioned["data"] == json!([]));
-        let (status, _) = fixture.get(&sweepable, Unavailable).await?;
-        ensure!(status == StatusCode::SERVICE_UNAVAILABLE);
-        let (status, _) = fixture.get("/v1/forwarders?sweepable=nope", Clear).await?;
-        ensure!(status == StatusCode::BAD_REQUEST);
+        let _ = fixture
+            .screened(DestinationScreening::Unavailable)
+            .merchant(&fixture.live_key)
+            .get(&sweepable)
+            .await?
+            .expect(StatusCode::SERVICE_UNAVAILABLE)?
+            .body;
+        fixture
+            .get("/v1/forwarders?sweepable=nope")
+            .await?
+            .expect(StatusCode::BAD_REQUEST)?;
         Ok(())
     })
     .await
@@ -153,49 +155,102 @@ async fn balance_sweeps_and_sweepable_forwarders_follow_final_deposits_and_flush
 async fn ignored_amounts_preserve_balances_and_sweep_selection_after_a_full_flush() -> Result<()> {
     for later_routed in [false, true] {
         with_database(async |database| {
-            let mut fixture = Fixture::new(&database.app_pool).await?;
+            let pool = &database.app_pool;
+            let mut fixture = Fixture::new(pool).await?;
             let address = fixture.address(1).await?;
-            let token = if later_routed { Address::repeat_byte(0x82) } else { fixture.route.asset.contract };
+            let token = if later_routed {
+                Address::repeat_byte(0x82)
+            } else {
+                fixture.route.asset.contract
+            };
             let token_text = format!("{token:#x}");
-            sqlx::query("INSERT INTO ignored_transfer_totals \
-                (id,chain_id,address_id,token,block_number,block_hash,amount_atomic,event_count,evidence_hash,observed_day) \
-                VALUES ($1,1,$2,$3,9,$4,30,30,'fixture',CURRENT_DATE)")
-                .bind(Uuid::new_v4()).bind(address.id).bind(&token_text)
-                .bind(format!("{:#x}",B256::repeat_byte(0x91))).execute(&database.app_pool).await?;
+            sqlx::query(
+                "INSERT INTO ignored_transfer_totals (id,chain_id,address_id,token,\
+                block_number,block_hash,amount_atomic,event_count,evidence_hash,observed_day) \
+                VALUES ($1,1,$2,$3,9,$4,30,30,'fixture',CURRENT_DATE)",
+            )
+            .bind(Uuid::new_v4())
+            .bind(address.id)
+            .bind(&token_text)
+            .bind(format!("{:#x}", B256::repeat_byte(0x91)))
+            .execute(pool)
+            .await?;
             // Ignored-only balances must exist even without any merchant deposit row.
-            let (_, balance) = fixture.get("/v1/balance", Clear).await?;
-            ensure!(balance["unswept"][0]["amount_atomic"]=="30" && balance["unswept"][0]["final_amount_atomic"]=="30", "{balance}");
+            let balance = fixture.get("/v1/balance").await?.ok()?;
+            ensure!(
+                balance["unswept"][0]["amount_atomic"] == "30"
+                    && balance["unswept"][0]["final_amount_atomic"] == "30",
+                "{balance}"
+            );
             // Keep both reads at the same signing timestamp regardless of machine speed.
             let report_created = Utc::now().timestamp();
-            let report=fixture.report(report_created).await?;
-            let initial_key=if later_routed {format!("unrouted:1:{token_text}")} else {fixture.route.route.clone()};
-            let initial=report["routes"].as_array().context("routes")?.iter()
-                .find(|r|r["route"]==initial_key).context("initial ignored report")?;
-            ensure!(initial["unflushed_balance_atomic"]=="30","{report}");
+            let report = fixture.report(report_created).await?;
+            let initial_key = if later_routed {
+                format!("unrouted:1:{token_text}")
+            } else {
+                fixture.route.route.clone()
+            };
+            let initial = report["routes"]
+                .as_array()
+                .context("routes")?
+                .iter()
+                .find(|r| r["route"] == initial_key)
+                .context("initial ignored report")?;
+            ensure!(initial["unflushed_balance_atomic"] == "30", "{report}");
             if later_routed {
-                fixture.route.asset.contract=token;
-                fixture.route.route="later-token".into();
+                fixture.route.asset.contract = token;
+                fixture.route.route = "later-token".into();
             }
-            fixture.deposit(&address,1,100,DepositState::Credited,None,true).await?;
-            fixture.flushed(&address,130).await?;
-            let (_, empty)=fixture.get("/v1/balance",Clear).await?;
-            ensure!(empty["unswept"]==json!([]),"full flush left a balance: {empty}");
-            fixture.deposit(&address,2,10,DepositState::Credited,None,true).await?;
-            sqlx::query("UPDATE deposits SET block_number=12 WHERE tx_hash=$1")
-                .bind(format!("{:#x}",B256::repeat_byte(0xd2))).execute(&database.app_pool).await?;
-            let (_, balance)=fixture.get("/v1/balance",Clear).await?;
-            ensure!(balance["unswept"][0]["amount_atomic"]=="10" && balance["unswept"][0]["final_amount_atomic"]=="10","{balance}");
-            let (_, page)=fixture.get(&format!("/v1/forwarders?sweepable={token_text}"),Clear).await?;
-            ensure!(page["data"].as_array().map(Vec::len)==Some(1),"new final payment disappeared from sweep selection: {page}");
-            ensure!(page["data"][0]["id"]==format!("fwd_{}",address.id.simple()));
-            let (_, test_mode)=fixture.get_with("/v1/balance",Clear,&fixture.test_key).await?;
-            ensure!(test_mode["unswept"]==json!([]),"ignored funds leaked across mode");
-            let report=fixture.report(report_created).await?;
-            let route=report["routes"].as_array().context("routes")?.iter()
-                .find(|r|r["route"]==fixture.route.route).context("routed balance report")?;
-            ensure!(route["unflushed_balance_atomic"]=="10","{report}");
+            fixture.credited(&address, 1, 100).await?;
+            fixture.flushed(&address, 130).await?;
+            let empty = fixture.get("/v1/balance").await?.ok()?;
+            ensure!(
+                empty["unswept"] == json!([]),
+                "full flush left a balance: {empty}"
+            );
+            fixture.credited(&address, 2, 10).await?;
+            sql::execute_for(
+                pool,
+                "UPDATE deposits SET block_number=12 WHERE tx_hash=$1",
+                format!("{:#x}", B256::repeat_byte(0xd2)),
+            )
+            .await?;
+            let balance = fixture.get("/v1/balance").await?.ok()?;
+            ensure!(
+                balance["unswept"][0]["amount_atomic"] == "10"
+                    && balance["unswept"][0]["final_amount_atomic"] == "10",
+                "{balance}"
+            );
+            let page = fixture
+                .get(&format!("/v1/forwarders?sweepable={token_text}"))
+                .await?
+                .ok()?;
+            ensure!(
+                page["data"].as_array().map(Vec::len) == Some(1),
+                "new final payment disappeared from sweep selection: {page}"
+            );
+            ensure!(page["data"][0]["id"] == format!("fwd_{}", address.id.simple()));
+            let test_mode = fixture
+                .api()
+                .merchant(&fixture.test_key)
+                .get("/v1/balance")
+                .await?
+                .ok()?;
+            ensure!(
+                test_mode["unswept"] == json!([]),
+                "ignored funds leaked across mode"
+            );
+            let report = fixture.report(report_created).await?;
+            let route = report["routes"]
+                .as_array()
+                .context("routes")?
+                .iter()
+                .find(|r| r["route"] == fixture.route.route)
+                .context("routed balance report")?;
+            ensure!(route["unflushed_balance_atomic"] == "10", "{report}");
             Ok(())
-        }).await?;
+        })
+        .await?;
     }
     Ok(())
 }
@@ -216,8 +271,7 @@ async fn the_forwarder_export_names_every_derivation_and_pages() -> Result<()> {
                 Some(id) => format!("/v1/forwarders?limit=2&starting_after={id}"),
                 None => "/v1/forwarders?limit=2".to_owned(),
             };
-            let (status, page) = fixture.get(&path, Clear).await?;
-            ensure!(status == StatusCode::OK, "{page}");
+            let page = fixture.get(&path).await?.ok()?;
             let data = page["data"].as_array().context("data")?;
             seen.extend(data.iter().cloned());
             cursor = data
@@ -258,9 +312,10 @@ async fn the_forwarder_export_names_every_derivation_and_pages() -> Result<()> {
         let last = ids.last().copied().context("last")?.to_owned();
         ids.dedup();
         ensure!(ids.len() == 3);
-        let (_, before) = fixture
-            .get(&format!("/v1/forwarders?ending_before={last}"), Clear)
-            .await?;
+        let before = fixture
+            .get(&format!("/v1/forwarders?ending_before={last}"))
+            .await?
+            .ok()?;
         let before: Vec<&str> = before["data"]
             .as_array()
             .context("data")?
@@ -268,12 +323,17 @@ async fn the_forwarder_export_names_every_derivation_and_pages() -> Result<()> {
             .filter_map(|a| a["id"].as_str())
             .collect();
         ensure!(before == ids[..2], "{before:?}");
-        let (_, test_mode) = fixture
-            .get_with("/v1/forwarders", Clear, &fixture.test_key)
-            .await?;
+        let test_mode = fixture
+            .api()
+            .merchant(&fixture.test_key)
+            .get("/v1/forwarders")
+            .await?
+            .ok()?;
         ensure!(test_mode["data"] == json!([]));
-        let (status, _) = fixture.get("/v1/forwarders?limit=0", Clear).await?;
-        ensure!(status == StatusCode::BAD_REQUEST);
+        fixture
+            .get("/v1/forwarders?limit=0")
+            .await?
+            .expect(StatusCode::BAD_REQUEST)?;
         Ok(())
     })
     .await
@@ -288,24 +348,15 @@ async fn the_operator_reads_a_deposit_as_its_account_does_with_admin_internals()
         fixture
             .deposit(&a, 1, 100, DepositState::Detected, None, false)
             .await?;
-        let (_, deposits) = fixture.get("/v1/deposits", Clear).await?;
+        let deposits = fixture.get("/v1/deposits").await?.ok()?;
         let merchant = deposits["data"][0].clone();
         ensure!(merchant["status"] == "pending" && merchant.get("admin").is_none());
         let id = merchant["id"].as_str().context("id")?;
-        let response = fixture
-            .app(Arc::new(Clear))?
-            .oneshot(signed_request(
-                Method::GET,
-                &format!("/v1/admin/deposits/{id}"),
-                Vec::new(),
-                "admin/v1",
-                &SigningKey::from_bytes(&ADMIN_KEY),
-                Utc::now().timestamp(),
-            ))
-            .await?;
-        ensure!(response.status() == StatusCode::OK);
-        let mut operator: Value =
-            serde_json::from_slice(&to_bytes(response.into_body(), 1_048_576).await?)?;
+        let mut operator = fixture
+            .api()
+            .admin_get(&format!("/v1/admin/deposits/{id}"))
+            .await?
+            .ok()?;
         let admin = operator
             .as_object_mut()
             .and_then(|object| object.remove("admin"))
@@ -345,7 +396,7 @@ impl Fixture {
         seed::set_treasury(pool, account.id, true, 1, seed::FIXTURE_TREASURY).await?;
         Ok(Self {
             pool: pool.clone(),
-            route: serde_saphyr::from_str(include_str!("../fixtures/phala-cloud-pha.yaml"))?,
+            route: routes::pha(),
             customer: customer.id,
             live_key: seed::create_api_key(pool, account.id, true).await?,
             test_key: seed::create_api_key(pool, account.id, false).await?,
@@ -362,15 +413,20 @@ impl Fixture {
             &self.pool,
             &NewAddress {
                 id: issued.id,
-                customer_id: self.customer,
-                chain_id: 1,
-                route: self.route.route.clone(),
                 salt: issued.salt,
                 address: issued.address,
+                route: self.route.route.clone(),
+                ..NewAddress::of(self.customer, 0)
             },
         )
         .await?;
         Ok(issued)
+    }
+
+    /// A credited and final deposit.
+    async fn credited(&self, address: &Issued, number: u8, amount: u64) -> Result<()> {
+        self.deposit(address, number, amount, DepositState::Credited, None, true)
+            .await
     }
 
     async fn deposit(
@@ -382,33 +438,22 @@ impl Fixture {
         reason: Option<RejectReason>,
         is_final: bool,
     ) -> Result<()> {
-        ensure!(
-            db::insert_deposit(
-                &self.pool,
-                &NewDeposit {
-                    chain_id: 1,
-                    tx_hash: B256::repeat_byte(0xd0 + number),
-                    receipt_log_index: 0,
-                    log_index: 0,
-                    block_number: 10,
-                    block_hash: B256::repeat_byte(0xbb),
-                    block_time: Utc::now(),
-                    address_id: address.id,
-                    route: Some(self.route.route.clone()),
-                    route_version: Some(self.route.version),
-                    asset_contract: self.route.asset.contract,
-                    from_address: Address::repeat_byte(0x74),
-                    amount_atomic: AtomicAmount::new(U256::from(amount)),
-                    state,
-                    reason,
-                    next_attempt_at: Utc::now(),
-                    tx_from: Address::repeat_byte(0x74),
-                    tx_nonce: u64::from(number),
-                    is_final,
-                },
-            )
-            .await?
-        );
+        seed::insert_deposit(
+            &self.pool,
+            &NewDeposit {
+                block_number: 10,
+                block_hash: B256::repeat_byte(0xbb),
+                route: Some(self.route.route.clone()),
+                asset_contract: self.route.asset.contract,
+                amount_atomic: atomic(amount),
+                state,
+                reason,
+                tx_nonce: u64::from(number),
+                is_final,
+                ..seed::new_deposit(address.id, 0xd0 + number)
+            },
+        )
+        .await?;
         Ok(())
     }
 
@@ -429,12 +474,21 @@ impl Fixture {
         Ok(())
     }
 
-    async fn get(
-        &self,
-        path: &str,
-        screening: impl DestinationScreener + 'static,
-    ) -> Result<(StatusCode, Value)> {
-        self.get_with(path, screening, &self.live_key).await
+    /// The API, whose sanctions screening clears every address.
+    fn api(&self) -> Api {
+        self.screened(DestinationScreening::Clear)
+    }
+
+    fn screened(&self, answer: DestinationScreening) -> Api {
+        Api::new(AppState {
+            screening: Arc::new(Screening(answer)),
+            ..api::state(&self.pool, api::route_set(vec![self.route.clone()]))
+        })
+    }
+
+    /// Reads `path` with the live key.
+    async fn get(&self, path: &str) -> Result<Answer> {
+        self.api().merchant(&self.live_key).get(path).await
     }
 
     async fn report(&self, created: i64) -> Result<Value> {
@@ -442,98 +496,17 @@ impl Fixture {
         options
             .parameters
             .push(SignatureParameter::Nonce(Uuid::new_v4().to_string()));
-        let response = self
-            .app(Arc::new(Clear))?
-            .oneshot(signed_request_with_options(
+        self.api()
+            .send(signed_request_with_options(
                 Method::GET,
                 "/v1/admin/reports/daily",
                 Vec::new(),
-                "admin/v1",
-                &SigningKey::from_bytes(&ADMIN_KEY),
+                ADMIN_KID,
+                &api::admin_key(),
                 created,
                 &options,
             ))
-            .await?;
-        let status = response.status();
-        let report: Value =
-            serde_json::from_slice(&to_bytes(response.into_body(), 1_048_576).await?)?;
-        ensure!(
-            status == StatusCode::OK,
-            "daily report returned {status}: {report}"
-        );
-        Ok(report)
-    }
-
-    async fn get_with(
-        &self,
-        path: &str,
-        screening: impl DestinationScreener + 'static,
-        key: &str,
-    ) -> Result<(StatusCode, Value)> {
-        let response = self
-            .app(Arc::new(screening))?
-            .oneshot(merchant_request(Method::GET, path, Vec::new(), key))
-            .await?;
-        let status = response.status();
-        let bytes = to_bytes(response.into_body(), 1_048_576).await?;
-        Ok((status, serde_json::from_slice(&bytes)?))
-    }
-
-    fn app(&self, screening: Arc<dyn DestinationScreener>) -> Result<Router> {
-        let admin_key = SigningKey::from_bytes(&ADMIN_KEY);
-        Ok(topup::api::router(AppState {
-            pool: self.pool.clone(),
-            max_attached_pending_refunds_per_account: std::num::NonZeroU32::new(2)
-                .expect("positive account refund limit"),
-            max_attached_pending_refunds: std::num::NonZeroU32::new(2)
-                .expect("positive refund limit"),
-            max_refund_attachments_per_day: 1,
-            routes: Arc::new(
-                topup::routes::RouteSet::new(vec![self.route.clone()])
-                    .map_err(anyhow::Error::msg)?,
-            ),
-            maintenance_keys: Vec::new(),
-            admin_key: VerificationKey::from_base64(
-                "admin/v1".to_owned(),
-                &public_key_base64(&admin_key),
-            )
-            .map_err(anyhow::Error::msg)?,
-            public_origin: PublicOrigin::parse(TEST_ORIGIN)?,
-            attestor: Arc::new(DstackAttestor::new()),
-            rate_lock_quotes: Arc::new(topup::locks::UnavailableQuoteProvider),
-            client_reads: Arc::default(),
-            rate_limits: Arc::default(),
-            hint_limits: Arc::default(),
-            transaction_hints: Arc::default(),
-            screening,
-            sanctions_rescreen: Arc::default(),
-            contract_signatures: Arc::new(topup::treasuries::UnavailableContractSignatures),
-        })
-        .0)
-    }
-}
-
-struct Clear;
-struct Sanctioned;
-struct Unavailable;
-
-#[async_trait::async_trait]
-impl DestinationScreener for Clear {
-    async fn screen(&self, _: &RouteFile, _: Address) -> DestinationScreening {
-        DestinationScreening::Clear
-    }
-}
-
-#[async_trait::async_trait]
-impl DestinationScreener for Sanctioned {
-    async fn screen(&self, _: &RouteFile, _: Address) -> DestinationScreening {
-        DestinationScreening::Sanctioned
-    }
-}
-
-#[async_trait::async_trait]
-impl DestinationScreener for Unavailable {
-    async fn screen(&self, _: &RouteFile, _: Address) -> DestinationScreening {
-        DestinationScreening::Unavailable
+            .await?
+            .ok()
     }
 }

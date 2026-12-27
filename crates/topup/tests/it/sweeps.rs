@@ -3,6 +3,7 @@
 //! known `(address, treasury)` pairs, and reconciliation per forwarder freezes a chain whose
 //! ledger disagrees with it.
 
+use crate::support::atomic;
 use crate::support::sql;
 use std::collections::BTreeMap;
 use std::str::FromStr;
@@ -25,14 +26,14 @@ use topup_adapters::chain::flush::{
 };
 use topup_core::address::forwarder_address;
 use topup_core::deposit::StepOutcome;
-use topup_core::money::AtomicAmount;
 use topup_core::route::{Bounded, RouteFile};
 use uuid::Uuid;
 
 use crate::support;
 use crate::support::TestDatabase;
 use crate::support::chain::{ANVIL_PRIVATE_KEY, Anvil, CHAIN_ID, forge_create, run_checked};
-use crate::support::seed::{self, FIXTURE_TREASURY, NewAccount, NewAddress, NewCustomer};
+use crate::support::routes;
+use crate::support::seed::{self, FIXTURE_TREASURY, NewAccount, NewAddress};
 
 /// Anvil's second default account: a merchant, or anyone else, calling the public `flush`.
 const SWEEPER_KEY: &str = "59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d";
@@ -126,14 +127,7 @@ async fn the_pump_leaves_a_credited_deposit_to_its_finalized_sweep() -> Result<(
         let before = chain.count(transitions).await?;
 
         // A due credited deposit is not claimed, so waiting for its sweep writes nothing.
-        let calls = Arc::new(AtomicUsize::new(0));
-        let step = || Box::new(CountingStep(Arc::clone(&calls))) as Box<dyn Step>;
-        let pump = Pump::new(
-            chain.pool().clone(),
-            Arc::default(),
-            Arc::new(StepSet::new(step(), step())),
-            PumpConfig::default(),
-        )?;
+        let (pump, calls) = counting_pump(chain)?;
         ensure!(pump.run_once().await? == RunOnceResult::Idle);
         ensure!(calls.load(Ordering::SeqCst) == 0);
         ensure!(chain.count(transitions).await? == before);
@@ -332,14 +326,7 @@ async fn a_forwarder_mismatch_freezes_crediting_on_the_chain() -> Result<()> {
 
         // Crediting stops: the pump runs no step for the chain's deposits...
         sql::execute(chain.pool(), "UPDATE deposits SET state='confirmed'").await?;
-        let calls = Arc::new(AtomicUsize::new(0));
-        let step = || Box::new(CountingStep(Arc::clone(&calls))) as Box<dyn Step>;
-        let pump = Pump::new(
-            chain.pool().clone(),
-            Arc::default(),
-            Arc::new(StepSet::new(step(), step())),
-            PumpConfig::default(),
-        )?;
+        let (pump, calls) = counting_pump(chain)?;
         let RunOnceResult::Applied { deposit_id } = pump.run_once().await? else {
             anyhow::bail!("the pump claimed no deposit");
         };
@@ -363,6 +350,19 @@ async fn a_forwarder_mismatch_freezes_crediting_on_the_chain() -> Result<()> {
         Ok(())
     })
     .await
+}
+
+/// A pump whose steps only count their runs, and that count.
+fn counting_pump(chain: &Chain) -> Result<(Pump, Arc<AtomicUsize>)> {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let step = || Box::new(CountingStep(Arc::clone(&calls))) as Box<dyn Step>;
+    let pump = Pump::new(
+        chain.pool().clone(),
+        Arc::default(),
+        Arc::new(StepSet::new(step(), step())),
+        PumpConfig::default(),
+    )?;
+    Ok((pump, calls))
 }
 
 struct CountingStep(Arc<AtomicUsize>);
@@ -408,25 +408,21 @@ impl<'a> Chain<'a> {
         )?;
         let implementation =
             Address::from_str(call(&anvil.rpc_url, factory, "implementation()(address)")?.trim())?;
-        let mut route: RouteFile =
-            serde_saphyr::from_str(include_str!("../fixtures/phala-cloud-pha.yaml"))?;
+        let mut route = routes::pha();
         route.chain.chain_id = CHAIN_ID;
         route.livemode = false;
         route.chain.contracts.forwarder_factory = factory;
         route.chain.contracts.implementation = implementation;
         route.asset.contract = token;
         // These sweep tests need normal deposits rather than ignored sub-floor transfers.
-        route.merchant.min_deposit_atomic = Bounded::at(AtomicAmount::new(U256::from(AMOUNT)));
+        route.merchant.min_deposit_atomic = Bounded::at(atomic(AMOUNT));
         let routes = chain_routes(&RouteSet::new(vec![route.clone()]).map_err(anyhow::Error::msg)?)
             .into_iter()
             .next()
             .context("one chain")?;
         let account = seed::create_account(
             &database.app_pool,
-            &NewAccount {
-                livemode: false,
-                ..NewAccount::named("sweeps")
-            },
+            &NewAccount::named("sweeps").in_test_mode(),
         )
         .await?;
         let reader = FinalizedReader::new(Arc::new(EvmClient::new(&anvil.rpc_url)?));
@@ -448,15 +444,11 @@ impl<'a> Chain<'a> {
     }
 
     async fn seed_address(&self, number: u8) -> Result<SeededAddress> {
-        let customer = seed::create_customer(
+        let customer = seed::customer(
             self.pool(),
-            &NewCustomer {
-                id: Uuid::new_v4(),
-                account_id: self.account_id,
-                livemode: false,
-                client_reference_id: format!("customer-{number}"),
-                paused_scopes: Vec::new(),
-            },
+            self.account_id,
+            false,
+            &format!("customer-{number}"),
         )
         .await?;
         let salt = B256::repeat_byte(number);
@@ -465,12 +457,10 @@ impl<'a> Chain<'a> {
         let address = seed::insert_address(
             self.pool(),
             &NewAddress {
-                id: Uuid::new_v4(),
-                customer_id: customer.id,
                 chain_id: CHAIN_ID,
-                route: self.route.route.clone(),
                 salt,
                 address: forwarder,
+                ..NewAddress::of(customer.id, 0)
             },
         )
         .await?;

@@ -1,6 +1,7 @@
 //! PostgreSQL and reference-receiver tests for Standard Webhooks delivery.
 
 use crate::support;
+use crate::support::server::Server;
 use crate::support::sql;
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -22,20 +23,16 @@ use serde_json::Value;
 use sha2::{Digest as _, Sha256};
 use sqlx::{PgPool, Row};
 use tokio::sync::Mutex;
-use tokio::task::JoinHandle;
 use tokio::time::sleep;
 use topup::db::{self, EventObject, NewDeposit, NewOutboxEvent};
 use topup::outbox::{DeliveryConfig, DeliveryWorker, SignedWebhook};
 use topup::routes::RouteSet;
-use topup_core::deposit::DepositState;
-use topup_core::identity::deposit_id;
-use topup_core::money::AtomicAmount;
 use topup_core::{
     Ed25519PublicKey, Ed25519Signature, Signer as CoreSigner, SignerError, WebhookKeyId,
 };
 use uuid::Uuid;
 
-use crate::support::seed::{self, NewAccount, NewAddress, NewCustomer};
+use crate::support::seed::{self, NewAccount, NewAddress};
 
 const TIMESTAMP_TOLERANCE_SECONDS: i64 = 5 * 60;
 
@@ -111,6 +108,10 @@ struct ResponsePlan {
 }
 
 impl ResponsePlan {
+    fn ok() -> Self {
+        Self::new(StatusCode::OK, StdDuration::ZERO)
+    }
+
     fn new(status: StatusCode, delay: StdDuration) -> Self {
         Self {
             status,
@@ -153,10 +154,15 @@ struct ReferenceReceiver {
     received: Arc<Mutex<Vec<ReceivedWebhook>>>,
     max_in_flight: Arc<AtomicUsize>,
     redirect_hits: Arc<AtomicUsize>,
-    task: JoinHandle<()>,
+    _server: Server,
 }
 
 impl ReferenceReceiver {
+    /// A receiver that answers every delivery with 200 at once.
+    async fn accepting(verifying_key: VerifyingKey) -> Result<Self> {
+        Self::start_with_plans(verifying_key, vec![ResponsePlan::ok()]).await
+    }
+
     async fn start(
         verifying_key: VerifyingKey,
         status: StatusCode,
@@ -185,21 +191,17 @@ impl ReferenceReceiver {
             max_in_flight: Arc::clone(&max_in_flight),
             redirect_hits: Arc::clone(&redirect_hits),
         };
-        let app = Router::new()
+        let api = Router::new()
             .route("/webhooks", post(reference_webhook))
             .route("/redirect-target", post(redirect_target))
             .with_state(state);
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
-        let address = listener.local_addr()?;
-        let task = tokio::spawn(async move {
-            let _ = axum::serve(listener, app).await;
-        });
+        let server = Server::start(api).await?;
         Ok(Self {
-            url: format!("http://{address}/webhooks"),
+            url: format!("{}/webhooks", server.url),
             received,
             max_in_flight,
             redirect_hits,
-            task,
+            _server: server,
         })
     }
 
@@ -248,11 +250,6 @@ impl ReferenceReceiver {
 
     fn redirect_hits(&self) -> usize {
         self.redirect_hits.load(Ordering::SeqCst)
-    }
-
-    async fn stop(self) {
-        self.task.abort();
-        let _ = self.task.await;
     }
 }
 
@@ -432,8 +429,7 @@ async fn seed_account(pool: &PgPool, id: Uuid, webhook_url: &str) -> Result<Uuid
         pool,
         &NewAccount {
             id,
-            webhook_url: webhook_url.to_owned(),
-            ..NewAccount::named("webhook-test")
+            ..NewAccount::named("webhook-test").with_webhook(webhook_url)
         },
     )
     .await?;
@@ -469,26 +465,14 @@ async fn seed_mode_event(
     event_id: Uuid,
 ) -> Result<Uuid> {
     let unique = alloy_primitives::keccak256(event_id.as_bytes());
-    let customer = seed::create_customer(
-        pool,
-        &NewCustomer {
-            id: Uuid::new_v4(),
-            account_id,
-            livemode,
-            client_reference_id: format!("account-{event_id}"),
-            paused_scopes: Vec::new(),
-        },
-    )
-    .await?;
+    let customer =
+        seed::customer(pool, account_id, livemode, &format!("account-{event_id}")).await?;
     let address = seed::insert_address(
         pool,
         &NewAddress {
-            id: Uuid::new_v4(),
-            customer_id: customer.id,
-            chain_id: 1,
-            route: "phala-cloud-ethereum-pha-usd".to_owned(),
             salt: unique,
             address: alloy_primitives::Address::from_word(unique),
+            ..NewAddress::of(customer.id, 0)
         },
     )
     .await?;
@@ -499,28 +483,15 @@ async fn seed_mode_event(
         .execute(pool)
         .await?;
     let deposit = NewDeposit {
-        chain_id: 1,
         tx_hash: alloy_primitives::keccak256(unique),
-        log_index: 0,
-        receipt_log_index: 0,
-        tx_from: alloy_primitives::Address::ZERO,
-        tx_nonce: 0,
-        is_final: true,
-        block_number: 100,
         block_hash: unique,
-        block_time: Utc::now(),
-        address_id: address.id,
         route: None,
         route_version: None,
         asset_contract: alloy_primitives::Address::repeat_byte(0x42),
-        from_address: alloy_primitives::Address::repeat_byte(0x43),
-        amount_atomic: AtomicAmount::new(alloy_primitives::U256::from(1_000_u64)),
-        state: DepositState::Detected,
-        reason: None,
         next_attempt_at: Utc::now() + Duration::hours(1),
+        ..seed::new_deposit(address.id, 1)
     };
-    let deposit_id = deposit_id(deposit.chain_id, deposit.tx_hash, deposit.log_index);
-    ensure!(db::insert_deposit(pool, &deposit).await?);
+    let deposit_id = seed::insert_deposit(pool, &deposit).await?;
     let mut connection = pool.acquire().await?;
     db::enqueue_in(
         &mut connection,
@@ -558,16 +529,46 @@ async fn seed_event(
     Ok(account_id)
 }
 
+/// The undelivered event `event_id` of a new account, whose endpoint answers by `plans`.
+async fn pending_event(
+    pool: &PgPool,
+    event_id: Uuid,
+    plans: Vec<ResponsePlan>,
+) -> Result<(Arc<TestSigner>, ReferenceReceiver)> {
+    let signer = Arc::new(TestSigner::fixed());
+    let account = Uuid::new_v4();
+    let receiver =
+        ReferenceReceiver::start_with_plans(signer.verifying_key(account), plans).await?;
+    seed_event(pool, account, &receiver.url, event_id).await?;
+    Ok((signer, receiver))
+}
+
+/// What the only delivery of an event recorded of its attempts.
+#[derive(sqlx::FromRow)]
+struct Attempt {
+    delivered_at: Option<chrono::DateTime<Utc>>,
+    attempts: i32,
+    next_attempt_at: chrono::DateTime<Utc>,
+    response: Option<Value>,
+}
+
+async fn attempt(pool: &PgPool, event_id: Uuid) -> Result<Attempt> {
+    let query = "SELECT delivered_at, attempts, next_attempt_at, response \
+                 FROM webhook_deliveries WHERE event_id = $1";
+    sql::row_for(pool, query, event_id).await
+}
+
+async fn make_due(pool: &PgPool, event_id: Uuid) -> Result<()> {
+    let update = "UPDATE webhook_deliveries SET next_attempt_at = now() - interval '1 second' \
+                  WHERE event_id = $1";
+    sql::execute_for(pool, update, event_id).await
+}
+
 #[tokio::test]
 async fn reference_receiver_rejects_tampering_and_stale_timestamps() -> Result<()> {
     let signer = TestSigner::fixed();
     let account = Uuid::new_v4();
-    let receiver = ReferenceReceiver::start(
-        signer.verifying_key(account),
-        StatusCode::OK,
-        StdDuration::ZERO,
-    )
-    .await?;
+    let receiver = ReferenceReceiver::accepting(signer.verifying_key(account)).await?;
     let client = reqwest::Client::new();
     let event_id = Uuid::new_v4();
     let body = br#"{"type":"deposit.confirmed","data":{}}"#;
@@ -603,37 +604,21 @@ async fn reference_receiver_rejects_tampering_and_stale_timestamps() -> Result<(
         .await?;
     ensure!(stale_response.status() == StatusCode::BAD_REQUEST);
     ensure!(receiver.count().await == 0);
-    receiver.stop().await;
     Ok(())
 }
 
 #[tokio::test]
 async fn successful_delivery_marks_delivered_and_stores_response() -> Result<()> {
     support::with_database(async |context| {
-        let signer = Arc::new(TestSigner::fixed());
-        let account = Uuid::new_v4();
-        let receiver = ReferenceReceiver::start(
-            signer.verifying_key(account),
-            StatusCode::OK,
-            StdDuration::ZERO,
-        )
-        .await?;
+        let pool = &context.app_pool;
         let event_id = Uuid::new_v4();
-        seed_event(&context.app_pool, account, &receiver.url, event_id).await?;
+        let (signer, receiver) = pending_event(pool, event_id, vec![ResponsePlan::ok()]).await?;
 
-        ensure!(worker(&context.app_pool, signer)?.run_once().await? == 1);
-        let row = sqlx::query(
-            "SELECT delivered_at, attempts, response FROM webhook_deliveries WHERE event_id = $1",
-        )
-        .bind(event_id)
-        .fetch_one(&context.app_pool)
-        .await?;
-        ensure!(
-            row.try_get::<Option<chrono::DateTime<Utc>>, _>("delivered_at")?
-                .is_some()
-        );
-        ensure!(row.try_get::<i32, _>("attempts")? == 0);
-        let response: Value = row.try_get("response")?;
+        ensure!(worker(pool, signer)?.run_once().await? == 1);
+        let row = attempt(pool, event_id).await?;
+        ensure!(row.delivered_at.is_some());
+        ensure!(row.attempts == 0);
+        let response = row.response.context("response")?;
         ensure!(response["status"] == 200);
         ensure!(response["body"] == "receiver-respons");
         ensure!(receiver.count().await == 1);
@@ -656,13 +641,9 @@ async fn successful_delivery_marks_delivered_and_stores_response() -> Result<()>
                 .is_some_and(|id| id.starts_with("dep_"))
         );
         // The rendered data is stored, so every retry and replay sends it unchanged.
-        let stored: Value = sqlx::query_scalar("SELECT data FROM events WHERE id = $1")
-            .bind(event_id)
-            .fetch_one(&context.app_pool)
-            .await?;
+        let stored: Value =
+            sql::value_for(pool, "SELECT data FROM events WHERE id = $1", event_id).await?;
         ensure!(stored == envelope["data"]);
-
-        receiver.stop().await;
         Ok(())
     })
     .await
@@ -673,29 +654,24 @@ async fn successful_delivery_marks_delivered_and_stores_response() -> Result<()>
 #[tokio::test]
 async fn events_reach_only_their_accounts_endpoints_in_their_mode() -> Result<()> {
     support::with_database(async |context| {
+        let pool = &context.app_pool;
         let signer = Arc::new(TestSigner::fixed());
         let account = Uuid::new_v4();
-        let start = || {
-            ReferenceReceiver::start(
-                signer.verifying_key(account),
-                StatusCode::OK,
-                StdDuration::ZERO,
-            )
-        };
+        let start = || ReferenceReceiver::accepting(signer.verifying_key(account));
         let (first, second, test_mode, other_account) = (
             start().await?,
             start().await?,
             start().await?,
             start().await?,
         );
-        let account_id = seed_account(&context.app_pool, account, &first.url).await?;
-        add_endpoint(&context.app_pool, account_id, true, &second.url).await?;
-        add_endpoint(&context.app_pool, account_id, false, &test_mode.url).await?;
-        seed_account(&context.app_pool, Uuid::new_v4(), &other_account.url).await?;
+        let account_id = seed_account(pool, account, &first.url).await?;
+        add_endpoint(pool, account_id, true, &second.url).await?;
+        add_endpoint(pool, account_id, false, &test_mode.url).await?;
+        seed_account(pool, Uuid::new_v4(), &other_account.url).await?;
         let event_id = Uuid::new_v4();
-        seed_account_event(&context.app_pool, account_id, event_id).await?;
+        seed_account_event(pool, account_id, event_id).await?;
 
-        let delivery = worker(&context.app_pool, signer)?;
+        let delivery = worker(pool, signer)?;
         ensure!(delivery.run_once().await? == 1);
         ensure!(delivery.run_once().await? == 1);
         ensure!(delivery.run_once().await? == 0);
@@ -703,10 +679,6 @@ async fn events_reach_only_their_accounts_endpoints_in_their_mode() -> Result<()
         ensure!(second.ids().await == vec![evt(event_id)]);
         ensure!(first.bodies().await == second.bodies().await);
         ensure!(test_mode.count().await == 0 && other_account.count().await == 0);
-
-        for receiver in [first, second, test_mode, other_account] {
-            receiver.stop().await;
-        }
         Ok(())
     })
     .await
@@ -715,93 +687,71 @@ async fn events_reach_only_their_accounts_endpoints_in_their_mode() -> Result<()
 #[tokio::test]
 async fn server_error_increments_attempts_and_schedules_backoff() -> Result<()> {
     support::with_database(async |context| {
-    let signer = Arc::new(TestSigner::fixed());
-    let account = Uuid::new_v4();
-    let receiver = ReferenceReceiver::start(
-        signer.verifying_key(account),
-        StatusCode::INTERNAL_SERVER_ERROR,
-        StdDuration::ZERO,
-    )
-    .await?;
-    let event_id = Uuid::nil();
-    seed_event(&context.app_pool, account, &receiver.url, event_id).await?;
-    let before = Utc::now();
+        let pool = &context.app_pool;
+        let event_id = Uuid::nil();
+        let (signer, _receiver) = pending_event(
+            pool,
+            event_id,
+            vec![ResponsePlan::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                StdDuration::ZERO,
+            )],
+        )
+        .await?;
+        let before = Utc::now();
 
-    ensure!(worker(&context.app_pool, signer)?.run_once().await? == 1);
-    let after = Utc::now();
-    let row = sqlx::query(
-        "SELECT delivered_at, attempts, next_attempt_at, response FROM webhook_deliveries WHERE event_id = $1",
-    )
-    .bind(event_id)
-    .fetch_one(&context.app_pool)
-    .await?;
-    ensure!(
-        row.try_get::<Option<chrono::DateTime<Utc>>, _>("delivered_at")?
-            .is_none()
-    );
-    ensure!(row.try_get::<i32, _>("attempts")? == 1);
-    let next_attempt_at: chrono::DateTime<Utc> = row.try_get("next_attempt_at")?;
-    ensure!(next_attempt_at >= before);
-    ensure!(next_attempt_at <= after + Duration::seconds(30));
-    let response: Value = row.try_get("response")?;
-    ensure!(response["status"] == 500);
-    ensure!(response["error"] == "non_2xx_status");
-
-    receiver.stop().await;
-Ok(())
-}).await
+        ensure!(worker(pool, signer)?.run_once().await? == 1);
+        let after = Utc::now();
+        let row = attempt(pool, event_id).await?;
+        ensure!(row.delivered_at.is_none());
+        ensure!(row.attempts == 1);
+        let next_attempt_at = row.next_attempt_at;
+        ensure!(next_attempt_at >= before);
+        ensure!(next_attempt_at <= after + Duration::seconds(30));
+        let response = row.response.context("response")?;
+        ensure!(response["status"] == 500);
+        ensure!(response["error"] == "non_2xx_status");
+        Ok(())
+    })
+    .await
 }
 
 #[tokio::test]
 async fn a_throttling_receivers_retry_after_defers_the_retry_up_to_an_hour() -> Result<()> {
     support::with_database(async |context| {
-        let signer = Arc::new(TestSigner::fixed());
-        let account = Uuid::new_v4();
-        let receiver = ReferenceReceiver::start_with_plans(
-            signer.verifying_key(account),
+        let pool = &context.app_pool;
+        let event_id = Uuid::nil();
+        let (signer, _receiver) = pending_event(
+            pool,
+            event_id,
             vec![
                 ResponsePlan::retry_after(StatusCode::TOO_MANY_REQUESTS, "600"),
                 ResponsePlan::retry_after(StatusCode::SERVICE_UNAVAILABLE, "86400"),
             ],
         )
         .await?;
-        let event_id = Uuid::nil();
-        seed_event(&context.app_pool, account, &receiver.url, event_id).await?;
         let next_attempt_at = || async {
-            let at: chrono::DateTime<Utc> = sqlx::query_scalar(
+            let at: chrono::DateTime<Utc> = sql::value_for(
+                pool,
                 "SELECT next_attempt_at FROM webhook_deliveries WHERE event_id = $1",
+                event_id,
             )
-            .bind(event_id)
-            .fetch_one(&context.app_pool)
             .await?;
             Ok::<_, anyhow::Error>(at)
         };
 
         // The first retry's backoff is at most 30 seconds; the receiver asks for ten minutes.
         let before = Utc::now();
-        ensure!(
-            worker(&context.app_pool, signer.clone())?
-                .run_once()
-                .await?
-                == 1
-        );
+        ensure!(worker(pool, signer.clone())?.run_once().await? == 1);
         let at = next_attempt_at().await?;
         ensure!(at >= before + Duration::seconds(600) && at <= Utc::now() + Duration::seconds(600));
 
         // A day is bounded to the backoff's ceiling of an hour.
-        sqlx::query(
-            "UPDATE webhook_deliveries SET next_attempt_at = now() - interval '1 second' \
-         WHERE event_id = $1",
-        )
-        .bind(event_id)
-        .execute(&context.app_pool)
-        .await?;
+        make_due(pool, event_id).await?;
         let before = Utc::now();
-        ensure!(worker(&context.app_pool, signer)?.run_once().await? == 1);
+        ensure!(worker(pool, signer)?.run_once().await? == 1);
         let at = next_attempt_at().await?;
         ensure!(at >= before + Duration::hours(1) && at <= Utc::now() + Duration::hours(1));
-
-        receiver.stop().await;
         Ok(())
     })
     .await
@@ -810,24 +760,23 @@ async fn a_throttling_receivers_retry_after_defers_the_retry_up_to_an_hour() -> 
 #[tokio::test]
 async fn racing_workers_do_not_double_send_one_row() -> Result<()> {
     support::with_database(async |context| {
-        let signer = Arc::new(TestSigner::fixed());
-        let account = Uuid::new_v4();
-        let receiver = ReferenceReceiver::start(
-            signer.verifying_key(account),
-            StatusCode::OK,
-            StdDuration::from_millis(150),
+        let pool = &context.app_pool;
+        let event_id = Uuid::new_v4();
+        let (signer, receiver) = pending_event(
+            pool,
+            event_id,
+            vec![ResponsePlan::new(
+                StatusCode::OK,
+                StdDuration::from_millis(150),
+            )],
         )
         .await?;
-        let event_id = Uuid::new_v4();
-        seed_event(&context.app_pool, account, &receiver.url, event_id).await?;
-        let first = worker(&context.app_pool, Arc::clone(&signer))?;
-        let second = worker(&context.app_pool, signer)?;
+        let first = worker(pool, Arc::clone(&signer))?;
+        let second = worker(pool, signer)?;
 
         let (first_count, second_count) = tokio::join!(first.run_once(), second.run_once());
         ensure!(first_count? + second_count? == 1);
         ensure!(receiver.count().await == 1);
-
-        receiver.stop().await;
         Ok(())
     })
     .await
@@ -836,36 +785,26 @@ async fn racing_workers_do_not_double_send_one_row() -> Result<()> {
 #[tokio::test]
 async fn request_timeout_is_recorded_as_a_retry() -> Result<()> {
     support::with_database(async |context| {
-        let signer = Arc::new(TestSigner::fixed());
-        let account = Uuid::new_v4();
-        let receiver = ReferenceReceiver::start(
-            signer.verifying_key(account),
-            StatusCode::OK,
-            StdDuration::from_millis(250),
-        )
-        .await?;
+        let pool = &context.app_pool;
         let event_id = Uuid::new_v4();
-        seed_event(&context.app_pool, account, &receiver.url, event_id).await?;
-
-        let delivery =
-            worker_with_timeout(&context.app_pool, signer, StdDuration::from_millis(50))?;
-        ensure!(delivery.run_once().await? == 1);
-        let row = sqlx::query(
-            "SELECT delivered_at, attempts, response FROM webhook_deliveries WHERE event_id = $1",
+        let (signer, _receiver) = pending_event(
+            pool,
+            event_id,
+            vec![ResponsePlan::new(
+                StatusCode::OK,
+                StdDuration::from_millis(250),
+            )],
         )
-        .bind(event_id)
-        .fetch_one(&context.app_pool)
         .await?;
-        ensure!(
-            row.try_get::<Option<chrono::DateTime<Utc>>, _>("delivered_at")?
-                .is_none()
-        );
-        ensure!(row.try_get::<i32, _>("attempts")? == 1);
-        let response: Value = row.try_get("response")?;
+
+        let delivery = worker_with_timeout(pool, signer, StdDuration::from_millis(50))?;
+        ensure!(delivery.run_once().await? == 1);
+        let row = attempt(pool, event_id).await?;
+        ensure!(row.delivered_at.is_none());
+        ensure!(row.attempts == 1);
+        let response = row.response.context("response")?;
         ensure!(response["status"].is_null());
         ensure!(response["error"] == "request_timeout");
-
-        receiver.stop().await;
         Ok(())
     })
     .await
@@ -874,29 +813,22 @@ async fn request_timeout_is_recorded_as_a_retry() -> Result<()> {
 #[tokio::test]
 async fn redirect_is_not_followed_and_is_recorded() -> Result<()> {
     support::with_database(async |context| {
-        let signer = Arc::new(TestSigner::fixed());
-        let account = Uuid::new_v4();
-        let receiver = ReferenceReceiver::start_with_plans(
-            signer.verifying_key(account),
+        let pool = &context.app_pool;
+        let event_id = Uuid::new_v4();
+        let (signer, receiver) = pending_event(
+            pool,
+            event_id,
             vec![ResponsePlan::redirect("/redirect-target")],
         )
         .await?;
-        let event_id = Uuid::new_v4();
-        seed_event(&context.app_pool, account, &receiver.url, event_id).await?;
 
-        ensure!(worker(&context.app_pool, signer)?.run_once().await? == 1);
-        let row =
-            sqlx::query("SELECT attempts, response FROM webhook_deliveries WHERE event_id = $1")
-                .bind(event_id)
-                .fetch_one(&context.app_pool)
-                .await?;
-        ensure!(row.try_get::<i32, _>("attempts")? == 1);
-        let response: Value = row.try_get("response")?;
+        ensure!(worker(pool, signer)?.run_once().await? == 1);
+        let row = attempt(pool, event_id).await?;
+        ensure!(row.attempts == 1);
+        let response = row.response.context("response")?;
         ensure!(response["status"] == 302);
         ensure!(response["error"] == "non_2xx_status");
         ensure!(receiver.redirect_hits() == 0);
-
-        receiver.stop().await;
         Ok(())
     })
     .await
@@ -905,28 +837,21 @@ async fn redirect_is_not_followed_and_is_recorded() -> Result<()> {
 #[tokio::test]
 async fn successful_retry_keeps_the_same_webhook_id_and_body() -> Result<()> {
     support::with_database(async |context| {
-        let signer = Arc::new(TestSigner::fixed());
-        let account = Uuid::new_v4();
-        let receiver = ReferenceReceiver::start_with_plans(
-            signer.verifying_key(account),
+        let pool = &context.app_pool;
+        let event_id = Uuid::new_v4();
+        let (signer, receiver) = pending_event(
+            pool,
+            event_id,
             vec![
                 ResponsePlan::new(StatusCode::INTERNAL_SERVER_ERROR, StdDuration::ZERO),
-                ResponsePlan::new(StatusCode::OK, StdDuration::ZERO),
+                ResponsePlan::ok(),
             ],
         )
         .await?;
-        let event_id = Uuid::new_v4();
-        seed_event(&context.app_pool, account, &receiver.url, event_id).await?;
-        let delivery = worker(&context.app_pool, signer)?;
+        let delivery = worker(pool, signer)?;
 
         ensure!(delivery.run_once().await? == 1);
-        sqlx::query(
-            "UPDATE webhook_deliveries SET next_attempt_at = now() - interval '1 second' \
-         WHERE event_id = $1",
-        )
-        .bind(event_id)
-        .execute(&context.app_pool)
-        .await?;
+        make_due(pool, event_id).await?;
         ensure!(delivery.run_once().await? == 1);
         ensure!(receiver.ids().await == vec![evt(event_id), evt(event_id)]);
         let mut bodies = receiver.bodies().await.into_iter();
@@ -934,19 +859,9 @@ async fn successful_retry_keeps_the_same_webhook_id_and_body() -> Result<()> {
         let second_body = bodies.next().context("missing successful retry body")?;
         ensure!(first_body == second_body);
         ensure!(bodies.next().is_none());
-        let row = sqlx::query(
-            "SELECT delivered_at, attempts FROM webhook_deliveries WHERE event_id = $1",
-        )
-        .bind(event_id)
-        .fetch_one(&context.app_pool)
-        .await?;
-        ensure!(
-            row.try_get::<Option<chrono::DateTime<Utc>>, _>("delivered_at")?
-                .is_some()
-        );
-        ensure!(row.try_get::<i32, _>("attempts")? == 1);
-
-        receiver.stop().await;
+        let row = attempt(pool, event_id).await?;
+        ensure!(row.delivered_at.is_some());
+        ensure!(row.attempts == 1);
         Ok(())
     })
     .await
@@ -955,21 +870,22 @@ async fn successful_retry_keeps_the_same_webhook_id_and_body() -> Result<()> {
 #[tokio::test]
 async fn deliveries_verify_only_with_their_accounts_key_in_their_mode() -> Result<()> {
     support::with_database(async |context| {
+        let pool = &context.app_pool;
         let signer = Arc::new(TestSigner::fixed());
         let account = Uuid::new_v4();
         let other = Uuid::new_v4();
-        let start = |key| ReferenceReceiver::start(key, StatusCode::OK, StdDuration::ZERO);
+        let start = |key| ReferenceReceiver::accepting(key);
         let own = start(signer.key(account, true, 1)).await?;
         let other_account = start(signer.key(other, true, 1)).await?;
         let other_mode = start(signer.key(account, false, 1)).await?;
-        seed_account(&context.app_pool, account, &own.url).await?;
-        seed_account(&context.app_pool, other, "").await?;
-        add_endpoint(&context.app_pool, account, true, &other_account.url).await?;
-        add_endpoint(&context.app_pool, account, true, &other_mode.url).await?;
+        seed_account(pool, account, &own.url).await?;
+        seed_account(pool, other, "").await?;
+        add_endpoint(pool, account, true, &other_account.url).await?;
+        add_endpoint(pool, account, true, &other_mode.url).await?;
         let event_id = Uuid::new_v4();
-        seed_account_event(&context.app_pool, account, event_id).await?;
+        seed_account_event(pool, account, event_id).await?;
 
-        let delivery = worker(&context.app_pool, signer)?;
+        let delivery = worker(pool, signer)?;
         for _ in 0..3 {
             ensure!(delivery.run_once().await? == 1);
         }
@@ -978,18 +894,14 @@ async fn deliveries_verify_only_with_their_accounts_key_in_their_mode() -> Resul
         ensure!(envelope["account"] == acct(account) && envelope["livemode"] == true);
         ensure!(envelope["data"]["object"]["livemode"] == true);
         ensure!(other_account.count().await == 0 && other_mode.count().await == 0);
-        let refused: i64 = sqlx::query_scalar(
+        let refused: i64 = sql::value_for(
+            pool,
             "SELECT count(*) FROM webhook_deliveries \
          WHERE event_id = $1 AND delivered_at IS NULL AND response ->> 'status' = '400'",
+            event_id,
         )
-        .bind(event_id)
-        .fetch_one(&context.app_pool)
         .await?;
         ensure!(refused == 2);
-
-        for receiver in [own, other_account, other_mode] {
-            receiver.stop().await;
-        }
         Ok(())
     })
     .await
@@ -1000,29 +912,20 @@ async fn deliveries_verify_only_with_their_accounts_key_in_their_mode() -> Resul
 #[tokio::test]
 async fn test_and_live_workers_deliver_only_their_modes_events() -> Result<()> {
     support::with_database(async |context| {
+        let pool = &context.app_pool;
         let signer = Arc::new(TestSigner::fixed());
         let account = Uuid::new_v4();
-        let live = ReferenceReceiver::start(
-            signer.key(account, true, 1),
-            StatusCode::OK,
-            StdDuration::ZERO,
-        )
-        .await?;
-        let test = ReferenceReceiver::start(
-            signer.key(account, false, 1),
-            StatusCode::OK,
-            StdDuration::ZERO,
-        )
-        .await?;
-        seed_account(&context.app_pool, account, &live.url).await?;
-        add_endpoint(&context.app_pool, account, false, &test.url).await?;
+        let live = ReferenceReceiver::accepting(signer.key(account, true, 1)).await?;
+        let test = ReferenceReceiver::accepting(signer.key(account, false, 1)).await?;
+        seed_account(pool, account, &live.url).await?;
+        add_endpoint(pool, account, false, &test.url).await?;
         let (live_event, test_event) = (Uuid::new_v4(), Uuid::new_v4());
-        seed_mode_event(&context.app_pool, account, true, live_event).await?;
-        seed_mode_event(&context.app_pool, account, false, test_event).await?;
+        seed_mode_event(pool, account, true, live_event).await?;
+        seed_mode_event(pool, account, false, test_event).await?;
 
         let timeout = StdDuration::from_secs(2);
-        let test_worker = mode_worker(&context.app_pool, Arc::clone(&signer), false, timeout)?;
-        let live_worker = mode_worker(&context.app_pool, signer, true, timeout)?;
+        let test_worker = mode_worker(pool, Arc::clone(&signer), false, timeout)?;
+        let live_worker = mode_worker(pool, signer, true, timeout)?;
         ensure!(test_worker.run_once().await? == 1);
         ensure!(test_worker.run_once().await? == 0);
         ensure!(test.ids().await == vec![evt(test_event)] && live.count().await == 0);
@@ -1034,9 +937,6 @@ async fn test_and_live_workers_deliver_only_their_modes_events() -> Result<()> {
         ensure!(live_worker.run_once().await? == 1);
         ensure!(live_worker.run_once().await? == 0);
         ensure!(live.ids().await == vec![evt(live_event)]);
-
-        live.stop().await;
-        test.stop().await;
         Ok(())
     })
     .await
@@ -1047,27 +947,18 @@ async fn test_and_live_workers_deliver_only_their_modes_events() -> Result<()> {
 #[tokio::test]
 async fn a_rolled_key_signs_beside_the_new_one_until_its_overlap_ends() -> Result<()> {
     support::with_database(async |context| {
+        let pool = &context.app_pool;
         let signer = Arc::new(TestSigner::fixed());
         let account = Uuid::new_v4();
-        let old = ReferenceReceiver::start(
-            signer.key(account, true, 1),
-            StatusCode::OK,
-            StdDuration::ZERO,
-        )
-        .await?;
-        let new = ReferenceReceiver::start(
-            signer.key(account, true, 2),
-            StatusCode::OK,
-            StdDuration::ZERO,
-        )
-        .await?;
-        seed_account(&context.app_pool, account, &old.url).await?;
-        add_endpoint(&context.app_pool, account, true, &new.url).await?;
+        let old = ReferenceReceiver::accepting(signer.key(account, true, 1)).await?;
+        let new = ReferenceReceiver::accepting(signer.key(account, true, 2)).await?;
+        seed_account(pool, account, &old.url).await?;
+        add_endpoint(pool, account, true, &new.url).await?;
         let scope = topup::tenancy::Scope::new(account, true);
         let actor =
             topup::audit::Actor::api_key(topup::ids::format(topup::ids::API_KEY, Uuid::new_v4()));
         let keys = topup::webhook_keys::roll(
-            &context.app_pool,
+            pool,
             &RouteSet::default(),
             scope,
             Duration::hours(48),
@@ -1082,11 +973,11 @@ async fn a_rolled_key_signs_beside_the_new_one_until_its_overlap_ends() -> Resul
                 == [2, 1]
         );
         // The roll's own `account.updated` is not about this test.
-        sql::execute(&context.app_pool, "DELETE FROM webhook_deliveries").await?;
+        sql::execute(pool, "DELETE FROM webhook_deliveries").await?;
         let during = Uuid::new_v4();
-        seed_account_event(&context.app_pool, account, during).await?;
+        seed_account_event(pool, account, during).await?;
 
-        let delivery = worker(&context.app_pool, signer)?;
+        let delivery = worker(pool, signer)?;
         ensure!(delivery.run_once().await? == 1);
         ensure!(delivery.run_once().await? == 1);
         ensure!(old.ids().await == vec![evt(during)] && new.ids().await == vec![evt(during)]);
@@ -1097,11 +988,13 @@ async fn a_rolled_key_signs_beside_the_new_one_until_its_overlap_ends() -> Resul
                 .all(|signature| signature.split(' ').count() == 2)
         );
 
-        sqlx::query("UPDATE retiring_webhook_keys SET expires_at = now() - interval '1 second'")
-            .execute(&context.app_pool)
-            .await?;
+        sql::execute(
+            pool,
+            "UPDATE retiring_webhook_keys SET expires_at = now() - interval '1 second'",
+        )
+        .await?;
         let after = Uuid::new_v4();
-        seed_account_event(&context.app_pool, account, after).await?;
+        seed_account_event(pool, account, after).await?;
         ensure!(delivery.run_once().await? == 1);
         ensure!(delivery.run_once().await? == 1);
         ensure!(new.ids().await == vec![evt(during), evt(after)]);
@@ -1112,9 +1005,6 @@ async fn a_rolled_key_signs_beside_the_new_one_until_its_overlap_ends() -> Resul
                 .last()
                 .is_some_and(|signature| signature.split(' ').count() == 1)
         );
-
-        old.stop().await;
-        new.stop().await;
         Ok(())
     })
     .await
@@ -1127,22 +1017,17 @@ async fn a_rolled_key_signs_beside_the_new_one_until_its_overlap_ends() -> Resul
 #[tokio::test]
 async fn a_roll_notice_is_signed_by_the_retired_key_even_after_the_overlap() -> Result<()> {
     support::with_database(async |context| {
+        let pool = &context.app_pool;
         let signer = Arc::new(TestSigner::fixed());
         let account = Uuid::new_v4();
-        let pinned_old = ReferenceReceiver::start(
-            signer.key(account, true, 1),
-            StatusCode::OK,
-            StdDuration::ZERO,
-        )
-        .await?;
-        seed_account(&context.app_pool, account, &pinned_old.url).await?;
+        let pinned_old = ReferenceReceiver::accepting(signer.key(account, true, 1)).await?;
+        seed_account(pool, account, &pinned_old.url).await?;
         let live = topup::tenancy::Scope::new(account, true);
         let actor =
             topup::audit::Actor::api_key(topup::ids::format(topup::ids::API_KEY, Uuid::new_v4()));
         let routes = RouteSet::default();
-        let roll = |scope, overlap| {
-            topup::webhook_keys::roll(&context.app_pool, &routes, scope, overlap, &actor)
-        };
+        let roll =
+            |scope, overlap| topup::webhook_keys::roll(pool, &routes, scope, overlap, &actor);
         for too_short in [Duration::zero(), Duration::hours(47)] {
             ensure!(
                 matches!(
@@ -1156,22 +1041,24 @@ async fn a_roll_notice_is_signed_by_the_retired_key_even_after_the_overlap() -> 
         roll(topup::tenancy::Scope::new(account, false), Duration::zero()).await?;
 
         roll(live, Duration::hours(48)).await?;
-        let version: Option<i32> = sqlx::query_scalar(
+        let version: Option<i32> = sql::value_for(
+            pool,
             "SELECT signing_key_version FROM events \
          WHERE account_id = $1 AND livemode AND type = 'account.updated'",
+            account,
         )
-        .bind(account)
-        .fetch_one(&context.app_pool)
         .await?;
         ensure!(version == Some(1), "{version:?}");
         // The overlap ends before the notice is delivered, as for an endpoint down for two days.
-        sqlx::query("UPDATE retiring_webhook_keys SET expires_at = now() - interval '1 second'")
-            .execute(&context.app_pool)
-            .await?;
+        sql::execute(
+            pool,
+            "UPDATE retiring_webhook_keys SET expires_at = now() - interval '1 second'",
+        )
+        .await?;
         let later = Uuid::new_v4();
-        seed_account_event(&context.app_pool, account, later).await?;
+        seed_account_event(pool, account, later).await?;
 
-        let delivery = worker(&context.app_pool, signer)?;
+        let delivery = worker(pool, signer)?;
         drain(&delivery).await?;
         ensure!(types(&pinned_old).await == ["account.updated"]);
         ensure!(!pinned_old.ids().await.contains(&evt(later)));
@@ -1182,8 +1069,6 @@ async fn a_roll_notice_is_signed_by_the_retired_key_even_after_the_overlap() -> 
                 .iter()
                 .all(|signature| signature.split(' ').count() == 2)
         );
-
-        pinned_old.stop().await;
         Ok(())
     })
     .await
@@ -1211,12 +1096,7 @@ async fn add_subscribed_endpoint(
 }
 
 async fn endpoint_id(pool: &PgPool, url: &str) -> Result<Uuid> {
-    Ok(
-        sqlx::query_scalar("SELECT id FROM webhook_endpoints WHERE url = $1")
-            .bind(url)
-            .fetch_one(pool)
-            .await?,
-    )
+    Ok(sql::value_for(pool, "SELECT id FROM webhook_endpoints WHERE url = $1", url).await?)
 }
 
 /// The `type` of every event the receiver got, in order.
@@ -1265,13 +1145,7 @@ async fn events_fan_out_to_every_endpoint_subscribed_to_them() -> Result<()> {
         let pool = &context.app_pool;
         let signer = Arc::new(TestSigner::fixed());
         let account = Uuid::new_v4();
-        let start = || {
-            ReferenceReceiver::start(
-                signer.verifying_key(account),
-                StatusCode::OK,
-                StdDuration::ZERO,
-            )
-        };
+        let start = || ReferenceReceiver::accepting(signer.verifying_key(account));
         let (all, credited, refunds, disabled) = (
             start().await?,
             start().await?,
@@ -1288,10 +1162,12 @@ async fn events_fan_out_to_every_endpoint_subscribed_to_them() -> Result<()> {
         .await?;
         add_subscribed_endpoint(pool, account_id, &refunds.url, &["refund.failed"]).await?;
         let off = add_subscribed_endpoint(pool, account_id, &disabled.url, &["*"]).await?;
-        sqlx::query("UPDATE webhook_endpoints SET status = 'disabled' WHERE id = $1")
-            .bind(off)
-            .execute(pool)
-            .await?;
+        sql::execute_for(
+            pool,
+            "UPDATE webhook_endpoints SET status = 'disabled' WHERE id = $1",
+            off,
+        )
+        .await?;
         let event_id = Uuid::new_v4();
         seed_account_event(pool, account_id, event_id).await?;
 
@@ -1304,10 +1180,6 @@ async fn events_fan_out_to_every_endpoint_subscribed_to_them() -> Result<()> {
         ensure!(all.ids().await == vec![evt(event_id)]);
         ensure!(credited.ids().await == vec![evt(event_id)]);
         ensure!(refunds.count().await == 0 && disabled.count().await == 0);
-
-        for receiver in [all, credited, refunds, disabled] {
-            receiver.stop().await;
-        }
         Ok(())
     })
     .await
@@ -1322,13 +1194,7 @@ async fn account_events_bypass_filters_and_changed_endpoints_hear_of_it_first() 
         let pool = &context.app_pool;
         let signer = Arc::new(TestSigner::fixed());
         let account = Uuid::new_v4();
-        let start = || {
-            ReferenceReceiver::start(
-                signer.verifying_key(account),
-                StatusCode::OK,
-                StdDuration::ZERO,
-            )
-        };
+        let start = || ReferenceReceiver::accepting(signer.verifying_key(account));
         let (first, moved, second) = (start().await?, start().await?, start().await?);
         seed_account(pool, account, "").await?;
         let scope = topup::tenancy::Scope::new(account, true);
@@ -1408,10 +1274,6 @@ async fn account_events_bypass_filters_and_changed_endpoints_hear_of_it_first() 
         drain(&delivery).await?;
         ensure!(first.count().await == first_count);
         ensure!(moved.count().await == moved_count && second.count().await == second_count);
-
-        for receiver in [first, moved, second] {
-            receiver.stop().await;
-        }
         Ok(())
     })
     .await
@@ -1430,12 +1292,7 @@ async fn a_slow_endpoint_does_not_delay_another() -> Result<()> {
             StdDuration::from_secs(5),
         )
         .await?;
-        let fast = ReferenceReceiver::start(
-            signer.verifying_key(account),
-            StatusCode::OK,
-            StdDuration::ZERO,
-        )
-        .await?;
+        let fast = ReferenceReceiver::accepting(signer.verifying_key(account)).await?;
         let account_id = seed_account(pool, account, &slow.url).await?;
         add_endpoint(pool, account_id, true, &fast.url).await?;
         for _ in 0..8 {
@@ -1466,9 +1323,6 @@ async fn a_slow_endpoint_does_not_delay_another() -> Result<()> {
         );
         shutdown.cancel();
         running.await?;
-
-        slow.stop().await;
-        fast.stop().await;
         Ok(())
     })
     .await
@@ -1487,12 +1341,7 @@ async fn one_accounts_stalled_endpoints_do_not_delay_another_account() -> Result
             StdDuration::from_secs(30),
         )
         .await?;
-        let fast = ReferenceReceiver::start(
-            signer.verifying_key(waiting),
-            StatusCode::OK,
-            StdDuration::ZERO,
-        )
-        .await?;
+        let fast = ReferenceReceiver::accepting(signer.verifying_key(waiting)).await?;
         // Enough endpoints, each with enough due deliveries, to take every slot.
         let account_id = seed_account(pool, stalling, &stalled.url).await?;
         for endpoint in 1..8 {
@@ -1526,9 +1375,6 @@ async fn one_accounts_stalled_endpoints_do_not_delay_another_account() -> Result
         ensure!(stalled.count().await == half, "{}", stalled.count().await);
         shutdown.cancel();
         running.await?;
-
-        stalled.stop().await;
-        fast.stop().await;
         Ok(())
     })
     .await
@@ -1555,19 +1401,12 @@ async fn an_accounts_many_due_endpoints_do_not_hide_another_account() -> Result<
         .bind(event)
         .execute(&context.owner_pool)
         .await?;
-        let receiver = ReferenceReceiver::start(
-            signer.verifying_key(waiting),
-            StatusCode::OK,
-            StdDuration::ZERO,
-        )
-        .await?;
+        let receiver = ReferenceReceiver::accepting(signer.verifying_key(waiting)).await?;
         seed_event(pool, waiting, &receiver.url, Uuid::new_v4()).await?;
         configured_worker(pool, signer, test_config())?
             .run_once()
             .await?;
         ensure!(receiver.count().await == 1);
-
-        receiver.stop().await;
         Ok(())
     })
     .await
@@ -1608,17 +1447,19 @@ async fn an_undelivered_test_event_stops_while_other_notices_retry() -> Result<(
             .await?;
         let delivery = configured_worker(pool, signer, test_config())?;
         let attempt = async |attempts: i32| -> Result<(bool, bool)> {
-            sqlx::query("UPDATE webhook_deliveries SET attempts = $1, next_attempt_at = now()")
-                .bind(attempts)
-                .execute(pool)
-                .await?;
+            sql::execute_for(
+                pool,
+                "UPDATE webhook_deliveries SET attempts = $1, next_attempt_at = now()",
+                attempts,
+            )
+            .await?;
             delivery.run_once().await?;
             let stopped = async |event: Uuid| -> Result<bool> {
-                Ok(sqlx::query_scalar(
+                Ok(sql::value_for(
+                    pool,
                     "SELECT failed_at IS NOT NULL FROM webhook_deliveries WHERE event_id = $1",
+                    event,
                 )
-                .bind(event)
-                .fetch_one(pool)
                 .await?)
             };
             Ok((stopped(test).await?, stopped(notice).await?))
@@ -1634,17 +1475,16 @@ async fn an_undelivered_test_event_stops_while_other_notices_retry() -> Result<(
             failing.count().await == sent + 1,
             "a stopped test event was sent again"
         );
-        let status: String =
-            sqlx::query_scalar("SELECT status FROM webhook_endpoints WHERE id = $1")
-                .bind(endpoint)
-                .fetch_one(pool)
-                .await?;
+        let status: String = sql::value_for(
+            pool,
+            "SELECT status FROM webhook_endpoints WHERE id = $1",
+            endpoint,
+        )
+        .await?;
         ensure!(
             status == "enabled",
             "giving up must not disable the endpoint"
         );
-
-        failing.stop().await;
         Ok(())
     })
     .await
@@ -1665,12 +1505,7 @@ async fn a_failing_endpoint_is_retried_forever_and_never_disabled() -> Result<()
             StdDuration::ZERO,
         )
         .await?;
-        let healthy = ReferenceReceiver::start(
-            signer.verifying_key(account),
-            StatusCode::OK,
-            StdDuration::ZERO,
-        )
-        .await?;
+        let healthy = ReferenceReceiver::accepting(signer.verifying_key(account)).await?;
         let account_id = seed_account(pool, account, &failing.url).await?;
         add_endpoint(pool, account_id, true, &healthy.url).await?;
         let failing_id = endpoint_id(pool, &failing.url).await?;
@@ -1680,28 +1515,30 @@ async fn a_failing_endpoint_is_retried_forever_and_never_disabled() -> Result<()
         ensure!(delivery.run_once().await? == 2);
         // Each endpoint's latest attempt is its delivery health.
         for (url, status) in [(&failing.url, 503), (&healthy.url, 200)] {
-            let (at, last): (Option<chrono::DateTime<Utc>>, Option<i32>) = sqlx::query_as(
+            let (at, last): (Option<chrono::DateTime<Utc>>, Option<i32>) = sql::row_for(
+                pool,
                 "SELECT last_attempt_at, last_attempt_status FROM webhook_endpoints WHERE url = $1",
+                url,
             )
-            .bind(url)
-            .fetch_one(pool)
             .await?;
             ensure!(at.is_some() && last == Some(status), "{url}: {last:?}");
         }
 
         // Weeks of failures later, the delivery is still retried within the hour.
-        sqlx::query(
+        sql::execute_for(
+            pool,
             "UPDATE webhook_deliveries SET attempts = 500, next_attempt_at = now() \
          WHERE endpoint_id = $1",
+            failing_id,
         )
-        .bind(failing_id)
-        .execute(pool)
         .await?;
         // Events are append-only for the service; only the owner can age one.
-        sqlx::query("UPDATE events SET created = now() - interval '30 days' WHERE id = $1")
-            .bind(event_id)
-            .execute(&context.owner_pool)
-            .await?;
+        sql::execute_for(
+            &context.owner_pool,
+            "UPDATE events SET created = now() - interval '30 days' WHERE id = $1",
+            event_id,
+        )
+        .await?;
         let before = Utc::now();
         ensure!(delivery.run_once().await? == 1);
         let row = sqlx::query(
@@ -1729,17 +1566,14 @@ async fn a_failing_endpoint_is_retried_forever_and_never_disabled() -> Result<()
             next <= before + Duration::hours(1) + Duration::seconds(5),
             "{next}"
         );
-        let announced: i64 = sqlx::query_scalar(
+        let announced: i64 = sql::value(
+            pool,
             "SELECT count(*) FROM events WHERE type = 'webhook_endpoint.updated'",
         )
-        .fetch_one(pool)
         .await?;
         ensure!(announced == 0);
         ensure!(types(&healthy).await == ["deposit.credited"]);
         ensure!(failing.count().await == 2);
-
-        failing.stop().await;
-        healthy.stop().await;
         Ok(())
     })
     .await
@@ -1759,12 +1593,7 @@ async fn a_dead_endpoint_is_probed_one_delivery_at_a_time() -> Result<()> {
             StdDuration::ZERO,
         )
         .await?;
-        let healthy = ReferenceReceiver::start(
-            signer.verifying_key(account),
-            StatusCode::OK,
-            StdDuration::ZERO,
-        )
-        .await?;
+        let healthy = ReferenceReceiver::accepting(signer.verifying_key(account)).await?;
         let account_id = seed_account(pool, account, &dead.url).await?;
         add_endpoint(pool, account_id, true, &healthy.url).await?;
         let dead_id = endpoint_id(pool, &dead.url).await?;
@@ -1786,22 +1615,20 @@ async fn a_dead_endpoint_is_probed_one_delivery_at_a_time() -> Result<()> {
         // to 60 s, doubling to an hour) hold it to single probes. Its other deliveries wait unattempted.
         ensure!(dead.count().await <= 8, "{}", dead.count().await);
         ensure!(dead.maximum_in_flight() <= 4);
-        let untouched: i64 = sqlx::query_scalar(
+        let untouched: i64 = sql::value_for(
+            pool,
             "SELECT count(*) FROM webhook_deliveries WHERE endpoint_id = $1 AND attempts = 0",
+            dead_id,
         )
-        .bind(dead_id)
-        .fetch_one(pool)
         .await?;
         ensure!(untouched >= 12, "{untouched}");
-        let status: String =
-            sqlx::query_scalar("SELECT status FROM webhook_endpoints WHERE id = $1")
-                .bind(dead_id)
-                .fetch_one(pool)
-                .await?;
+        let status: String = sql::value_for(
+            pool,
+            "SELECT status FROM webhook_endpoints WHERE id = $1",
+            dead_id,
+        )
+        .await?;
         ensure!(status == "enabled");
-
-        dead.stop().await;
-        healthy.stop().await;
         Ok(())
     })
     .await
@@ -1828,22 +1655,12 @@ async fn gone_disables_the_endpoint_at_once() -> Result<()> {
 
         ensure!(worker(pool, signer)?.run_once().await? == 1);
         let (status, reason): (String, Option<String>) =
-            sqlx::query_as("SELECT status, disabled_reason FROM webhook_endpoints WHERE id = $1")
-                .bind(gone_id)
-                .fetch_one(pool)
-                .await?;
+            sql::row_for(pool, "SELECT status, disabled_reason FROM webhook_endpoints WHERE id = $1", gone_id).await?;
         ensure!(status == "disabled" && reason.as_deref() == Some("gone"));
         // Its other pending delivery stops too; both stay readable and resendable.
-        let stopped: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM webhook_deliveries WHERE endpoint_id = $1 AND failed_at IS NOT NULL",
-    )
-    .bind(gone_id)
-    .fetch_one(pool)
-    .await?;
+        let stopped: i64 = sql::value_for(pool, "SELECT count(*) FROM webhook_deliveries WHERE endpoint_id = $1 AND failed_at IS NOT NULL", gone_id).await?;
         ensure!(stopped == 2);
         ensure!(gone.count().await == 1);
-
-        gone.stop().await;
         Ok(())
     })
     .await
@@ -1857,13 +1674,7 @@ async fn a_resend_redelivers_the_same_event() -> Result<()> {
         let pool = &context.app_pool;
         let signer = Arc::new(TestSigner::fixed());
         let account = Uuid::new_v4();
-        let start = || {
-            ReferenceReceiver::start(
-                signer.verifying_key(account),
-                StatusCode::OK,
-                StdDuration::ZERO,
-            )
-        };
+        let start = || ReferenceReceiver::accepting(signer.verifying_key(account));
         let (subscribed, other) = (start().await?, start().await?);
         let event_id = Uuid::new_v4();
         let account_id = seed_event(pool, account, &subscribed.url, event_id).await?;
@@ -1884,10 +1695,12 @@ async fn a_resend_redelivers_the_same_event() -> Result<()> {
         let bodies = subscribed.bodies().await;
         ensure!(bodies.first() == bodies.get(1) && bodies.first() == other.bodies().await.first());
 
-        sqlx::query("UPDATE webhook_endpoints SET status = 'disabled' WHERE id = $1")
-            .bind(other_id)
-            .execute(pool)
-            .await?;
+        sql::execute_for(
+            pool,
+            "UPDATE webhook_endpoints SET status = 'disabled' WHERE id = $1",
+            other_id,
+        )
+        .await?;
         let refused =
             topup::webhook_endpoints::resend(pool, scope, event_id, other_id, &actor).await;
         ensure!(matches!(
@@ -1902,9 +1715,6 @@ async fn a_resend_redelivers_the_same_event() -> Result<()> {
             foreign,
             Err(topup::webhook_endpoints::EndpointError::EventNotFound)
         ));
-
-        subscribed.stop().await;
-        other.stop().await;
         Ok(())
     })
     .await
@@ -1919,12 +1729,7 @@ async fn deliveries_go_through_the_configured_proxy() -> Result<()> {
         let signer = Arc::new(TestSigner::fixed());
         let account = Uuid::new_v4();
         // The reference receiver stands in for the proxy: it gets the absolute-form request.
-        let proxy = ReferenceReceiver::start(
-            signer.verifying_key(account),
-            StatusCode::OK,
-            StdDuration::ZERO,
-        )
-        .await?;
+        let proxy = ReferenceReceiver::accepting(signer.verifying_key(account)).await?;
         let event_id = Uuid::new_v4();
         seed_event(pool, account, "http://merchant.invalid/webhooks", event_id).await?;
         let proxy_url = proxy.url.trim_end_matches("/webhooks").parse()?;
@@ -1939,8 +1744,6 @@ async fn deliveries_go_through_the_configured_proxy() -> Result<()> {
 
         ensure!(delivery.run_once().await? == 1);
         ensure!(proxy.ids().await == vec![evt(event_id)]);
-
-        proxy.stop().await;
         Ok(())
     })
     .await

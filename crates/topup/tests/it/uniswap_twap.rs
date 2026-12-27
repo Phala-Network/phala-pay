@@ -1,5 +1,6 @@
 //! Durable-window restart, concurrent insertion and expand-only privileges.
 use crate::support;
+use crate::support::sql;
 use alloy_primitives::{B256, U256};
 use anyhow::{Result, ensure};
 use topup::db::pricing::TwapStore;
@@ -51,6 +52,7 @@ async fn postgres_observation_spacing_uses_the_configured_sampler_interval() -> 
 #[tokio::test]
 async fn postgres_window_survives_restart_and_refused_samples_are_not_inserted() -> Result<()> {
     support::with_database(async |database| {
+        let pool = &database.app_pool;
         let policy = TwapConfig::default();
         let ratio = U256::from(2)
             .checked_shl(112)
@@ -73,7 +75,7 @@ async fn postgres_window_survives_restart_and_refused_samples_are_not_inserted()
                     .ok_or_else(|| anyhow::anyhow!("fixture cumulative"))?,
             })
         };
-        let store = TwapStore::new(database.app_pool.clone());
+        let store = TwapStore::new(pool.clone());
         for i in 0..=29 {
             let s = sample(i)?;
             let h = store.record(&s, &policy).await?;
@@ -86,16 +88,14 @@ async fn postgres_window_survives_restart_and_refused_samples_are_not_inserted()
             ));
         }
         drop(store);
-        let restarted = TwapStore::new(database.app_pool.clone());
+        let restarted = TwapStore::new(pool.clone());
         let s = sample(30)?;
         let (a, b) = tokio::join!(restarted.record(&s, &policy), restarted.record(&s, &policy));
         let h = a?;
         b?;
         ensure!(h.len() == 31);
         ensure!(average(&h, &s, s.timestamp, &policy)?.0 == ratio);
-        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM price_twap_observations")
-            .fetch_one(&database.app_pool)
-            .await?;
+        let count: i64 = sql::value(pool, "SELECT COUNT(*) FROM price_twap_observations").await?;
         ensure!(count == 31);
         let jumped = Sample {
             spot: ratio
@@ -131,13 +131,13 @@ async fn postgres_window_survives_restart_and_refused_samples_are_not_inserted()
         // The application cannot overwrite or erase history; binary rollback retains it.
         ensure!(
             sqlx::query("DELETE FROM price_twap_observations")
-                .execute(&database.app_pool)
+                .execute(pool)
                 .await
                 .is_err()
         );
         ensure!(
             sqlx::query("UPDATE price_twap_observations SET sample='{}'")
-                .execute(&database.app_pool)
+                .execute(pool)
                 .await
                 .is_err()
         );
@@ -152,9 +152,7 @@ async fn postgres_window_survives_restart_and_refused_samples_are_not_inserted()
         ))
         .execute(&database.owner_pool)
         .await?;
-        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM price_twap_observations")
-            .fetch_one(&database.app_pool)
-            .await?;
+        let count: i64 = sql::value(pool, "SELECT COUNT(*) FROM price_twap_observations").await?;
         ensure!(count == 33);
         Ok(())
     })

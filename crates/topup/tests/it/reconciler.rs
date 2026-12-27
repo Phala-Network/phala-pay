@@ -1,5 +1,6 @@
 //! PostgreSQL-backed reconciliation checks, repairs, freezes, and cancellation behavior.
 
+use crate::support::server::Server;
 use crate::support::sql;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -22,13 +23,13 @@ use topup::reconciler::{
 };
 use topup_adapters::chain::evm::{ChainError, ChainReader, FinalizedHead, TransferLog};
 use topup_core::deposit::{DepositState, StepOutcome};
-use topup_core::identity::deposit_id;
 use topup_core::money::AtomicAmount;
 use topup_core::route::RouteFile;
 use uuid::Uuid;
 
 use crate::support;
-use crate::support::seed::{self, NewAccount, NewAddress, NewCustomer};
+use crate::support::routes;
+use crate::support::seed::{self, NewAccount, NewAddress};
 
 const CHAIN_ID: u64 = 31_337;
 
@@ -141,7 +142,8 @@ async fn post_restore_refuses_to_preempt_a_running_lease_owner() -> Result<()> {
         .await?;
         let lease_token = Uuid::new_v4();
         sqlx::query(
-            "UPDATE deposits SET lease_token = $2, lease_until = now() + interval '5 minutes' WHERE id = $1",
+            "UPDATE deposits SET lease_token = $2, lease_until = now() + interval '5 \
+                minutes' WHERE id = $1",
         )
         .bind(deposit_id)
         .bind(lease_token)
@@ -188,14 +190,14 @@ async fn losing_the_lease_owner_connection_stops_guarded_pumps() -> Result<()> {
         let pump_shutdown = shutdown.child_token();
         let pump_task = tokio::spawn(async move { pump.run(pump_shutdown).await });
 
-        let terminated: bool = sqlx::query_scalar(
+        let terminated: bool = sql::value(
+            &pool,
             r#"
             SELECT pg_terminate_backend(pid) FROM pg_locks
             WHERE locktype = 'advisory' AND mode = 'ShareLock'
               AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
             "#,
         )
-        .fetch_one(&pool)
         .await?;
         ensure!(terminated);
         let watched = tokio::time::timeout(StdDuration::from_secs(10), watch).await??;
@@ -216,12 +218,12 @@ async fn losing_the_lock_connection_during_shutdown_does_not_hang_cleanup() -> R
         let watch = tokio::spawn(lock.watch(StdDuration::from_millis(50), shutdown.clone()));
         shutdown.cancel();
         let lock = tokio::time::timeout(StdDuration::from_secs(10), watch).await???;
-        let terminated: bool = sqlx::query_scalar(
+        let terminated: bool = sql::value(
+            &pool,
             "SELECT pg_terminate_backend(pid) FROM pg_locks \
              WHERE locktype = 'advisory' AND mode = 'ShareLock' \
              AND database = (SELECT oid FROM pg_database WHERE datname = current_database())",
         )
-        .fetch_one(&pool)
         .await?;
         ensure!(terminated);
         ensure!(
@@ -254,10 +256,12 @@ async fn checks_are_independent_and_a_failed_round_recovers() -> Result<()> {
             DepositSeed::new(62, DepositState::Confirmed),
         )
         .await?;
-        sqlx::query("UPDATE deposits SET route_version = 99 WHERE id = $1")
-            .bind(historical_id)
-            .execute(&pool)
-            .await?;
+        sql::execute_for(
+            &pool,
+            "UPDATE deposits SET route_version = 99 WHERE id = $1",
+            historical_id,
+        )
+        .await?;
         scanned_through(&pool, 150).await?;
         let chain = Arc::new(MockChain::at(150));
         chain.fail_balances.store(true, Ordering::SeqCst);
@@ -293,48 +297,109 @@ async fn custody_opening_accepts_prefunding_and_detects_post_issuance_anomalies(
     with_database(async |pool| {
         let route = route()?;
         let seed = seed_identity(&pool, &route, 121).await?;
-        sqlx::query("UPDATE addresses SET created_block=101 WHERE id=$1")
-            .bind(seed.address_id).execute(&pool).await?;
+        sql::execute_for(
+            &pool,
+            "UPDATE addresses SET created_block=101 WHERE id=$1",
+            seed.address_id,
+        )
+        .await?;
         // Earlier ledger rows may exist after restore/reissue; the opening already includes them.
-        seed_deposit(&pool, &route, &seed,
-            DepositSeed::new(120, DepositState::Credited).block(90).amount(19)).await?;
+        seed_deposit(
+            &pool,
+            &route,
+            &seed,
+            DepositSeed::new(120, DepositState::Credited)
+                .block(90)
+                .amount(19),
+        )
+        .await?;
         seed_flushed(&pool, &route, &seed, 95, 120, 2).await?;
-        seed_deposit(&pool, &route, &seed,
-            DepositSeed::new(121, DepositState::Credited).block(120).amount(5)).await?;
+        seed_deposit(
+            &pool,
+            &route,
+            &seed,
+            DepositSeed::new(121, DepositState::Credited)
+                .block(120)
+                .amount(5),
+        )
+        .await?;
         seed_flushed(&pool, &route, &seed, 130, 121, 3).await?;
         scanned_through(&pool, 140).await?;
         let chain = Arc::new(MockChain::at(150));
-        chain.opening_balances.lock().unwrap().insert((100, seed.address), U256::from(7));
-        chain.balances.lock().unwrap().insert(seed.address, U256::from(9));
+        chain
+            .opening_balances
+            .lock()
+            .unwrap()
+            .insert((100, seed.address), U256::from(7));
+        chain
+            .balances
+            .lock()
+            .unwrap()
+            .insert(seed.address, U256::from(9));
         let reconciler = reconciler(&pool, route.clone(), chain.clone())?;
-        ensure!(reconciler.check(CheckName::CustodyBalance).await?.is_empty());
+        ensure!(
+            reconciler
+                .check(CheckName::CustodyBalance)
+                .await?
+                .is_empty()
+        );
         ensure!(!topup::reconciler::chain_is_blocked(&pool, CHAIN_ID).await?);
-        let evidence: (i64, String, String) = sqlx::query_as(
-            "SELECT start_block,block_hash,amount_atomic::text FROM custody_opening_balances WHERE address_id=$1",
-        ).bind(seed.address_id).fetch_one(&pool).await?;
-        ensure!(evidence == (101, format!("{:#x}", B256::from(U256::from(100))), "7".into()));
+        let evidence: (i64, String, String) = sql::row_for(
+            &pool,
+            "SELECT start_block,block_hash,amount_atomic::text FROM \
+                custody_opening_balances WHERE address_id=$1",
+            seed.address_id,
+        )
+        .await?;
+        ensure!(
+            evidence
+                == (
+                    101,
+                    format!("{:#x}", B256::from(U256::from(100))),
+                    "7".into()
+                )
+        );
         ensure!(chain.header_reads.lock().unwrap().as_slice() == [100, 100]);
         ensure!(chain.opening_reads.lock().unwrap().len() == 2);
         // A later-added token captures its state at the same original pin, never at activation.
         let mut later = route.clone();
         later.route = "later-opening-token".into();
         later.asset.contract = Address::repeat_byte(201);
-        chain.balances.lock().unwrap().insert(seed.address, U256::from(7));
+        chain
+            .balances
+            .lock()
+            .unwrap()
+            .insert(seed.address, U256::from(7));
         let added = self::reconciler(&pool, later, chain.clone())?;
         ensure!(added.check(CheckName::CustodyBalance).await?.is_empty());
         ensure!(count(&pool, "SELECT count(*) FROM custody_opening_balances").await? == 2);
         ensure!(chain.header_reads.lock().unwrap().as_slice() == [100, 100, 100, 100]);
         // A restart never refreshes the opening to absorb a new anomaly.
         let restarted = self::reconciler(&pool, route, chain.clone())?;
-        chain.balances.lock().unwrap().insert(seed.address, U256::from(10));
+        chain
+            .balances
+            .lock()
+            .unwrap()
+            .insert(seed.address, U256::from(10));
         let findings = restarted.check(CheckName::CustodyBalance).await?;
         ensure!(findings.len() == 1 && findings[0].expected["opening_atomic"] == "7");
         ensure!(topup::reconciler::chain_is_blocked(&pool, CHAIN_ID).await?);
         ensure!(chain.opening_reads.lock().unwrap().len() == 4);
-        ensure!(sqlx::query("UPDATE custody_opening_balances SET amount_atomic=8").execute(&pool).await.is_err());
-        ensure!(sqlx::query("DELETE FROM custody_opening_balances").execute(&pool).await.is_err());
+        ensure!(
+            sqlx::query("UPDATE custody_opening_balances SET amount_atomic=8")
+                .execute(&pool)
+                .await
+                .is_err()
+        );
+        ensure!(
+            sqlx::query("DELETE FROM custody_opening_balances")
+                .execute(&pool)
+                .await
+                .is_err()
+        );
         Ok(())
-    }).await
+    })
+    .await
 }
 
 #[tokio::test]
@@ -344,10 +409,12 @@ async fn custody_opening_disagreement_and_unavailability_fail_closed_without_bas
     with_database(async |pool| {
         let route = route()?;
         let seed = seed_identity(&pool, &route, 122).await?;
-        sqlx::query("UPDATE addresses SET created_block=101 WHERE id=$1")
-            .bind(seed.address_id)
-            .execute(&pool)
-            .await?;
+        sql::execute_for(
+            &pool,
+            "UPDATE addresses SET created_block=101 WHERE id=$1",
+            seed.address_id,
+        )
+        .await?;
         scanned_through(&pool, 140).await?;
         let read = Arc::new(MockChain::at(150));
         let verify = Arc::new(MockChain::at(150));
@@ -418,10 +485,12 @@ async fn custody_opening_disagreement_and_unavailability_fail_closed_without_bas
         );
         ensure!(count(&pool, "SELECT count(*) FROM custody_opening_balances").await? == 1);
         // Lowering discovery start invalidates only this address's old proof, never reuses it.
-        sqlx::query("UPDATE addresses SET created_block=91 WHERE id=$1")
-            .bind(seed.address_id)
-            .execute(&pool)
-            .await?;
+        sql::execute_for(
+            &pool,
+            "UPDATE addresses SET created_block=91 WHERE id=$1",
+            seed.address_id,
+        )
+        .await?;
         scanned_through(&pool, 140).await?;
         verify.fail_opening_header.store(true, Ordering::SeqCst);
         ensure!(reconciler.check(CheckName::CustodyBalance).await.is_err());
@@ -439,10 +508,12 @@ async fn custody_opening_background_capture_batches_addresses_and_obeys_durable_
         let route = route()?;
         let first = seed_identity(&pool, &route, 123).await?;
         let second = seed_identity(&pool, &route, 124).await?;
-        sqlx::query("UPDATE addresses SET created_block=101 WHERE id=ANY($1)")
-            .bind([first.address_id, second.address_id].as_slice())
-            .execute(&pool)
-            .await?;
+        sql::execute_for(
+            &pool,
+            "UPDATE addresses SET created_block=101 WHERE id=ANY($1)",
+            [first.address_id, second.address_id].as_slice(),
+        )
+        .await?;
         scanned_through(&pool, 140).await?;
         let chain = Arc::new(MockChain::at(150));
         let reconciler = reconciler(&pool, route, chain.clone())?;
@@ -537,10 +608,12 @@ async fn custody_is_checked_per_forwarder_at_the_indexed_finalized_block() -> Re
                 .amount(9),
         )
         .await?;
-        sqlx::query("UPDATE deposits SET state = 'reversed', final_at = NULL WHERE id = $1")
-            .bind(reversed)
-            .execute(&pool)
-            .await?;
+        sql::execute_for(
+            &pool,
+            "UPDATE deposits SET state = 'reversed', final_at = NULL WHERE id = $1",
+            reversed,
+        )
+        .await?;
         // The finality watch has not settled this deposit, so its forwarder waits a round.
         let pending = seed_deposit(
             &pool,
@@ -551,10 +624,12 @@ async fn custody_is_checked_per_forwarder_at_the_indexed_finalized_block() -> Re
                 .amount(700),
         )
         .await?;
-        sqlx::query("UPDATE deposits SET final_at = NULL WHERE id = $1")
-            .bind(pending)
-            .execute(&pool)
-            .await?;
+        sql::execute_for(
+            &pool,
+            "UPDATE deposits SET final_at = NULL WHERE id = $1",
+            pending,
+        )
+        .await?;
 
         let chain = Arc::new(MockChain::at(150));
         chain
@@ -607,10 +682,12 @@ async fn custody_is_checked_per_forwarder_at_the_indexed_finalized_block() -> Re
                     && addresses.iter().copied().collect::<BTreeSet<_>>() == expected)
         );
         // The excluded forwarder joins the next sweep as soon as its deposit settles.
-        sqlx::query("UPDATE deposits SET final_at = now() WHERE id = $1")
-            .bind(pending)
-            .execute(&pool)
-            .await?;
+        sql::execute_for(
+            &pool,
+            "UPDATE deposits SET final_at = now() WHERE id = $1",
+            pending,
+        )
+        .await?;
         chain
             .balances
             .lock()
@@ -643,10 +720,10 @@ async fn custody_is_checked_per_forwarder_at_the_indexed_finalized_block() -> Re
         ensure!(findings[0].expected["flushed_atomic"] == json!("400"));
         ensure!(findings[0].observed["balance_atomic"] == json!("601"));
         ensure!(frozen_chains(&pool, &*route_set(route)?).await? == BTreeSet::from([CHAIN_ID]));
-        let block: String = sqlx::query_scalar(
+        let block: String = sql::value(
+            &pool,
             "SELECT check_name FROM reconciliation_blocks WHERE block_key = 'chain:31337'",
         )
-        .fetch_one(&pool)
         .await?;
         ensure!(block == "custody_balance");
         // Both an address with no deposits and one swept to zero must detect missing ledger funds.
@@ -683,7 +760,7 @@ async fn custody_sweep_covers_all_forwarders_and_batches_each_route_on_both_prov
     use axum::extract::{Path, State};
     use axum::{Json, Router, routing::post};
     use serde_json::Value;
-    use topup_adapters::chain::evm::{EvmClient, FinalizedReader, MULTICALL_CHUNK, MULTICALL3};
+    use topup_adapters::chain::evm::{MULTICALL_CHUNK, MULTICALL3};
 
     alloy::sol! {
         function balanceOf(address owner) external view returns (uint256);
@@ -742,53 +819,97 @@ async fn custody_sweep_covers_all_forwarders_and_batches_each_route_on_both_prov
         let seed = seed_identity(&pool, &first, 1).await?;
         // More than one aggregate, plus an address deliberately left behind coverage.
         let count = MULTICALL_CHUNK + 1;
-        sqlx::query("INSERT INTO quotes SELECT copy.* FROM quotes q CROSS JOIN generate_series(1,$1::bigint) g CROSS JOIN LATERAL jsonb_populate_record(NULL::quotes,to_jsonb(q)||jsonb_build_object('id',lpad(to_hex(g),32,'0')::uuid,'idempotency_key',NULL,'client_secret_hash',NULL)) copy WHERE q.id=(SELECT quote_id FROM addresses WHERE id=$2)")
-            .bind(i64::try_from(count)?).bind(seed.address_id).execute(&pool).await?;
-        sqlx::query("INSERT INTO addresses SELECT copy.* FROM addresses a CROSS JOIN generate_series(1,$1::bigint) g CROSS JOIN LATERAL jsonb_populate_record(NULL::addresses,to_jsonb(a)||jsonb_build_object('id',lpad(to_hex(g),32,'0')::uuid,'quote_id',lpad(to_hex(g),32,'0')::uuid,'address','0x'||lpad(to_hex(g),40,'0'),'salt','0x'||lpad(to_hex(g),64,'0'))) copy WHERE a.id=$2")
-            .bind(i64::try_from(count)?).bind(seed.address_id).execute(&pool).await?;
+        sqlx::query(
+            "INSERT INTO quotes SELECT copy.* FROM quotes q CROSS JOIN generate_series(1,\
+            $1::bigint) g CROSS JOIN LATERAL jsonb_populate_record(NULL::quotes,\
+            to_jsonb(q)||jsonb_build_object('id',lpad(to_hex(g),32,'0')::uuid,\
+            'idempotency_key',NULL,'client_secret_hash',NULL)) copy WHERE q.id=(SELECT \
+            quote_id FROM addresses WHERE id=$2)",
+        )
+        .bind(i64::try_from(count)?)
+        .bind(seed.address_id)
+        .execute(&pool)
+        .await?;
+        sqlx::query(
+            "INSERT INTO addresses SELECT copy.* FROM addresses a CROSS JOIN \
+            generate_series(1,$1::bigint) g CROSS JOIN LATERAL \
+            jsonb_populate_record(NULL::addresses,to_jsonb(a)||jsonb_build_object('id',\
+            lpad(to_hex(g),32,'0')::uuid,'quote_id',lpad(to_hex(g),32,'0')::uuid,\
+            'address','0x'||lpad(to_hex(g),40,'0'),'salt','0x'||lpad(to_hex(g),64,'0'))) \
+            copy WHERE a.id=$2",
+        )
+        .bind(i64::try_from(count)?)
+        .bind(seed.address_id)
+        .execute(&pool)
+        .await?;
         scanned_through(&pool, 140).await?;
-        sqlx::query("UPDATE addresses SET dual_covered_through=NULL WHERE id=$1")
-            .bind(seed.address_id).execute(&pool).await?;
+        sql::execute_for(
+            &pool,
+            "UPDATE addresses SET dual_covered_through=NULL WHERE id=$1",
+            seed.address_id,
+        )
+        .await?;
         // A stale cursor from the old implementation must never skip the first page.
-        sqlx::query("INSERT INTO reconciliation_work_cursors(check_name,chain_id,last_id) VALUES($1,$2,$3)")
-            .bind(format!("custody:{:#x}", first.asset.contract))
-            .bind(i64::try_from(CHAIN_ID)?).bind(Uuid::from_u128(500))
-            .execute(&pool).await?;
+        sqlx::query(
+            "INSERT INTO reconciliation_work_cursors(check_name,chain_id,last_id) \
+            VALUES($1,$2,$3)",
+        )
+        .bind(format!("custody:{:#x}", first.asset.contract))
+        .bind(i64::try_from(CHAIN_ID)?)
+        .bind(Uuid::from_u128(500))
+        .execute(&pool)
+        .await?;
         let mut second = first.clone();
         second.route = "second-custody-token".into();
         second.asset.contract = Address::repeat_byte(201);
         let tokens = [first.asset.contract, second.asset.contract];
-        let routes = Arc::new(topup::routes::RouteSet::new(vec![first, second]).map_err(anyhow::Error::msg)?);
+        let routes = Arc::new(
+            topup::routes::RouteSet::new(vec![first, second]).map_err(anyhow::Error::msg)?,
+        );
         let calls = Calls::default();
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
-        let address = listener.local_addr()?;
-        let cancellation = CancellationToken::new();
-        let node = Router::new().route("/{provider}", post(answer)).with_state(calls.clone());
-        let server = tokio::spawn(axum::serve(listener, node)
-            .with_graceful_shutdown(cancellation.clone().cancelled_owned()).into_future());
-        let read = Arc::new(FinalizedReader::new(Arc::new(EvmClient::new(&format!("http://{address}/read"))?)));
-        let verify = Arc::new(FinalizedReader::new(Arc::new(EvmClient::new(&format!("http://{address}/verify"))?)));
-        let reconciler = Reconciler::with_dependencies(pool.clone(), routes,
-            BTreeMap::from([(CHAIN_ID, read as Arc<dyn ReconciliationChain>)]))
-            .with_verifiers(BTreeMap::from([(CHAIN_ID, verify as Arc<dyn ReconciliationChain>)]));
+        let api = Router::new().route("/{provider}", post(answer));
+        let node = Server::start(api.with_state(calls.clone())).await?;
+        let read = Arc::new(node.reader("/read")?);
+        let verify = Arc::new(node.reader("/verify")?);
+        let reconciler = Reconciler::with_dependencies(
+            pool.clone(),
+            routes,
+            BTreeMap::from([(CHAIN_ID, read as Arc<dyn ReconciliationChain>)]),
+        )
+        .with_verifiers(BTreeMap::from([(
+            CHAIN_ID,
+            verify as Arc<dyn ReconciliationChain>,
+        )]));
         let result = reconciler.check(CheckName::CustodyBalance).await;
-        cancellation.cancel();
-        server.await??;
         ensure!(result?.is_empty());
         let calls = calls.lock().unwrap();
         ensure!(calls.len() == 2 * tokens.len() * count.div_ceil(MULTICALL_CHUNK));
-        let expected = (1..=count).map(|number| Address::from_word(B256::from(U256::from(number).to_be_bytes::<32>())))
+        let expected = (1..=count)
+            .map(|number| Address::from_word(B256::from(U256::from(number).to_be_bytes::<32>())))
             .collect::<BTreeSet<_>>();
         for provider in ["read", "verify"] {
             for token in tokens {
-                let batches = calls.iter().filter(|(role, asset, _)| role == provider && *asset == token)
-                    .map(|(_, _, addresses)| addresses).collect::<Vec<_>>();
-                ensure!(batches.iter().map(|batch| batch.len()).collect::<Vec<_>>() == [MULTICALL_CHUNK, 1]);
-                ensure!(batches.iter().flat_map(|batch| batch.iter().copied()).collect::<BTreeSet<_>>() == expected);
+                let batches = calls
+                    .iter()
+                    .filter(|(role, asset, _)| role == provider && *asset == token)
+                    .map(|(_, _, addresses)| addresses)
+                    .collect::<Vec<_>>();
+                ensure!(
+                    batches.iter().map(|batch| batch.len()).collect::<Vec<_>>()
+                        == [MULTICALL_CHUNK, 1]
+                );
+                ensure!(
+                    batches
+                        .iter()
+                        .flat_map(|batch| batch.iter().copied())
+                        .collect::<BTreeSet<_>>()
+                        == expected
+                );
             }
         }
         Ok(())
-    }).await
+    })
+    .await
 }
 
 #[tokio::test]
@@ -806,11 +927,11 @@ async fn custody_alerts_on_overdue_unsettled_exclusions_with_a_route_count() -> 
                 DepositSeed::new(number, DepositState::Credited).block(100),
             )
             .await?;
-            sqlx::query(
+            sql::execute_for(
+                &pool,
                 "UPDATE deposits SET final_at=NULL,created_at=now()-interval '2 hours' WHERE id=$1",
+                deposit,
             )
-            .bind(deposit)
-            .execute(&pool)
             .await?;
         }
         scanned_through(&pool, 140).await?;
@@ -1115,22 +1236,27 @@ async fn frozen_chain_gates_startup_pumps_and_scanner() -> Result<()> {
         )
         .await?;
         // An unfinalized detected row is pump-owned; legacy final markers are watcher-owned.
-        sqlx::query("UPDATE deposits SET final_at=NULL WHERE id=$1")
-            .bind(deposit_id)
-            .execute(&pool)
-            .await?;
-        ensure!(frozen_chains(&pool, &*route_set(route.clone())?).await?.is_empty());
-        sqlx::query(
+        sql::execute_for(
+            &pool,
+            "UPDATE deposits SET final_at=NULL WHERE id=$1",
+            deposit_id,
+        )
+        .await?;
+        ensure!(
+            frozen_chains(&pool, &*route_set(route.clone())?)
+                .await?
+                .is_empty()
+        );
+        sql::execute(
+            &pool,
             r#"
             INSERT INTO reconciliation_blocks (block_key, scope, chain_id, check_name, reason)
             VALUES ('chain:31337', 'chain', 31337, 'address_derivation', 'test freeze')
             "#,
         )
-        .execute(&pool)
         .await?;
         ensure!(
-            frozen_chains(&pool, &*route_set(route.clone())?).await?
-                == BTreeSet::from([CHAIN_ID])
+            frozen_chains(&pool, &*route_set(route.clone())?).await? == BTreeSet::from([CHAIN_ID])
         );
 
         let calls = Arc::new(AtomicUsize::new(0));
@@ -1146,16 +1272,26 @@ async fn frozen_chain_gates_startup_pumps_and_scanner() -> Result<()> {
         let waiting = deposit(&pool, deposit_id).await?;
         ensure!(waiting.state == DepositState::Detected);
         ensure!(waiting.next_attempt_at > Utc::now());
-        let reason: Option<String> = sqlx::query_scalar(
-            "SELECT evidence->>'reason' FROM transitions WHERE deposit_id = $1 ORDER BY created_at DESC LIMIT 1",
+        let reason: Option<String> = sql::value_for(
+            &pool,
+            "SELECT evidence->>'reason' FROM transitions WHERE deposit_id = $1 ORDER BY \
+                created_at DESC LIMIT 1",
+            deposit_id,
         )
-        .bind(deposit_id)
-        .fetch_one(&pool)
         .await?;
         ensure!(reason.as_deref() == Some("chain_frozen"));
 
         let scanner_routes = topup::scanner::chain_routes(&*route_set(route)?);
-        ensure!(topup::scanner::coverage_once(&pool, &UnreachableReader, &UnreachableReader, &scanner_routes[0]).await.is_err());
+        ensure!(
+            topup::scanner::coverage_once(
+                &pool,
+                &UnreachableReader,
+                &UnreachableReader,
+                &scanner_routes[0]
+            )
+            .await
+            .is_err()
+        );
         Ok(())
     })
     .await
@@ -1197,13 +1333,13 @@ async fn application_role_cannot_rewrite_findings_or_blocks() -> Result<()> {
                 "topup_app {privilege} on {table} should be {expected}"
             );
         }
-        sqlx::query(
+        sql::execute(
+            &pool,
             r#"
             INSERT INTO reconciliation_blocks (block_key, scope, chain_id, check_name, reason)
             VALUES ('chain:31337', 'chain', 31337, 'address_derivation', 'test freeze')
             "#,
         )
-        .execute(&pool)
         .await?;
         let denied = sqlx::query("UPDATE reconciliation_blocks SET chain_id = 1")
             .execute(&pool)
@@ -1286,25 +1422,49 @@ async fn custody_with_stalled_checkpoint(interval: StdDuration) -> Result<()> {
     with_database(async |pool| {
         let route = route()?;
         let seed = seed_identity(&pool, &route, 86).await?;
-        seed_deposit(&pool, &route, &seed,
-            DepositSeed::new(86, DepositState::Credited).block(100).amount(250)).await?;
+        seed_deposit(
+            &pool,
+            &route,
+            &seed,
+            DepositSeed::new(86, DepositState::Credited)
+                .block(100)
+                .amount(250),
+        )
+        .await?;
         scanned_through(&pool, 140).await?;
         let chain = Arc::new(MockChain::at(150));
-        chain.balances.lock().unwrap().insert(seed.address, U256::from(250));
-        let reconciler = Arc::new(reconciler(&pool, route, chain.clone())?.with_custody_interval(interval)?);
+        chain
+            .balances
+            .lock()
+            .unwrap()
+            .insert(seed.address, U256::from(250));
+        let reconciler =
+            Arc::new(reconciler(&pool, route, chain.clone())?.with_custody_interval(interval)?);
         let heads = topup::scanner::FinalizedHeads::default();
-        heads.publish(CHAIN_ID, FinalizedHead { number: 140, time: Utc::now() });
+        heads.publish(
+            CHAIN_ID,
+            FinalizedHead {
+                number: 140,
+                time: Utc::now(),
+            },
+        );
         let cancellation = CancellationToken::new();
         tokio::time::pause();
         // Keep PostgreSQL I/O from advancing the paused clock automatically.
         let clock_guard = tokio::spawn({
             let cancellation = cancellation.clone();
-            async move { while !cancellation.is_cancelled() { tokio::task::yield_now().await; } }
+            async move {
+                while !cancellation.is_cancelled() {
+                    tokio::task::yield_now().await;
+                }
+            }
         });
         let task = tokio::spawn({
             let reconciler = reconciler.clone();
             let cancellation = cancellation.clone();
-            async move { reconciler.run_loop(interval * 2, heads, cancellation).await; }
+            async move {
+                reconciler.run_loop(interval * 2, heads, cancellation).await;
+            }
         });
         tokio::time::advance(StdDuration::from_millis(1)).await;
         let result = async {
@@ -1313,12 +1473,20 @@ async fn custody_with_stalled_checkpoint(interval: StdDuration) -> Result<()> {
                 let deadline = std::time::Instant::now() + StdDuration::from_secs(5);
                 loop {
                     let reads = chain.balance_reads.lock().unwrap().len();
-                    let complete: bool = sqlx::query_scalar(
-                        "SELECT NOT EXISTS(SELECT 1 FROM reconciliation_work_cursors WHERE last_id IS NOT NULL)",
-                    ).fetch_one(&pool).await?;
-                    if reads == expected && complete { break; }
-                    ensure!(std::time::Instant::now() < deadline,
-                        "stalled checkpoint skipped dual custody sweep {sweep}: {reads} reads, expected {expected}");
+                    let complete: bool = sql::value(
+                        &pool,
+                        "SELECT NOT EXISTS(SELECT 1 FROM reconciliation_work_cursors \
+                            WHERE last_id IS NOT NULL)",
+                    )
+                    .await?;
+                    if reads == expected && complete {
+                        break;
+                    }
+                    ensure!(
+                        std::time::Instant::now() < deadline,
+                        "stalled checkpoint skipped dual custody sweep {sweep}: {reads} reads, \
+                            expected {expected}"
+                    );
                     // Poll Tokio's millisecond timer driver without allowing DB I/O to
                     // auto-advance the paused clock to the next scheduled sweep.
                     tokio::time::advance(StdDuration::from_millis(1)).await;
@@ -1326,18 +1494,29 @@ async fn custody_with_stalled_checkpoint(interval: StdDuration) -> Result<()> {
                 }
                 // Let the completed report reach the loop's checkpoint cache before the next tick.
                 tokio::task::yield_now().await;
-                ensure!(chain.balance_reads.lock().unwrap().iter().all(|(block,_)| *block == 140),
-                    "custody required the checkpoint to advance");
-                if sweep < 2 { tokio::time::advance(interval + StdDuration::from_millis(1)).await; }
+                ensure!(
+                    chain
+                        .balance_reads
+                        .lock()
+                        .unwrap()
+                        .iter()
+                        .all(|(block, _)| *block == 140),
+                    "custody required the checkpoint to advance"
+                );
+                if sweep < 2 {
+                    tokio::time::advance(interval + StdDuration::from_millis(1)).await;
+                }
             }
-            Ok::<_,anyhow::Error>(())
-        }.await;
+            Ok::<_, anyhow::Error>(())
+        }
+        .await;
         cancellation.cancel();
         tokio::time::resume();
         task.await?;
         clock_guard.await?;
         result
-    }).await
+    })
+    .await
 }
 
 #[tokio::test]
@@ -1390,8 +1569,7 @@ async fn with_database(test: impl AsyncFnOnce(PgPool) -> Result<()>) -> Result<(
 }
 
 fn route() -> Result<RouteFile> {
-    let mut route: RouteFile =
-        serde_saphyr::from_str(include_str!("../fixtures/phala-cloud-pha.yaml"))?;
+    let mut route = routes::pha();
     route.chain.chain_id = CHAIN_ID;
     route.livemode = false;
     route.chain.rpc_providers = vec![
@@ -1431,7 +1609,16 @@ async fn scanned_through(pool: &PgPool, block: u64) -> Result<()> {
     };
     topup::db::chain_reads::advance_checkpoint(pool, CHAIN_ID, boundary).await?;
     topup::db::chain_reads::initialize_coverage(pool, CHAIN_ID, boundary).await?;
-    sqlx::query("UPDATE chain_coverage SET through_block=$2,through_hash=$3,through_time=$4 WHERE chain_id=$1").bind(i64::try_from(CHAIN_ID)?).bind(i64::try_from(block)?).bind(format!("{:#x}",boundary.hash)).bind(boundary.time).execute(pool).await?;
+    sqlx::query(
+        "UPDATE chain_coverage SET through_block=$2,through_hash=$3,through_time=$4 \
+        WHERE chain_id=$1",
+    )
+    .bind(i64::try_from(CHAIN_ID)?)
+    .bind(i64::try_from(block)?)
+    .bind(format!("{:#x}", boundary.hash))
+    .bind(boundary.time)
+    .execute(pool)
+    .await?;
     sqlx::query("UPDATE addresses SET backfilled=true,dual_covered_through=$2 WHERE id=ANY($1)")
         .bind(ids)
         .bind(i64::try_from(block)?)
@@ -1460,11 +1647,9 @@ async fn seed_account(pool: &PgPool) -> Result<Uuid> {
     }
     let account = seed::create_account(
         pool,
-        &NewAccount {
-            livemode: false,
-            webhook_url: "http://product.test/webhooks".to_owned(),
-            ..NewAccount::named("reconciler")
-        },
+        &NewAccount::named("reconciler")
+            .in_test_mode()
+            .with_webhook("http://product.test/webhooks"),
     )
     .await?;
     Ok(account.id)
@@ -1472,17 +1657,7 @@ async fn seed_account(pool: &PgPool) -> Result<Uuid> {
 
 async fn seed_identity(pool: &PgPool, route: &RouteFile, number: u8) -> Result<Seed> {
     let account_id = seed_account(pool).await?;
-    let customer = seed::create_customer(
-        pool,
-        &NewCustomer {
-            id: Uuid::new_v4(),
-            account_id,
-            livemode: false,
-            client_reference_id: format!("workspace-{number}"),
-            paused_scopes: Vec::new(),
-        },
-    )
-    .await?;
+    let customer = seed::customer(pool, account_id, false, &format!("workspace-{number}")).await?;
     let address_id = Uuid::new_v4();
     let salt = B256::from([number; 32]);
     let address = topup_core::address::forwarder_address(
@@ -1495,11 +1670,11 @@ async fn seed_identity(pool: &PgPool, route: &RouteFile, number: u8) -> Result<S
         pool,
         &NewAddress {
             id: address_id,
-            customer_id: customer.id,
             chain_id: route.chain.chain_id,
             route: route.route.clone(),
             salt,
             address,
+            ..NewAddress::of(customer.id, 0)
         },
     )
     .await?;
@@ -1562,24 +1737,18 @@ async fn seed_deposit(
         tx_hash: B256::from([number; 32]),
         log_index: u64::from(number),
         receipt_log_index: u64::from(number),
-        tx_from: alloy_primitives::Address::ZERO,
-        tx_nonce: 0,
-        is_final: true,
         block_number: fixture.block_number,
         block_hash: B256::from([number.wrapping_add(1); 32]),
-        block_time: Utc::now(),
-        address_id: seed.address_id,
         route: Some(route.route.clone()),
         route_version: Some(route.version),
         asset_contract: route.asset.contract,
         from_address: Address::from([201; 20]),
         amount_atomic: AtomicAmount::new(fixture.amount),
         state: fixture.state,
-        reason: None,
         next_attempt_at: Utc::now() - Duration::seconds(1),
+        ..seed::new_deposit(seed.address_id, 1)
     };
-    let id = deposit_id(deposit.chain_id, deposit.tx_hash, deposit.log_index);
-    ensure!(db::insert_deposit(pool, &deposit).await?);
+    let id = seed::insert_deposit(pool, &deposit).await?;
     sqlx::query(
         r#"
         UPDATE deposits
@@ -1638,70 +1807,180 @@ fn route_set(route: RouteFile) -> Result<Arc<topup::routes::RouteSet>> {
 #[tokio::test]
 async fn scale_rounds_are_bounded_and_eventually_cover_old_addresses_and_deposits() -> Result<()> {
     support::with_database(async |database| {
-        let pool=database.app_pool.clone();
+        let pool = database.app_pool.clone();
         seed::initialize_dual_chain(&pool, CHAIN_ID).await?;
-        let route=route()?;
-        let seed=seed_identity(&pool,&route,1).await?;
-        let original=seed_deposit(&pool,&route,&seed,DepositSeed::new(2,DepositState::Credited).block(3).credit(101)).await?;
+        let route = route()?;
+        let seed = seed_identity(&pool, &route, 1).await?;
+        let original = seed_deposit(
+            &pool,
+            &route,
+            &seed,
+            DepositSeed::new(2, DepositState::Credited)
+                .block(3)
+                .credit(101),
+        )
+        .await?;
         // Clone valid fixture rows in 10k-row transactions, preserving all current constraints.
         // Deterministic IDs put the old fixture last, so coverage requires every keyset page.
         for start in (1..200_000_i64).step_by(10_000) {
-            let end=(start+9_999).min(199_999);
-            sqlx::query("INSERT INTO quotes SELECT copy.* FROM quotes q CROSS JOIN generate_series($1::bigint,$2::bigint) g CROSS JOIN LATERAL jsonb_populate_record(NULL::quotes,to_jsonb(q)||jsonb_build_object('id',lpad(to_hex(g),32,'0')::uuid,'idempotency_key',NULL,'client_secret_hash',NULL)) copy WHERE q.id=(SELECT quote_id FROM addresses WHERE id=$3)")
-                .bind(start).bind(end).bind(seed.address_id).execute(&pool).await?;
-            sqlx::query("INSERT INTO addresses SELECT copy.* FROM addresses a CROSS JOIN generate_series($1::bigint,$2::bigint) g CROSS JOIN LATERAL jsonb_populate_record(NULL::addresses,to_jsonb(a)||jsonb_build_object('id',lpad(to_hex(g),32,'0')::uuid,'quote_id',lpad(to_hex(g),32,'0')::uuid,'address','0x'||lpad(to_hex(g),40,'0'),'salt','0x'||lpad(to_hex(g),64,'0'),'backfilled',true)) copy WHERE a.id=$3")
-                .bind(start).bind(end).bind(seed.address_id).execute(&pool).await?;
-            sqlx::query("INSERT INTO deposits SELECT copy.* FROM deposits d CROSS JOIN generate_series($1::bigint,$2::bigint) g CROSS JOIN LATERAL jsonb_populate_record(NULL::deposits,to_jsonb(d)||jsonb_build_object('id',lpad(to_hex(g),32,'0')::uuid,'address_id',lpad(to_hex(g),32,'0')::uuid,'tx_hash','0x'||lpad(to_hex(g),64,'0'),'credit_minor',100)) copy WHERE d.id=$3")
-                .bind(start).bind(end).bind(original).execute(&pool).await?;
+            let end = (start + 9_999).min(199_999);
+            sqlx::query(
+                "INSERT INTO quotes SELECT copy.* FROM quotes q CROSS JOIN \
+                generate_series($1::bigint,$2::bigint) g CROSS JOIN LATERAL \
+                jsonb_populate_record(NULL::quotes,to_jsonb(q)||jsonb_build_object('id',\
+                lpad(to_hex(g),32,'0')::uuid,'idempotency_key',NULL,'client_secret_hash',\
+                NULL)) copy WHERE q.id=(SELECT quote_id FROM addresses WHERE id=$3)",
+            )
+            .bind(start)
+            .bind(end)
+            .bind(seed.address_id)
+            .execute(&pool)
+            .await?;
+            sqlx::query(
+                "INSERT INTO addresses SELECT copy.* FROM addresses a CROSS JOIN \
+                generate_series($1::bigint,$2::bigint) g CROSS JOIN LATERAL \
+                jsonb_populate_record(NULL::addresses,to_jsonb(a)||jsonb_build_object('id',\
+                lpad(to_hex(g),32,'0')::uuid,'quote_id',lpad(to_hex(g),32,'0')::uuid,\
+                'address','0x'||lpad(to_hex(g),40,'0'),'salt','0x'||lpad(to_hex(g),64,'0'),\
+                'backfilled',true)) copy WHERE a.id=$3",
+            )
+            .bind(start)
+            .bind(end)
+            .bind(seed.address_id)
+            .execute(&pool)
+            .await?;
+            sqlx::query(
+                "INSERT INTO deposits SELECT copy.* FROM deposits d CROSS JOIN \
+                generate_series($1::bigint,$2::bigint) g CROSS JOIN LATERAL \
+                jsonb_populate_record(NULL::deposits,to_jsonb(d)||jsonb_build_object('id',\
+                lpad(to_hex(g),32,'0')::uuid,'address_id',lpad(to_hex(g),32,'0')::uuid,\
+                'tx_hash','0x'||lpad(to_hex(g),64,'0'),'credit_minor',100)) copy WHERE d.id=$3",
+            )
+            .bind(start)
+            .bind(end)
+            .bind(original)
+            .execute(&pool)
+            .await?;
         }
-        sqlx::query("UPDATE addresses SET backfilled=true WHERE id=$1").bind(seed.address_id).execute(&pool).await?;
+        sql::execute_for(
+            &pool,
+            "UPDATE addresses SET backfilled=true WHERE id=$1",
+            seed.address_id,
+        )
+        .await?;
         sql::execute(&database.owner_pool, "ANALYZE addresses").await?;
         sql::execute(&database.owner_pool, "ANALYZE deposits").await?;
-        let before=std::time::Instant::now();
-        let all=db::list_scan_addresses(&pool,CHAIN_ID).await?;
-        let old_time=before.elapsed();
-        let old_bytes=all.len()*std::mem::size_of::<db::ScanAddress>();
-        ensure!(all.len()==200_000);
+        let before = std::time::Instant::now();
+        let all = db::list_scan_addresses(&pool, CHAIN_ID).await?;
+        let old_time = before.elapsed();
+        let old_bytes = all.len() * std::mem::size_of::<db::ScanAddress>();
+        ensure!(all.len() == 200_000);
         drop(all);
-        let after=std::time::Instant::now();
-        let (page,more)=db::scan_address_page(&pool,CHAIN_ID,None).await?;
-        let page_time=after.elapsed();
-        let page_bytes=page.len()*std::mem::size_of::<db::ScanAddress>();
-        ensure!(page.len()==1_000 && more);
-        ensure!(page_bytes*200==old_bytes);
-        let address_plan=sqlx::query_scalar::<_,String>("EXPLAIN (ANALYZE,BUFFERS) SELECT id,address,created_block,backfilled,backfilled_through FROM addresses WHERE chain_id=$1 AND id >= $2 ORDER BY id LIMIT 1001")
-            .bind(i64::try_from(CHAIN_ID)?).bind(Uuid::from_u128(100_000)).fetch_all(&pool).await?.join("\n");
-        let credit_plan=sqlx::query_scalar::<_,String>("EXPLAIN (ANALYZE,BUFFERS) SELECT id FROM deposits WHERE credit_minor IS NOT NULL AND price_scaled IS NOT NULL AND route IS NOT NULL AND route_version IS NOT NULL AND id > $1 ORDER BY id LIMIT 1001")
-            .bind(Uuid::from_u128(100_000)).fetch_all(&pool).await?.join("\n");
-        ensure!((address_plan.contains("addresses_chain_page_idx") || address_plan.contains("addresses_pkey")) && !address_plan.contains("Sort"),"{address_plan}");
-        ensure!((credit_plan.contains("deposits_credit_page_idx") || credit_plan.contains("deposits_pkey")) && !credit_plan.contains("Sort"),"{credit_plan}");
-        println!("SCALE addresses=200000 deposits=200000 old_address_load={old_time:?} page_load={page_time:?} old_address_bytes={old_bytes} page_bytes={page_bytes}\nADDRESS PLAN\n{address_plan}\nCREDIT PLAN\n{credit_plan}");
+        let after = std::time::Instant::now();
+        let (page, more) = db::scan_address_page(&pool, CHAIN_ID, None).await?;
+        let page_time = after.elapsed();
+        let page_bytes = page.len() * std::mem::size_of::<db::ScanAddress>();
+        ensure!(page.len() == 1_000 && more);
+        ensure!(page_bytes * 200 == old_bytes);
+        let address_plan = sqlx::query_scalar::<_, String>(
+            "EXPLAIN (ANALYZE,BUFFERS) SELECT id,address,created_block,backfilled,\
+            backfilled_through FROM addresses WHERE chain_id=$1 AND id >= $2 ORDER BY id \
+            LIMIT 1001",
+        )
+        .bind(i64::try_from(CHAIN_ID)?)
+        .bind(Uuid::from_u128(100_000))
+        .fetch_all(&pool)
+        .await?
+        .join("\n");
+        let credit_plan = sqlx::query_scalar::<_, String>(
+            "EXPLAIN (ANALYZE,BUFFERS) SELECT id FROM deposits WHERE credit_minor IS NOT \
+            NULL AND price_scaled IS NOT NULL AND route IS NOT NULL AND route_version IS \
+            NOT NULL AND id > $1 ORDER BY id LIMIT 1001",
+        )
+        .bind(Uuid::from_u128(100_000))
+        .fetch_all(&pool)
+        .await?
+        .join("\n");
+        ensure!(
+            (address_plan.contains("addresses_chain_page_idx")
+                || address_plan.contains("addresses_pkey"))
+                && !address_plan.contains("Sort"),
+            "{address_plan}"
+        );
+        ensure!(
+            (credit_plan.contains("deposits_credit_page_idx")
+                || credit_plan.contains("deposits_pkey"))
+                && !credit_plan.contains("Sort"),
+            "{credit_plan}"
+        );
+        println!(
+            "SCALE addresses=200000 deposits=200000 old_address_load={old_time:?} \
+            page_load={page_time:?} old_address_bytes={old_bytes} \
+            page_bytes={page_bytes}\nADDRESS PLAN\n{address_plan}\nCREDIT \
+            PLAN\n{credit_plan}"
+        );
 
-        let chain=Arc::new(MockChain::at(5));
-        let mut max_credit_round=StdDuration::ZERO;
-        let mut findings=Vec::new();
+        let chain = Arc::new(MockChain::at(5));
+        let mut max_credit_round = StdDuration::ZERO;
+        let mut findings = Vec::new();
         for round in 0..200 {
             // New instances exercise durable progress rather than in-process indices.
-            let reconciler=reconciler(&pool,route.clone(),chain.clone())?;
-            let started=std::time::Instant::now();
+            let reconciler = reconciler(&pool, route.clone(), chain.clone())?;
+            let started = std::time::Instant::now();
             findings.extend(reconciler.check(CheckName::CreditRecomputation).await?);
-            max_credit_round=max_credit_round.max(started.elapsed());
-            ensure!(started.elapsed()<StdDuration::from_secs(10),"unbounded credit round {round}");
-            let position:Option<Uuid>=sqlx::query_scalar("SELECT last_id FROM reconciliation_work_cursors WHERE check_name='credit' AND chain_id=0").fetch_one(&pool).await?;
-            ensure!(position.is_some()==(round<199),"credit cursor failed to wrap on round {round}");
+            max_credit_round = max_credit_round.max(started.elapsed());
+            ensure!(
+                started.elapsed() < StdDuration::from_secs(10),
+                "unbounded credit round {round}"
+            );
+            let position: Option<Uuid> = sql::value(
+                &pool,
+                "SELECT last_id FROM reconciliation_work_cursors WHERE check_name='credit' AND \
+                chain_id=0",
+            )
+            .await?;
+            ensure!(
+                position.is_some() == (round < 199),
+                "credit cursor failed to wrap on round {round}"
+            );
         }
-        ensure!(findings.len()==1 && findings[0].subjects["deposit_id"]==original.to_string(),"old credit was skipped: {findings:?}");
-        println!("SCALE credit_round_max={max_credit_round:?} old_work_per_round=200000 new_work_per_round=1000");
+        ensure!(
+            findings.len() == 1 && findings[0].subjects["deposit_id"] == original.to_string(),
+            "old credit was skipped: {findings:?}"
+        );
+        println!(
+            "SCALE credit_round_max={max_credit_round:?} old_work_per_round=200000 \
+            new_work_per_round=1000"
+        );
 
-        let (first_page,_)=db::scan_address_page(&pool,CHAIN_ID,None).await?;
-        for address in first_page {chain.balances.lock().unwrap().insert(address.address,U256::from(10_u64).pow(U256::from(18_u8)));}
-        let custody_started=std::time::Instant::now();
-        ensure!(reconciler(&pool,route.clone(),chain.clone())?.check(CheckName::CustodyBalance).await?.is_empty());
-        ensure!(chain.balance_reads.lock().unwrap().iter().all(|(_,a)|a.len()<=1_000));
-        ensure!(custody_started.elapsed()<StdDuration::from_secs(5));
-        println!("SCALE custody_round={:?}",custody_started.elapsed());
+        let (first_page, _) = db::scan_address_page(&pool, CHAIN_ID, None).await?;
+        for address in first_page {
+            chain
+                .balances
+                .lock()
+                .unwrap()
+                .insert(address.address, U256::from(10_u64).pow(U256::from(18_u8)));
+        }
+        let custody_started = std::time::Instant::now();
+        ensure!(
+            reconciler(&pool, route.clone(), chain.clone())?
+                .check(CheckName::CustodyBalance)
+                .await?
+                .is_empty()
+        );
+        ensure!(
+            chain
+                .balance_reads
+                .lock()
+                .unwrap()
+                .iter()
+                .all(|(_, a)| a.len() <= 1_000)
+        );
+        ensure!(custody_started.elapsed() < StdDuration::from_secs(5));
+        println!("SCALE custody_round={:?}", custody_started.elapsed());
         Ok(())
-    }).await
+    })
+    .await
 }
 
 #[tokio::test]
@@ -1711,10 +1990,12 @@ async fn post_restore_ignores_the_legacy_deposit_cursor() -> Result<()> {
         seed_identity(&pool, &route, 1).await?;
         scanned_through(&pool, 5).await?;
         let chain = Arc::new(MockChain::at(5));
-        sqlx::query("INSERT INTO reconciliation_deposit_cursors(chain_id,next_block) VALUES($1,6)")
-            .bind(i64::try_from(CHAIN_ID)?)
-            .execute(&pool)
-            .await?;
+        sql::execute_for(
+            &pool,
+            "INSERT INTO reconciliation_deposit_cursors(chain_id,next_block) VALUES($1,6)",
+            i64::try_from(CHAIN_ID)?,
+        )
+        .await?;
         let reconciler = reconciler(&pool, route, chain)?;
         let report =
             tokio::time::timeout(StdDuration::from_secs(5), reconciler.post_restore_once())

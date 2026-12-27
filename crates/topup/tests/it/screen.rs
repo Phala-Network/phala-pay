@@ -1,10 +1,12 @@
 //! PostgreSQL integration coverage for the C5 screen step.
 
+use crate::support::atomic;
+use crate::support::routes;
 use crate::support::sql;
 use std::sync::Arc;
 use std::time::Duration as StdDuration;
 
-use alloy_primitives::{Address, B256, U256};
+use alloy_primitives::Address;
 use anyhow::{Context, Result, ensure};
 use async_trait::async_trait;
 use chrono::{Duration, Utc};
@@ -15,14 +17,24 @@ use topup::pump::{Pump, PumpConfig, RunOnceResult, Step, StepResult, StepSet};
 use topup::steps::screen::{ScreenRoute, ScreenStep};
 use topup_adapters::risk::SanctionsSource;
 use topup_core::deposit::{DepositState, RejectReason, StepOutcome, WaitReason};
-use topup_core::identity::{credited_event_id, deposit_id, event_id};
-use topup_core::money::AtomicAmount;
+use topup_core::identity::{credited_event_id, event_id};
 use topup_core::route::{Bounded, RouteFile};
 use topup_core::screening::{SanctionsResult, SanctionsVerdict};
 use uuid::Uuid;
 
+use crate::support::fakes::Sanctions;
 use crate::support::seed::{self, NewAccount, NewAddress};
 use crate::support::with_database;
+
+/// A pump whose confirmed deposits go through `step` and whose other steps wait.
+fn confirming_pump(pool: &PgPool, step: impl Step + 'static) -> Result<Pump> {
+    Ok(Pump::new(
+        pool.clone(),
+        Arc::default(),
+        Arc::new(wait_steps().with_confirmed(Box::new(step))),
+        PumpConfig::default(),
+    )?)
+}
 
 struct MockSanctionsSource {
     sanctioned: Address,
@@ -43,25 +55,17 @@ impl SanctionsSource for MockSanctionsSource {
 #[tokio::test]
 async fn postgres_pump_persists_screening_transitions_pauses_and_outbox() -> Result<()> {
     with_database(async |context| {
-        let seed = seed_account(&context.app_pool).await?;
+        let pool = &context.app_pool;
+        let seed = seed_account(pool).await?;
         let block_number = 123;
         let sanctioned = Address::repeat_byte(0x22);
-        let clear_id = insert_confirmed(
-            &context.app_pool,
-            seed,
-            1,
-            Address::repeat_byte(0x11),
-            block_number,
-        )
-        .await?;
-        let sanctioned_id =
-            insert_confirmed(&context.app_pool, seed, 2, sanctioned, block_number).await?;
-        let step = mock_screen_step(&context.app_pool, sanctioned)?;
-        let clear = db::get_deposit(&context.app_pool, clear_id)
-            .await?
-            .context("clear deposit")?;
+        let clear_id =
+            insert_confirmed(pool, seed, 1, Address::repeat_byte(0x11), block_number).await?;
+        let sanctioned_id = insert_confirmed(pool, seed, 2, sanctioned, block_number).await?;
+        let step = mock_screen_step(pool, sanctioned)?;
+        let clear = seed::deposit(pool, clear_id).await?;
 
-        set_route_pauses(&context.app_pool, &["settlement"]).await?;
+        set_route_pauses(pool, &["settlement"]).await?;
         let route_wait = step.run(&clear).await;
         ensure!(
             route_wait.outcome
@@ -73,24 +77,19 @@ async fn postgres_pump_persists_screening_transitions_pauses_and_outbox() -> Res
         ensure!(route_wait.evidence["pause_scopes"]["account"] == serde_json::json!([]));
         ensure!(route_wait.evidence["pause_scopes"]["route"] == serde_json::json!(["settlement"]));
 
-        set_route_pauses(&context.app_pool, &[]).await?;
+        set_route_pauses(pool, &[]).await?;
         let resumed = step.run(&clear).await;
         ensure!(resumed.outcome == StepOutcome::Advance);
 
-        set_route_pauses(&context.app_pool, &["refunds"]).await?;
+        set_route_pauses(pool, &["refunds"]).await?;
         let unrelated_pause = step.run(&clear).await;
         ensure!(unrelated_pause.outcome == StepOutcome::Advance);
         ensure!(
             unrelated_pause.evidence["pause_scopes"]["route"] == serde_json::json!(["refunds"])
         );
-        set_route_pauses(&context.app_pool, &[]).await?;
+        set_route_pauses(pool, &[]).await?;
 
-        let pump = Pump::new(
-            context.app_pool.clone(),
-            Arc::default(),
-            Arc::new(wait_steps().with_confirmed(Box::new(step))),
-            PumpConfig::default(),
-        )?;
+        let pump = confirming_pump(pool, step)?;
         let mut applied = Vec::new();
         for _ in 0..2 {
             let RunOnceResult::Applied { deposit_id } = pump.run_once().await? else {
@@ -103,21 +102,17 @@ async fn postgres_pump_persists_screening_transitions_pauses_and_outbox() -> Res
         expected.sort_unstable();
         ensure!(applied == expected);
 
-        let clear = db::get_deposit(&context.app_pool, clear_id)
-            .await?
-            .context("clear deposit after pump")?;
+        let clear = seed::deposit(pool, clear_id).await?;
         ensure!(clear.state == DepositState::Credited);
-        let rejected = db::get_deposit(&context.app_pool, sanctioned_id)
-            .await?
-            .context("rejected deposit after pump")?;
+        let rejected = seed::deposit(pool, sanctioned_id).await?;
         ensure!(rejected.state == DepositState::Rejected);
         ensure!(rejected.reason == Some(RejectReason::Sanctioned));
 
-        let clear_evidence = transition_evidence(&context.app_pool, clear_id).await?;
+        let clear_evidence = transition_evidence(pool, clear_id).await?;
         ensure!(clear_evidence["sanctions"] == "clear");
         ensure!(clear_evidence.get("block_number").is_none());
         ensure!(clear_evidence["pause_scopes"]["route"] == serde_json::json!([]));
-        let rejected_evidence = transition_evidence(&context.app_pool, sanctioned_id).await?;
+        let rejected_evidence = transition_evidence(pool, sanctioned_id).await?;
         ensure!(rejected_evidence["sanctions"] == "sanctioned");
         ensure!(rejected_evidence.get("oracle").is_none());
 
@@ -136,7 +131,7 @@ async fn postgres_pump_persists_screening_transitions_pauses_and_outbox() -> Res
                      data AS payload FROM events WHERE object_id = $1",
             )
             .bind(deposit)
-            .fetch_one(&context.app_pool)
+            .fetch_one(pool)
             .await?;
             ensure!(event.try_get::<Uuid, _>("id")? == id);
             ensure!(event.try_get::<String, _>("event_type")? == event_type);
@@ -169,32 +164,29 @@ async fn credit_past_the_unfinalized_cap_waits_for_finality() -> Result<()> {
         let pool = &context.app_pool;
         let seed = seed_account(pool).await?;
         // Each deposit credits 37 cents; the account takes 50 before finality.
-        sqlx::query("UPDATE accounts SET max_unfinalized_credit = 50 WHERE id = $1")
-            .bind(seed.account_id)
-            .execute(pool)
-            .await?;
+        sql::execute_for(
+            pool,
+            "UPDATE accounts SET max_unfinalized_credit = 50 WHERE id = $1",
+            seed.account_id,
+        )
+        .await?;
         let first = insert_confirmed(pool, seed, 1, Address::repeat_byte(0x11), 123).await?;
         let second = insert_confirmed(pool, seed, 2, Address::repeat_byte(0x12), 123).await?;
         sql::execute(pool, "UPDATE deposits SET final_at = NULL").await?;
         let step = mock_screen_step(pool, Address::repeat_byte(0x22))?;
-        let state = |id| async move {
-            Ok::<_, anyhow::Error>(db::get_deposit(pool, id).await?.context("deposit")?.state)
-        };
+        let state =
+            |id| async move { Ok::<_, anyhow::Error>(seed::deposit(pool, id).await?.state) };
 
-        let pump = Pump::new(
-            pool.clone(),
-            Arc::default(),
-            Arc::new(wait_steps().with_confirmed(Box::new(step))),
-            PumpConfig::default(),
-        )?;
+        let pump = confirming_pump(pool, step)?;
 
         // While crediting of the addresses' treasury is paused, deposits stay pending and
         // take none of the cap.
-        let (livemode, treasury): (bool, String) =
-            sqlx::query_as("SELECT livemode, treasury FROM addresses WHERE id = $1")
-                .bind(seed.address_id)
-                .fetch_one(pool)
-                .await?;
+        let (livemode, treasury): (bool, String) = sql::row_for(
+            pool,
+            "SELECT livemode, treasury FROM addresses WHERE id = $1",
+            seed.address_id,
+        )
+        .await?;
         seed::set_treasury(pool, seed.account_id, livemode, 31_337, treasury.parse()?).await?;
         let set_paused = |paused: &'static str| async move {
             sqlx::query(
@@ -231,9 +223,7 @@ async fn credit_past_the_unfinalized_cap_waits_for_finality() -> Result<()> {
 
         // The second would take the unfinalized credit to 74: it waits, still confirmed.
         let step = mock_screen_step(pool, Address::repeat_byte(0x22))?;
-        let capped = step
-            .run(&db::get_deposit(pool, second).await?.context("second")?)
-            .await;
+        let capped = step.run(&seed::deposit(pool, second).await?).await;
         ensure!(
             capped.outcome
                 == StepOutcome::Wait {
@@ -245,48 +235,43 @@ async fn credit_past_the_unfinalized_cap_waits_for_finality() -> Result<()> {
 
         // A step that checked the cap before a concurrent credit still cannot pass it: the
         // commit re-checks under the account's lock and the deposit waits instead.
-        let racing = Pump::new(
-            pool.clone(),
-            Arc::default(),
-            Arc::new(wait_steps().with_confirmed(Box::new(AlwaysCredit))),
-            PumpConfig::default(),
-        )?;
+        let racing = confirming_pump(pool, AlwaysCredit)?;
         ensure!(racing.run_once().await? == RunOnceResult::Applied { deposit_id: second });
         ensure!(state(second).await? == DepositState::Confirmed);
-        let evidence: Value = sqlx::query_scalar(
+        let evidence: Value = sql::value_for(
+            pool,
             "SELECT evidence FROM transitions WHERE deposit_id = $1 ORDER BY created_at DESC \
                  LIMIT 1",
+            second,
         )
-        .bind(second)
-        .fetch_one(pool)
         .await?;
         ensure!(evidence["reason"] == "unfinalized_credit_cap", "{evidence}");
-        let due: bool = sqlx::query_scalar(
+        let due: bool = sql::value_for(
+            pool,
             "SELECT next_attempt_at > now() + interval '30 seconds' FROM deposits \
                  WHERE id = $1",
+            second,
         )
-        .bind(second)
-        .fetch_one(pool)
         .await?;
         ensure!(due, "a capped deposit is retried after the wait interval");
         ensure!(
-            sqlx::query_scalar::<_, i64>(
+            sql::value_for::<i64, _>(
+                pool,
                 "SELECT count(*) FROM events WHERE type = 'deposit.credited' \
-                     AND object_id = $1"
+                     AND object_id = $1",
+                second
             )
-            .bind(second)
-            .fetch_one(pool)
             .await?
                 == 0
         );
 
         // Once final it is credited whatever the unfinalized credit.
-        sqlx::query(
+        sql::execute_for(
+            pool,
             "UPDATE deposits SET final_at = now(), next_attempt_at = now() - interval '1 hour' \
                  WHERE id = $1",
+            second,
         )
-        .bind(second)
-        .execute(pool)
         .await?;
         ensure!(pump.run_once().await? == RunOnceResult::Applied { deposit_id: second });
         ensure!(state(second).await? == DepositState::Credited);
@@ -322,17 +307,15 @@ fn mock_screen_step(pool: &PgPool, sanctioned: Address) -> Result<ScreenStep> {
 /// Version 1 of route `name` on the Anvil chain, whose deposits are bounded to 10 to 20 base units
 /// on the operator's defaults, screened by `oracle`.
 fn screen_route(name: &str, oracle: Address) -> RouteFile {
-    let mut route: RouteFile =
-        serde_saphyr::from_str(include_str!("../fixtures/phala-cloud-pha.yaml"))
-            .expect("route fixture");
+    let mut route = routes::pha();
     route.route = name.to_owned();
     route.version = 1;
     route.chain.chain_id = 31_337;
     route.asset.contract = Address::repeat_byte(0x55);
     route.screening.sanctions_oracle = oracle;
-    route.merchant.min_deposit_atomic = Bounded::at(AtomicAmount::new(U256::from(10)));
-    route.merchant.max_deposit_atomic = Bounded::at(AtomicAmount::new(U256::from(20)));
-    route.merchant.min_refund_atomic = Bounded::at(AtomicAmount::new(U256::from(10)));
+    route.merchant.min_deposit_atomic = Bounded::at(atomic(10));
+    route.merchant.max_deposit_atomic = Bounded::at(atomic(20));
+    route.merchant.min_refund_atomic = Bounded::at(atomic(10));
     route
 }
 
@@ -345,20 +328,15 @@ struct Seed {
 async fn seed_account(pool: &PgPool) -> Result<Seed> {
     let (account, customer) = seed::create_account_and_customer(
         pool,
-        &NewAccount {
-            webhook_url: "https://product.test/webhooks".to_owned(),
-            ..NewAccount::named("product-c5")
-        },
+        &NewAccount::named("product-c5").with_webhook("https://product.test/webhooks"),
         "workspace-c5",
     )
     .await?;
     let address = NewAddress {
-        id: Uuid::new_v4(),
-        customer_id: customer.id,
         chain_id: 31_337,
         route: "screen".to_owned(),
-        salt: B256::repeat_byte(0x33),
         address: Address::repeat_byte(0x44),
+        ..NewAddress::of(customer.id, 0x33)
     };
     seed::insert_address(pool, &address).await?;
     let oracle = Address::repeat_byte(9);
@@ -387,53 +365,42 @@ async fn insert_confirmed(
 ) -> Result<Uuid> {
     let deposit = NewDeposit {
         chain_id: 31_337,
-        tx_hash: B256::repeat_byte(number),
-        log_index: 0,
-        receipt_log_index: 0,
-        tx_from: alloy_primitives::Address::ZERO,
-        tx_nonce: 0,
-        is_final: true,
         block_number,
-        block_hash: B256::repeat_byte(number.wrapping_add(1)),
-        block_time: Utc::now(),
-        address_id: seed.address_id,
         route: Some("screen".to_owned()),
-        route_version: Some(1),
         asset_contract: Address::repeat_byte(0x55),
         from_address,
-        amount_atomic: AtomicAmount::new(U256::from(15)),
+        amount_atomic: atomic(15),
         state: DepositState::Confirmed,
-        reason: None,
         next_attempt_at: Utc::now() - Duration::seconds(1),
+        ..seed::new_deposit(seed.address_id, number)
     };
-    let id = deposit_id(deposit.chain_id, deposit.tx_hash, deposit.log_index);
-    ensure!(db::insert_deposit(pool, &deposit).await?);
+    let id = seed::insert_deposit(pool, &deposit).await?;
     // The confirm step stores the valuation the credit carries.
-    sqlx::query(
+    sql::execute_for(
+        pool,
         r#"
         UPDATE deposits
         SET valuation_at = '2026-09-28T00:00:00Z', price_scaled = 250000000,
             price_source = 'spot', credit_minor = 37
         WHERE id = $1
         "#,
+        id,
     )
-    .bind(id)
-    .execute(pool)
     .await?;
     Ok(id)
 }
 
 async fn set_route_pauses(pool: &PgPool, scopes: &[&str]) -> Result<()> {
     let scopes = scopes.iter().map(ToString::to_string).collect::<Vec<_>>();
-    sqlx::query(
+    sql::execute_for(
+        pool,
         r#"
         INSERT INTO route_pauses (route, paused_scopes)
         VALUES ('screen', $1)
         ON CONFLICT (route) DO UPDATE SET paused_scopes = EXCLUDED.paused_scopes
         "#,
+        scopes,
     )
-    .bind(scopes)
-    .execute(pool)
     .await?;
     Ok(())
 }
@@ -470,13 +437,6 @@ fn wait_steps() -> StepSet {
 #[tokio::test]
 #[tracing_test::traced_test]
 async fn only_clear_credits_and_inconclusive_screening_holds_retries_and_alerts() -> Result<()> {
-    struct Answers(SanctionsVerdict);
-    #[async_trait]
-    impl SanctionsSource for Answers {
-        async fn sanctions(&self, _: Address, _block_number: u64) -> SanctionsResult {
-            topup_core::screening::SanctionsResult::new(self.0)
-        }
-    }
     with_database(async |database| {
         let pool = &database.app_pool;
         let seed = seed_account(pool).await?;
@@ -498,30 +458,23 @@ async fn only_clear_credits_and_inconclusive_screening_holds_retries_and_alerts(
                 insert_confirmed(pool, seed, number, Address::repeat_byte(number), 123).await?;
             let step = ScreenStep::new(
                 pool.clone(),
-                [ScreenRoute::new(route.clone(), Arc::new(Answers(a)))],
+                [ScreenRoute::new(route.clone(), Arc::new(Sanctions(a)))],
             )?;
-            let pump = Pump::new(
-                pool.clone(),
-                Arc::default(),
-                Arc::new(wait_steps().with_confirmed(Box::new(step))),
-                PumpConfig::default(),
-            )?;
+            let pump = confirming_pump(pool, step)?;
             let attempted_at = Utc::now();
             ensure!(pump.run_once().await? == RunOnceResult::Applied { deposit_id: id });
-            let deposit = db::get_deposit(pool, id)
-                .await?
-                .context("screened deposit")?;
+            let deposit = seed::deposit(pool, id).await?;
             let expected = match a {
                 SanctionsVerdict::Clear => DepositState::Credited,
                 SanctionsVerdict::Sanctioned => DepositState::Rejected,
                 _ => DepositState::Confirmed,
             };
             ensure!(deposit.state == expected, "{a:?} -> {:?}", deposit.state);
-            let credits: i64 = sqlx::query_scalar(
+            let credits: i64 = sql::value_for(
+                pool,
                 "SELECT count(*) FROM events WHERE object_id=$1 AND type='deposit.credited'",
+                id,
             )
-            .bind(id)
-            .fetch_one(pool)
             .await?;
             ensure!(credits == i64::from(expected == DepositState::Credited));
             let evidence = transition_evidence(pool, id).await?;
@@ -530,19 +483,19 @@ async fn only_clear_credits_and_inconclusive_screening_holds_retries_and_alerts(
                 ensure!(deposit.attempt > 0 && deposit.next_attempt_at >= attempted_at);
                 ensure!(evidence["sanctions_hold"] == true);
                 ensure!(
-                    sqlx::query_scalar::<_, bool>(
-                        "SELECT sanctions_hit_at IS NULL FROM deposits WHERE id=$1"
+                    sql::value_for::<bool, _>(
+                        pool,
+                        "SELECT sanctions_hit_at IS NULL FROM deposits WHERE id=$1",
+                        id
                     )
-                    .bind(id)
-                    .fetch_one(pool)
                     .await?
                 );
                 held = Some(id);
-                sqlx::query(
+                sql::execute_for(
+                    pool,
                     "UPDATE deposits SET next_attempt_at=now()+interval '1 hour' WHERE id=$1",
+                    id,
                 )
-                .bind(id)
-                .execute(pool)
                 .await?;
             }
         }
@@ -570,21 +523,18 @@ async fn only_clear_credits_and_inconclusive_screening_holds_retries_and_alerts(
             pool.clone(),
             [ScreenRoute::new(
                 route,
-                Arc::new(Answers(SanctionsVerdict::Clear)),
+                Arc::new(Sanctions(SanctionsVerdict::Clear)),
             )],
         )?;
-        let pump = Pump::new(
-            pool.clone(),
-            Arc::default(),
-            Arc::new(wait_steps().with_confirmed(Box::new(step))),
-            PumpConfig::default(),
-        )?;
-        sqlx::query("UPDATE deposits SET next_attempt_at=now()-interval '1 second' WHERE id=$1")
-            .bind(held)
-            .execute(pool)
-            .await?;
+        let pump = confirming_pump(pool, step)?;
+        sql::execute_for(
+            pool,
+            "UPDATE deposits SET next_attempt_at=now()-interval '1 second' WHERE id=$1",
+            held,
+        )
+        .await?;
         ensure!(pump.run_once().await? == RunOnceResult::Applied { deposit_id: held });
-        ensure!(db::get_deposit(pool, held).await?.unwrap().state == DepositState::Credited);
+        ensure!(seed::deposit(pool, held).await?.state == DepositState::Credited);
         Ok(())
     })
     .await
@@ -593,34 +543,60 @@ async fn only_clear_credits_and_inconclusive_screening_holds_retries_and_alerts(
 #[tokio::test]
 async fn local_list_stale_holds_and_latest_hit_rejects_with_event() -> Result<()> {
     with_database(async |db| {
-        let seed=seed_account(&db.app_pool).await?;
-        let sender=Address::repeat_byte(0xaa);
-        let id=insert_confirmed(&db.app_pool,seed,80,sender,123).await?;
-        let snapshot=Uuid::new_v4();
-        sqlx::query("INSERT INTO sanctions_list_snapshots(id,source,publish_date,sha256,record_count,address_count,fetched_at,activated_at,verified_at) VALUES($1,'ofac_sdn','2026-10-05',$2,1,0,now(),now(),now()-interval '25 hours')")
-            .bind(snapshot).bind(vec![1_u8;32]).execute(&db.app_pool).await?;
-        let source=Arc::new(topup::sanctions::ListScreener::new(db.app_pool.clone(),StdDuration::from_secs(86400)));
-        let step=ScreenStep::new(db.app_pool.clone(),[ScreenRoute::new(screen_route("screen",Address::repeat_byte(9)),source)])?;
-        let pump=Pump::new(db.app_pool.clone(),Arc::default(),Arc::new(wait_steps().with_confirmed(Box::new(step))),PumpConfig::default())?;
-        ensure!(pump.run_once().await?==RunOnceResult::Applied {deposit_id:id});
-        let held=topup::db::get_deposit(&db.app_pool,id).await?.context("held deposit")?;
-        ensure!(held.state==DepositState::Confirmed);
-        let evidence=transition_evidence(&db.app_pool,id).await?;
-        ensure!(evidence["sanctions_hold"]==true && evidence["sanctions"]=="uncertain");
-        ensure!(evidence["provenance"]["snapshot_id"]==snapshot.to_string());
+        let pool = &db.app_pool;
+        let seed = seed_account(pool).await?;
+        let sender = Address::repeat_byte(0xaa);
+        let id = insert_confirmed(pool, seed, 80, sender, 123).await?;
+        let snapshot = seed::sanctions_list(pool, &[]).await?;
+        sql::execute(
+            pool,
+            "UPDATE sanctions_list_snapshots SET verified_at = now() - interval '25 hours'",
+        )
+        .await?;
+        let source = Arc::new(topup::sanctions::ListScreener::new(
+            pool.clone(),
+            StdDuration::from_secs(86400),
+        ));
+        let step = ScreenStep::new(
+            pool.clone(),
+            [ScreenRoute::new(
+                screen_route("screen", Address::repeat_byte(9)),
+                source,
+            )],
+        )?;
+        let pump = confirming_pump(pool, step)?;
+        ensure!(pump.run_once().await? == RunOnceResult::Applied { deposit_id: id });
+        let held = seed::deposit(pool, id).await?;
+        ensure!(held.state == DepositState::Confirmed);
+        let evidence = transition_evidence(pool, id).await?;
+        ensure!(evidence["sanctions_hold"] == true && evidence["sanctions"] == "uncertain");
+        ensure!(evidence["provenance"]["snapshot_id"] == snapshot.to_string());
         // New activation at decision time sanctions a sender whose transfer block is old.
-        let newest=Uuid::new_v4();
-        sqlx::query("INSERT INTO sanctions_list_snapshots(id,source,publish_date,sha256,record_count,address_count,fetched_at,activated_at,verified_at) VALUES($1,'ofac_sdn','2026-10-06',$2,1,1,now(),now(),now())")
-            .bind(newest).bind(vec![2_u8;32]).execute(&db.app_pool).await?;
-        sqlx::query("INSERT INTO sanctions_list_addresses(snapshot_id,sdn_uid,id_type,raw_value,evm_address) VALUES($1,1,'Digital Currency Address - BSC',$2,$3)")
-            .bind(newest).bind(format!("{sender:#x}")).bind(sender.as_slice()).execute(&db.app_pool).await?;
-        sqlx::query("UPDATE deposits SET next_attempt_at=now() WHERE id=$1").bind(id).execute(&db.app_pool).await?;
-        ensure!(pump.run_once().await?==RunOnceResult::Applied {deposit_id:id});
-        ensure!(topup::db::get_deposit(&db.app_pool,id).await?.unwrap().state==DepositState::Rejected);
-        ensure!(sqlx::query_scalar::<_,i64>("SELECT count(*) FROM events WHERE object_id=$1 AND type='deposit.rejected'").bind(id).fetch_one(&db.app_pool).await?==1);
-        let evidence=transition_evidence(&db.app_pool,id).await?;
-        ensure!(evidence["sanctions"]=="sanctioned" && evidence["provenance"]["snapshot_id"]==newest.to_string());
+        let newest = seed::sanctions_list(pool, &[sender]).await?;
+        sql::execute_for(
+            pool,
+            "UPDATE deposits SET next_attempt_at=now() WHERE id=$1",
+            id,
+        )
+        .await?;
+        ensure!(pump.run_once().await? == RunOnceResult::Applied { deposit_id: id });
+        ensure!(seed::deposit(pool, id).await?.state == DepositState::Rejected);
+        ensure!(
+            sql::value_for::<i64, _>(
+                pool,
+                "SELECT count(*) FROM events WHERE object_id=$1 AND type='deposit.rejected'",
+                id
+            )
+            .await?
+                == 1
+        );
+        let evidence = transition_evidence(pool, id).await?;
+        ensure!(
+            evidence["sanctions"] == "sanctioned"
+                && evidence["provenance"]["snapshot_id"] == newest.to_string()
+        );
         ensure!(evidence.get("block_number").is_none());
         Ok(())
-    }).await
+    })
+    .await
 }
