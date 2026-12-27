@@ -27,7 +27,7 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
   deliveries of other accounts.
 - A `confirmed` deposit whose transaction the finality watch finds missing is no longer credited
   while that is unresolved. It is credited once both providers show it final, or reversed.
-- The daily Base governance check covers the last 25 hours by block timestamps. It assumed 2-second
+- The daily Base governance check covers the last 49 hours by block timestamps. It assumed 2-second
   blocks, so with 200 ms blocks it covered only the last 2.5 hours. It also fails when it cannot
   read the whole window. After upgrading, scan once from the last block you reviewed
   ([runbook](deploy/runbooks/onchain-kms-upgrade.md)).

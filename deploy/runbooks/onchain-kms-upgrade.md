@@ -389,9 +389,10 @@ tenant's new app emits it; the configured apps' own events are monitored directl
 bytecode of the pinned deployed implementation; those implementations do not emit the newer
 upstream PolicyChanged event.
 The report includes transaction hashes and raw topics/data. Its window ends at the finalized block
-and starts at least 25 hours earlier by block timestamps, whatever Base's block time is, so normal
-daily runs overlap by an hour. The job also fails when it cannot read the whole window. After such a
-failure, or a gap between runs of more than 25 hours, run the monitor from the last reviewed block:
+and starts at least 49 hours earlier by block timestamps, whatever Base's block time is, so one late
+or skipped daily run leaves no gap; an event can therefore appear in more than one report. The job
+also fails when it cannot read the whole window. If more than 48 hours have passed since the last
+complete scan, run the monitor from the last reviewed block:
 
 ```sh
 node deploy/tools/onchain-kms.mjs monitor "$LAST_REVIEWED_BLOCK" "$APP"

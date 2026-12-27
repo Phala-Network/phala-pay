@@ -142,8 +142,8 @@ jobs:
             [[ $(cat "${file%/dstack-app}/kms") != base ]] || apps+=("$(cat "$file")")
           done < <(find deploy/environments/phala-network -name dstack-app | sort)
           # Always monitor the real Base KmsAuth, even before any app has cut over.
-          # The window starts at least 25 hours back by block timestamps, so daily runs overlap by
-          # an hour; events and an incomplete scan fail the workflow for operator review. Re-run with an explicit from-block locally to acknowledge.
+          # The window starts at least 49 hours back by block timestamps, so one late or skipped
+          # daily run leaves no gap; events and an incomplete scan fail the workflow for operator review. Re-run with an explicit from-block locally to acknowledge.
           node deploy/tools/onchain-kms.mjs monitor "" "${apps[@]}" >reports/base-kms-events.json
 
       - name: Upload the reports

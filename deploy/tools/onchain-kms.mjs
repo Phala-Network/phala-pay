@@ -150,13 +150,13 @@ export const kmsEvents = ['OwnershipTransferred(address,address)', 'Upgraded(add
   'GatewayAppIdSet(string)', 'OsImageHashAdded(bytes32)',
   'OsImageHashRemoved(bytes32)', 'KmsAggregatedMrAdded(bytes32)', 'KmsAggregatedMrRemoved(bytes32)',
   'AppImplementationSet(address)', 'KmsInfoSet(bytes)', 'KmsDeviceAdded(bytes32)', 'KmsDeviceRemoved(bytes32)'];
-// 24 hours between daily runs plus an hour for a late start.
-export const monitorWindowSeconds = 25n * 3600n;
+// Two daily intervals plus an hour, so one late or skipped daily run leaves no gap.
+export const monitorWindowSeconds = 49n * 3600n;
 // The newest finalized block, which every replica behind a public RPC can serve logs for.
 export async function monitorHead(c, now = Math.floor(Date.now() / 1000)) {
   const head = await c.getBlock({blockTag: 'finalized'});
   requireThat(head.number != null, 'missing Base block number');
-  // An older head would leave a gap that the next daily window does not reach back to.
+  // An older head means a stuck or lagging RPC: the scan would miss the newest events.
   requireThat(BigInt(now) - head.timestamp <= 3600n, `Base finalized block ${head.number} is over an hour old`);
   return head;
 }

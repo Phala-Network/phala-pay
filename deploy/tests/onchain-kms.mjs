@@ -230,8 +230,8 @@ function chain(time, number) {
     return at(blockNumber ?? number);
   }};
 }
-test('the monitor window covers 25 hours by timestamps at any block time', async () => {
-  const day = 25n * 3600n, number = 75_000_000n;
+test('the monitor window covers 49 hours by timestamps at any block time', async () => {
+  const window = 49n * 3600n, number = 75_000_000n;
   for (const [name, time] of [
     ['200 ms', n => n / 5n],
     ['2 s', n => n * 2n],
@@ -244,7 +244,7 @@ test('the monitor window covers 25 hours by timestamps at any block time', async
     const c = chain(time, number);
     const head = await c.getBlock({blockTag: 'finalized'});
     const covered = head.timestamp - time(await windowStart(c, head));
-    assert.ok(covered >= day, `${name}: only ${covered} s`);
+    assert.ok(covered >= window, `${name}: only ${covered} s`);
     assert.ok(c.reads < 20, `${name}: ${c.reads} block reads`);
   }
   const young = chain(n => n * 2n, 5000n);
