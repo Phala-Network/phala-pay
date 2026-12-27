@@ -137,11 +137,15 @@ YAML
 docker run --rm -i --network none "${TOPUP_LOCAL_SERVICE_IMAGE:-phala-pay:local}" topup config show /dev/stdin <"$environment/topup.yaml" >"$tmp/resolved.json"
 python3 "$root/deploy/local/rpc-tls.py" "$tmp/resolved.json" "$tmp/rpc-tls.json" \
     --certificate "$TOPUP_TEST_TLS_DIR/cert.pem" --key "$TOPUP_TEST_TLS_DIR/key.pem" \
-    --image "$client_image" --chain 11155111=http://anvil:8545
+    --trust "$TOPUP_TEST_TLS_DIR/ca.pem" --image "$client_image" --chain 11155111=http://anvil:8545
 cp "$tmp/resolved.json" "$environment/topup.yaml"
 "${compose[@]}" run --rm --no-deps topup topup config check /etc/topup/topup.yaml
 
 echo "== starting the service"
+# It checks the factory, and later screens the treasury against the sanctions oracle, at the
+# finalized block, which Anvil keeps eight blocks behind the head. The oracle was deployed last.
+wait_for "the contracts at the finalized block" \
+    deployed_at_finalized "$(jq -er .sanctions_oracle "$tmp/contracts.json")"
 "${compose[@]}" up -d topup topup-tls
 service_url="http://$("${compose[@]}" port topup 8080)"
 wait_for "GET /healthz" curl -fsS "$service_url/healthz"
@@ -162,11 +166,6 @@ curl --fail-with-body -sS -X POST -H 'content-type: application/json' \
 account=$(jq -er .id "$tmp/account.json")
 (umask 077 && jq -jer '.api_keys[0].secret' "$tmp/account.json" >"$tmp/product.key")
 echo "created $account"
-# The owner key becomes the account's test-mode treasury on the chain; quotes need one. The service
-# screens an EOA treasury against the sanctions oracle at the finalized block, which Anvil keeps
-# eight blocks behind the head, so wait until the oracle deployed above is there.
-wait_for "the sanctions oracle at the finalized block" \
-    deployed_at_finalized "$(jq -er .sanctions_oracle "$tmp/contracts.json")"
 mkdir -p "$tmp/home"
 
 # Runs a repository Python script in the product container on the compose network.
