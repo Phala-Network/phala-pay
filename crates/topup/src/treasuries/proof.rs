@@ -7,7 +7,7 @@ use chrono::{DateTime, Duration, SecondsFormat, Utc};
 use rand::{TryRng as _, rngs::SysRng};
 use sqlx::{PgExecutor, PgPool};
 use std::{collections::BTreeMap, str::FromStr, sync::Arc};
-use topup_adapters::chain::evm::EvmClient;
+use topup_adapters::chain::evm::{EvmClient, FinalizedReader};
 
 /// The EIP-4361 statement of a challenge: what the signer agrees to.
 pub(super) fn statement(account_public_id: &str, livemode: bool) -> String {
@@ -273,9 +273,17 @@ impl ContractSignatures for EvmContractSignatures {
         let Some([primary, secondary]) = self.clients.get(&chain_id) else {
             return ContractAnswer::Unavailable;
         };
-        let block = match crate::db::chain_reads::checkpoint(&self.pool, chain_id).await {
-            Ok(Some(boundary)) => alloy::eips::BlockId::hash_canonical(boundary.hash),
-            _ => return ContractAnswer::Unavailable,
+        // The stored checkpoint may be old, and the contract's signers changed since.
+        let (read, verify) = (
+            FinalizedReader::new(Arc::clone(primary)),
+            FinalizedReader::new(Arc::clone(secondary)),
+        );
+        let block = match crate::checkpoint::advance(&self.pool, chain_id, &read, &verify).await {
+            Ok(boundary) => alloy::eips::BlockId::hash_canonical(boundary.hash),
+            Err(error) => {
+                tracing::warn!(chain_id, %error, "no current finalized block to check a treasury proof at");
+                return ContractAnswer::Unavailable;
+            }
         };
         let (a, b) = tokio::join!(
             provider_answer(primary, account, hash, signature.clone(), block),
