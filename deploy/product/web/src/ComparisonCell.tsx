@@ -13,14 +13,15 @@ export function ComparisonCell({ cell, linkSource }: { cell: Cell; linkSource: b
   const text = cell.text.trimEnd();
   const partial = cell.status === "partially";
   // The source number never starts a line of its own: it stays with the "(partial)" note, or
-  // without one, with the text's last word. The note itself may wrap to the next line.
-  const lastWord = partial ? "" : text.slice(text.lastIndexOf(" ") + 1);
+  // without one, with the text's last word, and a short last word ("in", "idle") with the word
+  // before it. The note itself may wrap to the next line.
+  const ending = partial ? "" : /(?:\S+ )?\S{1,4}$|\S+$/.exec(text)?.[0] ?? "";
   return (
     <>
-      {unbroken(text.slice(0, text.length - lastWord.length))}
+      {unbroken(text.slice(0, text.length - ending.length))}
       {partial && " "}
       <span className="whitespace-nowrap">
-        {unbroken(lastWord)}
+        {unbroken(ending)}
         {partial && <span className="text-body-foreground">(partial)</span>}
         {linkSource && sourceNumber > 0 && (
           <sup className="ml-0.5">

@@ -27,7 +27,7 @@ function Feature({ title, text, link, scene, wide = false, className, children }
           {link.label}<ArrowRight {...ICON} className={cn("size-4", NUDGE)} />
         </a>
       </div>
-      <div className={cn("min-w-0", wide ? "lg:col-span-8 lg:col-start-5 xl:col-span-7 xl:col-start-6" : "self-end lg:self-stretch")}>{scene}</div>
+      <div className={cn("min-w-0", wide ? "lg:col-span-8 lg:col-start-5 xl:col-span-7 xl:col-start-6" : "self-end lg:grid lg:self-stretch")}>{scene}</div>
     </div>
   );
 }

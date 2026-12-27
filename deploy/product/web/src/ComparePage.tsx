@@ -40,7 +40,7 @@ function ComparisonTable() {
                 {label}
               </th>
               {vendors.map((vendor) => (
-                <td key={vendor.id} className={cn("px-5 py-5 align-top leading-6 text-pretty wrap-break-word 2xl:px-6 2xl:py-6 2xl:leading-7", vendor.id === phalaPay.id ? PHALA_CELL : "text-body-foreground")}>
+                <td key={vendor.id} className={cn("px-5 py-5 align-top leading-6 text-balance wrap-break-word 2xl:px-6 2xl:py-6 2xl:leading-7", vendor.id === phalaPay.id ? PHALA_CELL : "text-body-foreground")}>
                   <ComparisonCell cell={vendor[key]} linkSource />
                 </td>
               ))}
@@ -73,7 +73,7 @@ export function ComparePage() {
         <h1 data-column="left" className={cn(H1, LEFT)}>{unbroken("How Phala Pay compares")}</h1>
         <div data-column="right" className={RIGHT}>
           <p className={LEAD}>Custody, fees, chains, speed, and refunds across six ways to accept crypto, each as its vendor states it, with a source for every value.</p>
-          <p className="mt-4 max-w-measure text-sm text-balance text-muted-foreground">
+          <p className="mt-4 text-sm text-muted-foreground">
             Last checked {COMPARE_ACCESSED}. Competitor terms change; check their sites before deciding.
           </p>
         </div>
