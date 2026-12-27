@@ -3,7 +3,7 @@
 This directory is the active configuration of the **production Base app** and the default
 of [Deploy Phala's instance](../../../../../.github/workflows/deploy-phala.yml). The original
 [`../topup`](../topup/compose.yaml) directory retains the production Phala KMS configuration
-of the source service. Follow the [migration runbook](../../../../runbooks/onchain-kms-migration.md)
+of the source service. Follow the [upgrade runbook](../../../../runbooks/onchain-kms-upgrade.md)
 for live steps and approval gates. Production and staging use separate DstackApps owned by
 the 1/1 code-approval Safe `0x604384C9053437ebcf8A74EAD80774D5c6653097` on Base (8453).
 
@@ -22,7 +22,7 @@ repository's production `TOPUP_CVM_ID` Environment variable. The live metadata w
 | Source production CVM UUID | `58cd45f5-da5c-42c9-80ca-6e825b5e8a94` | Production `TOPUP_CVM_ID`, confirmed by live `vm_uuid` |
 | Source app id | `2ed68f31bdcc5a914afaefbfb33e8fbbf7c4dcc1` | Live CVM metadata and verified attestation |
 | Source instance id | `09c091860b1885296c455c2c4c1d4f6cf27216de` | Live CVM metadata and verified attestation |
-| Source full compose hash | `3b919f9bbceecab4548f7c629735a558f89f7049be14551f318d21d69d51c017` | Live CVM metadata and verified attestation; re-read after the mandatory source upgrade |
+| Source full compose hash | `3b919f9bbceecab4548f7c629735a558f89f7049be14551f318d21d69d51c017` | Live CVM metadata and verified attestation, before the source's last upgrade |
 | Physical node | `prod5`, catalog id `26`, `US-WEST-1` | Live CVM `node_info` and node catalog |
 | Current device id | `c4691f9c88f44e05cbc45521678e72b99fcd54fa35d302f13e8f9fa9727f33a6` | Live node metadata and verified attestation |
 | Instance/resources | `tdx.medium`, 2 vCPU, 4 GiB RAM, 20 GiB disk | Live CVM `resource`; request pins instance type and disk size |
@@ -54,10 +54,7 @@ SENTRY_DSN
 admin and maintenance public keys. `compose.yaml` changes only WAL-G's prefix, for postgres
 and backup, from `s3://phala-pay-production/production-v1` to
 **`s3://phala-pay-production/production-okms1`**. The R2 endpoint and `auto` region are unchanged.
-The separate transfer prefix is **`s3://phala-pay-production/production-okms1-migration`**.
-The migration coordinator verified both new prefixes empty during preparation; recheck them
-at T-1. Preserve `production-v1`; never point the new app at old encrypted backups. An
-abandoned attempt after old writes resume needs fresh public plans and fresh empty prefixes.
+Preserve `production-v1`: only the old app can read it, and this app must never point at it.
 
 `provision.json` is the full reviewed request and sole app-compose baseline. Its non-render
 fields come from the source's verified app-compose: the exact `allowed_envs` list above,
@@ -75,10 +72,9 @@ checking the pinned KmsAuth implementation:
 
 The read-only `/teepods/available` response confirms prod5 offers the approved image and
 Base KmsAuth allows its hash. See the [Base OS upgrade procedure](../../../../runbooks/onchain-kms-upgrade.md#base-os-image-upgrade)
-for an existing CVM. For migration, the provision response and verified recipient
-quote must establish the new device; do not substitute the recorded source device. A measured
-standby device remains a separate approval gate. No new CVM, app, instance or standby is
-guessed here; `dstack-app` must be added only from batch #1's verified deployment receipt.
+for an existing CVM. A measured standby device remains a separate approval gate. `dstack-app` is
+`0x44E5dc567AcC435D1e5a70e7A0d4C81c15e91514`, from the verified receipt of the Safe batch that
+deployed it on November 14, 2026 (PST).
 
 The baseline retains both gateway aliases because that is the stored/attested shape. Initial
 provisioning omits **only** `tproxy_enabled` on the wire, matching SDK 0.8.0's compatibility
@@ -104,72 +100,22 @@ jq --rawfile compose "$EVIDENCE/service.yml" \
 cmp "$NEW_ENV/provision.json" "$EVIDENCE/provision.json"
 ```
 
-This seed render is not a Safe approval. Freeze the exact migration release through closeout;
-Deploy replaces these fields with that release's import, service and restore-check bytes.
+This seed render is not a Safe approval. Deploy replaces these fields with the selected release's
+service and restore-check bytes.
 Every changed release or render input changes the approved full app-compose hashes.
 
-## T-1 public plans and provisioning
+## Move from Phala KMS
 
-The committed import/export files are **inert templates**: `T1_EXPORT_PUBLIC_KEY` and
-`T1_AGE_RECIPIENT` deliberately fail explicit migration rendering. Ordinary service renders
-do not read these plans. Fill them only from fresh verified public evidence, review/commit
-the public plans and rendered composes, and retain the runbook's private evidence locally.
+Production moved from the source app above to this one on November 14, 2026 (PST), with v0.13.14, by
+the encrypted logical copy of the database rehearsed on
+[staging](../../staging/topup-okms/README.md#move-from-phala-kms). The
+[export run](https://github.com/Phala-Network/phala-pay/actions/runs/43613072669) at 07:59 fenced the
+source, and the [final service](https://github.com/Phala-Network/phala-pay/actions/runs/43618161927)
+was deployed from 08:54 to 08:58. The transfer used the separate prefix
+`s3://phala-pay-production/production-okms1-migration`. The import's compose hash (`47ff45f7…`) must
+not be allowed on the DstackApp. The database keeps the
+[import's record](../../../../../docs/architecture.md#kms-application-change).
 
-| File / field | Current value | T-1 action |
-|---|---|---|
-| `migration-import.json` / `source_app_id` | Verified source app id above | Re-read source CVM and verify its service attestation |
-| `migration-import.json` / `export_public_key` | Filled November 14, 2026 (PST): `a70d6945…635f`, verified against v0.13.14 service compose `7ed97e22…` (Deploy run 43581474770) | Verify the nonce-challenged source admin export-key response |
-| Both plans / `object` | `s3://phala-pay-production/production-okms1-migration` | Recheck empty before this attempt; change both plans together for a new attempt |
-| `../topup/migration-export.json` / `recipient` | Filled November 14, 2026 (PST): `age1c6zy…us20h`, verified (`verify_key_evidence import`: app `44e5…1514`, compose `47ff45f7…`, OS `ec43cb8c…`, device `c4691f9c…`) | Verify the new import's public recipient quote after sealing/start |
-| `dstack-app` | `0x44E5dc567AcC435D1e5a70e7A0d4C81c15e91514` (batch #1, November 14, 2026 PST) | Add the address from KmsAuth's verified batch #1 deployment receipt |
-
-First upgrade the source service to the **same release as export** and verify it. The recorded
-source compose hash will change; use the fresh `OLD_COMPOSE_HASH`, `OLD_OS_HASH`, and the
-runbook's `admin` / `verify_key_evidence` helpers below. Keep production and staging evidence
-and app ids separate:
-
-```sh
-OLD_ENV=deploy/environments/phala-network/production/topup
-NEW_ENV=deploy/environments/phala-network/production/topup-okms
-OLD_CVM_ID=58cd45f5-da5c-42c9-80ca-6e825b5e8a94
-deploy/phala cvms get "$OLD_CVM_ID" --profile phala --json >"$EVIDENCE/old-cvm.json"
-OLD_APP_ID=$(jq -er '.app_id | ascii_downcase | ltrimstr("0x")' "$EVIDENCE/old-cvm.json")
-test "$OLD_APP_ID" = 2ed68f31bdcc5a914afaefbfb33e8fbbf7c4dcc1
-NONCE=$(openssl rand -hex 32)
-admin GET "/v1/admin/migration/export-key?nonce=$NONCE" >"$EVIDENCE/export-key.json"
-verify_key_evidence export "$EVIDENCE/export-key.json" "$OLD_APP_ID" \
-  "$OLD_COMPOSE_HASH" "$OLD_OS_HASH" "$NONCE"
-MIGRATION_OBJECT=s3://phala-pay-production/production-okms1-migration
-jq -n --arg source "$OLD_APP_ID" \
-  --arg key "$(jq -er .public_key "$EVIDENCE/export-key.json")" --arg object "$MIGRATION_OBJECT" \
-  '{migration_import:{source_app_id:$source,export_public_key:$key,object:$object}}' \
-  >"$NEW_ENV/migration-import.json"
-```
-
-After batch #1 and initial provisioning, retain the created CVM id and artifact even if the
-workflow's readiness step fails. Do not retry initial provisioning after creation succeeded.
-Import cannot boot unsealed: seal locally with CLI 1.3.1 (`envs update -e`) and the runbook's
-full plan-aware preflight, then inspect/start the CVM if stopped. Pending import has no full
-Cloud attestation and the public origin still serves the source. Verify the recipient's own
-quote **before export**; require full Cloud attestation **after import**. Use the runbook's
-separate acceptance steps rather than treating creation as acceptance.
-
-Once the new import's recipient is available, fill the source export template:
-
-```sh
-aws --endpoint-url "$AWS_ENDPOINT" s3 cp \
-  "${MIGRATION_OBJECT%/}/recipient.json" "$EVIDENCE/recipient.json"
-verify_key_evidence import "$EVIDENCE/recipient.json" "$NEW_APP_ID" \
-  "$IMPORT_HASH" "$(cat "$NEW_ENV/os-image-hash")"
-jq -n --arg recipient "$(jq -er .public_key "$EVIDENCE/recipient.json")" \
-  --arg object "$MIGRATION_OBJECT" \
-  '{migration_export:{recipient:$recipient,object:$object}}' >"$OLD_ENV/migration-export.json"
-deploy/render.sh --export --migration-export "$OLD_ENV/migration-export.json" \
-  --images images.json "$OLD_ENV" >"$EVIDENCE/export.yml"
-```
-
-Complete the [Base gateway routing precheck](../../../../runbooks/onchain-kms-migration.md#base-gateway-routing-precheck)
-before production T0. Prepare service/restore-check approvals and batch #3 revocations with the
-frozen release. Follow the runbook for fencing/export, import verification, DNS/TLS, immediate
-import-hash revocation and service closeout, merchant re-pinning, route resume and retention
-of the old CVM/storage for at least 30 days. This directory authorizes none of those live steps.
+The migration tool was removed after v0.16.0. That release is the last with the tool, its
+[runbook](https://github.com/Phala-Network/phala-pay/blob/v0.16.0/deploy/runbooks/onchain-kms-migration.md)
+and the [full record of this move](https://github.com/Phala-Network/phala-pay/blob/v0.16.0/deploy/environments/phala-network/production/topup-okms/README.md).

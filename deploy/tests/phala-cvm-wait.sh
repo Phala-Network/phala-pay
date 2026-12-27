@@ -137,10 +137,6 @@ output=$({ state updating true "$old"; state starting true "$new"; state running
     CVM_WAIT_SECONDS=30 wait_for cvm-1 "$old") || fail "a reboot interrupted convergence"
 [[ $(grep -c '::warning::Maintenance renewal failed' "$tmp/err") == 2 ]] || fail "missing renewal warnings"
 grep -q 'another deployment owns' "$tmp/err" || fail "missing startup conflict"
-export VARIANT=export
-{ state updating true "$old"; state stopped false "$new"; } | wait_for --unsealed cvm-1 "$old" >/dev/null ||
-    fail "export convergence failed"
-if grep -q 'Renewing' "$tmp/err"; then fail "attempted to renew on fenced exporter"; fi
 
 # A timeout rechecks the operation before requesting cancellation with the exact correlation ID.
 unset BASE_PAUSE_FILE
