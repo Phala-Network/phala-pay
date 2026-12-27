@@ -18,6 +18,10 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
 
 - The local restore drill is now a Python package: run `make restore-drill` instead of
   `deploy/local/restore-drill.sh`, which is gone. It is a repository test tool, not part of the kit.
+- The integration guide is now a [quickstart](docs/quickstart.md), a [guide](docs/integration.md), a
+  [reference](docs/integration-reference.md) and [Stripe receipts](docs/receipts.md). It corrects two
+  rules: a deposit names a quote, and carries its metadata, only when it completed that quote; and a
+  reversed deposit counts as zero, whatever amount it reports.
 
 ### Removed
 

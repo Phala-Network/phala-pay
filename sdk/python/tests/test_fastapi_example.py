@@ -178,7 +178,8 @@ def test_a_reversal_delivered_before_the_credit_nets_to_zero(
     _deliver(http, _credited())
     assert _balance(database) == 0
     with sqlite3.connect(database) as db:
-        assert db.execute("SELECT status, applied FROM deposits").fetchall() == [("reversed", 0)]
+        (stored,) = db.execute("SELECT snapshot FROM deposits").fetchone()
+    assert json.loads(stored)["status"] == "reversed"
 
 
 def test_a_reversal_after_the_credit_takes_it_back(
@@ -192,6 +193,16 @@ def test_a_reversal_after_the_credit_takes_it_back(
         _delivery("deposit.reversed", _event_id(4), status="reversed", amount_reversed=2500),
     )
     assert _balance(database) == 0
+
+
+def test_another_amount_keeps_the_first_credit_and_is_reported(
+    app: tuple[TestClient, list[httpx.Request], Path], caplog: pytest.LogCaptureFixture
+) -> None:
+    http, _, database = app
+    _deliver(http, _credited())
+    _deliver(http, _credited(2600))
+    assert _balance(database) == 2500
+    assert "not applied: valuation changed" in caplog.text
 
 
 def test_webhook_refuses_a_forged_delivery(
@@ -208,3 +219,14 @@ def test_webhook_refuses_a_forged_delivery(
     assert response.status_code == 400
     with sqlite3.connect(database) as db:
         assert db.execute("SELECT count(*) FROM balances").fetchone() == (0,)
+
+
+def test_the_quickstart_shows_the_example_files() -> None:
+    root = Path(__file__).resolve().parents[3]
+    quickstart = (root / "docs/quickstart.md").read_text()
+    for language, path in (
+        ("js", "sdk/examples/express_quickstart.mjs"),
+        ("python", "sdk/examples/fastapi_quickstart.py"),
+        ("tsx", "deploy/product/web/src/snippets/Quickstart.tsx"),
+    ):
+        assert f"```{language}\n{(root / path).read_text()}```" in quickstart, path

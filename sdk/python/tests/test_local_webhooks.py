@@ -1,8 +1,9 @@
 """`phala-pay listen` and `phala-pay trigger`, run as the command against a mocked service and a
-receiver that verifies: the FastAPI example, or `construct_event`."""
+receiver that verifies: the FastAPI examples, or `construct_event`."""
 
 from __future__ import annotations
 
+import importlib
 import json
 import sqlite3
 import sys
@@ -116,18 +117,28 @@ def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
     return world
 
 
-@pytest.fixture
-def balance(world: World) -> Callable[[], int]:
-    """The team's balance in the FastAPI example, which becomes the receiver."""
-    database = str(world.directory / "product.sqlite3")
-    app = TestClient(
-        create_app(PhalaPay(KEY, pins=local_pins()), database, chain_id=11155111, asset="pha")
-    )
+@pytest.fixture(params=["fastapi_app", "fastapi_quickstart"])
+def balance(
+    world: World, request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> Callable[[], int]:
+    """The team's balance in each FastAPI example, which becomes the receiver."""
+    if request.param == "fastapi_quickstart":
+        monkeypatch.setenv("PHALA_PAY_API_KEY", KEY)
+        monkeypatch.setenv("PHALA_PAY_PINS", encode_pins(local_pins()))
+        monkeypatch.delitem(sys.modules, "fastapi_quickstart", raising=False)
+        quickstart = importlib.import_module("fastapi_quickstart")
+        app = TestClient(quickstart.app)
+    else:
+        database = str(world.directory / "product.sqlite3")
+        pay = PhalaPay(KEY, pins=local_pins())
+        app = TestClient(create_app(pay, database, chain_id=11155111, asset="pha"))
     world.answer = lambda sent: app.post(
         sent.url.path, content=sent.content, headers=dict(sent.headers)
     )
 
     def read() -> int:
+        if request.param == "fastapi_quickstart":
+            return int(quickstart.balances.get("team-42", 0))
         with sqlite3.connect(database) as db:
             row = db.execute("SELECT amount FROM balances WHERE team = 'team-42'").fetchone()
         return 0 if row is None else int(row[0])

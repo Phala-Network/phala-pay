@@ -198,7 +198,7 @@ in-memory queue (256 entries, 15 min TTL); overflow dropped.
 SDK: `@phala/pay` gains `submitTransaction(...)`; `payWithWallet` (`sdk/js/src/wallet.ts`) calls
 it when `writeContract` resolves, so `@phala/pay-react` Checkout needs no change;
 `@phala/pay-server` gains `quotes.submitTransaction` and `depositAddresses.submitTransaction`.
-Documented in `docs/integration.md` §1 and the reference.
+Documented in `docs/integration.md` and `docs/integration-reference.md`.
 
 A hint record is a dual-verified positive fact at the route's confirmation: it can only hold a
 quote open or refuse a cancel, never produce a negative conclusion. Later fast discovery and
@@ -569,7 +569,7 @@ its own persisted UTC-day budget (production 100/chain, staging 10) before RPC. 
 admission; restart/restore retain it. The one-address read pass reuses the same filtering and
 provisional pipeline, never advances the normal cursor, and adds no verify calls. Exhaustion
 silently leaves normal discovery running. Actual `workload="quote_check"` calls remain in the
-provider quota tallies. See [the merchant endpoint](../integration.md#on-demand-quote-checks).
+provider quota tallies. See [the merchant endpoint](../integration-reference.md#timing-and-discovery).
 
 Hint readiness, task budgets and confirmations still apply. Already unresolved deposits follow
 the age-dependent recheck cadence; later-day evidence can wait up to an hour for the next check.

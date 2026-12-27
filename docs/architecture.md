@@ -1490,7 +1490,7 @@ generated from and the reference is built from, and `openapi.admin.json`, the op
 are also served (`/openapi.json`, `/openapi.admin.json`). The SDKs (`phala-pay` for Python,
 `@phala/pay-server` for JavaScript) verify webhooks, recompute addresses from the merchant's pins, build
 sweeps offline, and export an account; they ship with a runnable integration example
-(`sdk/examples/fastapi_app.py`) and a versioning and deprecation policy (integration guide §5.9).
+(`sdk/examples/fastapi_app.py`) and a versioning and deprecation policy (docs/integration-reference.md, "Versioning").
 Integrators build against production test mode (Sepolia routes, test keys); the local sandbox
 (`make sandbox-local`, `deploy/sandbox`) scripts happy, late, under, over, and rejected payments.
 
