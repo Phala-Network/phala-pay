@@ -15,6 +15,7 @@ import {
   getTrust,
   markRefundPaid,
   isTerminalApiError,
+  refundsTotal,
   type Selection,
 } from "./api.js";
 
@@ -110,8 +111,14 @@ export function useTimeline(selection: Selection | null) {
         return timeline.events.some((event) => event.type === "deposit.reversed") ? false : TIMELINE_INTERVAL_MS;
       }
       if (timeline?.deposit?.status === "credited" && timeline.deposit.swept) {
-        return timeline.steps.some((step) => step.key === "webhook_received" && step.state === "current")
-          ? TIMELINE_INTERVAL_MS : false;
+        const { deposit, ledger, refunds, steps } = timeline;
+        // As for a reversal, a refund is followed until its webhook has reached the product. The
+        // deposit is read before its refunds, so one may have succeeded in between.
+        const waiting =
+          steps.some((step) => step.key === "webhook_received" && step.state === "current") ||
+          refundsTotal(refunds, "succeeded") > BigInt(deposit.amount_refunded_atomic) ||
+          (ledger !== null && (ledger.product?.snapshot?.amount_refunded ?? 0) < ledger.amount_refunded);
+        return waiting ? TIMELINE_INTERVAL_MS : false;
       }
       if (timeline?.deposit === null && timeline.sent === null && timeline.quote !== null) {
         if (timeline.quote.status === "canceled") {

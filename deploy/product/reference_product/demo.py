@@ -447,18 +447,9 @@ class DemoConsole:
         amount = request.get("amount")
         if type(amount) is not int or not MIN_AMOUNT <= amount <= MAX_AMOUNT:
             return _json(HTTPStatus.BAD_REQUEST, {"code": "amount_invalid"})
-        # Older clients omit the key and get a fresh attempt for each request.
-        if "idempotency_key" in request:
-            key = request["idempotency_key"]
-            if not isinstance(key, str) or not re.fullmatch(
-                r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", key, re.I
-            ):
-                return _json(HTTPStatus.BAD_REQUEST, {"code": "idempotency_key_invalid"})
-            # The service shares one merchant key across visitors. Scope the SDK's UUID
-            # to this workspace and let the service check the body on replay.
-            attempt = uuid.uuid5(uuid.UUID(key), account)
-        else:
-            attempt = uuid.uuid4()
+        attempt = _attempt(account, request)
+        if attempt is None:
+            return _json(HTTPStatus.BAD_REQUEST, {"code": "idempotency_key_invalid"})
         # A token on a network the product offers, as the service's quote request names both.
         chain_id, asset = request.get("chain_id"), request.get("asset")
         offered = {
@@ -803,6 +794,9 @@ class DemoConsole:
             return _json(HTTPStatus.BAD_REQUEST, {"code": "destination_address_invalid"})
         if not isinstance(amount, str) or not ATOMIC.fullmatch(amount):
             return _json(HTTPStatus.BAD_REQUEST, {"code": "amount_atomic_invalid"})
+        attempt = _attempt(account, request)
+        if attempt is None:
+            return _json(HTTPStatus.BAD_REQUEST, {"code": "idempotency_key_invalid"})
         with self.recorder.capture() as calls:
             deposit = self._service().deposits.retrieve(deposit_id)
             if deposit.client_reference_id != account:
@@ -811,9 +805,11 @@ class DemoConsole:
                 deposit=deposit_id,
                 destination_address=destination,
                 amount_atomic=int(amount),
-                idempotency_key=str(uuid.uuid4()),
+                idempotency_key=str(attempt),
                 metadata={"workspace": account},
             )
+        # After the service's commit: if this fails, the browser's retry replays the refund and
+        # records it here.
         with self.ledger.transaction() as db:
             db.execute(
                 "INSERT OR IGNORE INTO demo_refunds (id, account, deposit, created) "
@@ -1168,6 +1164,21 @@ def _take[T](items: Iterator[T], limit: int) -> Iterator[T]:
 
 def _block_time_expiry(key: tuple[int, str], value: tuple[int, int] | None, now: float) -> float:
     return float("inf") if value is not None else now + 30
+
+
+def _attempt(account: str, request: dict[str, Any]) -> uuid.UUID | None:
+    """The service's idempotency key for the browser's: `None` for an invalid one. The service
+    shares one merchant key across visitors, so the browser's UUID is scoped to its workspace, and
+    the service checks the body on replay. Older clients omit the key and get a fresh attempt for
+    each request."""
+    if "idempotency_key" not in request:
+        return uuid.uuid4()
+    key = request["idempotency_key"]
+    if not isinstance(key, str) or not re.fullmatch(
+        r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", key, re.I
+    ):
+        return None
+    return uuid.uuid5(uuid.UUID(key), account)
 
 
 def _cookie_account(header: str) -> str | None:

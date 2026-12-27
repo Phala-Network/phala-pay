@@ -991,6 +991,116 @@ test("a reversed deposit keeps polling while the reversal's webhook has not arri
   await expectNoTimelineRequests(page, 3 * TIMELINE_INTERVAL_MS);
 });
 
+/** A swept 80 PHA deposit credited $20.00, with these refunds; the service has refunded `refunded` PHA of it. */
+function refundedTimeline(refunds: Timeline["refunds"], refunded: bigint, ledger: Timeline["ledger"] = null): Timeline {
+  const { deposit, ...timeline } = depositTimeline("reversed", []);
+  if (deposit === null) throw new Error("the timeline has no deposit");
+  const share = { amount_refunded_atomic: parseEther(String(refunded)).toString(), amount_refunded: Number(refunded) * 25 };
+  return {
+    ...timeline, refunds, ledger,
+    deposit: { ...deposit, ...share, status: "credited", final: true, swept: true, amount_reversed: 0 },
+    steps: [{ key: "webhook_received", state: "complete", at: 1, details: [] }],
+  };
+}
+
+function refundOf(index: number, status: Timeline["refunds"][number]["status"], amount: string): Timeline["refunds"][number] {
+  return {
+    id: `re_${String(index).padStart(32, "0")}`, status, amount_atomic: parseEther(amount).toString(),
+    destination_address: env("PAYER_ADDRESS"), treasury: env("TREASURY"), transaction_hash: null, receipt_log_index: null,
+    failure_reason: null, failure_explanation: null, created: 1, transfer: null,
+  };
+}
+
+test("a swept payment keeps polling until its refund's webhook arrives", async ({ page }) => {
+  let refunded = 0n;
+  let applied = 0;
+  await page.clock.install();
+  await page.route("**/api/quotes/*", async (route) => {
+    await route.fulfill({
+      json: refundedTimeline([refundOf(1, "succeeded", "20")], refunded, {
+        status: "credited", amount: 2000, amount_refunded: Number(refunded) * 25, amount_reversed: 0,
+        nets_to: 2000 - Number(refunded) * 25,
+        product: {
+          status: "accepted", reason: null, credit: 2000, net: 2000 - applied, bonus: 0, adjustments: [],
+          snapshot: { status: "credited", amount_refunded: applied, amount_reversed: 0 },
+        },
+      }),
+      headers: { "access-control-allow-origin": new URL(env("SITE_URL")).origin, "access-control-allow-credentials": "true" },
+    });
+  });
+  await page.goto(new URL("#demo", env("SITE_URL")).href);
+  const product = page.getByRole("region", { name: "Customer view" });
+  await product.getByRole("button", { name: PAY }).click();
+  const scenes = page.getByRole("complementary", { name: "Your backend" });
+  await openTab(scenes, "Refunds");
+  await expect(scenes.getByTestId("console-net")).toContainText("$20.00");
+  await expect(product.getByRole("tab", { name: "QR code", exact: true })).toBeVisible();
+  expect(await refetchTimeline(page)).toBe(200);
+  const poll = async () => {
+    const status = waitForTimelineStatus(page);
+    await page.clock.runFor(TIMELINE_INTERVAL_MS);
+    expect(await status).toBe(200);
+  };
+  // The deposit was read just before its refund succeeded; then the product has not heard of it.
+  await poll();
+  refunded = 20n;
+  await poll();
+  await expect(scenes.getByTestId("nets-to")).toHaveText("$15.00");
+  applied = 500;
+  await poll();
+  await expect(scenes.getByTestId("console-net")).toContainText("$15.00");
+  await expectNoTimelineRequests(page, 3 * TIMELINE_INTERVAL_MS);
+});
+
+test("a refund: at most what is not reserved, and a retry of a lost or refused answer", async ({ page }) => {
+  let refunds = [refundOf(1, "pending", "30"), refundOf(2, "succeeded", "20"), refundOf(3, "failed", "10"), refundOf(4, "canceled", "10")];
+  const headers = { "access-control-allow-origin": new URL(env("SITE_URL")).origin, "access-control-allow-credentials": "true" };
+  await page.route("**/api/quotes/*", (route) => route.fulfill({ json: refundedTimeline(refunds, 20n), headers }));
+  const keys: string[] = [];
+  await page.route("**/api/refunds", async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    keys.push((route.request().postDataJSON() as { idempotency_key: string }).idempotency_key);
+    // Lost, still running, refused, then declared.
+    if (keys.length === 1) return route.abort();
+    if (keys.length === 2) return route.fulfill({ status: 409, json: { code: "idempotency_key_in_use" }, headers });
+    if (keys.length === 3) return route.fulfill({ status: 400, json: { code: "amount_too_large" }, headers });
+    return route.fulfill({ json: { refund: refundOf(5, "pending", "25") }, headers });
+  });
+  await page.goto(new URL("#demo", env("SITE_URL")).href);
+  await page.getByRole("region", { name: "Customer view" }).getByRole("button", { name: PAY }).click();
+  const scenes = page.getByRole("complementary", { name: "Your backend" });
+  await openTab(scenes, "Refunds");
+  const form = scenes.getByRole("form", { name: "Declare a refund" });
+  const amount = form.getByLabel(/^Amount/);
+  const declare = form.getByRole("button", { name: "Declare refund" });
+  // 80 PHA less the 20 refunded and the 30 a pending refund reserves.
+  await expect(amount).toHaveAccessibleDescription(/^At most 30 PHA, to the payer's address/);
+  await amount.fill("31");
+  await declare.click();
+  await expect(form).toContainText("Enter at most 30 PHA.");
+  expect(keys).toHaveLength(0);
+  await amount.fill("25");
+  for (const answer of ["network error", "idempotency_key_in_use", "amount_too_large"]) {
+    await declare.click();
+    await expect(form).toContainText(`Could not declare the refund: ${answer}.`);
+  }
+  await declare.click();
+  await expect(amount).toHaveValue("");
+  await amount.fill("25");
+  await declare.click();
+  await expect(amount).toHaveValue("");
+  // One request until its outcome is known; a refused or declared refund ends it.
+  expect(keys).toHaveLength(5);
+  expect(keys[1]).toBe(keys[0]);
+  expect(keys[2]).toBe(keys[0]);
+  expect(new Set(keys).size).toBe(3);
+
+  // The timeline lists the newest 20 refunds: older ones may reserve more, so no maximum is named.
+  refunds = Array.from({ length: 20 }, (_, index) => refundOf(index + 1, "canceled", "20"));
+  expect(await refetchTimeline(page)).toBe(200);
+  await expect(amount).toHaveAccessibleDescription(/^To the payer's address/);
+});
+
 test("a quote: locked price, metadata, the merchant's sweep, and refunds that succeed, fail, or are canceled", async ({
   page,
   context,

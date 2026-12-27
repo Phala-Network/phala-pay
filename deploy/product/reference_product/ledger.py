@@ -279,8 +279,9 @@ class DepositView:
 
     def contribution(self, credited: int) -> int:
         """What a credit of `credited` cents nets to: less the claw-backs while the deposit is
-        `credited` or `reversed` (a reversal takes back all of it), nothing otherwise."""
-        if self.status not in ("credited", "reversed"):
+        `credited`, nothing otherwise. A reversal takes back all of it, whatever amount it
+        reports, as the SDK's `deposit_net_amount` has it."""
+        if self.status != "credited":
             return 0
         return max(0, credited - self.amount_refunded - self.amount_reversed)
 
