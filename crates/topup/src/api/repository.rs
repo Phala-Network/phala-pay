@@ -12,6 +12,7 @@ use chrono::{DateTime, Utc};
 use serde_json::Value;
 use sqlx::postgres::PgRow;
 use sqlx::{Acquire, FromRow, PgPool, Postgres, Row};
+use topup_adapters::http_signature::MAX_CLOCK_SKEW_SECONDS;
 use topup_core::money::AtomicAmount;
 use topup_core::refund::{RefundDeposit, refund_eligibility};
 use topup_core::route::RouteFile;
@@ -31,28 +32,43 @@ use super::models::{
     ReconciliationBlockReport, RouteDailyReport,
 };
 
-/// Records a verified request signature exactly once within the acceptance window.
+/// Records a verified request signature exactly once within the acceptance window. The window is
+/// checked again here, by the database clock, since reading the body took time. Records outlive it
+/// by five minutes, far longer than a request may run, so no cleanup can remove the record of a
+/// signature that an insert still accepts.
 pub async fn record_signature(
     pool: &PgPool,
     signature: &VerifiedSignature,
 ) -> Result<(), ApiError> {
     let mut transaction = pool.begin().await?;
-    sqlx::query("DELETE FROM seen_signatures WHERE created < now() - interval '5 minutes'")
+    sqlx::query("DELETE FROM seen_signatures WHERE created < now() - interval '10 minutes'")
         .execute(&mut *transaction)
         .await?;
-    let inserted = sqlx::query(
+    // `clock_timestamp()`, not the transaction's start: the cleanup above may have waited.
+    let (fresh, inserted): (bool, bool) = sqlx::query_as(
         r#"
-        INSERT INTO seen_signatures (kid, signature_hash, created)
-        VALUES ($1, $2, $3)
-        ON CONFLICT DO NOTHING
+        WITH freshness AS MATERIALIZED (
+            SELECT abs(floor(extract(epoch FROM clock_timestamp()))
+                       - extract(epoch FROM $3::timestamptz)) <= $4 AS fresh
+        ), inserted AS (
+            INSERT INTO seen_signatures (kid, signature_hash, created)
+            SELECT $1, $2, $3 FROM freshness WHERE fresh
+            ON CONFLICT DO NOTHING
+            RETURNING 1
+        )
+        SELECT fresh, EXISTS (SELECT 1 FROM inserted) FROM freshness
         "#,
     )
     .bind(&signature.kid)
     .bind(signature.signature_hash.as_slice())
     .bind(signature.created)
-    .execute(&mut *transaction)
+    .bind(i64::try_from(MAX_CLOCK_SKEW_SECONDS).map_err(|_| ApiError::internal())?)
+    .fetch_one(&mut *transaction)
     .await?;
-    if inserted.rows_affected() == 0 {
+    if !fresh {
+        return Err(ApiError::unauthorized());
+    }
+    if !inserted {
         return Err(ApiError::signature_replayed());
     }
     transaction.commit().await?;

@@ -1,6 +1,7 @@
 import { bindQuoteSubmission } from "./transactions.js";
 import { followSignal, trimTrailingSlashes, withRequestSignal } from "./request.js";
 import { getAddress, isAddress, isAddressEqual } from "viem";
+import { quoteTransfer } from "./payment.js";
 import { parseClientQuote, quoteIdFromClientSecret, type ClientQuote } from "./quote.js";
 
 /**
@@ -13,8 +14,8 @@ import { parseClientQuote, quoteIdFromClientSecret, type ClientQuote } from "./q
  *   payment that will not be credited;
  * - `reversed` when a credited payment's transaction left the chain before finality;
  * - `expired` or `canceled` without a payment;
- * - `error` when the client secret is not valid, or the quote's address is not the one your
- *   backend expects (`address_mismatch`): nothing is shown to pay.
+ * - `error` when the client secret is not valid, or the quote's address or `payment_uri` does not
+ *   pay the address your backend expects (`address_mismatch`): nothing is shown to pay.
  */
 export type CheckoutStatus =
   | "loading"
@@ -176,7 +177,8 @@ export interface RetrieveQuoteOptions {
 /**
  * Reads a quote's public view once, as Stripe.js's `retrievePaymentIntent(clientSecret)` does.
  * Rejects with a `CheckoutError`: `invalid_client_secret` for an unknown quote or secret,
- * `address_mismatch` for a quote whose address is not `expectedAddress`.
+ * `address_mismatch` for a quote whose address is not `expectedAddress`, or whose `payment_uri`
+ * does not request the quote's own payment to it.
  */
 export async function retrieveQuote(options: RetrieveQuoteOptions): Promise<ClientQuote> {
   const quoteId = quoteIdFromClientSecret(options.clientSecret);
@@ -204,6 +206,16 @@ export async function retrieveQuote(options: RetrieveQuoteOptions): Promise<Clie
         "address_mismatch",
         "the quote's address is not the one the merchant expects",
         { status: response.status },
+      );
+    }
+    try {
+      // The QR code shows `payment_uri` as it is, so it must state the same payment.
+      quoteTransfer(quote);
+    } catch (cause) {
+      throw new CheckoutError(
+        "address_mismatch",
+        "the quote's payment_uri does not match the quote",
+        { cause, status: response.status },
       );
     }
     return quote;

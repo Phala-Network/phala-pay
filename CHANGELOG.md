@@ -20,12 +20,50 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
   new schema, so a backup taken after the upgrade restores only with this release, not v0.15.0; roll
   the binary back after the restore if needed. This holds for every release that adds a migration.
 
+### Changed
+
+- An undelivered `webhook_endpoint.test` event stops after 8 failed attempts, about an hour, instead
+  of being retried forever. Every other event is still retried until it is delivered.
+- One account's webhook deliveries use at most half of a delivery worker's 32 slots, and free slots
+  go first to the account with the fewest deliveries in flight.
+
 ### Removed
 
 - The `20261227000000` migration drops five database tables that no release since v0.10.0 reads or
   writes: `rpc_config_acceptances`, `rpc_member_validations`, `rpc_watermarks`, `rpc_role_bindings`
   and `scan_address_sweeps`. The compatibility floor rises to `20261113000000`, so going
   below v0.13.6 requires restoring a backup taken before the upgrade to v0.13.6.
+
+### Fixed
+
+- One account's slow webhook endpoints can no longer hold every delivery slot and delay the
+  deliveries of other accounts.
+- A `confirmed` deposit whose transaction the finality watch finds missing is no longer credited
+  while that is unresolved. It is credited once both providers show it final, or reversed.
+- The daily Base governance check covers the last 49 hours by block timestamps. It assumed 2-second
+  blocks, so with 200 ms blocks it covered only the last 2.5 hours. It also fails when it cannot
+  read the whole window. After upgrading, scan once from the last block you reviewed
+  ([runbook](deploy/runbooks/onchain-kms-upgrade.md)).
+
+### Security
+
+- The admin API checks a request's signature before it reads the body, and at most 64
+  transaction-hint bodies are read at once, so slow unauthenticated senders cannot use up the
+  concurrent request limit. Past 64, a hint is answered `503 unavailable` with `Retry-After: 1`, as
+  over the limit of 256 requests.
+- An admin signature that expires while the request body arrives is refused, and its replay record is
+  kept five minutes past its expiry. Admin requests that repeat `Content-Digest`, `Signature-Input`,
+  `Signature` or `Idempotency-Key` are refused with the same `401`.
+
+### JS SDK (`@phala/pay`, `@phala/pay-react`, `@phala/pay-server`)
+
+#### Security
+
+- `@phala/pay` and `@phala/pay-react`: a quote whose `payment_uri` does not request the quote's
+  amount to its address on its chain fails with `address_mismatch`, and the checkout shows nothing to
+  pay. The QR code used to show such a `payment_uri` unchecked.
+- `parseTransferUri`, `quoteTransfer` and `depositAddressTransfer` refuse a `payment_uri` that repeats
+  a parameter or has any besides `address` and `uint256`, which a wallet could read differently.
 
 ## [0.15.0] - 2026-12-24
 

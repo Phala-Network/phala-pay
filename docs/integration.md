@@ -421,7 +421,8 @@ treasury, shows another address, or has no pinned treasury for its chain, so a u
 address you did not derive. A Node
 backend does the same with `verifyQuoteAddress(pins, quote)` from `@phala/pay-server/helpers`, which
 returns the address. Pass the recomputed address to the page as `<Checkout expectedAddress>`,
-which fails closed on any other. You need no address records of your own to credit:
+which fails closed on any other, and on a `payment_uri` that does not request exactly the quote's
+amount to it on its chain. You need no address records of your own to credit:
 `deposit.credited` carries the deposit, which names the customer (`client_reference_id`) and the
 quote (`quote`) only when that deposit consumed its window. Other payments carry no quote.
 
@@ -1314,7 +1315,8 @@ Standard Webhooks, not `Stripe-Signature`, because you hold only the service's p
 - Answer `2xx` only after the credit and the event are durably stored. Anything else, a
   redirect (never followed), or no answer within 20 s is retried with full-jitter backoff whose
   ceiling starts at 30 s and doubles to 1 h, until delivered; a `429` or `503` with
-  `Retry-After` (seconds or an HTTP date) waits at least that long, up to 1 h. An endpoint is never disabled for
+  `Retry-After` (seconds or an HTTP date) waits at least that long, up to 1 h. Only a
+  `webhook_endpoint.test` event stops after 8 failed attempts; send another. An endpoint is never disabled for
   failing, so a credit is never dropped. While your endpoint keeps failing it is probed about once
   an hour, one event at a time; once it answers `2xx` its backlog is delivered. Answer `410 Gone`
   only to stop deliveries for good: it disables the endpoint at once (`disabled_reason: "gone"`)

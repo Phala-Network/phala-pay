@@ -67,9 +67,9 @@ export function verifyProviderEvent(attestation, expected) {
   const provider = JSON.parse(Buffer.from(payload, 'hex').toString('utf8'));
   requireThat(provider.name === 'kms' && provider.id === expected, 'key-provider event differs from Base KMS identity');
 }
-export async function client() {
+export async function client(retry = {retryCount: 2}) {
   const rpc = process.env.BASE_RPC_URL || 'https://base-rpc.publicnode.com';
-  const c = createPublicClient({transport: http(rpc, {timeout: 20000, retryCount: 2})});
+  const c = createPublicClient({transport: http(rpc, {timeout: 20000, ...retry})});
   requireThat(await c.getChainId() === 8453, 'RPC must be Base (8453)');
   return c;
 }
@@ -150,18 +150,43 @@ export const kmsEvents = ['OwnershipTransferred(address,address)', 'Upgraded(add
   'GatewayAppIdSet(string)', 'OsImageHashAdded(bytes32)',
   'OsImageHashRemoved(bytes32)', 'KmsAggregatedMrAdded(bytes32)', 'KmsAggregatedMrRemoved(bytes32)',
   'AppImplementationSet(address)', 'KmsInfoSet(bytes)', 'KmsDeviceAdded(bytes32)', 'KmsDeviceRemoved(bytes32)'];
+// Two daily intervals plus an hour, so one late or skipped daily run leaves no gap.
+export const monitorWindowSeconds = 49n * 3600n;
+// The newest finalized block, which every replica behind a public RPC can serve logs for.
+export async function monitorHead(c, now = Math.floor(Date.now() / 1000)) {
+  const head = await c.getBlock({blockTag: 'finalized'});
+  requireThat(head.number != null, 'missing Base block number');
+  // An older head means a stuck or lagging RPC: the scan would miss the newest events.
+  requireThat(BigInt(now) - head.timestamp <= 3600n, `Base finalized block ${head.number} is over an hour old`);
+  return head;
+}
+// A block at least `seconds` older than `head`, by timestamps alone: block times change. Each step
+// back is sized by the pace observed so far, as keyless RPCs refuse the archive reads of a bisection.
+export async function windowStart(c, head, seconds = monitorWindowSeconds) {
+  for (let distance = 2000n; distance < head.number;) {
+    const block = await c.getBlock({blockNumber: head.number - distance});
+    const elapsed = head.timestamp - block.timestamp;
+    if (elapsed >= seconds) return block.number;
+    requireThat(elapsed > 0n, `Base block ${block.number} is not older than block ${head.number}`);
+    // One percent beyond the estimate, so a slightly faster stretch does not need many more steps.
+    distance = distance * seconds * 101n / (elapsed * 100n) + 1n;
+  }
+  return 0n;
+}
 export async function monitor(c, apps, from, to) {
-  const targets = [[config.kms_auth, kmsEvents], ...apps.map(app => [address(app), appEvents])];
+  requireThat(from >= 0n && from <= to, `monitor range ${from}..${to} is empty`);
+  const targets = [address(config.kms_auth), ...apps.map(address)];
+  const names = [...new Set([...kmsEvents, ...appEvents])];
   const events = [];
-  // Public Base RPCs cap log ranges: bounded chunks, no indexer/API key required.
-  for (const [target, names] of targets) {
-    for (let start = from; start <= to; start += 2000n) {
-      const logs = await c.request({method: 'eth_getLogs', params: [{address: target,
-        fromBlock: `0x${start.toString(16)}`, toBlock: `0x${(start + 1999n < to ? start + 1999n : to).toString(16)}`,
-        topics: [names.map(toEventSelector)]}]});
-      events.push(...logs.map(log => ({address: target, event: names.find(name => toEventSelector(name) === log.topics[0]),
-        block: String(log.blockNumber), transaction_hash: log.transactionHash, topics: log.topics, data: log.data})));
-    }
+  // Public Base RPCs cap log ranges: bounded chunks, no indexer/API key required. One request per
+  // chunk covers every target. Any chunk that still fails after its retries fails the whole scan.
+  for (let start = from; start <= to; start += 2000n) {
+    const logs = await c.request({method: 'eth_getLogs', params: [{address: targets,
+      fromBlock: `0x${start.toString(16)}`, toBlock: `0x${(start + 1999n < to ? start + 1999n : to).toString(16)}`,
+      topics: [names.map(toEventSelector)]}]});
+    requireThat(Array.isArray(logs), `no log result from block ${start}`);
+    events.push(...logs.map(log => ({address: address(log.address), event: names.find(name => toEventSelector(name) === log.topics[0]),
+      block: String(log.blockNumber), transaction_hash: log.transactionHash, topics: log.topics, data: log.data})));
   }
   return {from_block: String(from), to_block: String(to), events};
 }
@@ -207,10 +232,11 @@ async function main([command, ...args]) {
     }
     case 'deployment': console.log(await deployment(await client(), ...args)); break;
     case 'monitor': {
-      const c = await client();
-      const to = await c.getBlockNumber();
-      const from = args[0] ? BigInt(args[0]) : to > 45000n ? to - 45000n : 0n;
-      const report = await monitor(c, args.slice(1), from, to);
+      // Hundreds of sequential public reads: wait out rate limits for about a minute per request.
+      const c = await client({retryCount: 6, retryDelay: 1000});
+      const head = await monitorHead(c);
+      const from = args[0] ? BigInt(args[0]) : await windowStart(c, head);
+      const report = await monitor(c, args.slice(1), from, head.number);
       console.log(JSON.stringify(report));
       if (report.events.length) process.exitCode = 1;
       break;

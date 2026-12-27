@@ -753,6 +753,107 @@ async fn resolved_unresolved_entries_remain_in_the_rolling_window_until_twenty_f
     .await
 }
 
+/// A confirmed deposit the watcher finds missing before its credit is neither claimed nor credited
+/// until the watcher proves its transfer final.
+#[tokio::test]
+async fn a_confirmed_deposit_found_missing_is_credited_only_after_it_is_final() -> Result<()> {
+    with_database(|context| {
+        Box::pin(async move {
+            let pool = &context.app_pool;
+            let address = setup(pool).await?;
+            let id = insert(pool, address, 1, 20).await?;
+            let now = DateTime::from_timestamp(1_700_000_000, 0).context("clock")?;
+            sqlx::query(
+                "UPDATE deposits SET state='confirmed',reason=NULL,credit_minor=1,next_attempt_at=$2 \
+                 WHERE id=$1",
+            )
+            .bind(id)
+            .bind(now)
+            .execute(pool)
+            .await?;
+            let watch = |chain: ScriptedChain| {
+                FinalityWatch::single(
+                    pool.clone(),
+                    Arc::default(),
+                    CHAIN_ID,
+                    chain.clone(),
+                    chain,
+                )
+            };
+            let credit = async |token: Uuid| -> Result<db::ApplyTransitionResult> {
+                let mut transaction = pool.begin().await?;
+                let result = db::apply_transition(
+                    &mut transaction,
+                    &topup::routes::RouteSet::default(),
+                    id,
+                    DepositState::Confirmed,
+                    token,
+                    db::TransitionUpdate {
+                        transition: topup_core::deposit::next(
+                            DepositState::Confirmed,
+                            &topup_core::deposit::StepOutcome::Advance,
+                        )?,
+                        rejection_reason: None,
+                        attempt: 0,
+                        next_attempt_at: now,
+                    },
+                    db::TransitionWrites {
+                        evidence: &serde_json::json!({}),
+                        effects: &db::TransitionEffects::default(),
+                        outbox_events: &[],
+                        checked_at: now,
+                    },
+                )
+                .await?;
+                if result == db::ApplyTransitionResult::Applied {
+                    transaction.commit().await?;
+                } else {
+                    transaction.rollback().await?;
+                }
+                Ok(result)
+            };
+
+            let missing = watch(scripted(BTreeSet::new()));
+            ensure!(missing.watch_once_at(CHAIN_ID, now).await?.watched == 1);
+            ensure!(first_unresolved(pool, id).await? == Some(now));
+            let later = now + TimeDelta::seconds(60);
+            ensure!(
+                db::claim_deposit_at(pool, Uuid::new_v4(), later)
+                    .await?
+                    .is_none(),
+                "claimed a deposit known to be missing"
+            );
+            // A worker that already holds the deposit is refused by the credit itself.
+            let token = Uuid::new_v4();
+            sqlx::query("UPDATE deposits SET lease_token=$2,lease_until=$3 WHERE id=$1")
+                .bind(id)
+                .bind(token)
+                .bind(later)
+                .execute(pool)
+                .await?;
+            ensure!(credit(token).await? == db::ApplyTransitionResult::Unresolved);
+            let stored = db::get_deposit(pool, id).await?.context("deposit")?;
+            ensure!(stored.state == DepositState::Confirmed);
+            db::release_deposit_lease(pool, id, token).await?;
+
+            let included = watch(scripted(BTreeSet::from([hash_for_index(1)])));
+            ensure!(included.watch_once_at(CHAIN_ID, later).await?.finalized == 1);
+            // The release above made it due at the wall clock.
+            let token = Uuid::new_v4();
+            ensure!(
+                db::claim_deposit(pool, token).await?.map(|deposit| deposit.id) == Some(id),
+                "a resolved deposit is claimed again"
+            );
+            ensure!(credit(token).await? == db::ApplyTransitionResult::Applied);
+            let stored = db::get_deposit(pool, id).await?.context("deposit")?;
+            ensure!(stored.state == DepositState::Credited);
+            ensure!(first_unresolved(pool, id).await? == Some(now));
+            Ok(())
+        })
+    })
+    .await
+}
+
 #[tokio::test]
 async fn old_final_detected_absence_keeps_s_until_fresh_terminal_proof() -> Result<()> {
     with_database(|context|Box::pin(async move {

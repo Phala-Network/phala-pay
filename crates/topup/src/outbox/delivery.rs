@@ -28,11 +28,14 @@ const MAX_POSTGRES_INTERVAL_SECONDS: u64 = i32::MAX as u64;
 const MAX_ENDPOINTS_PER_PASS: i64 = 1000;
 /// The longest `Retry-After` a delivery honors: the backoff's own ceiling, an hour.
 const MAX_RETRY_AFTER: Duration = Duration::from_secs(60 * 60);
+/// Attempts of a `webhook_endpoint.test` event, about an hour of backoff: it only checks a
+/// receiver, and the merchant can send another.
+const MAX_TEST_ATTEMPTS: i32 = 8;
 
 /// Runtime limits for the webhook delivery loop.
 #[derive(Clone, Debug)]
 pub struct DeliveryConfig {
-    /// Deliveries in flight at once, across endpoints.
+    /// Deliveries in flight at once, across endpoints; one account gets at most half of them.
     pub max_in_flight: usize,
     /// Deliveries in flight at once to one endpoint (design §11: 4).
     pub endpoint_concurrency: usize,
@@ -105,6 +108,34 @@ struct ClaimedEvent {
     claim_until: DateTime<Utc>,
 }
 
+impl ClaimedEvent {
+    fn receiver(&self) -> Receiver {
+        (self.endpoint_id, self.scope.account_id())
+    }
+}
+
+/// An endpoint and the account it belongs to.
+type Receiver = (Uuid, Uuid);
+
+/// Deliveries in flight, by endpoint and by account.
+#[derive(Clone, Debug, Default)]
+struct Busy {
+    endpoints: HashMap<Uuid, usize>,
+    accounts: HashMap<Uuid, usize>,
+}
+
+impl Busy {
+    fn add(&mut self, (endpoint, account): Receiver) {
+        *self.endpoints.entry(endpoint).or_default() += 1;
+        *self.accounts.entry(account).or_default() += 1;
+    }
+
+    fn release(&mut self, (endpoint, account): Receiver) {
+        release(&mut self.endpoints, endpoint);
+        release(&mut self.accounts, account);
+    }
+}
+
 /// What one attempt came to.
 /// What one attempt says about its endpoint.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -158,15 +189,17 @@ impl Outcome {
 /// PostgreSQL-backed Standard Webhooks sender of one mode's events.
 ///
 /// Test and live events have separate workers (design §9), so test traffic cannot delay live
-/// deliveries. Deliveries run concurrently, at most `endpoint_concurrency` to one endpoint, and
-/// free slots are shared round-robin across the endpoints with due deliveries, so a slow endpoint
-/// holds only its own slots and never delays another (design §11). No database connection is held
+/// deliveries. Deliveries run concurrently, at most `endpoint_concurrency` to one endpoint and half
+/// of `max_in_flight` to one account's endpoints. Free slots go to the account with the fewest
+/// deliveries in flight, round-robin across its endpoints with due deliveries, so a slow endpoint
+/// holds only its own slots, and no account holds them all (design §11). No database connection is held
 /// while a request is in flight: a delivery is reserved by its lease. Each delivery is signed with
 /// the event's account key in the event's mode, once per key version still signing during a
 /// rotation (design D11). A delivery that fails is retried with full-jitter backoff capped at an
 /// hour until it is delivered: nothing gives up on a timer, since a disabled endpoint would drop a
 /// merchant's credits silently (owner decision, design §11). Only `410 Gone` from the receiver, or
-/// the merchant disabling or deleting the endpoint, stops deliveries. A permanently failing
+/// the merchant disabling or deleting the endpoint, stops deliveries; a `webhook_endpoint.test`
+/// event alone also stops after [`MAX_TEST_ATTEMPTS`]. A permanently failing
 /// endpoint costs at most its `endpoint_concurrency` slots and one claim per slot per backoff.
 pub struct DeliveryWorker<S> {
     pool: PgPool,
@@ -226,7 +259,7 @@ where
     pub async fn run_with_instance(&self, instance: String, shutdown: CancellationToken) {
         let monitor = crate::observability::CronMonitor::outbox(&instance);
         let mut in_flight = FuturesUnordered::new();
-        let mut busy = HashMap::<Uuid, usize>::new();
+        let mut busy = Busy::default();
         let mut cooldowns = HashMap::<Uuid, Cooldown>::new();
         let claiming = Fuse::terminated();
         tokio::pin!(claiming);
@@ -248,8 +281,9 @@ where
             }
             let idle = claiming.is_terminated() && free > 0;
             tokio::select! {
-                Some((endpoint_id, result)) = in_flight.next(), if !in_flight.is_empty() => {
-                    release(&mut busy, endpoint_id);
+                Some((receiver, result)) = in_flight.next(), if !in_flight.is_empty() => {
+                    busy.release(receiver);
+                    let (endpoint_id, _) = receiver;
                     match result {
                         Ok(Reach::Reached) => {
                             cooldowns.remove(&endpoint_id);
@@ -279,7 +313,7 @@ where
                     match claimed {
                         Ok(claimed) if !claimed.is_empty() => {
                             for event in claimed {
-                                *busy.entry(event.endpoint_id).or_default() += 1;
+                                busy.add(event.receiver());
                                 in_flight.push(self.attempt(event));
                             }
                         }
@@ -301,7 +335,7 @@ where
     pub async fn run_once(&self) -> Result<usize, DeliveryError> {
         let claimed = self
             .claim(
-                HashMap::new(),
+                Busy::default(),
                 Vec::new(),
                 HashSet::new(),
                 self.config.max_in_flight,
@@ -321,20 +355,20 @@ where
         first_error.map_or(Ok(count), Err)
     }
 
-    /// Reserves up to `free` due deliveries, handing the slots out round-robin across endpoints
-    /// in order of their oldest due delivery, each endpoint up to `endpoint_concurrency` including
-    /// its deliveries already in flight (`busy`), a `probing` endpoint up to one, and a `cooling`
-    /// endpoint none.
+    /// Reserves up to `free` due deliveries, sharing the slots out ([`share_slots`]) across
+    /// endpoints in order of their oldest due delivery, each endpoint up to `endpoint_concurrency`
+    /// including its deliveries already in flight (`busy`), a `probing` endpoint up to one, and a
+    /// `cooling` endpoint none.
     async fn claim(
         &self,
-        busy: HashMap<Uuid, usize>,
+        busy: Busy,
         cooling: Vec<Uuid>,
         probing: HashSet<Uuid>,
         free: usize,
     ) -> Result<Vec<ClaimedEvent>, sqlx::Error> {
-        let endpoints: Vec<Uuid> = sqlx::query_scalar(
+        let endpoints: Vec<Receiver> = sqlx::query_as(
             r#"
-            SELECT delivery.endpoint_id
+            SELECT delivery.endpoint_id, endpoint.account_id
             FROM webhook_deliveries AS delivery
             JOIN webhook_endpoints AS endpoint ON endpoint.id = delivery.endpoint_id
             WHERE delivery.delivered_at IS NULL
@@ -344,8 +378,14 @@ where
               AND ((endpoint.status = 'enabled' AND endpoint.deleted_at IS NULL)
                    OR delivery.url IS NOT NULL)
               AND NOT (delivery.endpoint_id = ANY($3))
-            GROUP BY delivery.endpoint_id
-            ORDER BY min(delivery.next_attempt_at), delivery.endpoint_id
+            GROUP BY delivery.endpoint_id, endpoint.account_id
+            -- Every account's first endpoint, then every second one, so that no account fills
+            -- the page however many endpoints it has due.
+            ORDER BY row_number() OVER (
+                         PARTITION BY endpoint.account_id
+                         ORDER BY min(delivery.next_attempt_at), delivery.endpoint_id
+                     ),
+                     min(delivery.next_attempt_at), delivery.endpoint_id
             LIMIT $2
             "#,
         )
@@ -356,7 +396,8 @@ where
         .await?;
         let concurrency = self.config.endpoint_concurrency;
         let capacity = |id: &Uuid| if probing.contains(id) { 1 } else { concurrency };
-        let shares = round_robin(&endpoints, &busy, capacity, free);
+        let account_capacity = self.config.max_in_flight.div_ceil(2);
+        let shares = share_slots(&endpoints, &busy, capacity, account_capacity, free);
         let mut claimed = Vec::new();
         for (endpoint_id, share) in shares {
             claimed.extend(self.claim_endpoint(endpoint_id, share).await?);
@@ -438,8 +479,8 @@ where
             .collect()
     }
 
-    /// Attempts one claimed delivery and records its outcome; returns its endpoint.
-    async fn attempt(&self, event: ClaimedEvent) -> (Uuid, Result<Reach, DeliveryError>) {
+    /// Attempts one claimed delivery and records its outcome; returns its receiver.
+    async fn attempt(&self, event: ClaimedEvent) -> (Receiver, Result<Reach, DeliveryError>) {
         self.warn_if_old(&event);
         let span = crate::observability::outbox_delivery_span(
             event.id,
@@ -454,7 +495,7 @@ where
         }
         .instrument(span)
         .await;
-        (event.endpoint_id, result)
+        (event.receiver(), result)
     }
 
     fn warn_if_old(&self, event: &ClaimedEvent) {
@@ -574,9 +615,10 @@ where
             .map_err(|_| "envelope_serialization")
     }
 
-    /// Records the outcome under the claim's lease. A failure is retried with backoff, forever; a
-    /// `410 Gone` stops the delivery and disables its endpoint, except for an endpoint's own notice
-    /// sent to its previous URL, which only stops.
+    /// Records the outcome under the claim's lease. A failure is retried with backoff, forever,
+    /// except a test event's last ([`MAX_TEST_ATTEMPTS`]); a `410 Gone` stops the delivery and
+    /// disables its endpoint, except for an endpoint's own notice sent to its previous URL, which
+    /// only stops.
     async fn record(&self, event: &ClaimedEvent, outcome: Outcome) -> Result<(), DeliveryError> {
         match &outcome {
             Outcome::Delivered(response) => {
@@ -605,7 +647,9 @@ where
         };
         let response = response_value(status, body, Some(error));
         let gone = endpoint_fault && status == Some(410);
-        if !gone {
+        let given_up = event.event_type == webhook_endpoints::TEST_EVENT
+            && event.attempts.saturating_add(1) >= MAX_TEST_ATTEMPTS;
+        if !gone && !given_up {
             // A receiver's `Retry-After` defers the retry, never hastens it past the backoff.
             let delay = retry_delay(event.attempts, self.entropy.as_ref())
                 .max(retry_after.unwrap_or_default());
@@ -613,7 +657,7 @@ where
             return Ok(());
         }
         let stopped = stop(&self.pool, event, &response).await?;
-        if stopped && !event.notice {
+        if stopped && gone && !event.notice {
             let mut connection = self.pool.acquire().await?;
             webhook_endpoints::disable_gone(&mut connection, event.endpoint_id).await?;
         }
@@ -621,35 +665,41 @@ where
     }
 }
 
-/// Hands out `free` slots one at a time to each endpoint in turn, in `endpoints`' order, each up
-/// to its `capacity` including its deliveries in flight; returns each endpoint's share.
-fn round_robin(
-    endpoints: &[Uuid],
-    busy: &HashMap<Uuid, usize>,
+/// Hands out `free` slots one at a time, each to the account with the fewest deliveries in flight
+/// and among its endpoints to each in turn, in `endpoints`' order: an endpoint up to its
+/// `capacity` and an account up to `account_capacity`, including their deliveries in flight.
+/// Returns each endpoint's share.
+fn share_slots(
+    endpoints: &[Receiver],
+    busy: &Busy,
     capacity: impl Fn(&Uuid) -> usize,
+    account_capacity: usize,
     free: usize,
 ) -> Vec<(Uuid, usize)> {
-    let mut shares: Vec<(Uuid, usize)> = endpoints.iter().map(|id| (*id, 0)).collect();
-    let mut remaining = free;
-    loop {
-        let mut granted = false;
-        for (id, share) in &mut shares {
-            if remaining == 0 {
-                break;
-            }
-            let in_flight = busy.get(id).copied().unwrap_or(0);
-            if in_flight.saturating_add(*share) < capacity(id) {
-                *share = share.saturating_add(1);
-                remaining = remaining.saturating_sub(1);
-                granted = true;
-            }
-        }
-        if !granted || remaining == 0 {
+    let mut shares: Vec<(Receiver, usize)> = endpoints.iter().map(|id| (*id, 0)).collect();
+    let mut accounts = busy.accounts.clone();
+    for _ in 0..free {
+        let next = shares
+            .iter_mut()
+            .filter(|((id, account), share)| {
+                let in_flight = busy.endpoints.get(id).copied().unwrap_or(0);
+                in_flight.saturating_add(*share) < capacity(id)
+                    && accounts.get(account).copied().unwrap_or(0) < account_capacity
+            })
+            .min_by_key(|((_, account), share)| {
+                (accounts.get(account).copied().unwrap_or(0), *share)
+            });
+        let Some(((_, account), share)) = next else {
             break;
-        }
+        };
+        *share = share.saturating_add(1);
+        *accounts.entry(*account).or_default() += 1;
     }
-    shares.retain(|(_, share)| *share > 0);
     shares
+        .into_iter()
+        .filter(|(_, share)| *share > 0)
+        .map(|((id, _), share)| (id, share))
+        .collect()
 }
 
 fn release(busy: &mut HashMap<Uuid, usize>, endpoint_id: Uuid) {
@@ -1108,25 +1158,50 @@ mod tests {
 
     #[test]
     fn slots_go_round_robin_up_to_each_endpoints_concurrency() {
-        let [a, b, c] = [1_u128, 2, 3].map(Uuid::from_u128);
+        let [account, a, b, c] = [9_u128, 1, 2, 3].map(Uuid::from_u128);
+        let all = [a, b, c].map(|id| (id, account));
+        let in_flight = |endpoints: &[(Uuid, usize)]| {
+            let mut busy = Busy::default();
+            for (id, count) in endpoints {
+                (0..*count).for_each(|_| busy.add((*id, account)));
+            }
+            busy
+        };
+        let idle = Busy::default();
         // Three endpoints share five slots one at a time, in order.
         assert_eq!(
-            round_robin(&[a, b, c], &HashMap::new(), |_| 4, 5),
+            share_slots(&all, &idle, |_| 4, 32, 5),
             vec![(a, 2), (b, 2), (c, 1)]
         );
         // A busy endpoint gets only what its concurrency leaves; the rest go to the others.
-        let busy = HashMap::from([(a, 4), (b, 3)]);
         assert_eq!(
-            round_robin(&[a, b, c], &busy, |_| 4, 10),
+            share_slots(&all, &in_flight(&[(a, 4), (b, 3)]), |_| 4, 32, 10),
             vec![(b, 1), (c, 4)]
         );
-        assert!(round_robin(&[a], &HashMap::from([(a, 4)]), |_| 4, 10).is_empty());
+        assert!(share_slots(&all[..1], &in_flight(&[(a, 4)]), |_| 4, 32, 10).is_empty());
         // A probing endpoint, one whose last attempt failed, gets one slot at a time.
         let probing = |id: &Uuid| if *id == a { 1 } else { 4 };
         assert_eq!(
-            round_robin(&[a, b], &HashMap::new(), probing, 10),
+            share_slots(&all[..2], &idle, probing, 32, 10),
             vec![(a, 1), (b, 4)]
         );
-        assert!(round_robin(&[a], &HashMap::from([(a, 1)]), probing, 10).is_empty());
+        assert!(share_slots(&all[..1], &in_flight(&[(a, 1)]), probing, 32, 10).is_empty());
+    }
+
+    #[test]
+    fn no_account_takes_the_slots_another_account_needs() {
+        let [large, small] = [100_u128, 200].map(Uuid::from_u128);
+        let endpoints: Vec<Receiver> = (1..=16).map(|id| (Uuid::from_u128(id), large)).collect();
+        let used = |shares: &[(Uuid, usize)]| shares.iter().map(|(_, share)| share).sum::<usize>();
+        // Alone, an account still leaves half of the slots free for the next one that has work.
+        let alone = share_slots(&endpoints, &Busy::default(), |_| 4, 16, 32);
+        assert_eq!(used(&alone), 16);
+        // An account with less in flight goes first, however many endpoints the other has due.
+        let mut busy = Busy::default();
+        (0..12).for_each(|_| busy.add(endpoints[0]));
+        let target = Uuid::from_u128(17);
+        let mut due = endpoints.clone();
+        due.push((target, small));
+        assert_eq!(share_slots(&due, &busy, |_| 4, 16, 3), vec![(target, 3)]);
     }
 }

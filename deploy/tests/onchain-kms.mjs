@@ -4,7 +4,8 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { getComposeHash } from '../tools/node_modules/@phala/cloud/dist/index.mjs';
 import { getComposeHash as getRawComposeHash } from '../tools/node_modules/@phala/dstack-sdk/dist/index.mjs';
-import { canonical, composeHash, compareHash, batch, prepare, verify, deployment, identity, verifyProviderEvent, config, slot, appEvents, kmsEvents } from '../tools/onchain-kms.mjs';
+import { canonical, composeHash, compareHash, batch, prepare, verify, deployment, identity, verifyProviderEvent, config, slot, appEvents, kmsEvents,
+  monitor, monitorHead, windowStart } from '../tools/onchain-kms.mjs';
 import { encodeEventTopics, toEventSelector, toFunctionSelector } from '../tools/node_modules/viem/_esm/index.js';
 
 const safe = '0x604384C9053437ebcf8A74EAD80774D5c6653097';
@@ -218,4 +219,57 @@ test('every monitored governance topic occurs in the pinned deployed implementat
   assert.equal(fixture.implementations.app.code.includes(toEventSelector('PolicyChanged(address,bytes32,bytes32,bool)').slice(2)), false);
   // Other tenants register apps on the shared KmsAuth daily; that must not fail governance review.
   assert.equal(kmsEvents.includes('AppRegistered(address)'), false);
+});
+
+// A chain whose block `n` was mined at `time(n)`.
+function chain(time, number) {
+  const at = n => ({number: n, timestamp: time(n)});
+  return {reads: 0, async getBlock({blockNumber, blockTag}) {
+    this.reads += 1;
+    assert.ok(blockNumber !== undefined || blockTag === 'finalized');
+    return at(blockNumber ?? number);
+  }};
+}
+test('the monitor window covers 49 hours by timestamps at any block time', async () => {
+  const window = 49n * 3600n, number = 75_000_000n;
+  for (const [name, time] of [
+    ['200 ms', n => n / 5n],
+    ['2 s', n => n * 2n],
+    ['12 s', n => n * 12n],
+    ['2 s until ten hours ago, then 200 ms', n => {
+      const change = number - 180_000n;
+      return n <= change ? n * 2n : change * 2n + (n - change) / 5n;
+    }],
+  ]) {
+    const c = chain(time, number);
+    const head = await c.getBlock({blockTag: 'finalized'});
+    const covered = head.timestamp - time(await windowStart(c, head));
+    assert.ok(covered >= window, `${name}: only ${covered} s`);
+    assert.ok(c.reads < 20, `${name}: ${c.reads} block reads`);
+  }
+  const young = chain(n => n * 2n, 5000n);
+  assert.equal(await windowStart(young, await young.getBlock({blockTag: 'finalized'})), 0n);
+});
+test('the monitor refuses a stale head', async () => {
+  const c = chain(() => 1_800_000_000n, 9n);
+  assert.equal((await monitorHead(c, 1_800_003_600)).number, 9n);
+  await assert.rejects(monitorHead(c, 1_800_003_601), /over an hour old/);
+});
+test('the monitor scans every block of every target once and fails on any incomplete chunk', async () => {
+  const log = {address: app.toLowerCase(), blockNumber: '0x1388', transactionHash: `0x${hash}`,
+    topics: [toEventSelector('ComposeHashAdded(bytes32)')], data: `0x${hash}`};
+  const ranges = [];
+  const scan = answer => monitor({async request({method, params: [filter]}) {
+    assert.equal(method, 'eth_getLogs');
+    assert.deepEqual(filter.address, [config.kms_auth, app]);
+    for (const event of [...kmsEvents, ...appEvents]) assert.ok(filter.topics[0].includes(toEventSelector(event)));
+    ranges.push([Number(filter.fromBlock), Number(filter.toBlock)]);
+    return answer(ranges.length);
+  }}, [app], 1000n, 5500n);
+  const report = await scan(chunk => chunk === 3 ? [log] : []);
+  assert.deepEqual(ranges, [[1000, 2999], [3000, 4999], [5000, 5500]]);
+  assert.deepEqual(report.events.map(event => [event.address, event.event]), [[app, 'ComposeHashAdded(bytes32)']]);
+  await assert.rejects(scan(chunk => { if (chunk === 5) throw new Error('rate limited'); return []; }), /rate limited/);
+  await assert.rejects(scan(() => null), /no log result/);
+  await assert.rejects(monitor({}, [app], 2n, 1n), /is empty/);
 });

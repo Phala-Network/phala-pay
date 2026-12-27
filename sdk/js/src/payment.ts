@@ -56,16 +56,20 @@ const EIP681_TRANSFER =
 
 /**
  * Parses an EIP-681 ERC-20 transfer URI, `ethereum:<token>@<chainId>/transfer?address=<to>`, with
- * an optional `uint256=<amount>`. Throws on anything else.
+ * an optional `uint256=<amount>`. Throws on anything else, a repeated or other parameter included:
+ * a wallet that scans the URI could read it differently.
  */
 export function parseTransferUri(uri: string): TransferRequest {
   const match = EIP681_TRANSFER.exec(uri);
   const params = new URLSearchParams(match?.[3] ?? "");
+  const names = [...params.keys()];
   const to = params.get("address");
   const amount = params.get("uint256");
   if (
     match?.[1] === undefined ||
     match[2] === undefined ||
+    new Set(names).size !== names.length ||
+    names.some((name) => name !== "address" && name !== "uint256") ||
     to === null ||
     !/^0x[0-9a-fA-F]{40}$/.test(to) ||
     (amount !== null && !/^\d+$/.test(amount))

@@ -544,6 +544,16 @@ impl Pump {
                 );
                 Ok(Persisted::Done(RunOnceResult::Contended { deposit_id }))
             }
+            ApplyTransitionResult::Unresolved => {
+                transaction.rollback().await?;
+                // No claim takes the deposit again until the finality watcher resolves it.
+                db::release_deposit_lease(&self.pool, deposit.id, lease_token).await?;
+                tracing::warn!(
+                    deposit_id = %crate::ids::format(crate::ids::DEPOSIT, deposit.id),
+                    "credit refused: the deposit's finality is unresolved"
+                );
+                Ok(Persisted::Done(RunOnceResult::Stale { deposit_id }))
+            }
             ApplyTransitionResult::UnfinalizedCreditCapped(exposure) => {
                 transaction.rollback().await?;
                 Ok(Persisted::Capped(exposure))
