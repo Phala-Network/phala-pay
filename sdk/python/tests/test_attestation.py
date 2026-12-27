@@ -8,13 +8,16 @@ import httpx
 import pytest
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
-from topup_client.models import AttestationResponse
-from topup_sdk import (
+from phala_pay import (
+    AddressPins,
     AttestationError,
-    TopupClient,
+    SignatureVerificationError,
     attestation_report_data,
     verify_attestation_binding,
 )
+from phala_pay.models import AttestationResponse
+
+from ._support import _delivery, pay, pins, valid_key
 
 NONCE = bytes(range(16))
 ACCOUNT = "acct_0123456789abcdef0123456789abcdef"
@@ -104,24 +107,39 @@ def test_an_attestation_of_another_account_or_mode_is_refused(
         )
 
 
+def _address_pins(*, live: bool) -> AddressPins:
+    """The pins of a client that has not attested its webhook keys yet."""
+    known = pins()
+    return AddressPins(
+        known.api_base, ACCOUNT, live, known.factory, known.implementation, known.treasuries
+    )
+
+
+def test_a_client_without_attested_webhook_keys_verifies_no_webhook() -> None:
+    body, headers = _delivery(account=ACCOUNT)
+    with (
+        pay(lambda _: httpx.Response(500), trust=_address_pins(live=False)) as client,
+        pytest.raises(SignatureVerificationError, match="no webhook public key"),
+    ):
+        client.webhooks.construct_event(body, headers)
+
+
 def test_client_attestation_is_authenticated_and_verifies_the_binding() -> None:
     forged = _response(webhook_keys=[{"version": 2, "public_key": _whpk(bytes([0x43] * 32))}])
     bodies = [_response(), forged]
-    api_key = "ppay_sk_live_" + "C" * 43 + "000000"
+    api_key = valid_key(live=True)
 
     def respond(request: httpx.Request) -> httpx.Response:
         assert request.url.params["nonce"] == NONCE.hex()
         assert request.headers["authorization"] == f"Bearer {api_key}"
         return httpx.Response(200, json=bodies.pop(0))
 
-    with TopupClient(
-        "https://service.test:8080", api_key, transport=httpx.MockTransport(respond)
-    ) as client:
-        evidence = client.attestation(NONCE)
+    with pay(respond, key=api_key, trust=_address_pins(live=True)) as client:
+        evidence = client.attestation.retrieve(NONCE)
         assert evidence.account == ACCOUNT
         assert evidence.webhook_keys[0].public_key == _whpk(CURRENT)
         with pytest.raises(AttestationError):
-            client.attestation(NONCE)
+            client.attestation.retrieve(NONCE)
 
 
 def test_roll_webhook_key_posts_the_overlap_once_with_an_idempotency_key() -> None:
@@ -144,11 +162,8 @@ def test_roll_webhook_key_posts_the_overlap_once_with_an_idempotency_key() -> No
         seen.append(request)
         return httpx.Response(200, json=account)
 
-    api_key = "ppay_sk_test_" + "C" * 43 + "000000"
-    with TopupClient(
-        "https://service.test:8080", api_key, transport=httpx.MockTransport(respond)
-    ) as client:
-        rolled = client.roll_webhook_key(expires_in=3600)
+    with pay(respond, trust=_address_pins(live=False)) as client:
+        rolled = client.account.roll_webhook_key(expires_in=3600)
     assert [key.version for key in rolled.webhook_keys] == [2, 1]
     (request,) = seen
     assert request.url.path == "/v1/account/webhook_keys/roll"

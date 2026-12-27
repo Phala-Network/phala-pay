@@ -14,7 +14,6 @@ from phala_pay import (
     ResponseValidationError,
     TransportError,
 )
-from topup_sdk._transport import REQUEST_STATE
 
 from ._support import Clock, _quote, invoke, maintenance, merchant
 
@@ -82,7 +81,6 @@ def test_upgrade_budget_exhaustion_is_bounded_by_original_start(method: str, out
     assert len(times) > 4
     assert max(times) < 300
     assert "internal gateway details" not in str(raised.value)
-    assert REQUEST_STATE.get() is None
 
 
 @pytest.mark.parametrize("scope", ["client", "call"])
@@ -148,12 +146,10 @@ def test_keyboard_interrupt_is_terminal_and_closes_body(stage: str) -> None:
     assert calls == 1
     assert clock.delays == []
     assert closed == ([True] if stage == "body" else [])
-    assert REQUEST_STATE.get() is None
 
 
-@pytest.mark.parametrize("method", ["DELETE", "PATCH"])
 @pytest.mark.parametrize("fault", ["network", "html"])
-def test_non_idempotent_methods_are_not_extended(method: str, fault: str) -> None:
+def test_deletes_are_not_extended(fault: str) -> None:
     clock = Clock()
     calls = 0
 
@@ -164,14 +160,11 @@ def test_non_idempotent_methods_are_not_extended(method: str, fault: str) -> Non
             raise httpx.ConnectError("offline")
         return httpx.Response(502, text="<html>down</html>")
 
-    with merchant(handler, clock, upgrade_tolerance=True) as client:
-        inner = client._client
-
-        def operation() -> Any:
-            return inner._client.get_httpx_client().request(method, "/test")
-
-        with pytest.raises(TransportError if fault == "network" else ApiError):
-            inner._call(operation, object)
+    with (
+        merchant(handler, clock, upgrade_tolerance=True) as client,
+        pytest.raises(TransportError if fault == "network" else ApiError),
+    ):
+        client.webhook_endpoints.delete("we_1")
     assert calls == 1
     assert clock.delays == []
 
@@ -239,7 +232,6 @@ def test_opt_in_and_per_call_override_preserve_interactive_defaults(
             with pytest.raises(ApiError):
                 invoke(client, method, upgrade_tolerance=call_option)
             assert len(timeouts) == 4
-        assert client._client._request_deadline is None
     assert all(timeout == 15 for timeout in timeouts)
 
 

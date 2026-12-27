@@ -21,9 +21,11 @@ from phala_pay import (
     Refund,
     SignatureVerificationError,
     Webhook,
+    deposit_address,
+    load_webhook_public_key,
+    sign_webhook,
 )
-from topup_client.models import DepositMetadata, QuoteMetadata
-from topup_sdk import deposit_address, load_webhook_public_key, sign_webhook
+from phala_pay.models import DepositMetadata, QuoteMetadata
 
 from ._support import (
     ACCOUNT,

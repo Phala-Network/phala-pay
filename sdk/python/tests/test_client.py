@@ -3,31 +3,39 @@ from __future__ import annotations
 import json
 import uuid
 from collections.abc import Callable
+from typing import Any
 
 import httpx
 import pytest
 
-from topup_client import AuthenticatedClient
-from topup_client.api.account import get_account
-from topup_client.models import ErrorResponse, Payment
-from topup_sdk import (
+from phala_pay import (
     AddressMismatchError,
+    AddressPins,
     ApiError,
-    TopupClient,
-    UnpinnedTreasuryWarning,
+    ConfigurationError,
+    PhalaPay,
     deposit_address,
 )
+from phala_pay.models import Payment
 
 from . import _support
 from ._support import CLIENT_ACCOUNT as ACCOUNT
-from ._support import CLIENT_API_KEY as API_KEY
-from ._support import EPOCH, QUOTE_ID
+from ._support import EPOCH, QUOTE_ID, pay, valid_key
+from ._support import KEY as API_KEY
 from ._support import _client_deposit as _deposit
 
-LIVE_KEY = "ppay_rk_live_" + "A" * 43 + "000000"
+LIVE_KEY = valid_key(live=True, restricted=True)
 FACTORY = "0x" + "aa" * 20
 IMPLEMENTATION = "0x" + "bb" * 20
 TREASURY = "0x" + "cc" * 20
+
+
+QUOTE_REQUEST: dict[str, Any] = {
+    "client_reference_id": "ws 1",
+    "amount": 2500,
+    "chain_id": 11155111,
+    "asset": "pha",
+}
 
 
 def _quote(**fields: object) -> dict[str, object]:
@@ -60,20 +68,6 @@ class FakeService:
     def __call__(self, request: httpx.Request) -> httpx.Response:
         if request.headers.get("authorization") not in (f"Bearer {API_KEY}", f"Bearer {LIVE_KEY}"):
             return _error(401, "api_key_invalid")
-        if request.method == "GET" and request.url.raw_path == b"/v1/account":
-            return httpx.Response(
-                200,
-                json={
-                    "id": ACCOUNT,
-                    "object": "account",
-                    "livemode": False,
-                    "name": "Acme",
-                    "charges_enabled": False,
-                    "paused_scopes": [],
-                    "webhook_keys": [{"version": 1, "expires_at": None}],
-                    "created": EPOCH,
-                },
-            )
         self.requests.append(request)
         return self.respond(request, len(self.requests))
 
@@ -88,30 +82,29 @@ def _error(status: int, code: str, **fields: str) -> httpx.Response:
 def _client(
     service: FakeService,
     *,
-    pinned: bool = True,
-    max_attempts: int = 4,
-    treasuries: dict[int, str] | None = {11155111: TREASURY},  # noqa: B006 (never mutated)
-    api_key: str = API_KEY,
-    account: str | None = None,
-) -> TopupClient:
-    return TopupClient(
-        "https://service.test:8080",
-        api_key,
-        account=account,
-        forwarder=(FACTORY, IMPLEMENTATION) if pinned else None,
-        treasuries=treasuries if pinned else None,
-        transport=httpx.MockTransport(service),
-        sleep=lambda _: None,
-        max_attempts=max_attempts,
+    treasuries: dict[int, str] | None = None,
+    live: bool = False,
+    **options: Any,
+) -> PhalaPay:
+    return pay(
+        service,
+        key=LIVE_KEY if live else API_KEY,
+        trust=AddressPins(
+            "https://service.test:8080",
+            ACCOUNT,
+            live,
+            FACTORY,
+            IMPLEMENTATION,
+            treasuries or {1 if live else 11155111: TREASURY},
+        ),
+        **{"sleep": lambda _: None, **options},
     )
 
 
 def test_quotes_send_the_key_and_an_idempotency_key() -> None:
     service = FakeService(lambda request, _: httpx.Response(200, json=_quote()))
     with _client(service) as client:
-        quote = client.create_quote("ws 1", 2500, chain_id=11155111, asset="pha")
-        # The address check read the account id once.
-        assert client.account_id() == ACCOUNT
+        quote = client.quotes.create(**QUOTE_REQUEST)
     assert quote.id == QUOTE_ID
     request = service.requests[0]
     assert request.url.raw_path == b"/v1/quotes"
@@ -137,7 +130,7 @@ def test_transient_failures_are_retried_with_one_idempotency_key() -> None:
 
     service = FakeService(respond)
     with _client(service) as client:
-        client.create_quote("ws 1", 2500, chain_id=11155111, asset="pha", idempotency_key="k-1")
+        client.quotes.create(**QUOTE_REQUEST, idempotency_key="k-1")
     assert len(service.requests) == 3
     assert {request.headers["idempotency-key"] for request in service.requests} == {'"k-1"'}
 
@@ -145,7 +138,7 @@ def test_transient_failures_are_retried_with_one_idempotency_key() -> None:
 def test_business_errors_are_raised_without_retry() -> None:
     service = FakeService(lambda request, _: _error(409, "exposure_cap_exceeded", param="amount"))
     with _client(service) as client, pytest.raises(ApiError) as raised:
-        client.create_quote("ws 1", 2500, chain_id=11155111, asset="pha")
+        client.quotes.create(**QUOTE_REQUEST)
     error = raised.value
     assert (error.status_code, error.code, error.param) == (409, "exposure_cap_exceeded", "amount")
     assert error.error_type == "invalid_request_error"
@@ -155,7 +148,7 @@ def test_business_errors_are_raised_without_retry() -> None:
 def test_retries_stop_after_max_attempts() -> None:
     service = FakeService(lambda request, _: _error(503, "unavailable"))
     with _client(service, max_attempts=2) as client, pytest.raises(ApiError):
-        client.get_quote(QUOTE_ID)
+        client.quotes.retrieve(QUOTE_ID)
     assert len(service.requests) == 2
 
 
@@ -163,25 +156,22 @@ def test_open_quotes_must_have_the_derived_address() -> None:
     forged = _quote(address="0x" + "11" * 20)
     service = FakeService(lambda request, _: httpx.Response(200, json=forged))
     with _client(service) as client, pytest.raises(AddressMismatchError):
-        client.get_quote(QUOTE_ID)
-    # A closed quote's address is not shown, and without a pinned forwarder nothing is checked.
+        client.quotes.retrieve(QUOTE_ID)
+    # A closed quote's address is not shown.
     closed = FakeService(
         lambda request, _: httpx.Response(200, json={**forged, "status": "expired"})
     )
     with _client(closed) as client:
-        assert client.get_quote(QUOTE_ID).status == "expired"
-    with _client(
-        FakeService(lambda request, _: httpx.Response(200, json=forged)), pinned=False
-    ) as client:
-        assert client.get_quote(QUOTE_ID).address == forged["address"]
+        assert client.quotes.retrieve(QUOTE_ID).status == "expired"
 
 
 def test_only_secret_and_restricted_keys_are_accepted() -> None:
     for key in ["sk_test_123", "rk_live_" + "A" * 49, "ppay_pk_test_" + "A" * 49, "acme/v1"]:
-        with pytest.raises(ValueError, match="restricted key"):
-            TopupClient("https://service.test", key)
-    assert TopupClient("https://service.test", LIVE_KEY).livemode
-    assert not TopupClient("https://service.test", API_KEY).livemode
+        with pytest.raises(ConfigurationError, match="API key format"):
+            PhalaPay(key, pins=_support.pins())
+    service = FakeService(lambda request, _: _error(500, "unused"))
+    assert _client(service, live=True).livemode
+    assert not _client(service).livemode
 
 
 def _live_quote(treasury: str = TREASURY) -> dict[str, object]:
@@ -201,22 +191,15 @@ def _live_quote(treasury: str = TREASURY) -> dict[str, object]:
     }
 
 
-def test_live_address_checks_fail_closed_without_every_pin() -> None:
+def test_live_quotes_are_checked_against_the_pins() -> None:
     service = FakeService(lambda request, _: httpx.Response(200, json=_live_quote()))
-    for pins in (
-        {"pinned": False, "account": ACCOUNT},
-        {"treasuries": None, "account": ACCOUNT},
-        # The account is pinned too: a live client never takes it from the service.
-        {"treasuries": {1: TREASURY}},
+    with _client(service, live=True) as client:
+        assert client.quotes.retrieve(QUOTE_ID).address == _live_quote()["address"]
+    with (
+        _client(service, live=True, treasuries={2: TREASURY}) as client,
+        pytest.raises(AddressMismatchError, match="not the pinned one"),
     ):
-        with (
-            _client(service, api_key=LIVE_KEY, **pins) as client,
-            pytest.raises(AddressMismatchError, match="live mode requires"),
-        ):
-            client.get_quote(QUOTE_ID)
-    with _client(service, api_key=LIVE_KEY, treasuries={1: TREASURY}, account=ACCOUNT) as client:
-        assert client.get_quote(QUOTE_ID).address == _live_quote()["address"]
-    assert all(request.url.raw_path != b"/v1/account" for request in service.requests)
+        client.quotes.retrieve(QUOTE_ID)
 
 
 def test_a_spoofed_treasury_with_its_valid_address_is_refused_in_live_mode() -> None:
@@ -235,18 +218,18 @@ def test_a_spoofed_treasury_with_its_valid_address_is_refused_in_live_mode() -> 
     )
     service = FakeService(lambda request, _: httpx.Response(200, json=spoofed))
     with (
-        _client(service, api_key=LIVE_KEY, treasuries={1: TREASURY}, account=ACCOUNT) as client,
+        _client(service, live=True) as client,
         pytest.raises(AddressMismatchError, match="not the pinned one"),
     ):
-        client.get_quote(QUOTE_ID)
+        client.quotes.retrieve(QUOTE_ID)
     # The response naming the pinned treasury while showing the attacker's address fails too.
     lying = {**spoofed, "treasury": TREASURY}
     service = FakeService(lambda request, _: httpx.Response(200, json=lying))
     with (
-        _client(service, api_key=LIVE_KEY, treasuries={1: TREASURY}, account=ACCOUNT) as client,
+        _client(service, live=True) as client,
         pytest.raises(AddressMismatchError, match="cannot derive"),
     ):
-        client.get_quote(QUOTE_ID)
+        client.quotes.retrieve(QUOTE_ID)
 
 
 def test_restricted_keys_are_created_with_their_permissions() -> None:
@@ -266,7 +249,7 @@ def test_restricted_keys_are_created_with_their_permissions() -> None:
     }
     service = FakeService(lambda request, _: httpx.Response(200, json=key))
     with _client(service) as client:
-        created = client.create_api_key(name="checkout", permissions=["quotes.write"])
+        created = client.api_keys.create(name="checkout", permissions=["quotes.write"])
     assert created.type_ == "restricted"
     assert created.permissions == ["quotes.read", "quotes.write"]
     assert json.loads(service.requests[0].content) == {
@@ -306,7 +289,7 @@ def test_list_deposits_follows_stripe_cursors() -> None:
 
     service = FakeService(respond)
     with _client(service) as client:
-        deposits = list(client.list_deposits(client_reference_id="ws 1", status="credited"))
+        deposits = list(client.deposits.list(client_reference_id="ws 1", status="credited"))
     assert [deposit.log_index for deposit in deposits] == [1, 2]
     assert deposits[0].quote == QUOTE_ID
 
@@ -332,7 +315,9 @@ REFUND = {
 def test_refunds_send_an_idempotency_key_and_default_to_the_remainder() -> None:
     service = FakeService(lambda request, _: httpx.Response(200, json=REFUND))
     with _client(service) as client:
-        created = client.create_refund(f"dep_{1:032x}", "0x" + "44" * 20)
+        created = client.refunds.create(
+            deposit=f"dep_{1:032x}", destination_address="0x" + "44" * 20
+        )
     assert created.status == "pending"
     assert created.treasury == "0x" + "7e" * 20
     request = service.requests[0]
@@ -348,15 +333,15 @@ def test_refunds_are_marked_paid_and_canceled_by_id() -> None:
     marked = {**REFUND, "transaction_hash": "0x" + "dd" * 32, "receipt_log_index": 1}
     service = FakeService(lambda request, _: httpx.Response(200, json=marked))
     with _client(service) as client:
-        refund = client.mark_refund_paid(
+        refund = client.refunds.mark_paid(
             REFUND_ID,
-            "0x" + "dd" * 32,
+            transaction_hash="0x" + "dd" * 32,
             receipt_log_index=1,
             replacement_transaction_hash="0x" + "ee" * 32,
             original_signed_transaction="0x02f8",
         )
-        client.mark_refund_paid(REFUND_ID, "0x" + "dd" * 32)
-        client.cancel_refund(REFUND_ID)
+        client.refunds.mark_paid(REFUND_ID, transaction_hash="0x" + "dd" * 32)
+        client.refunds.cancel(REFUND_ID)
     assert refund.transaction_hash == "0x" + "dd" * 32
     assert refund.receipt_log_index == 1
     paid, unnamed, canceled = service.requests
@@ -389,8 +374,8 @@ def test_quote_payment_is_optional_and_parsed() -> None:
         return httpx.Response(200, json=_quote() if count == 1 else _quote(payment=payment))
 
     with _client(FakeService(respond)) as client:
-        unpaid = client.get_quote(QUOTE_ID)
-        seen = client.get_quote(QUOTE_ID)
+        unpaid = client.quotes.retrieve(QUOTE_ID)
+        seen = client.quotes.retrieve(QUOTE_ID)
     assert not isinstance(unpaid.payment, Payment)
     assert isinstance(seen.payment, Payment)
     assert seen.payment.status == "seen"
@@ -403,19 +388,11 @@ def test_a_pinned_treasury_is_the_only_one_a_quote_may_pay() -> None:
     # The address derives from the quote's own treasury, so only the pin catches another one.
     moved = _quote(treasury=other)
     service = FakeService(lambda request, _: httpx.Response(200, json=moved))
-    # Test mode without pinned treasuries trusts the service's, and says so.
-    with (
-        _client(service, treasuries=None) as client,
-        pytest.warns(UnpinnedTreasuryWarning, match="test mode only"),
-    ):
-        assert client.get_quote(QUOTE_ID).treasury == other
     for pins in ({11155111: TREASURY}, {1: other}):
         with _client(service, treasuries=pins) as client, pytest.raises(AddressMismatchError):
-            client.get_quote(QUOTE_ID)
+            client.quotes.retrieve(QUOTE_ID)
     with _client(service, treasuries={11155111: other}) as client:
-        assert client.get_quote(QUOTE_ID).address == moved["address"]
-    with pytest.raises(ValueError, match="forwarder"):
-        TopupClient("https://service.test", API_KEY, treasuries={1: TREASURY})
+        assert client.quotes.retrieve(QUOTE_ID).address == moved["address"]
 
 
 def test_errors_carry_the_request_id_and_doc_url() -> None:
@@ -427,7 +404,7 @@ def test_errors_carry_the_request_id_and_doc_url() -> None:
     with _client(FakeService(respond)) as client:
         for expected in ("req_1", "req_2"):
             with pytest.raises(ApiError) as raised:
-                client.get_refund(REFUND_ID)
+                client.refunds.retrieve(REFUND_ID)
             assert raised.value.request_id == expected
             assert expected in str(raised.value)
             assert raised.value.doc_url == (
@@ -466,7 +443,7 @@ def test_an_error_body_missing_fields_is_still_an_api_error(
         return httpx.Response(status, json=body, headers={"request-id": "req_1"})
 
     with _client(FakeService(respond)) as client, pytest.raises(ApiError) as raised:
-        client.get_refund(REFUND_ID)
+        client.refunds.retrieve(REFUND_ID)
     assert (raised.value.status_code, raised.value.code) == (status, code)
     assert raised.value.doc_url == doc_url
     assert raised.value.request_id == "req_1"
@@ -480,7 +457,7 @@ def test_a_gateway_error_page_is_retried() -> None:
 
     service = FakeService(respond)
     with _client(service) as client:
-        assert client.get_refund(REFUND_ID).id == REFUND_ID
+        assert client.refunds.retrieve(REFUND_ID).id == REFUND_ID
     assert len(service.requests) == 2
 
 
@@ -492,8 +469,8 @@ def test_forwarders_filter_by_quote_and_deposit_address() -> None:
 
     service = FakeService(respond)
     with _client(service) as client:
-        assert list(client.list_forwarders(quote=QUOTE_ID)) == []
-        assert list(client.list_forwarders(deposit_address="da_" + "0d" * 16, chain_id=1)) == []
+        assert list(client.forwarders.list(quote=QUOTE_ID)) == []
+        assert list(client.forwarders.list(deposit_address="da_" + "0d" * 16, chain_id=1)) == []
     first, second = (dict(request.url.params) for request in service.requests)
     assert first == {"quote": QUOTE_ID, "limit": "100"}
     assert second == {"chain_id": "1", "deposit_address": "da_" + "0d" * 16, "limit": "100"}
@@ -510,14 +487,8 @@ def test_a_rate_limit_is_retried_after_its_retry_after() -> None:
         return httpx.Response(200, json=REFUND)
 
     service = FakeService(respond)
-    client = TopupClient(
-        "https://service.test:8080",
-        API_KEY,
-        transport=httpx.MockTransport(service),
-        sleep=slept.append,
-    )
-    with client:
-        assert client.get_refund(REFUND_ID).id == REFUND_ID
+    with _client(service, sleep=slept.append) as client:
+        assert client.refunds.retrieve(REFUND_ID).id == REFUND_ID
     assert slept == [7.0]
 
 
@@ -529,7 +500,7 @@ def test_a_replayed_failure_is_not_retried() -> None:
 
     service = FakeService(respond)
     with _client(service) as client, pytest.raises(ApiError) as raised:
-        client.cancel_refund(REFUND_ID)
+        client.refunds.cancel(REFUND_ID)
     assert raised.value.status_code == 500
     assert len(service.requests) == 1
 
@@ -601,19 +572,19 @@ def test_account_settings_keys_endpoints_and_events_use_their_paths() -> None:
 
     service = FakeService(respond)
     with _client(service) as client:
-        updated = client.update_payment_settings(
+        updated = client.payment_settings.update(
             chains=[
                 {"chain_id": 11155111, "confirmations": "finalized", "assets": [{"asset": "usdc"}]}
             ]
         )
-        reset = client.update_payment_settings(quote_creations_per_customer_per_minute=None)
-        client.pause_quotes()
-        client.resume_quotes()
-        client.create_api_key(name="ci")
-        client.roll_api_key(str(key["id"]), expires_in=3600)
-        client.roll_webhook_key()
-        assert [e.id for e in client.list_events(type="deposit.reversed")] == [event["id"]]
-        client.resend_event(str(event["id"]), webhook_endpoint="we_" + "03" * 16)
+        reset = client.payment_settings.update(quote_creations_per_customer_per_minute=None)
+        client.account.pause_quotes()
+        client.account.resume_quotes()
+        client.api_keys.create(name="ci")
+        client.api_keys.roll(str(key["id"]), expires_in=3600)
+        client.account.roll_webhook_key()
+        assert [e.id for e in client.events.list(type="deposit.reversed")] == [event["id"]]
+        client.events.resend(str(event["id"]), webhook_endpoint="we_" + "03" * 16)
     assert updated.status == reset.status == "configured"
     assert updated.chains[0].confirmations == "finalized"
     settings_update, rate_reset, pause, resume, created, rolled, webhook_roll, _, resent = (
@@ -647,26 +618,20 @@ def test_account_settings_keys_endpoints_and_events_use_their_paths() -> None:
         (503, "unavailable", None),
     ],
 )
-def test_generated_shared_errors_preserve_body_and_optional_retry_delay(
+def test_errors_carry_their_code_and_optional_retry_delay(
     status: int, code: str, retry_after: str | None
 ) -> None:
     def respond(request: httpx.Request) -> httpx.Response:
         assert request.url.path == "/v1/account"
         response = _error(status, code)
-        response.headers["Cache-Control"] = "no-store"
         if retry_after is not None:
             response.headers["Retry-After"] = retry_after
         return response
 
-    with httpx.Client(
-        base_url="https://service.test", transport=httpx.MockTransport(respond)
-    ) as http:
-        client = AuthenticatedClient(
-            base_url="https://service.test", token=API_KEY, raise_on_unexpected_status=True
-        ).set_httpx_client(http)
-        response = get_account.sync_detailed(client=client)
-    assert response.status_code == status
-    assert isinstance(response.parsed, ErrorResponse)
-    assert response.parsed.error.code == code
-    assert response.headers.get("Retry-After") == retry_after
-    assert response.headers["Cache-Control"] == "no-store"
+    with (
+        pay(respond, max_attempts=1) as client,
+        pytest.raises(ApiError) as raised,
+    ):
+        client.account.retrieve()
+    assert (raised.value.status_code, raised.value.code) == (status, code)
+    assert raised.value.retry_after == (None if retry_after is None else float(retry_after))

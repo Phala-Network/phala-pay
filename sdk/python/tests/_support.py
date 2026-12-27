@@ -16,10 +16,9 @@ import httpx
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
-from phala_pay import PhalaPay, Pins
-from topup_sdk import TopupClient, deposit_address, sign_webhook
+from phala_pay import AddressPins, PhalaPay, Pins, deposit_address, sign_webhook
+from phala_pay._transport import Transport
 
-API_KEY = "ppay_sk_test_" + "B" * 43 + "000000"
 SERVICE_KEY = Ed25519PrivateKey.from_private_bytes(bytes([9] * 32))
 SERVICE_PUBLIC_KEY = (
     "whpk_"
@@ -51,7 +50,6 @@ TREASURY = "0x0000000000000000000000000000000000007EA5"
 DEPOSIT_ADDRESS_ID = "da_" + "0d" * 16
 SECRET = QUOTE_ID + "_secret_" + "ab" * 24
 FIXTURES = Path(__file__).resolve().parents[2] / "fixtures"
-CLIENT_API_KEY = "ppay_sk_test_" + "A" * 43 + "000000"
 CLIENT_ACCOUNT = "acct_" + "0a" * 16
 RUST_KEY = Ed25519PrivateKey.from_private_bytes(bytes([7] * 32))
 RUST_ID = "evt_018d5f8e8a7b7d65bc442c4f5f0a6d31"
@@ -242,12 +240,20 @@ def pins() -> Pins:
     )
 
 
-def pay(handler: Callable[[httpx.Request], httpx.Response], **options: Any) -> PhalaPay:
+def pay(
+    handler: Callable[[httpx.Request], httpx.Response],
+    *,
+    key: str = KEY,
+    trust: AddressPins | None = None,
+    **options: Any,
+) -> PhalaPay:
     hooks: dict[str, Any] = {
         key: options.pop(key) for key in ("clock", "sleep", "rng", "wall_clock") if key in options
     }
-    with mock.patch("phala_pay._client.TopupClient", partial(TopupClient, **hooks)):
-        return PhalaPay(KEY, pins=pins(), transport=httpx.MockTransport(handler), **options)
+    with mock.patch("phala_pay._client.Transport", partial(Transport, **hooks)):
+        return PhalaPay(
+            key, pins=trust or pins(), transport=httpx.MockTransport(handler), **options
+        )
 
 
 def record_response(

@@ -6,7 +6,7 @@ the event's mode (design D11), pinned from attestation; during a key rotation a 
 one signature per key, and any pinned key may verify it. The body is Stripe's Event object,
 `{id, object: "event", account, livemode, type, created, data: {object}}`, where `data.object` is
 the object the event is about. Receivers deduplicate by `webhook-id`, the event's `evt_` id;
-`deposit.credited` is the fulfillment event (`topup_sdk.fulfillment`).
+`deposit.credited` is the fulfillment event (`phala_pay.fulfillment`).
 """
 
 from __future__ import annotations
@@ -94,36 +94,47 @@ def verify_webhook(
         headers, body, public_keys, tolerance_seconds=tolerance_seconds, now=now
     )
     try:
-        envelope = json.loads(body)
-        if (
-            not isinstance(envelope, dict)
-            or envelope.get("object") != "event"
-            or not isinstance(envelope["id"], str)
-            or not isinstance(envelope["type"], str)
-            or not isinstance(envelope["data"], dict)
-            or not isinstance(envelope["data"].get("object"), dict)
-            or type(envelope["created"]) is not int
-            or not isinstance(envelope["account"], str)
-            or type(envelope["livemode"]) is not bool
-        ):
-            raise ValueError("not an event object")
-        event = WebhookEvent(
-            id=envelope["id"],
-            account=envelope["account"],
-            livemode=envelope["livemode"],
-            type=envelope["type"],
-            created=envelope["created"],
-            data=envelope["data"],
-        )
-    except (ValueError, KeyError, TypeError) as error:
+        envelope = parse_envelope(body)
+    except ValueError as error:
         raise SignatureError("webhook body malformed") from error
-    if event.id != webhook_id:
-        raise SignatureError("webhook id does not match the envelope")
-    if event.account != expected_account:
+    check_envelope(envelope, webhook_id, expected_account, expected_livemode)
+    return WebhookEvent(
+        id=envelope["id"],
+        account=envelope["account"],
+        livemode=envelope["livemode"],
+        type=envelope["type"],
+        created=envelope["created"],
+        data=envelope["data"],
+    )
+
+
+def parse_envelope(body: bytes) -> dict[str, Any]:
+    """The event object of a verified body; raises `ValueError` when it is not one."""
+    envelope = json.loads(body)
+    if (
+        not isinstance(envelope, dict)
+        or envelope.get("object") != "event"
+        or any(not isinstance(envelope.get(name), str) for name in ("id", "type", "account"))
+        or type(envelope.get("created")) is not int
+        or type(envelope.get("livemode")) is not bool
+        or not isinstance(envelope.get("data"), dict)
+        or not isinstance(envelope["data"].get("object"), dict)
+    ):
+        raise ValueError("webhook body is not an event")
+    return envelope
+
+
+def check_envelope(
+    envelope: Mapping[str, Any], webhook_id: str, account: str, livemode: bool
+) -> None:
+    """Raises `SignatureError` unless the event is the one whose id was signed, of `account` in
+    this mode."""
+    if envelope["id"] != webhook_id:
+        raise SignatureError("webhook id does not match the event")
+    if envelope["account"] != account:
         raise SignatureError("webhook event is for another account")
-    if event.livemode != expected_livemode:
+    if envelope["livemode"] != livemode:
         raise SignatureError("webhook event is for the other mode")
-    return event
 
 
 def verify_webhook_signature(

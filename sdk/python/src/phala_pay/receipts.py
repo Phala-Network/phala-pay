@@ -11,10 +11,9 @@ from __future__ import annotations
 import re
 from typing import Literal, TypedDict
 
-from topup_client.models.deposit import Deposit
-from topup_client.models.quote import Quote
-from topup_client.types import Unset
-
+from ._generated.models.deposit import Deposit
+from ._generated.models.quote import Quote
+from ._generated.types import Unset
 from .chains import network_name, transaction_url
 
 

@@ -34,7 +34,7 @@ from .webhooks import WEBHOOK_PUBLIC_KEY_PREFIX, sign_webhook
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="topup-sdk")
+    parser = argparse.ArgumentParser(prog="phala-pay")
     commands = parser.add_subparsers(dest="command", required=True)
     keygen = commands.add_parser("keygen", help="create an ed25519 signing key")
     keygen.add_argument("--keyid", required=True, help="key identifier, for example acme/v1")

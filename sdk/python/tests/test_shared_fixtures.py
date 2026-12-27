@@ -2,32 +2,30 @@ from __future__ import annotations
 
 from dataclasses import replace
 from email.utils import formatdate
-from types import SimpleNamespace
-from typing import Any
+from functools import partial
 
 import httpx
 import pytest
 
 from phala_pay import (
+    ApiError,
     ConfigurationError,
     LedgerSnapshotError,
     PhalaPay,
+    SignatureError,
     balance_delta,
-    deposit_net_amount,
-    encode_pins,
-    parse_pins,
-)
-from topup_sdk import (
     deposit_address,
     deposit_address_salt,
+    deposit_net_amount,
+    encode_pins,
     load_webhook_public_key,
+    parse_pins,
     verify_webhook,
 )
-from topup_sdk._core import _ErrorResponseError, _seconds
-from topup_sdk.client import TopupClient
-from topup_sdk.errors import ApiError, SignatureError
+from phala_pay._transport import Transport, _retry_after
+from phala_pay.models import QuoteCheck
 
-from ._support import load
+from ._support import EPOCH, load
 
 
 def test_manifest_declares_implemented_and_pending_groups() -> None:
@@ -187,57 +185,36 @@ def test_transport_fixtures_execute_with_mock_transport() -> None:
             status = responses.pop(0)  # noqa: B023
             return httpx.Response(
                 status,
-                request=request,
+                json={"object": "quote_check", "status": "received"} if status < 400 else None,
                 headers={"retry-after": str(scenario.get("retry_after_seconds"))}  # noqa: B023
                 if status == 503 and scenario.get("retry_after_seconds")  # noqa: B023
                 else {},
             )
 
-        client = TopupClient(
+        transport = Transport(
             "http://127.0.0.1",
-            "ppay_sk_test_" + "x" * 50,
+            "ppay_sk_test_key",
+            verify=lambda _: None,
             transport=httpx.MockTransport(handler),
             request_deadline=scenario.get("deadline_seconds", 60),
             sleep=lambda _: None,
         )
-
-        def operation() -> Any:
-            response = client._client.get_httpx_client().request(scenario["method"], "/v1/test")  # noqa: B023
-            if response.status_code >= 400:
-                raise _ErrorResponseError(response)
-            if response.status_code < 400:
-                return SimpleNamespace(parsed=object(), status_code=200, headers={})
-            return response
-
+        request = partial(
+            transport.request, scenario["method"], "/v1/test", QuoteCheck, options={}, status=201
+        )
         try:
             if scenario["method"] == "DELETE" or scenario.get("retry_after_seconds"):
                 with pytest.raises(ApiError):
-                    client._call(operation, object, retryable=scenario["method"] != "DELETE")
+                    request()
             else:
-                client._call(operation, object)
+                request()
         finally:
-            client.close()
+            transport.close()
         assert len(seen) == scenario["expected_attempts"]
 
 
-def test_transport_origin_date_retry_and_cancellation_rules() -> None:
-    assert _seconds("3") == 3
-    assert _seconds(formatdate()) is not None
-    for value in (
-        "http://user:pass@example.com",
-        "https://example.com/v1?x=1",
-        "https://example.com/#x",
-        "https://example.com/prefix",
-    ):
-        with pytest.raises(ValueError, match="api_base"):
-            TopupClient(value, "ppay_sk_live_" + "x" * 50)
-    client = TopupClient("http://127.0.0.1", "ppay_sk_test_" + "x" * 50, sleep=lambda _: None)
-    try:
-
-        def cancelled() -> Any:
-            raise KeyboardInterrupt
-
-        with pytest.raises(KeyboardInterrupt):
-            client._call(cancelled, object)
-    finally:
-        client.close()
+def test_retry_after_is_seconds_or_an_http_date() -> None:
+    assert _retry_after(httpx.Headers({"retry-after": "3"}), EPOCH) == 3
+    date = formatdate(EPOCH + 5, usegmt=True)
+    assert _retry_after(httpx.Headers({"retry-after": date}), EPOCH) == 5
+    assert _retry_after(httpx.Headers({"retry-after": "soon"}), EPOCH) is None

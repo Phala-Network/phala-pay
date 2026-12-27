@@ -23,8 +23,8 @@ from phala_pay import (
     deposit_net_amount,
     encode_pins,
     parse_pins,
+    sign_webhook,
 )
-from topup_sdk import sign_webhook
 
 from ._support import (
     ACCOUNT,
@@ -384,7 +384,7 @@ def test_bound_webhook_rotation_requires_explicit_pins_and_notices_do_not_change
     )
     with PhalaPay(KEY, pins=trust) as client:
         assert client.webhooks.construct_event(body, headers).type == "account.updated"
-        assert client.pins.webhook_keys == trust.webhook_keys
+        assert client.pins == trust
     with (
         PhalaPay(KEY, pins=replace(trust, webhook_keys=((2, new_key),))) as client,
         pytest.raises(SignatureVerificationError),
@@ -583,6 +583,7 @@ def test_webhook_request_and_previous_attributes_secret_reprs_are_redacted() -> 
     headers = sign_webhook(SERVICE_KEY, EVENT_ID, int(time.time()), body)
     with pay(lambda _: httpx.Response(200)) as client:
         event = client.webhooks.construct_event(body, headers)
+    assert event.request is not None
     assert event.request.id == KEY
     assert event.request.idempotency_key == SECRET
     assert event.data.previous_attributes == {"client_secret": SECRET, "api_key": KEY}

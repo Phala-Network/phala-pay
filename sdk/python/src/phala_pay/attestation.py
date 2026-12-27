@@ -12,8 +12,7 @@ from collections.abc import Sequence
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
-from topup_client.models import AttestationResponse
-
+from ._generated.models import AttestationResponse
 from .errors import AttestationError
 from .webhooks import webhook_public_key_bytes
 

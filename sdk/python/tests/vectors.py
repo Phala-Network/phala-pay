@@ -13,7 +13,7 @@ from typing import Any
 
 import httpx
 
-from topup_sdk.signing import RequestSigner, target_uri
+from phala_pay.signing import RequestSigner, target_uri
 
 VECTORS_PATH = (
     Path(__file__).resolve().parents[3] / "crates/topup/tests/fixtures/rfc9421-python-signer.json"
@@ -74,7 +74,7 @@ CASES: list[dict[str, Any]] = [
 
 
 def build_vectors() -> dict[str, Any]:
-    """Signs every case exactly as `TopupClient` would send it over httpx."""
+    """Signs every case exactly as httpx sends it."""
     vectors = []
     for case in CASES:
         signer = RequestSigner.from_seed(
@@ -122,6 +122,7 @@ def build_vectors() -> dict[str, Any]:
         )
     return {
         "description": (
+            # Byte-identical to the fixture crates/topup reads, naming the module's old path.
             "RFC 9421 requests signed by sdk/python (topup_sdk.signing). Regenerate with "
             "`uv run python -m tests.vectors` from sdk/python."
         ),

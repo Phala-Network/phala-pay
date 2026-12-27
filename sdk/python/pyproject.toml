@@ -27,7 +27,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# `topup_sdk.treasury.sign_treasury_challenge`: an EOA treasury's EIP-191 proof.
+# `phala_pay.sign_treasury_challenge`: an EOA treasury's EIP-191 proof.
 eoa = ["eth-account>=0.14,<0.15"]
 
 [project.urls]
@@ -36,7 +36,7 @@ Repository = "https://github.com/Phala-Network/phala-pay"
 Changelog = "https://github.com/Phala-Network/phala-pay/blob/main/CHANGELOG.md"
 
 [project.scripts]
-topup-sdk = "topup_sdk.__main__:main"
+phala-pay = "phala_pay.__main__:main"
 
 [dependency-groups]
 dev = [
@@ -65,7 +65,7 @@ requires = ["hatchling==1.33.0"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/phala_pay", "src/topup_client", "src/topup_sdk"]
+packages = ["src/phala_pay"]
 
 [tool.uv]
 default-groups = ["dev", "product", "examples"]
@@ -83,7 +83,7 @@ ignore = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
-"src/topup_client/**" = ["ALL"]
+"src/phala_pay/_generated/**" = ["ALL"]
 "tests/**" = ["S101", "PLR0915"]
 "../examples/**" = ["S101"]
 "../../deploy/sandbox/smoke.py" = ["S101"]
@@ -97,7 +97,7 @@ mypy_path = ["src", "../examples", "../../deploy/product", "../../deploy/sandbox
 explicit_package_bases = true
 
 [[tool.mypy.overrides]]
-module = ["topup_client.*"]
+module = ["phala_pay._generated.*"]
 disallow_untyped_defs = false
 warn_return_any = false
 

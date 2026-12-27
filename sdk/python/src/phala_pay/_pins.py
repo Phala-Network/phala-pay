@@ -12,8 +12,8 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any
 
-from topup_sdk._origin import normalize_origin
-from topup_sdk.errors import ConfigurationError
+from ._origin import normalize_origin
+from .errors import ConfigurationError
 
 MAX_CHAIN = 2**53 - 1
 MAX_BYTES = 16 * 1024
@@ -24,14 +24,18 @@ class PinsError(ConfigurationError):
 
 
 @dataclass(frozen=True)
-class Pins:
+class AddressPins:
+    """What binds a client to one deployment, account, and mode, and recomputes its addresses.
+
+    Enough for `PhalaPay` before the account's webhook keys are attested, and only then: such a
+    client verifies no webhook. Everything else uses `Pins`."""
+
     api_base: str
     account: str
     livemode: bool
     factory: str
     implementation: str
     treasuries: Mapping[int, str]
-    webhook_keys: tuple[tuple[int, str], ...]
 
     def __post_init__(self) -> None:
         if not isinstance(self.account, str) or not re.fullmatch(
@@ -53,6 +57,17 @@ class Pins:
                 raise PinsError("invalid treasury chain id")
             treasuries[chain] = _address(address)
         object.__setattr__(self, "treasuries", MappingProxyType(treasuries))
+
+
+@dataclass(frozen=True)
+class Pins(AddressPins):
+    """Every pin of one deployment, account, and mode: `AddressPins` and the account's attested
+    webhook keys, as `(version, whpk_…)` pairs."""
+
+    webhook_keys: tuple[tuple[int, str], ...]
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
         if not self.webhook_keys:
             raise PinsError("webhook_keys must be nonempty")
         versions: set[int] = set()

@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 from .addresses import DEPOSIT_NAMESPACE
-from .errors import TopupError
+from .errors import PhalaPayError
 from .ids import DEPOSIT, EVENT, QUOTE, object_id, parse_id
 from .webhooks import WebhookEvent
 
@@ -41,7 +41,7 @@ def credited_event_id(deposit_id: str) -> str:
     return object_id(EVENT, uuid.uuid5(DEPOSIT_NAMESPACE, f"{CREDITED_EVENT}:{deposit}"))
 
 
-class FulfillmentError(TopupError):
+class FulfillmentError(PhalaPayError):
     """A verified event is not a well-formed `deposit.credited` event."""
 
 

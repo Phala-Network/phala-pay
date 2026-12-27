@@ -1,4 +1,4 @@
-"""`export_account`: the account's data as JSON files (design §13).
+"""`PhalaPay.export_account`: the account's data as JSON files (design §13).
 
 The list endpoints are the export (GDPR Art. 20, a "structured, commonly used and machine-readable
 format"): this pages through each and writes one file per resource. `forwarders.json` carries
@@ -11,36 +11,35 @@ from __future__ import annotations
 import json
 from collections.abc import Callable, Iterable
 from pathlib import Path
-from typing import Any, Protocol
+from typing import TYPE_CHECKING
 
-from .client import TopupClient
+from ._transport import Model
+
+if TYPE_CHECKING:
+    from ._client import PhalaPay
 
 
-class _Serializable(Protocol):
-    def to_dict(self) -> dict[str, Any]: ...
-
-
-def export_account(client: TopupClient, directory: str | Path) -> dict[str, int]:
+def export_account(pay: PhalaPay, directory: str | Path) -> dict[str, int]:
     """Writes the key's account and mode to `directory` (created if needed), one JSON file per
     resource, and returns how many objects each holds. Secrets are never included: API keys are
     listed without them, and no webhook signing key leaves the service."""
     target = Path(directory)
     target.mkdir(parents=True, exist_ok=True)
-    resources: dict[str, Callable[[], Iterable[_Serializable]]] = {
-        "account": lambda: [client.get_account()],
-        "payment_settings": lambda: [client.get_payment_settings()],
-        "config": lambda: [client.get_config()],
-        "balance": lambda: [client.get_balance()],
-        "quotes": client.list_quotes,
-        "deposits": client.list_deposits,
-        "refunds": client.list_refunds,
-        "deposit_addresses": client.list_deposit_addresses,
-        "forwarders": client.list_forwarders,
-        "sweeps": client.list_sweeps,
-        "treasuries": client.list_treasuries,
-        "webhook_endpoints": client.list_webhook_endpoints,
-        "api_keys": client.list_api_keys,
-        "events": client.list_events,
+    resources: dict[str, Callable[[], Iterable[Model]]] = {
+        "account": lambda: [pay.account.retrieve()],
+        "payment_settings": lambda: [pay.payment_settings.retrieve()],
+        "config": lambda: [pay.config.retrieve()],
+        "balance": lambda: [pay.balance.retrieve()],
+        "quotes": pay.quotes.list,
+        "deposits": pay.deposits.list,
+        "refunds": pay.refunds.list,
+        "deposit_addresses": pay.deposit_addresses.list,
+        "forwarders": pay.forwarders.list,
+        "sweeps": pay.sweeps.list,
+        "treasuries": pay.treasuries.list,
+        "webhook_endpoints": pay.webhook_endpoints.list,
+        "api_keys": pay.api_keys.list,
+        "events": pay.events.list,
     }
     counts = {}
     for name, fetch in resources.items():

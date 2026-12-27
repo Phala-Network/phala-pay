@@ -5,9 +5,9 @@ from typing import Any
 
 import pytest
 
+from phala_pay import RequestSigner, SignatureError, load_public_key, verify_request
+from phala_pay.signing import signature_params
 from tests import vectors
-from topup_sdk import RequestSigner, SignatureError, load_public_key, verify_request
-from topup_sdk.signing import signature_params
 
 SIGNER_KEY = load_public_key(RequestSigner.from_seed("x", vectors.SEED).public_key_base64())
 

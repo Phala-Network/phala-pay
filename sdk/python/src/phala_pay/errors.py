@@ -1,40 +1,34 @@
-"""SDK exception types."""
+"""Every exception the SDK raises, under `PhalaPayError`."""
 
 from __future__ import annotations
 
-from topup_client.models.known_error_code import KnownErrorCode
-
+from ._generated.models.known_error_code import KnownErrorCode
 from ._secrets import redact
 
 # Generated known values plus forward-compatible unknown service codes.
 ApiErrorCode = KnownErrorCode | str
 
 
-class TopupError(Exception):
+class PhalaPayError(Exception):
     """Base class for SDK failures."""
 
     def __init__(self, message: str = "SDK failure") -> None:
         super().__init__(redact(message))
 
 
-class SignatureError(TopupError):
+class SignatureError(PhalaPayError):
     """An inbound request or webhook failed signature verification."""
 
 
-class AttestationError(TopupError):
+class AttestationError(PhalaPayError):
     """An attestation response does not bind the keys it reports."""
 
 
-class AddressMismatchError(TopupError):
+class AddressMismatchError(PhalaPayError):
     """The service returned an address the product cannot derive from its pinned forwarder."""
 
 
-class UnpinnedTreasuryWarning(UserWarning):
-    """A test-mode address was checked against the service's treasury, not a pinned one. Live
-    mode refuses this: configure `treasuries` before going live."""
-
-
-class ApiError(TopupError):
+class ApiError(PhalaPayError):
     """The service answered with a documented error object or an unexpected status.
 
     `error_type` is `invalid_request_error`, `idempotency_error`, or `api_error`; `param` names the
@@ -70,13 +64,17 @@ class ApiError(TopupError):
         self.retry_after = retry_after
 
 
-class TransportError(TopupError):
+class TransportError(PhalaPayError):
+    """No usable response arrived; `code` is `timeout` or `network`."""
+
     def __init__(self, code: str, message: str = "transport failure") -> None:
         self.code = code
         super().__init__(message)
 
 
-class ResponseValidationError(TopupError):
+class ResponseValidationError(PhalaPayError):
+    """A response, or an object given back to the SDK, is not what the API documents."""
+
     def __init__(
         self,
         message: str = "malformed response",
@@ -89,5 +87,9 @@ class ResponseValidationError(TopupError):
         self.request_id = None if request_id is None else redact(request_id)
 
 
-class ConfigurationError(TopupError, ValueError):
-    pass
+class ConfigurationError(PhalaPayError, ValueError):
+    """An option or credential is invalid; nothing was sent."""
+
+
+class LedgerSnapshotError(PhalaPayError):
+    """A deposit snapshot is malformed or contradicts the stored one."""

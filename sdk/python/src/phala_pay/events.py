@@ -1,21 +1,26 @@
-"""`Webhook.construct_event`: verify a delivery and return the typed event, as Stripe's does."""
+"""`construct_event`: verify a webhook delivery and return the typed event, as Stripe's does."""
 
 from __future__ import annotations
 
-import json
+import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, get_args
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
-from topup_client.models import Deposit, Quote, Refund
-from topup_sdk import SignatureError, load_webhook_public_key, verify_webhook_signature
-from topup_sdk._secrets import protect
-
+from ._generated.models import Deposit, Quote, Refund
+from ._pins import AddressPins, Pins
+from ._secrets import protect
 from ._types import EventType
-
-DEFAULT_TOLERANCE = 300
+from .errors import ConfigurationError, SignatureError
+from .webhooks import (
+    DEFAULT_TOLERANCE_SECONDS,
+    check_envelope,
+    load_webhook_public_key,
+    parse_envelope,
+    verify_webhook_signature,
+)
 
 
 class SignatureVerificationError(SignatureError):
@@ -92,7 +97,7 @@ class Webhook:
         expected_account: str,
         *,
         expected_livemode: bool,
-        tolerance: int | float = DEFAULT_TOLERANCE,
+        tolerance: int | float = DEFAULT_TOLERANCE_SECONDS,
     ) -> Event:
         """Verifies a delivery and returns its event, failing closed.
 
@@ -115,55 +120,66 @@ class Webhook:
         keys = [load_webhook_public_key(key) if isinstance(key, str) else key for key in candidates]
         try:
             webhook_id = verify_webhook_signature(headers, body, keys, tolerance_seconds=tolerance)
+            envelope = parse_envelope(body)
+            actor, request = envelope.get("actor"), envelope.get("request", False)
+            if not isinstance(actor, str) or not (request is None or _is_request(request)):
+                raise ValueError("webhook body is not an event")
+            check_envelope(envelope, webhook_id, expected_account, expected_livemode)
         except SignatureError as error:
             raise SignatureVerificationError(str(error)) from error
 
-        envelope = json.loads(body)
-        if not isinstance(envelope, dict) or envelope.get("object") != "event":
-            raise ValueError("webhook body is not an event")
-        event_id, event_type, created = (
-            envelope.get("id"),
-            envelope.get("type"),
-            envelope.get("created"),
-        )
-        account, livemode = envelope.get("account"), envelope.get("livemode")
-        actor, request = envelope.get("actor"), envelope.get("request")
-        data = envelope.get("data")
-        if (
-            not isinstance(event_id, str)
-            or not isinstance(event_type, str)
-            or type(created) is not int
-            or not isinstance(account, str)
-            or type(livemode) is not bool
-            or not isinstance(data, dict)
-            or not isinstance(data.get("object"), dict)
-            or not isinstance(actor, str)
-            or "request" not in envelope
-            or not (request is None or _is_request(request))
-        ):
-            raise ValueError("webhook body is not an event")
-        if event_id != webhook_id:
-            raise SignatureVerificationError("webhook id does not match the event")
-        if account != expected_account:
-            raise SignatureVerificationError("webhook event is for another account")
-        if livemode != expected_livemode:
-            raise SignatureVerificationError("webhook event is for the other mode")
+        data = envelope["data"]
         previous = data.get("previous_attributes")
         return Event(
-            protect(event_id),
-            account,
-            livemode,
-            protect(event_type),
-            created,
-            protect(actor),
-            None
+            id=protect(envelope["id"]),
+            account=envelope["account"],
+            livemode=envelope["livemode"],
+            type=protect(envelope["type"]),
+            created=envelope["created"],
+            actor=protect(actor),
+            request=None
             if request is None
             else EventRequest(protect(request["id"]), protect(request["idempotency_key"])),
-            EventData(
-                _resource(event_type, data["object"]),
+            data=EventData(
+                _resource(envelope["type"], data["object"]),
                 protect(previous) if isinstance(previous, dict) else None,
             ),
         )
+
+
+class BoundWebhook:
+    """`pay.webhooks`: `construct_event` with the client's pins."""
+
+    def __init__(self, pins: Pins | AddressPins) -> None:
+        self._pins = pins
+
+    def construct_event(
+        self, payload: bytes | str, headers: Mapping[str, str], *, tolerance: int | float = 300
+    ) -> Event:
+        if type(tolerance) not in (int, float) or not math.isfinite(tolerance) or tolerance < 0:
+            raise ConfigurationError("tolerance must be finite and non-negative")
+        if not isinstance(payload, bytes | str):
+            raise SignatureVerificationError("webhook requires original bytes or exact UTF-8 text")
+        keys = self._pins.webhook_keys if isinstance(self._pins, Pins) else ()
+        try:
+            event = Webhook.construct_event(
+                payload,
+                headers,
+                [key for _, key in keys],
+                self._pins.account,
+                expected_livemode=self._pins.livemode,
+                tolerance=tolerance,
+            )
+            resource = event.data.object
+            if (
+                isinstance(resource, Deposit | Quote | Refund)
+                and resource.livemode != self._pins.livemode
+            ):
+                raise SignatureVerificationError("webhook resource is for the other mode")
+            return event
+        except (ValueError, TypeError, KeyError, AttributeError):
+            pass
+        raise SignatureVerificationError("malformed webhook envelope or resource")
 
 
 def _is_request(value: object) -> bool:
