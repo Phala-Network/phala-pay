@@ -314,9 +314,14 @@ else echo '["full-mode"]' >>"$STUB_LOG"; fi
 cat "$STUB_RESULTS/$quote.json"
 ''')
         verifier.chmod(0o755)
+        # `upgrade` serves Phala KMS apps, whose environment commits no DstackApp.
+        environment = self.tmp / "environment"
+        environment.mkdir()
+        for name in ("compose.yaml", "topup.yaml", "os-image-hash"):
+            shutil.copy2(ROOT / "deploy/environments/phala-network/staging/topup-okms" / name, environment)
+        (environment / "kms").write_text("phala\n")
         self.env.update(MODE="upgrade", VARIANT="service", REAL_RENDER=str(ROOT / "deploy/render.sh"),
-                        ENVIRONMENT_DIR=str(ROOT / "deploy/environments/phala-network/staging/topup"),
-                        STUB_RESULTS=str(self.tmp),
+                        ENVIRONMENT_DIR=str(environment), STUB_RESULTS=str(self.tmp),
                         CVM_ID="cvm-1", APP_ID="app-1", DOMAIN="example.invalid")
         images = {"phala-pay": "ghcr.io/phala-network/phala-pay@sha256:" + "1" * 64,
                   "postgres-walg": "ghcr.io/phala-network/postgres-walg@sha256:" + "2" * 64}

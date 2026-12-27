@@ -79,7 +79,7 @@ fn json(printed: &str) -> serde_json::Value {
 }
 
 const ROUTE: &str = "tests/fixtures/phala-cloud-pha.yaml";
-const STAGING: &str = "../../deploy/environments/phala-network/staging/topup/topup.yaml";
+const STAGING: &str = "../../deploy/environments/phala-network/staging/topup-okms/topup.yaml";
 const ACCOUNT: &str = "acct_0123456789abcdef0123456789abcdef";
 
 #[test]

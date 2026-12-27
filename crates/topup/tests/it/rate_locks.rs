@@ -2248,7 +2248,7 @@ async fn consumption_rechecks_a_window_cut_after_the_candidate_was_read() -> Res
 
 fn stablecoin_test_routes() -> Vec<RouteFile> {
     let config = topup::config::Config::parse(include_str!(
-        "../../../../deploy/environments/phala-network/production/topup/topup.yaml"
+        "../../../../deploy/environments/phala-network/production/topup-okms/topup.yaml"
     ))
     .unwrap();
     config

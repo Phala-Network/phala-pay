@@ -1,9 +1,9 @@
 # Production Base KMS environment
 
 This directory is the active configuration of the **production Base app** and the default
-of [Deploy Phala's instance](../../../../../.github/workflows/deploy-phala.yml). The original
-[`../topup`](../topup/compose.yaml) directory retains the production Phala KMS configuration
-of the source service. Follow the [upgrade runbook](../../../../runbooks/onchain-kms-upgrade.md)
+of [Deploy Phala's instance](../../../../../.github/workflows/deploy-phala.yml). The old Phala KMS app
+is recorded in [Phala's instance](../../../../phala.md#backups-from-before-the-base-migration).
+Follow the [upgrade runbook](../../../../runbooks/onchain-kms-upgrade.md)
 for live steps and approval gates. Production and staging use separate DstackApps owned by
 the 1/1 code-approval Safe `0x604384C9053437ebcf8A74EAD80774D5c6653097` on Base (8453).
 

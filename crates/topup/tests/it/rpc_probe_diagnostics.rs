@@ -19,7 +19,7 @@ async fn rpc_check_reports_every_wrong_chain_endpoint_without_retry_or_secrets()
     };
     let node = Server::start(Router::new().route("/secret-key", post(answer))).await?;
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../deploy/environments/phala-network/staging/topup/topup.yaml");
+        .join("../../deploy/environments/phala-network/staging/topup-okms/topup.yaml");
     let mut config: Value = serde_json::from_str(
         &topup::config::Config::load(&path)
             .map_err(anyhow::Error::msg)?

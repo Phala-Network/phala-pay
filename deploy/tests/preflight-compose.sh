@@ -38,7 +38,7 @@ for environment in staging production; do
         inputs=(--gateway-domain gateway.dstack-pha-prod5.phala.network)
         [[ "$variant" != restore-check ]] || inputs=(--restore-check --origin https://restore.example.net)
         "$root/deploy/render.sh" "${inputs[@]}" --project-name "$project-$name" \
-            --images "$tmp/images.json" "$root/deploy/environments/phala-network/$environment/topup" >"$tmp/rendered.yml"
+            --images "$tmp/images.json" "$root/deploy/environments/phala-network/$environment/topup-okms" >"$tmp/rendered.yml"
         "$compose" -f "$tmp/rendered.yml" config --no-interpolate --format json |
             jq --arg image "$probe" --arg command "$probe_command" '
                 .services |= with_entries(select(.key == "topup" or .key == "restore-check")

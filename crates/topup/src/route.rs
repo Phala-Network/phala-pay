@@ -30,7 +30,7 @@ mod tests {
     const TEMPLATE: &str = include_str!("../../../examples/phala-cloud-pha.yaml");
     const USDT_TEMPLATE: &str = include_str!("../../../examples/phala-cloud-usdt.yaml");
     const STAGING: &str =
-        include_str!("../../../deploy/environments/phala-network/staging/topup/topup.yaml");
+        include_str!("../../../deploy/environments/phala-network/staging/topup-okms/topup.yaml");
     const DEPLOY_ROUTE: &str = "phala-cloud-sepolia-pha-usd";
     const DEPLOY_USDC_ROUTE: &str = "phala-cloud-sepolia-usdc-usd";
     const DEPLOY_BASE_USDC_ROUTE: &str = "phala-cloud-base-sepolia-usdc-usd";
