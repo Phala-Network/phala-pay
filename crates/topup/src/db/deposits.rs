@@ -246,6 +246,10 @@ pub enum ApplyTransitionResult {
     Stale,
     /// Another deposit consumed the selected rate lock before this transaction.
     LockUnavailable,
+    /// The deposit's transfer was last seen missing or changed and is not final: it cannot be
+    /// credited until the finality watcher resolves it; nothing was written and the caller rolls
+    /// back.
+    Unresolved,
     /// Crediting the deposit before it is final would take its account's unfinalized credit past
     /// the cap; nothing was written and the caller rolls back.
     UnfinalizedCreditCapped(UnfinalizedCredit),
@@ -600,7 +604,8 @@ pub async fn claim_deposit(
     claim_deposit_at(pool, lease_token, Utc::now()).await
 }
 
-/// Claims with a supplied scheduling clock; unresolved due finality belongs to the watcher.
+/// Claims with a supplied scheduling clock; unresolved due finality belongs to the watcher, also
+/// that of a `confirmed` deposit, which is claimed again once the watcher marks it final.
 pub async fn claim_deposit_at(
     pool: &PgPool,
     lease_token: Uuid,
@@ -615,7 +620,7 @@ pub async fn claim_deposit_at(
             WHERE state IN ('detected', 'confirmed')
               AND next_attempt_at <= $2
               AND (lease_until IS NULL OR lease_until <= $2)
-              AND (state = 'confirmed' OR
+              AND ((state = 'confirmed' AND (first_unresolved_at IS NULL OR final_at IS NOT NULL)) OR
                   (state = 'detected' AND
                     (confirmation_terminal_evidence(id) IS NOT NULL OR
                      (first_unresolved_at IS NULL AND confirm_receipt_checks=0 AND final_at IS NULL
@@ -725,6 +730,18 @@ pub async fn apply_transition(
 
     if matched.is_none() {
         return Ok(ApplyTransitionResult::Stale);
+    }
+
+    if update.transition.to == DepositState::Credited {
+        let unresolved: bool = sqlx::query_scalar(
+            "SELECT first_unresolved_at IS NOT NULL AND final_at IS NULL FROM deposits WHERE id=$1",
+        )
+        .bind(deposit_id)
+        .fetch_one(&mut **transaction)
+        .await?;
+        if unresolved {
+            return Ok(ApplyTransitionResult::Unresolved);
+        }
     }
 
     // Head-only waits retain the due time already reserved by the shared read claim.
