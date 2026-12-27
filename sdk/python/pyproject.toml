@@ -64,6 +64,13 @@ examples = [
 requires = ["hatchling==1.33.0"]
 build-backend = "hatchling.build"
 
+# src/phala_pay/dstack-verifier.sh links to the repository's one copy, which the sdist holds as a file.
+[tool.hatch.build.targets.sdist]
+exclude = ["src/phala_pay/dstack-verifier.sh"]
+
+[tool.hatch.build.targets.sdist.force-include]
+"../../deploy/dstack-verifier.sh" = "src/phala_pay/dstack-verifier.sh"
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/phala_pay"]
 

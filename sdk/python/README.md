@@ -163,6 +163,13 @@ from `crates/topup/openapi.json`. Before you have pinned your webhook keys, `Pha
 `AddressPins`, the pins without them: `pay.attestation.retrieve(nonce)` then fetches the evidence that
 binds them, and webhook verification refuses every delivery until you use full `Pins`.
 
+`phala-pay setup` takes you from the key your operator sent to an env file with `PHALA_PAY_API_KEY`
+and `PHALA_PAY_PINS`: it verifies the service, proves your treasuries and creates a restricted server
+key. Give it your operator's origin, app id and compose hash, and paste the key at its prompt; run
+the same command again after signing, or whenever it stops. The service gets your operator's key
+before it is verified, because the evidence is per account and needs it; setup replaces and revokes
+that key right after the verification.
+
 `phala-pay listen --forward-to URL` forwards your account's test events to a server on your machine,
 with no endpoint or tunnel, and `phala-pay trigger deposit.credited --quote qt_… --forward-to URL`
 sends it a signed test credit without coins; `--check` also sends a duplicate and two forgeries. Both

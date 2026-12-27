@@ -3,7 +3,7 @@ UV ?= uv
 OPENAPI := ../../crates/topup/openapi.json
 GENERATED := src/phala_pay/_generated
 
-.PHONY: sync generate check-generated lint test test-min-python check
+.PHONY: sync generate check-generated lint test test-min-python check-wheel check
 
 sync:
 	$(UV) sync --locked --all-groups
@@ -36,4 +36,10 @@ test:
 test-min-python:
 	$(UV) run --locked --isolated --python 3.12 pytest -q
 
-check: lint test test-min-python check-generated
+# The published wheel, built from the sdist as Release builds it, holds the verifier setup runs.
+check-wheel:
+	dist=$$(mktemp -d) && trap 'rm -rf "$$dist"' EXIT && $(UV) build --quiet --out-dir "$$dist" && \
+		python3 -m zipfile -e "$$dist"/*.whl "$$dist/wheel" && \
+		cmp "$$dist/wheel/phala_pay/dstack-verifier.sh" ../../deploy/dstack-verifier.sh
+
+check: lint test test-min-python check-generated check-wheel
