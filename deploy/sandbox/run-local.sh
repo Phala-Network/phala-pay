@@ -137,11 +137,15 @@ YAML
 docker run --rm -i --network none "${TOPUP_LOCAL_SERVICE_IMAGE:-phala-pay:local}" topup config show /dev/stdin <"$environment/topup.yaml" >"$tmp/resolved.json"
 python3 "$root/deploy/local/rpc-tls.py" "$tmp/resolved.json" "$tmp/rpc-tls.json" \
     --certificate "$TOPUP_TEST_TLS_DIR/cert.pem" --key "$TOPUP_TEST_TLS_DIR/key.pem" \
-    --image "$client_image" --chain 11155111=http://anvil:8545
+    --trust "$TOPUP_TEST_TLS_DIR/ca.pem" --image "$client_image" --chain 11155111=http://anvil:8545
 cp "$tmp/resolved.json" "$environment/topup.yaml"
 "${compose[@]}" run --rm --no-deps topup topup config check /etc/topup/topup.yaml
 
 echo "== starting the service"
+# It checks the factory, and later screens the treasury against the sanctions oracle, at the
+# finalized block, which Anvil keeps eight blocks behind the head. The oracle was deployed last.
+wait_for "the contracts at the finalized block" \
+    deployed_at_finalized "$(jq -er .sanctions_oracle "$tmp/contracts.json")"
 "${compose[@]}" up -d topup topup-tls
 service_url="http://$("${compose[@]}" port topup 8080)"
 wait_for "GET /healthz" curl -fsS "$service_url/healthz"
@@ -162,23 +166,52 @@ curl --fail-with-body -sS -X POST -H 'content-type: application/json' \
 account=$(jq -er .id "$tmp/account.json")
 (umask 077 && jq -jer '.api_keys[0].secret' "$tmp/account.json" >"$tmp/product.key")
 echo "created $account"
-# The owner key is the account's test-mode treasury on the chain; quotes need one. The service
-# screens an EOA treasury against the sanctions oracle at the finalized block, which Anvil keeps
-# eight blocks behind the head, so wait until the oracle deployed above is there.
-wait_for "the sanctions oracle at the finalized block" \
-    deployed_at_finalized "$(jq -er .sanctions_oracle "$tmp/contracts.json")"
-"$root/deploy/sandbox/set-treasury.sh" --api "$service_url" --key-file "$tmp/product.key" \
-    --chain-id 11155111 --private-key "$ANVIL_PRIVATE_KEY" >"$tmp/treasury.json"
-echo "treasury $(jq -er .address "$tmp/treasury.json") is $(jq -er .status "$tmp/treasury.json")"
+mkdir -p "$tmp/home"
+
+# Runs a repository Python script in the product container on the compose network.
+run_product() {
+    local socket=()
+    if [[ "$1" == --docker-socket ]]; then
+        socket=(--group-add "$(stat -c %g /var/run/docker.sock)"
+            -v /var/run/docker.sock:/var/run/docker.sock)
+        shift
+    fi
+    docker run --rm -i --name "$client" --network "${project}_default" --network-alias product \
+        --user "$(id -u):$(id -g)" "${socket[@]}" -v "$root:/repo:ro" -v "$tmp:/sandbox" \
+        -e HOME=/sandbox/home -e UV_CACHE_DIR=/sandbox/uv-cache \
+        -e UV_PROJECT_ENVIRONMENT=/sandbox/venv -e UV_PYTHON_DOWNLOADS=never \
+        -e SSL_CERT_FILE=/sandbox/tls/ca.pem \
+        -e PYTHONDONTWRITEBYTECODE=1 -e PYTHONPATH=/repo/deploy/product -w /repo "$client_image" \
+        uv run --locked --project sdk/python --quiet python "$@"
+}
+
+echo "== setting the account up with phala-pay setup"
+# The simulator's quote is no genuine TDX evidence, so nothing can verify it: test mode's flag.
+mkdir "$tmp/shop"
+setup=(-m phala_pay setup --api-base https://topup-tls:8443 --env-file /sandbox/shop/.env
+    --treasury "11155111:$owner" --accept 11155111:pha --allow-unverified-test-keys)
+status=0
+run_product "${setup[@]}" <"$tmp/product.key" || status=$?
+((status == 2)) || { echo "expected setup to wait for the treasury's signature" >&2; exit 1; }
+signature=$(cast wallet sign --private-key "$ANVIL_PRIVATE_KEY" \
+    "$(cat "$tmp"/shop/.phala-pay/test.treasury-*.txt)")
+run_product "${setup[@]}" --signature "11155111:$signature" </dev/null
+run_product "${setup[@]}" </dev/null >/dev/null
+# Setup revoked the first key; the steps below administer the account with its replacement.
+tr -d '\n' <"$tmp/shop/.phala-pay/test.admin-key" >"$tmp/product.key"
+run_product - <<'PYTHON'
+from pathlib import Path
+from phala_pay import PhalaPay
+from phala_pay._local_webhooks import read_env
+
+with PhalaPay.from_env(read_env(Path("/sandbox/shop/.env"))) as pay:
+    quote = pay.quotes.create(
+        client_reference_id="setup", amount=2500, chain_id=11155111, asset="pha"
+    )
+    print(f"the env file quotes: {quote.id}")
+PYTHON
 # The header file keeps the key out of argv.
 (umask 077 && printf 'authorization: Bearer %s\n' "$(<"$tmp/product.key")" >"$tmp/auth.header")
-
-echo "== accepting the sandbox route through POST /v1/payment_settings"
-# A new account accepts nothing until the merchant lists what it takes
-# (docs/design/payment-settings.md).
-curl --fail-with-body -sS -X POST -H 'content-type: application/json' -H @"$tmp/auth.header" \
-    --data '{"chains": [{"chain_id": 11155111, "assets": [{"asset": "pha"}]}]}' \
-    "$service_url/v1/payment_settings" | jq -e '.status == "configured"' >/dev/null
 
 echo "== registering the product's webhook endpoint through POST /v1/webhook_endpoints"
 # The merchant registers its endpoints with its key.
@@ -201,25 +234,6 @@ jq -n \
       listen_host: "0.0.0.0", listen_port: 8089, public_url: $public_url, payer: $payer,
       restart_command: ["python", "/repo/deploy/sandbox/scenarios/docker_restart.py", $topup]}' \
     >"$tmp/sandbox.json"
-mkdir -p "$tmp/home"
-
-# Runs a repository Python script in the product container on the compose network.
-run_product() {
-    local socket=()
-    if [[ "$1" == --docker-socket ]]; then
-        socket=(--group-add "$(stat -c %g /var/run/docker.sock)"
-            -v /var/run/docker.sock:/var/run/docker.sock)
-        shift
-    fi
-    docker run --rm --name "$client" --network "${project}_default" --network-alias product \
-        --user "$(id -u):$(id -g)" "${socket[@]}" -v "$root:/repo:ro" -v "$tmp:/sandbox" \
-        -e HOME=/sandbox/home -e UV_CACHE_DIR=/sandbox/uv-cache \
-        -e UV_PROJECT_ENVIRONMENT=/sandbox/venv -e UV_PYTHON_DOWNLOADS=never \
-        -e SSL_CERT_FILE=/sandbox/tls/ca.pem \
-        -e PYTHONDONTWRITEBYTECODE=1 -e PYTHONPATH=/repo/deploy/product -w /repo "$client_image" \
-        uv run --locked --project sdk/python --quiet python "$@"
-}
-
 echo "== running the SDK integration example"
 run_product deploy/sandbox/smoke.py --config /sandbox/sandbox.json
 

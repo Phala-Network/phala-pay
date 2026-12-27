@@ -28,6 +28,12 @@ export interface DepositAddressProps {
   chainId?: number | undefined;
   /** The token shown first, for example `pha`; the network's first token by default. */
   asset?: string | undefined;
+  /** The chosen token and network, when you control them; compared by chain and asset code. While
+   * it matches none of `networks`, no address is shown: only the choice of another. */
+  value?: PaymentOption | null | undefined;
+  /** Called with the payer's choice of token and network, for example to keep your own "send from
+   * your wallet" form on it. */
+  onOptionChange?: ((option: PaymentOption) => void) | undefined;
   /**
    * The `client_secret` of the same response. With `apiBase`, the component follows the
    * address's observed payments: received with their confirmations, then credited. Discovery
@@ -67,6 +73,8 @@ export function DepositAddressContent({
   depositAddress,
   chainId,
   asset,
+  value,
+  onOptionChange,
   clientSecret,
   apiBase,
   pollInterval,
@@ -80,13 +88,29 @@ export function DepositAddressContent({
     chain_id: chainId ?? networks[0]?.chain_id ?? 0,
     asset: asset ?? "",
   }));
-  // The chosen token on the chosen network, else that network's first token, else the first.
+  // Controlled, exactly `value`; else the chosen token on the chosen network, else that network's
+  // first token, else the first.
   const option =
-    options.find((each) => samePaymentOption(each, selected)) ??
-    options.find((each) => each.chain_id === selected.chain_id) ??
-    options[0];
-  if (option === undefined) {
+    value !== undefined
+      ? options.find((each) => samePaymentOption(each, value))
+      : (options.find((each) => samePaymentOption(each, selected)) ??
+        options.find((each) => each.chain_id === selected.chain_id) ??
+        options[0]);
+  if (options.length === 0) {
     throw new TypeError("the deposit address takes no token on any network");
+  }
+  const picker = (
+    <PaymentOptionFields
+      options={options}
+      value={option}
+      onChange={({ chain_id, asset }) => {
+        setSelected({ chain_id, asset });
+        onOptionChange?.({ chain_id, asset });
+      }}
+    />
+  );
+  if (option === undefined) {
+    return picker;
   }
   const { network, token } = option;
   const { token: contract, to } = depositAddressTransfer(network, token);
@@ -98,11 +122,7 @@ export function DepositAddressContent({
   const amount = depositLimits(currentToken) ?? symbol;
   return (
     <>
-      <PaymentOptionFields
-        options={options}
-        value={option}
-        onChange={setSelected}
-      />
+      {picker}
       <div className="pp-qr">
         <QrCode value={token.payment_uri} label={`Deposit address for ${symbol} on ${name}`} />
       </div>

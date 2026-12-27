@@ -14,8 +14,6 @@ import httpx
 from phala_pay import AddressPins, PhalaPay
 from phala_pay.addresses import to_checksum_address
 
-from .transport import DeadlineTransport
-
 # The deposit driver signs its account API requests with this key id (see `AccountApi`).
 DRIVER_KEYID = "driver/v1"
 EVM_ADDRESS = re.compile(r"0x[0-9a-fA-F]{40}")
@@ -230,11 +228,12 @@ class ProductConfig:
     def client(
         self,
         *,
-        transport: httpx.BaseTransport | None = None,
+        transport: httpx.BaseTransport,
         timeout: float = 5,
         max_attempts: int = 1,
         request_deadline: float | None = None,
     ) -> PhalaPay:
+        """A client over `transport`, which stays the caller's to close after the client."""
         # Every open quote's and active deposit address's address is recomputed from the pins
         # before it is used; a mismatch raises, as does a chain without a treasury pin. The
         # webhook keys are pinned apart from them (`webhook_keys`).
@@ -251,5 +250,5 @@ class ProductConfig:
             timeout=timeout,
             max_attempts=max_attempts,
             request_deadline=request_deadline,
-            transport=transport if transport is not None else DeadlineTransport(),
+            transport=transport,
         )

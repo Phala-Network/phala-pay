@@ -191,6 +191,14 @@ export interface Refund {
   transfer: { from: string; token: string; to: string; amount_atomic: string; data: string } | null;
 }
 
+/** The refunds a timeline lists at most (reference_product/demo.py, `_payment_view`). */
+export const TIMELINE_REFUNDS = 20;
+
+/** The base units of the refunds in any of these states. */
+export function refundsTotal(refunds: Refund[], ...statuses: Refund["status"][]): bigint {
+  return refunds.reduce((total, refund) => (statuses.includes(refund.status) ? total + BigInt(refund.amount_atomic) : total), 0n);
+}
+
 export interface LedgerView {
   status: string;
   amount: number | null;
@@ -223,6 +231,7 @@ export interface Timeline {
   deposit: Deposit | null;
   sent: { tx_hash: string; block_number: number; at: number } | null;
   steps: Step[];
+  /** Newest first, at most `TIMELINE_REFUNDS`. */
   refunds: Refund[];
   ledger: LedgerView | null;
   events: WebhookEvent[];
@@ -331,10 +340,10 @@ export class ApiError extends Error {
   }
 }
 
-/** Timeouts and rate limits can recover; other client refusals need a different request. */
+/** Timeouts, a request still running, and rate limits can recover; other client refusals need a different request. */
 export function isTerminalApiError(error: unknown): boolean {
   return error instanceof ApiError && error.status >= 400 && error.status < 500 &&
-    error.status !== 408 && error.status !== 429;
+    error.status !== 408 && error.status !== 409 && error.status !== 429;
 }
 
 const API = `${import.meta.env.VITE_DEMO_API_ORIGIN}/api/`;
@@ -409,7 +418,9 @@ export async function createRefund({
   deposit,
   amountAtomic,
   destinationAddress,
+  idempotencyKey,
 }: {
+  idempotencyKey: string;
   deposit: string;
   amountAtomic: string;
   destinationAddress: string;
@@ -418,6 +429,7 @@ export async function createRefund({
     deposit,
     amount_atomic: amountAtomic,
     destination_address: destinationAddress,
+    idempotency_key: idempotencyKey,
   });
   return expect<{ refund: Refund }>(body, ["refund"]).refund;
 }

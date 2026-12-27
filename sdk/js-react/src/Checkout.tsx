@@ -152,8 +152,9 @@ function QuoteCheckout({
   const [sent, setSent] = useState<{ hash: Hash; wallet: WalletClient | EthereumProvider } | null>(null);
   // A transaction that paid nothing.
   const [failed, setFailed] = useState<{ hash: Hash; reason: "reverted" | "replaced" } | null>(null);
-  // Requests the wallet has not answered: approved after the quote closed, one still pays.
-  const [requests, setRequests] = useState(0);
+  // Kept across payment methods and the quote's expiry: a request the wallet has not answered still
+  // pays when approved, so no other is made until it answers.
+  const [walletStep, setWalletStep] = useState<WalletStep>({ kind: "idle" });
   const check = usePaymentCheck(clientSecret, apiBase);
   const lastHash = sent?.hash ?? (resumed !== undefined && isHash(resumed) ? resumed : null);
   const failure = failed !== null && failed.hash === lastHash ? failed : null;
@@ -165,7 +166,7 @@ function QuoteCheckout({
     ? null
     : txHash !== null
       ? "sent"
-      : requests > 0
+      : walletStep.kind === "pending"
         ? "requested"
         : check.claimed
           ? "claimed"
@@ -284,7 +285,8 @@ function QuoteCheckout({
           quote={quote}
           buttonText={buttonText}
           walletClient={walletClient}
-          onRequest={(change) => setRequests((open) => open + change)}
+          walletStep={walletStep}
+          onWalletStep={setWalletStep}
           onSent={(hash, wallet) => {
             setSent({ hash, wallet });
             refresh();
@@ -552,13 +554,15 @@ function PaymentOptions({
   walletClient,
   onSent,
   onWalletError,
-  onRequest,
+  walletStep,
+  onWalletStep,
   check,
 }: {
   quote: ClientQuote;
   buttonText: string | undefined;
   walletClient: WalletClient | undefined;
-  onRequest: (change: 1 | -1) => void;
+  walletStep: WalletStep;
+  onWalletStep: (step: WalletStep) => void;
   onSent: (hash: Hash, wallet: WalletClient | EthereumProvider) => void;
   onWalletError: CheckoutProps["onWalletError"];
   /** "I've paid", placed after what a payer needs to pay. */
@@ -636,7 +640,8 @@ function PaymentOptions({
             buttonText={buttonText}
             wallets={wallets}
             named={walletClient === undefined}
-            onRequest={onRequest}
+            step={walletStep}
+            onStep={onWalletStep}
             onSent={onSent}
             onWalletError={onWalletError}
           />
@@ -670,7 +675,8 @@ function WalletPanel({
   buttonText,
   wallets,
   named,
-  onRequest,
+  step,
+  onStep,
   onSent,
   onWalletError,
 }: {
@@ -679,29 +685,26 @@ function WalletPanel({
   buttonText: string | undefined;
   /** Whether each button names its wallet: not for the page's own wallet client. */
   named: boolean;
-  /** Called with 1 when the wallet is asked to pay, and with -1 when it answered. */
-  onRequest: (change: 1 | -1) => void;
+  /** `pending` from when a wallet is asked to pay until it answers. */
+  step: WalletStep;
+  onStep: (step: WalletStep) => void;
   onSent: (hash: Hash, wallet: WalletClient | EthereumProvider) => void;
   onWalletError: CheckoutProps["onWalletError"];
 }) {
-  const [step, setStep] = useState<WalletStep>({ kind: "idle" });
-
   const pay = async ({ name, wallet }: WalletChoice) => {
-    setStep({ kind: "pending", wallet: name });
-    onRequest(1);
+    onStep({ kind: "pending", wallet: name });
     try {
       // The checkout then follows the payment in place of this panel.
       onSent(await payWithWallet(wallet, quote), wallet);
+      onStep({ kind: "idle" });
     } catch (error) {
-      setStep({
+      onStep({
         kind: "failed",
         message: error instanceof WalletError ? error.message : "The payment could not be sent",
       });
       if (error instanceof WalletError) {
         onWalletError?.(error, wallet);
       }
-    } finally {
-      onRequest(-1);
     }
   };
 

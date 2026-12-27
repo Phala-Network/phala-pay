@@ -1,0 +1,1 @@
+../../../../deploy/dstack-verifier.sh

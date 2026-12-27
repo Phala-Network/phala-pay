@@ -13,6 +13,7 @@ import uuid
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from itertools import permutations
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -379,6 +380,21 @@ def test_a_reversal_takes_the_credit_back_in_either_order() -> None:
     assert before.ledger.balance_for(TEAM) == 0
     assert before.ledger.credits_for(TEAM) == []
     assert before.ledger.orders_for(TEAM) == []
+
+
+@pytest.mark.parametrize("reported", [{"amount_reversed": 1_000}, {"amount": None}])
+def test_a_reversal_takes_everything_back_whatever_amount_it_reports(
+    reported: dict[str, Any],
+) -> None:
+    credit = _credited()
+    refund = _credited(event_type="deposit.refunded", amount_refunded=500)
+    reversal = _credited(event_type="deposit.reversed", status="reversed", **reported)
+    for order in permutations((credit, refund, reversal)):
+        fulfillment = _fulfillment(config=BONUS)
+        for delivery in order:
+            assert fulfillment.handle(*delivery).status == 204
+        assert fulfillment.ledger.balance_for(TEAM) == 0
+        assert sum(amount for _, amount, _ in fulfillment.ledger.bonuses_for(TEAM)) == 0
 
 
 def test_claw_backs_leave_a_held_credit_alone() -> None:

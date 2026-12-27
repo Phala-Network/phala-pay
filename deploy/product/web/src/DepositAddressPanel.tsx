@@ -1,3 +1,4 @@
+import { paymentOptions, samePaymentOption, type PaymentOption } from "@phala/pay";
 import type { Appearance } from "@phala/pay-react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { CircleAlert } from "lucide-react";
@@ -26,6 +27,8 @@ const DepositAddress = lazy(() => loadSdk().then((sdk) => ({ default: sdk.Deposi
 export function DepositAddressPanel({
   account,
   picker,
+  choice,
+  onChoiceChange,
   network,
   asset,
   appearance,
@@ -35,8 +38,12 @@ export function DepositAddressPanel({
   onSendAmountChange,
 }: {
   account: Account;
-  /** The network and token choice, shown until the address is; the address's view starts there. */
+  /** The network and token choice, shown until the address is, whose view then has its own. */
   picker: ReactNode;
+  /** The one choice behind both, and the wallet form. */
+  choice: PaymentOption | null;
+  onChoiceChange: (choice: PaymentOption) => void;
+  /** The choice's network and token, when the product offers it. */
   network: Network | undefined;
   asset: Asset | undefined;
   appearance: Appearance;
@@ -101,7 +108,8 @@ export function DepositAddressPanel({
             void queryClient.invalidateQueries({ queryKey: keys.account });
             void queryClient.invalidateQueries({ queryKey: keys.timelines });
           }}
-          {...(network === undefined || asset === undefined ? {} : { chainId: network.chain_id, asset: asset.asset })}
+          value={choice}
+          onOptionChange={onChoiceChange}
         />
       </Suspense>
       <Credits account={account} />
@@ -110,12 +118,7 @@ export function DepositAddressPanel({
         asset={asset}
         amount={sendAmount}
         onAmountChange={onSendAmountChange}
-        to={
-          view.networks.find((each) => each.chain_id === network?.chain_id)?.address ??
-          view.address ??
-          view.networks[0]?.address ??
-          ""
-        }
+        to={paymentOptions(view.networks).find((each) => samePaymentOption(each, choice))?.network.address}
       />
     </div>
   );
@@ -189,29 +192,32 @@ function PayFromWallet({
   asset: Asset | undefined;
   amount: string;
   onAmountChange: (amount: string) => void;
-  to: string;
+  /** The address for this network and token; `undefined` when it takes no such payment. */
+  to: string | undefined;
 }) {
   const [invalid, setInvalid] = useState<string | null>(null);
   const id = useId();
   const symbol = asset?.symbol ?? "tokens";
   const send = useMutation({
-    mutationFn: async (atomic: bigint) => {
-      if (network === undefined || asset === undefined) {
-        throw new Error("Choose a network and a token first.");
-      }
+    mutationFn: async ({ network, asset, to, atomic }: { network: Network; asset: Asset; to: string; atomic: bigint }) => {
       const { transferTokens } = await wallet();
       return transferTokens(network.chain_id, asset, to, atomic);
     },
   });
+  const ready = network !== undefined && asset !== undefined && to !== undefined;
+  // What was sent, or refused: the choice can change meanwhile.
+  const sent = send.variables;
+  const failed = send.isError && sent?.network.chain_id === network?.chain_id && sent?.asset.asset === asset?.asset;
   const submit = (event: SubmitEvent) => {
     event.preventDefault();
-    const atomic = atomicAmount(amount, asset?.decimals ?? 18);
+    if (!ready) return;
+    const atomic = atomicAmount(amount, asset.decimals);
     if (atomic === null) {
       setInvalid(`Enter an amount of ${symbol}.`);
       return;
     }
     setInvalid(null);
-    send.mutate(atomic);
+    send.mutate({ network, asset, to, atomic });
   };
 
   return (
@@ -238,7 +244,7 @@ function PayFromWallet({
             send.reset();
           }}
         />
-        <Button type="submit" variant="secondary" className={TOUCH} disabled={send.isPending || to === ""}>
+        <Button type="submit" variant="secondary" className={TOUCH} disabled={send.isPending || !ready}>
           {send.isPending ? "Confirm in your wallet…" : "Send"}
         </Button>
       </div>
@@ -247,15 +253,15 @@ function PayFromWallet({
           <>
             {send.isSuccess && (
               <>
-                Sent: <ExplorerLink chainId={network?.chain_id} kind="tx" value={send.data} />
+                Sent: <ExplorerLink chainId={sent?.network.chain_id} kind="tx" value={send.data} />
               </>
             )}
-            {send.isError && errorMessage(send.error, "The wallet did not send it.")}
+            {failed && errorMessage(send.error, "The wallet did not send it.")}
           </>
         )}
       </p>
-      {invalid === null && isShortOfTokens(send.error) && network !== undefined && asset !== undefined && send.variables !== undefined && (
-        <FundWallet network={network} token={asset} needed={send.variables} />
+      {invalid === null && failed && isShortOfTokens(send.error) && sent !== undefined && (
+        <FundWallet network={sent.network} token={sent.asset} needed={sent.atomic} />
       )}
     </form>
   );

@@ -19,7 +19,7 @@ ALL_STATES = {"pending", "credited", "swept", "rejected"}
 def run(ctx: Context) -> None:
     team = ctx.team("under")
     lock_ref, lock = ctx.lock(team, amount_minor=2500)
-    ctx.pay(lock.address, int(lock.amount_atomic) * 97 // 100)
+    ctx.pay(lock, int(lock.amount_atomic) * 97 // 100)
     ctx.deposit(team, lock.address, ALL_STATES)
     current = ctx.client.quotes.retrieve(lock_ref)
     still_open = current.status == "open" and current.expires_at - time.time() >= 5

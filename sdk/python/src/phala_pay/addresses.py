@@ -12,6 +12,10 @@ from Crypto.Hash import keccak
 
 from .ids import DEPOSIT, object_id
 
+# The one forwarder build, at the same addresses on every chain (deploy/README.md).
+FORWARDER_FACTORY = "0x45466D37587E6E46DC35eB96b74ba3D3b1E5b747"
+FORWARDER_IMPLEMENTATION = "0x49F2F1F1a25269Ea0C6FF2AB1C7B09dCBE9c5bA9"
+
 DEPOSIT_NAMESPACE = uuid.UUID("d55bab89-f656-5796-a6a2-bddfa1dd9631")
 
 # OpenZeppelin 5.x `Clones` with immutable arguments: `PUSH2 <runtime length>`, a creation
