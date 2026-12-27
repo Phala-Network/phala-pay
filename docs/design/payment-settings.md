@@ -458,91 +458,17 @@ another token's route default; that is a known defect and out of this design's s
 discovered unsupported-token transfers use internal ignored accounting and operator recovery,
 without a merchant deposit or rejection webhook (see the integration spam handling notes).
 
-## 10. Migration and cutover
+## 10. Databases from before 0.6.0
 
-**Schema** (`…_payment_settings`):
+The cutover from 0.5.0 ran once, in `topup migrate`. What still applies to a database that went
+through it:
 
-- the append-only `payment_settings_revisions` table (`topup_app`: `SELECT`, `INSERT`);
-- the `payment_settings_state` table, one row per account and mode;
-- the deposit binding columns: kind `settings` or `pending`, and the revision;
-- the quote terms columns: revision, route version, and resolved terms;
-- `asset_not_accepted` added to the deposit reasons;
-- `confirmation_policies` dropped, after the backfill has read it.
-
-**One-time backfill.** It runs in `topup migrate` with the attested config (the compose `migrate`
-service mounts it), as the database owner, in one transaction with the schema change and the
-validation of the binding constraints. The config is loaded and validated before anything is
-migrated, so a failure leaves the database as 0.5.0 left it. Afterwards every deposit has its
-binding and every quote its terms, so no runtime rule reads a missing binding. A transaction
-advisory lock serializes concurrent migrations through schema changes, backfill, validation, and
-commit. This atomic prefix ends at migration `20261024000000`; later migrations run after its
-commit under the existing migration advisory lock. Concurrent queue indexes therefore run outside an
-outer transaction and recover through the normal migration service
-([recovery behavior](db-api-query-plans.md#deploy-recovery)).
-
-1. Every account and mode gets a state row, `unconfigured`, and an `unconfigured` revision as
-   current.
-2. Every account and mode gets one historical **`legacy` revision**, never current, that
-   materializes the 0.5.0 model with explicit values:
-   - every route of the mode in the cutover catalog, accepted;
-   - each term at the route's value;
-   - each chain's confirmations: the stricter of the floor and the account's
-     `confirmation_policies`, read before the table is dropped.
-
-   **Every existing deposit**, terminal or not, binds to it. A pending deposit is therefore
-   handled exactly as in 0.5.0, its confirmation policy included, and every deposit has a refund
-   floor.
-3. **Every quote** (open, consumed, expired, or canceled) gets terms resolved from its account's
-   `legacy` revision and its route's version in the cutover catalog. This is deterministic and
-   matches what 0.5.0 showed at cutover: 0.5.0 stored no route version on a quote and read the
-   current one. A quote whose route is not in the cutover catalog fails the backfill, so the
-   operator keeps every quoted route in the 0.6.0 config.
-4. A durable **recording hold** is set (§10, procedure).
-
-**Cutover procedure** (each step on staging, then on any other instance):
-
-1. **Stop every recorder.** The upgrade stops the 0.5.0 `topup` process: the scanners, the
-   finality watch, the reconciler, and the pumps. The 0.6.0 service starts under the recording
-   hold the backfill set. In it, the API serves, but no recorder or pump runs, and issuance
-   answers `400 paused`. A settlement pause is not enough: the scanners would keep recording.
-2. **Migrate:** the `migrate` service applies the schema and the backfill.
-3. **Configure each authorized account** explicitly with its secret key (`POST
-   /v1/payment_settings` per mode). The confirmations to use come from the `legacy` revisions,
-   which `GET /v1/admin/accounts/{id}` shows.
-4. **Verify the effective config:**
-   - each account's `GET /v1/admin/accounts/{id}` shows `status: configured` and the expected
-     `effective_config` per mode;
-   - `GET /v1/config` with each product key lists the expected pairs;
-   - no `TopupPaymentSettingsInvalid` is raised.
-5. **Resume:** `POST /v1/admin/recording/resume {reason}` (signed, audited) lifts the hold. The
-   recorders start from their cursors, so a payment made during the hold is recorded then, bound
-   to the configured revision.
-
-**Staging, step 3.** The reference product account (`acct_3a36c44a…`) accepts every staging
-route:
-
-```sh
-curl -fsS https://pay-api-staging.phala.com/v1/payment_settings \
-  -H "Authorization: Bearer $SECRET_TEST_KEY" -H 'content-type: application/json' \
-  -d '{"chains": [
-        {"chain_id": 11155111, "assets": [{"asset": "pha"}, {"asset": "usdc"}, {"asset": "usdt"}]},
-        {"chain_id": 84532, "assets": [{"asset": "pha"}, {"asset": "usdc"}, {"asset": "usdt"}]}]}'
-```
-
-The implementation PR's report lists the exact call for every staging account, with the
-confirmations from its `legacy` revision.
-
-**Configuration and docs.**
-
-- The route files of every environment (staging, the example, the Phala Cloud template) move
-  `quote:` and `limits:` to `merchant:` with explicit bounds, by pull request.
-- The setup steps gain `POST /v1/payment_settings` after the treasury, in:
-  - [integration](../integration.md);
-  - [operator onboarding](../../deploy/README.md#operator-onboarding);
-  - [self-hosting](../self-hosting.md);
-  - the [reference product setup](../../deploy/phala.md#staging-reference-product).
-- The local stacks, the sandbox, the restore drill, the CVM rehearsal, and the `product/web` e2e
-  fake service configure every chain and asset they use.
+- Every account and mode has one historical **`legacy` revision**, never current, with the 0.5.0
+  terms as explicit values. Every deposit recorded before the cutover binds to it, and every quote
+  issued before it has terms resolved from it.
+- The cutover set a durable **recording hold**, lifted after each account was configured.
+  `topup migrate` and `topup run` refuse a database whose hold was never lifted: finish the cutover
+  on 0.9.x before upgrading further ([self-hosting](../self-hosting.md)).
 
 ## 11. Restore
 

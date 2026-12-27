@@ -1,5 +1,5 @@
 //! Operator onboarding, API keys, idempotent POSTs, and rate limits (design D7, D8, D12, §12,
-//! §13, §16 PR 5), in process against PostgreSQL.
+//! §13), in process against PostgreSQL.
 
 mod support;
 
