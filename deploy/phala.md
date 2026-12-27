@@ -15,9 +15,6 @@ API-key authentication that cannot acquire a database slot within 250 ms returns
 [Service configuration](../docs/configuration.md#api-admission-limits) for the authentication
 gate and protection model.
 
-The unknown-key cache and source-IP failed-auth bucket are unreleased protections for the next
-upgrade. Deployed v0.13.4 uses the database admission gate above.
-
 ## Ingress
 
 Staging and production run dstack-ingress 2.8. Topup enables gateway PROXY on 443 and ingress
@@ -37,31 +34,29 @@ account after its gates pass. Phala, as the operator of this
 instance, is responsible for its compliance, as every operator is for its own (architecture §15,
 "Compliance").
 
-## KMS migration preparation
+## KMS
 
-The active production and staging directories remain on Phala Cloud KMS (`kms` files say
-`phala`). The staging reference product stays on Phala KMS after service cutover. The prepared
-[staging cutover directory](environments/phala-network/staging/topup-okms/README.md) selects Base,
-records `dstack-owner`, pins the node and uses a new backup prefix; `dstack-app` is recorded
-after the factory transaction. Staging and production use the 1/1 code-approval Safe
+The active production and staging services run on Base onchain KMS (`kms` says `base`) from
+[production/topup-okms](environments/phala-network/production/topup-okms/README.md) and
+[staging/topup-okms](environments/phala-network/staging/topup-okms/README.md); dispatch Deploy with
+that `environment_dir`. The `topup` directories keep the former Phala KMS configuration. The staging
+reference product stays on Phala KMS. Both environments use the 1/1 code-approval Safe
 `0x604384C9053437ebcf8A74EAD80774D5c6653097` as DstackApp owner, with a separate app per
-environment. Do not change the existing CVM's KMS in place. Follow the
-[upgrade runbook](runbooks/onchain-kms-upgrade.md) for prepare/sign/commit, and the
-[migration preparation and cutover runbook](runbooks/onchain-kms-migration.md).
+environment. Follow the [upgrade runbook](runbooks/onchain-kms-upgrade.md) for prepare/sign/commit.
 
 ## Production
 
-Production has been live since October 23, 2026 PDT. `https://pay-api.phala.com` runs v0.13.4
-for RedPill; Phala Cloud onboarding is pending. Its committed production
-[configuration](environments/phala-network/production/topup/topup.yaml) contains live routes only;
-the PHA addition still needs deployment and live acceptance:
+Production has been live since October 23, 2026 PDT. `https://pay-api.phala.com` runs v0.15.0
+for RedPill; Phala Cloud onboarding is pending. Its
+[configuration](environments/phala-network/production/topup-okms/topup.yaml) contains live-mode
+routes only; the PHA route's live acceptance is pending:
 
 | Route | Chain | Token | Confirmations |
 |---|---|---|---|
 | `phala-cloud-ethereum-usdc-usd` | Ethereum (1) | USDC | 2 |
 | `phala-cloud-ethereum-usdt-usd` | Ethereum (1) | USDT | 2 |
 | `phala-cloud-ethereum-pha-usd` | Ethereum (1) | PHA | 2 |
-| `phala-cloud-base-usdc-usd` | Base (8453) | USDC | 3; sequencer uptime grace of one hour |
+| `phala-cloud-base-usdc-usd` | Base (8453) | USDC | 21; sequencer uptime grace of one hour |
 
 The `phala-cloud-*` route ids predate RedPill onboarding. They are persistent catalog identifiers,
 not merchant bindings: accounts select accepted assets through payment settings and supply their
@@ -78,7 +73,7 @@ See the [RPC budget](RPC.md#worst-case-pilot-budget) for reserve and stop lines.
 
 | Pilot limit | Production value | Enforcement |
 |---|---:|---|
-| D: deposits per UTC day | 152 | Operator tally and stop |
+| D: deposits per UTC day | 132 | Operator tally and stop; alert at the limit |
 | F: extra fresh-quote rounds per payment chain per UTC day | 240 | Service; exhaustion falls back to five-minute scanning |
 | H: hint tasks per UTC day | 300 | Service; excess hints fall back to scanning |
 | Q: fresh quote snapshots per price chain per UTC day | 600 | Service; `503 price_unavailable`, with 12-second snapshot reuse |
@@ -87,11 +82,10 @@ See the [RPC budget](RPC.md#worst-case-pilot-budget) for reserve and stop lines.
 | R: pending refund attachments | 10 per environment, 3 per account across modes | Service |
 
 Staging retains D10/H20/Q30/F30 and 1,000 historical addresses per chain. The `quota_alerts`
-configuration on `main` adds service-generated daily RPC/D monitoring for the next upgrade;
-it is not part of deployed v0.13.4. Ankr's monitoring allocations are 19,950 calls/day for
+configuration generates daily RPC/D alerts. Ankr's monitoring allocations are 19,950 calls/day for
 production and 5,050 for staging, including staging's recovery reserve, totaling the shared
 25,000 stop line. Each environment warns at 80% of its allocation. D remains an operational
-stop without a deposit admission gate; before upgrading, keep the manual RPC/D checks.
+stop without a deposit admission gate.
 See [service quota monitoring](RPC.md#monitoring-and-stop-actions) for persistence and accounting gaps.
 
 Quotes on an existing customer network consume no address capacity and continue at the cap.
@@ -102,17 +96,18 @@ quotes and retiring addresses free no capacity. The
 
 ### Launch evidence
 
-The [v0.13.4 production upgrade](https://github.com/Phala-Network/phala-pay/actions/runs/41181934742)
-completed October 31, 2026 at 12:51 AM PDT, with `/healthz` 200 and TCB status `UpToDate`.
-The production-backup restore drill passed on v0.13.2 on October 29: read-only RTO 340 seconds,
-valid attestation, restore CVM deleted, and production health 200 afterward. That read-only
-result does not establish full merchant-service RTO or failure-time RPO.
-The [automated v0.13.4 restore drill](https://github.com/Phala-Network/phala-pay/actions/runs/41200978141)
-passed October 31 on `18508073`; it uses the workflow's disposable stack, not production backups.
+The v0.15.0 upgrades of
+[staging](https://github.com/Phala-Network/phala-pay/actions/runs/51669942615) and
+[production](https://github.com/Phala-Network/phala-pay/actions/runs/51682920871) completed
+December 24, 2026 PST. The last recorded production-backup restore drill passed on v0.13.2 on
+October 29: read-only RTO 340 seconds, valid attestation, restore CVM deleted, and production health
+200 afterward. That read-only result does not establish full merchant-service RTO or failure-time
+RPO. The weekly [restore drill](../.github/workflows/restore-drill.yml) uses a disposable stack, not
+production backups.
 Keep private recovery material and sign-off evidence in the operator recovery store
 specified by the [launch checklist](runbooks/production-launch.md#13-sign-off-checklist).
-No completed production sign-off report is committed here: confirm supplements, all three smoke
-payments, and the current production restore drill before widening access. RedPill's owner
+No completed production sign-off report is committed here: confirm supplements, every route's smoke
+payment, and the current production restore drill before widening access. RedPill's owner
 real-money acceptance test remains pending; a successful upgrade does not establish it.
 
 ## Staging routes
@@ -184,7 +179,7 @@ owner, except the workflow runs, which the owner dispatches; agents and CI run n
 exported and the release's verified kit in `kit/`:
 
 ```sh
-version=v0.13.4   # the release deploy-phala.yml pins
+version=v0.15.0   # the release deploy-phala.yml pins
 bash deploy/verify-release.sh "$version" release
 mkdir kit && tar -xzf "release/phala-pay-deploy-$version.tar.gz" -C kit --strip-components=1
 npm ci --prefix kit/deploy/tools --ignore-scripts

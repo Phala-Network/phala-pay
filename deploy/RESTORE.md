@@ -123,7 +123,7 @@ Creation through the final read-only verification must fit one hour; it does
 not exercise merchant-service RTO through rescan and unfreeze. The bounded production example
 and evidence fields are in [production-launch.md §9](runbooks/production-launch.md#9-production-restore-drill).
 
-At v0.13.1, both `restore-check` and the read-only API run RPC preflight (#568), independently
+Both `restore-check` and the read-only API run RPC preflight, independently
 in each process on each boot. A failed read-only probe keeps affected chains unavailable for
 restore operations; a successful report from the separate check process does not establish
 that API's chain readiness. The bounded receipt/log probe accepts a missing sample in eight

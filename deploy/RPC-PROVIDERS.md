@@ -13,7 +13,7 @@ volumes. Use it to choose a `read` and `verify` pair for each environment.
 
 | Volume | Deposits/day | Recommended pair (read + verify) | Monthly cost |
 |---|---:|---|---:|
-| Pilot (allocation B) | 152 production + 10 staging | Production Ankr + BlockPI; staging Ankr + Infura | **$0** |
+| Pilot (allocation B) | 132 production + 10 staging | Production Ankr + BlockPI; staging Ankr + Infura | **$0** |
 | Growth | 2,800 | BlockPI + Chainstack Growth | **about $52** |
 | Scale | 15,000 | BlockPI + Chainstack Growth | **about $75–101** |
 

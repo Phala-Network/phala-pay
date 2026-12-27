@@ -254,7 +254,7 @@ same pull request; `tokio` and I/O frameworks never belong in `core`.
 Route YAML is parsed at the `topup` I/O boundary with exactly pinned `serde-saphyr`, selected for
 its maintained, panic-resistant, unsafe-free implementation. The archived `serde_yaml`, deprecated
 `serde_yml`, and newer single-owner `noyalib` were considered but not selected. The temporary
-`RUSTSEC-2024-0436` exception in [deny.toml](deny.toml) covers `alloy-primitives 1.7.3 -> paste
+`RUSTSEC-2024-0436` exception in [deny.toml](deny.toml) covers `alloy-primitives 1.8.1 -> paste
 1.0.15` at compile time only, and must be removed as soon as an Alloy upgrade drops `paste`.
 
 ### Reproducible builds
