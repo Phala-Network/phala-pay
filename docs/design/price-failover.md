@@ -51,7 +51,8 @@ PermissionRequired Kraken; Prohibited, Unclear and unknown sources are always re
 opt-in also permits noncommercial rehearsal. Sepolia and Base Sepolia deliberately use mainnet feeds through a
 configured mainnet read/verify pair and/or exchange tickers: test tokens have no market, and config marks
 this cross-network observation explicitly. A Base route must also read the [sequencer uptime feed](https://docs.chain.link/data-feeds/l2-sequencer-feeds):
-when `answer == 1`, or the grace period after recovery has not elapsed, halt.
+when `answer == 1`, the grace period after recovery has not elapsed at the pinned block's time, or
+that block is more than 60 seconds old, halt.
 
 For every observation, `updatedAt <= now`, the round is complete (`answeredInRound >= roundId`;
 reject zero answers), and read and verify return the same bytes at a canonical pin. Chainlink freshness is

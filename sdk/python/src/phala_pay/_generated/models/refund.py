@@ -55,13 +55,16 @@ class Refund:
                 `sender_mismatch`,
                 `destination_mismatch`, `amount_mismatch`, or `transfer_already_used`.
                 `transaction_dropped` requires a distinct replacement finalized on both providers with
-                the original transaction's dual-verified sender and nonce. Historical refunds may retain
-                `transaction_not_found`; missing transactions remain pending and alert after 24 hours.
+                the original transaction's dual-verified sender and nonce, which does not pay the refund.
+                Historical refunds may retain `transaction_not_found`; missing transactions remain pending
+                and alert after 24 hours.
                 New values may be added.
             receipt_log_index (int | None | Unset): Position of the paying `Transfer` log among the logs of the
                 transaction's receipt: as named
                 when marked paid, or found at verification.
-            transaction_hash (None | str | Unset): The attached refund transaction, once marked paid.
+            transaction_hash (None | str | Unset): The attached refund transaction, once marked paid; the finalized
+                replacement of it, if that
+                paid the refund.
     """
 
     amount_atomic: str

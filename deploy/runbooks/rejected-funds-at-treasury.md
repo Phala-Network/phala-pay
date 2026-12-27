@@ -65,8 +65,8 @@ Read the refund and its `transaction_hash` with `GET /v1/refunds/{id}` through t
 3. Locate the different transaction with the original sender and nonce, then independently
    retrieve its
    transaction, finalized receipt and canonical block on both endpoints. Verify identical sender,
-   nonce, replacement hash and canonical inclusion, and inspect all transfers to ensure the
-   replacement did not itself pay this refund. For a Safe, use the actual outer payout transaction's
+   nonce, replacement hash and canonical inclusion, and note whether one of its transfers pays
+   this refund. For a Safe, use the actual outer payout transaction's
    sender/nonce; the Safe's internal nonce is insufficient. If any required evidence is missing,
    treat the payout as unresolved. A merely dropped mempool transaction can still be broadcast.
 4. Preserve the decoded evidence from each endpoint and the merchant's confirmation in an incident
@@ -94,11 +94,13 @@ Read the refund and its `transaction_hash` with `GET /v1/refunds/{id}` through t
    extra-operation reserve before submission. The original stays reserved and continues verification. The service requires
    the original's sender and nonce from dual agreement or the hash-checked signed original,
    plus identical finalized replacement
-   receipts and both replacement origins matching that original. It then fails the original as
-   `transaction_dropped`, audits the candidate and persists proof with `refund.updated` and
-   `refund.failed`. Missing original origin, nonce/sender mismatch, provider disagreement or an
+   receipts and both replacement origins matching that original. If the replacement pays the
+   refund, the refund is `succeeded` with the replacement as its `transaction_hash`
+   (`refund.updated` and `deposit.refunded`); otherwise it is `failed` as `transaction_dropped`
+   (`refund.updated` and `refund.failed`). The candidate is audited and the proof, with both hashes,
+   is persisted. Missing original origin, nonce/sender mismatch, provider disagreement or an
    unfinalized replacement leaves the refund pending and reserved. Do not edit the database or
-   bypass the reservation. Check the replacement did not already pay before any new payout.
+   bypass the reservation. Make a new payout only for a new refund, after this one is `failed`.
 
 Read receipt probes run at 0, 1, 2, 5, 10 minutes, then every ten minutes through two hours,
 then hourly; verify probes hourly from hour one. After 24 hours of absence both probe every six

@@ -139,16 +139,16 @@ jobs:
 
   # The required check: a skipped job would count as passed, so it always runs and reads the results.
   test:
-    needs: [test-workspace, test-rules]
+    needs: [test-workspace, test-rules, sandbox]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     steps:
-      - name: Require both test jobs to pass
+      - name: Require every test job to pass
         env:
-          RESULTS: ${{ needs.test-workspace.result }} ${{ needs.test-rules.result }}
+          RESULTS: ${{ needs.test-workspace.result }} ${{ needs.test-rules.result }} ${{ needs.sandbox.result }}
         run: |
-          echo "test-workspace, test-rules: $RESULTS"
-          [[ "$RESULTS" == "success success" ]]
+          echo "test-workspace, test-rules, sandbox: $RESULTS"
+          [[ "$RESULTS" == "success success success" ]]
 
   sdk:
     runs-on: ubuntu-latest
@@ -419,6 +419,74 @@ jobs:
           REHEARSAL_PREBUILT: "1"
         run: make cvm-rehearsal
 
+  # The merchant sandbox (deploy/sandbox/README.md) end to end, when something it is made of changes.
+  # The job itself always runs, so `test` can require its success; with nothing changed it ends at
+  # once. Only a pull request or a queued merge has a base to compare with; Release runs it all.
+  sandbox:
+    needs: image
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          submodules: recursive
+      - name: Whether the sandbox changed
+        id: changed
+        env:
+          # A pull request's checkout is its merge commit, whose first parent is the base.
+          BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.merge_group.base_sha }}
+        run: |
+          set -euo pipefail
+          run=true
+          if [[ -n "$BASE" ]]; then
+            [[ "$BASE" == HEAD^1 ]] || git fetch --quiet --depth=1 origin "$BASE"
+            files=$(git diff --name-only "$BASE" HEAD -- crates deploy/sandbox \
+              deploy/local deploy/product/reference_product sdk/python)
+            [[ -n "$files" ]] || run=false
+            echo "changed: ${files:-nothing}"
+          fi
+          echo "run=$run" >>"$GITHUB_OUTPUT"
+      - name: Require the image job to pass
+        if: steps.changed.outputs.run == 'true'
+        env:
+          IMAGE_RESULT: ${{ needs.image.result }}
+        run: |
+          if [[ "$IMAGE_RESULT" != "success" ]]; then
+            echo "image finished with '$IMAGE_RESULT'; there is nothing to run the sandbox on" >&2
+            exit 1
+          fi
+      - uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1.9.2
+        if: steps.changed.outputs.run == 'true'
+        with:
+          version: v1.8.3
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: steps.changed.outputs.run == 'true'
+        with:
+          name: ci-images
+          path: ${{ runner.temp }}
+      - name: Load phala-pay
+        if: steps.changed.outputs.run == 'true'
+        run: |
+          docker load --input "$RUNNER_TEMP/ci-images.tar"
+          docker tag phala-pay:ci phala-pay:local
+      - uses: ./.github/actions/image
+        if: steps.changed.outputs.run == 'true'
+        with:
+          tag: phala-pay-postgres-walg:local
+          dockerfile: deploy/Dockerfile.postgres-walg
+      - uses: ./.github/actions/image
+        if: steps.changed.outputs.run == 'true'
+        with:
+          tag: phala-pay-dstack-simulator:local
+          dockerfile: deploy/local/Dockerfile.dstack-simulator
+      - name: Run the examples and every scenario
+        if: steps.changed.outputs.run == 'true'
+        env:
+          SANDBOX_PREBUILT: "1"
+        run: make sandbox-local
+
   image:
     runs-on: ubuntu-latest
     steps:
@@ -468,7 +536,7 @@ jobs:
             deploy/sandbox/render-route.sh >"$route"
           docker run --rm -i phala-pay:ci \
             topup route validate --template /dev/stdin <"$route"
-      - name: Save the images for the CVM rehearsal
+      - name: Save the images for the CVM rehearsal and the sandbox
         run: docker save --output "$RUNNER_TEMP/ci-images.tar" phala-pay:ci phala-pay-reference-product:ci
       # Not named image-*, which Release collects.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -742,34 +742,18 @@ pub async fn rescreen(
     routes: &RouteSet,
     screening: &dyn DestinationScreener,
 ) -> Result<(), sqlx::Error> {
-    // Existing daily worker consumes these in bounded batches; force current treasuries due.
-    sqlx::query("UPDATE treasuries SET screened_at='epoch' WHERE applied_at IS NOT NULL AND replaced_at IS NULL").execute(pool).await?;
-    let count: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM treasuries WHERE applied_at IS NOT NULL AND replaced_at IS NULL",
-    )
-    .fetch_one(pool)
-    .await?;
-    let mut screened = 0_u64;
-    let mut incomplete = false;
-    // The existing worker bounds each pass. Keep draining complete batches after activation,
-    // and retain retry state if an unreadable list prevents progress.
-    let count =
-        u64::try_from(count).map_err(|_| sqlx::Error::Protocol("invalid treasury count".into()))?;
-    while screened < count {
-        let result = crate::treasuries::rescreen_due(pool, routes, screening, Utc::now())
-            .await
-            .map_err(|_| sqlx::Error::Protocol("treasury rescreen failed".into()))?;
-        let progress = u64::try_from(result.clear.saturating_add(result.sanctioned))
-            .map_err(|_| sqlx::Error::Protocol("invalid treasury rescreen count".into()))?;
-        if progress == 0 {
-            incomplete = true;
-            break;
-        }
-        screened = screened.saturating_add(progress);
-    }
-    crate::treasuries::rescreen_pending(pool, routes, screening)
+    // Force current treasuries due, as the daily worker finds them.
+    let current = sqlx::query("UPDATE treasuries SET screened_at='epoch' WHERE applied_at IS NOT NULL AND replaced_at IS NULL").execute(pool).await?.rows_affected();
+    // What cannot be screened, or fails, is logged there and leaves the rest of this pass alone.
+    let mut incomplete =
+        match crate::treasuries::rescreen_due(pool, routes, screening, Utc::now()).await {
+            Ok(result) => u64::try_from(result.clear.saturating_add(result.sanctioned))
+                .is_ok_and(|screened| screened < current),
+            Err(_) => true,
+        };
+    incomplete |= crate::treasuries::rescreen_pending(pool, routes, screening)
         .await
-        .map_err(|_| sqlx::Error::Protocol("pending treasury rescreen failed".into()))?;
+        .is_err();
     let destinations: Vec<(Uuid, String, i64, bool)> = sqlx::query_as("SELECT r.id,r.destination_address,d.chain_id,r.livemode FROM refunds r JOIN deposits d ON d.id=r.deposit_id WHERE r.status='pending'").fetch_all(pool).await?;
     for (id, destination, chain, livemode) in destinations {
         let address = destination

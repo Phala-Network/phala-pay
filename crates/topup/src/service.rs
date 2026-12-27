@@ -408,7 +408,9 @@ pub(super) async fn run(args: &RunArgs) -> anyhow::Result<ExitCode> {
 
 /// Serves only the read API of a database restored from backup (`deploy/RESTORE.md`), so the
 /// operator can verify it through the product-signed lookups: no lease-owner lock, scanner, pump,
-/// webhook delivery, reconciler, or signer runs, and every non-GET request is refused.
+/// webhook delivery, reconciler, or signer runs. `read_only_router` refuses every write except the
+/// operator's restore requests (`/v1/admin/restore/…`), and answers payment hints without acting on
+/// them.
 async fn serve_read_only(
     args: &RunArgs,
     config: &topup::config::Config,

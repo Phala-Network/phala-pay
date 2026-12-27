@@ -338,10 +338,6 @@ impl ChainReader for ScriptedChain {
             _ => ReceiptLookup::Missing,
         }))
     }
-
-    async fn nonce_at(&self, _account: Address, _block: u64) -> Result<u64, ChainError> {
-        Ok(8)
-    }
 }
 
 async fn run<S>(scenario: S) -> Result<()>

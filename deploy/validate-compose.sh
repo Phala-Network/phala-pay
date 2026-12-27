@@ -129,13 +129,15 @@ local_stack() {
 local_stack -p validate-local >"$tmp/local.json"
 jq -e '[.services[].volumes[]? | select(.source == "/var/run/dstack.sock")] == []' "$tmp/local.json" \
     >/dev/null || fail "the local overlay must replace the host dstack socket with the simulator's"
-local_stack -p validate-sandbox -f "$root/deploy/sandbox/docker-compose.local.yml" >/dev/null
-TOPUP_LOCAL_PORT=0 SANDBOX_ANVIL_PORT=0 \
-    local_stack -p validate-sandbox-ports -f "$root/deploy/sandbox/docker-compose.local.yml" \
-    >"$tmp/sandbox-ports.json"
+TOPUP_LOCAL_PORT=0 TOPUP_TEST_TLS_IMAGE=validate \
+    TOPUP_TEST_TLS_PROXY=validate TOPUP_TEST_TLS_CERTIFICATE=validate TOPUP_TEST_TLS_KEY=validate \
+    TOPUP_SANCTIONS_STUB_SERVER=validate TOPUP_SANCTIONS_STUB_XML=validate \
+    local_stack -p validate-sandbox -f "$root/deploy/local/chains.compose.yml" \
+    -f "$root/deploy/local/sanctions.compose.yml" -f "$root/deploy/local/test-tls.compose.yml" \
+    -f "$root/deploy/sandbox/docker-compose.local.yml" >"$tmp/sandbox-ports.json"
 jq -e '[.services[].ports[]?] as $ports
-    | ($ports | map(.target) | sort) == [8080, 8545]
-      and all($ports[]; .host_ip == "127.0.0.1" and .published == "0" and .protocol == "tcp")' \
+    | ($ports | map(.target) | unique) == [8080, 8545]
+      and all($ports[]; .host_ip == "127.0.0.1" and (.published // "0") == "0" and .protocol == "tcp")' \
     "$tmp/sandbox-ports.json" >/dev/null || fail "the sandbox must support Docker-assigned loopback ports"
 local_stack --restore-check -p validate-drill -f "$root/deploy/local/restore-drill.compose.yml" \
     >"$tmp/drill.json"
@@ -181,8 +183,8 @@ TOPUP_LOCAL_DSTACK_IMAGE=validate TOPUP_TEST_TLS_IMAGE=validate \
     TOPUP_SANCTIONS_STUB_XML="$(<"$root/crates/topup/tests/fixtures/sdn.xml")" \
     "$compose" -p validate-rehearsal \
     --project-directory "$root/deploy/local" -f "$tmp/service.yml" \
-    -f "$root/deploy/local/chains.compose.yml" -f "$root/deploy/local/cvm-rehearsal.compose.yml" \
-    -f "$root/deploy/local/test-tls.compose.yml" config --format json >"$tmp/rehearsal.json"
+    -f "$root/deploy/local/chains.compose.yml" -f "$root/deploy/local/sanctions.compose.yml" \
+    -f "$root/deploy/local/cvm-rehearsal.compose.yml" -f "$root/deploy/local/test-tls.compose.yml" config --format json >"$tmp/rehearsal.json"
 # Compare both through the runtime loader: it normalizes memory units and omits false defaults.
 "$compose" -f "$tmp/service.yml" config --format json >"$tmp/service-runtime.json"
 jq -e --slurpfile service "$tmp/service-runtime.json" '

@@ -586,17 +586,6 @@ impl EvmClient {
             .transpose()
     }
 
-    /// Returns `account`'s nonce at `block`: the number of its transactions up to that block.
-    pub async fn nonce_at(&self, account: Address, block: u64) -> Result<u64, ChainError> {
-        self.bounded(
-            "nonce",
-            self.provider
-                .get_transaction_count(account)
-                .block_id(BlockId::number(block)),
-        )
-        .await
-    }
-
     /// Reads a complete numbered/tagged header through the bounded endpoint transport.
     pub async fn price_block(
         &self,

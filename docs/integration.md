@@ -110,7 +110,8 @@ pay.treasuries.create(chain_id=11155111, message=challenge.message, signature=si
 The Safe must be deployed on the chain at its `finalized` block (about 15 minutes on Ethereum), with
 the default `CompatibilityFallbackHandler` (v1.3.0 and later). Counterfactual Safes and ERC-6492
 signatures are refused. The service calls the Safe's EIP-1271 `isValidSignature` with the message's
-EIP-191 hash, on two RPC providers at `finalized`. The handler checks the owners' signatures of the
+EIP-191 hash, on two RPC providers at the current `finalized` block; `503` means that they could not
+answer: retry. The handler checks the owners' signatures of the
 EIP-712 `SafeMessage` that wraps that hash, so owners sign the challenge as a **Safe message**, never
 with `personal_sign`. Safe's Protocol Kit does this for a string message
 ([Safe docs](https://docs.safe.global/sdk/protocol-kit/guides/signatures/messages)):

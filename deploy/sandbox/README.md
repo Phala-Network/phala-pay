@@ -19,13 +19,13 @@ marked **HUMAN-ONLY**; agents and CI never run them.
 | `render-route.sh` | Renders the template from environment variables; refuses leftover placeholders. |
 | `set-treasury.sh` | Proves a test EOA as an account's treasury on a chain (`POST /v1/treasuries/challenge`, `personal_sign`, `POST /v1/treasuries`). |
 | `deploy-test-contracts.sh` | Deploys the test token (`MockERC20`, public `mint`), a second token for the unsupported-asset scenario, and `MockSanctionsOracle`. |
-| `docker-compose.local.yml`, `run-local.sh` | Local stack (the attested compose with the `deploy/local` overlay, plus Anvil) and the end-to-end driver. |
+| `docker-compose.local.yml`, `run-local.sh` | Local stack (the attested compose with the `deploy/local` overlay, plus Anvil and stand-ins for the exchanges and the sanctions list) and the end-to-end driver. |
 | `scenarios/docker_restart.py` | The local `restart_command`: restarts the service container through the Docker API. |
 | `scenarios/` | Scripted scenarios; `run.py` runs them against any configured stack. |
 
 ## Run everything locally
 
-Requirements: Docker Compose, Foundry v1.8.3 (`forge`, `cast`), `jq`, `uv`, `curl`, and OpenSSL 3.
+Requirements: Docker Compose, Foundry v1.8.3 (`forge`, `cast`), `jq`, Python 3, `curl`, and OpenSSL 3.
 
 ```sh
 make sandbox-local                          # examples, then every scenario
@@ -44,10 +44,12 @@ treasury is the Anvil owner, and registers the reference product's webhook endpo
 reaches the product endpoints as `http://product:8089`; this works even where a host firewall drops
 traffic from containers to the host. `restart_mid_flow` runs last in its own container, the
 only one given the Docker socket, which it uses to restart the local service
-(`scenarios/docker_restart.py`). Prices come from
-the live Chainlink, Binance, and Kraken endpoints, as in production. All containers, volumes,
-and temporary files are removed on exit. Docker assigns loopback host ports to Anvil and the
-service; the script reads their mappings after startup.
+(`scenarios/docker_restart.py`). Prices and the sanctions list are fixtures of
+[`deploy/local`](../local), PHA at $2, so a run needs no exchange or OFAC; a deployed service uses
+the real ones. CI runs all of it when the service, the sandbox, `deploy/local`, the reference
+product, or the Python SDK changes. All containers, volumes, and temporary files are removed on
+exit. Docker assigns loopback host ports to Anvil and the service; the script reads their mappings
+after startup.
 
 ## Scenarios
 

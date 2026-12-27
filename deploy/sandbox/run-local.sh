@@ -1,16 +1,17 @@
 #!/usr/bin/env bash
 # Runs the Python SDK example, the reference product (deploy/product), and the sandbox scenarios
-# against a disposable local stack: the attested compose with the deploy/local overlay plus an Anvil
-# chain (docker-compose.local.yml). Everything it starts is removed on exit.
+# against a disposable local stack: the attested compose with the deploy/local overlay, an Anvil chain,
+# and stand-ins for the exchanges and the sanctions list, so no outage elsewhere fails a run.
+# Everything it starts is removed on exit.
 # Usage: deploy/sandbox/run-local.sh [SCENARIO ...]
 #
-# Requires docker compose, Foundry (forge, cast), jq, uv, curl, and OpenSSL 3. Prices come from the
-# live Chainlink, Binance, and Kraken endpoints, exactly as on Sepolia.
+# Requires docker compose, Foundry (forge, cast), jq, Python 3, curl, and OpenSSL 3.
+# SANDBOX_PREBUILT=1 uses the stack's `:local` images as they are instead of building them.
 set -euo pipefail
 
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
 source "$root/deploy/contracts/common.sh"
-for command in docker forge cast jq uv python3 curl openssl; do
+for command in docker forge cast jq python3 curl openssl; do
     require_command "$command"
 done
 
@@ -19,8 +20,9 @@ tmp=$(mktemp -d "${TMPDIR:-/tmp}/topup-sandbox.XXXXXX")
 printf '%s\n' '{"services":{}}' >"$tmp/rpc-tls.json"
 environment="$tmp/environment"
 compose=("$root/deploy/local/compose.sh" --environment-dir "$environment" -p "$project"
-    -f "$root/deploy/sandbox/docker-compose.local.yml"
-    -f "$root/deploy/local/test-tls.compose.yml" -f "$tmp/rpc-tls.json")
+    -f "$root/deploy/local/chains.compose.yml" -f "$root/deploy/local/sanctions.compose.yml"
+    -f "$root/deploy/local/test-tls.compose.yml" -f "$root/deploy/sandbox/docker-compose.local.yml"
+    -f "$tmp/rpc-tls.json")
 # The product side (example, reference product, and scenarios) runs in this image on the compose
 # network, so the service reaches its endpoints as http://product:8089 even where a host firewall
 # drops traffic from containers to the host.
@@ -45,8 +47,8 @@ trap cleanup EXIT INT TERM
 # Trust only this run's certificate; HTTPS checks stay enabled in the SDK and HTTPX.
 mkdir "$TOPUP_TEST_TLS_DIR"
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -addext 'basicConstraints=critical,CA:FALSE' -subj /CN=topup-tls \
-    -addext subjectAltName=DNS:topup-tls,DNS:*.rpc.test -keyout "$TOPUP_TEST_TLS_DIR/key.pem" \
-    -out "$TOPUP_TEST_TLS_DIR/cert.pem" >/dev/null 2>&1
+    -addext subjectAltName=DNS:topup-tls,DNS:*.rpc.test,DNS:sanctionslistservice.ofac.treas.gov,DNS:wc2h-sls-prod-public-published.s3.us-gov-west-1.amazonaws.com \
+    -keyout "$TOPUP_TEST_TLS_DIR/key.pem" -out "$TOPUP_TEST_TLS_DIR/cert.pem" >/dev/null 2>&1
 python3 - "$TOPUP_TEST_TLS_DIR/cert.pem" "$TOPUP_TEST_TLS_DIR/ca.pem" <<'PYTHON'
 import ssl, sys
 from pathlib import Path
@@ -57,6 +59,10 @@ export TOPUP_TEST_TLS_PROXY TOPUP_TEST_TLS_CERTIFICATE TOPUP_TEST_TLS_KEY
 TOPUP_TEST_TLS_PROXY="$(<"$root/deploy/local/tls_proxy.py")"
 TOPUP_TEST_TLS_CERTIFICATE="$(<"$TOPUP_TEST_TLS_DIR/cert.pem")"
 TOPUP_TEST_TLS_KEY="$(<"$TOPUP_TEST_TLS_DIR/key.pem")"
+export TOPUP_PRICE_STUB_SERVER TOPUP_SANCTIONS_STUB_SERVER TOPUP_SANCTIONS_STUB_XML
+TOPUP_PRICE_STUB_SERVER="$(<"$root/deploy/local/price_stub.py")"
+TOPUP_SANCTIONS_STUB_SERVER="$(<"$root/deploy/local/sanctions_stub.py")"
+TOPUP_SANCTIONS_STUB_XML="$(<"$root/crates/topup/tests/fixtures/sdn.xml")"
 
 wait_for() {
     local description=$1 attempts=90
@@ -77,7 +83,7 @@ deployed_at_finalized() {
 
 export SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-$(git -C "$root" log -1 --pretty=%ct)}
 # Docker reserves each host port when publishing it; read it back after the container starts.
-export TOPUP_LOCAL_PORT=0 SANDBOX_ANVIL_PORT=0
+export TOPUP_LOCAL_PORT=0
 public_url="http://product:8089"
 slug="sandbox-local"
 # A throwaway admin key for this run; the service issues the product through the admin API.
@@ -88,7 +94,7 @@ admin_public_key=$(openssl pkey -in "$tmp/admin.pem" -pubout -outform DER | tail
 "$root/deploy/local/environment.sh" "$environment"
 
 echo "== building and starting postgres, dstack simulator, and anvil"
-"${compose[@]}" build postgres dstack-simulator topup
+[[ "${SANDBOX_PREBUILT:-0}" == 1 ]] || "${compose[@]}" build postgres dstack-simulator topup
 "${compose[@]}" up -d postgres dstack-simulator anvil
 rpc_url="http://$("${compose[@]}" port anvil 8545)"
 wait_for anvil cast chain-id --rpc-url "$rpc_url"
@@ -137,7 +143,7 @@ YAML
 docker run --rm -i --network none "${TOPUP_LOCAL_SERVICE_IMAGE:-phala-pay:local}" topup config show /dev/stdin <"$environment/topup.yaml" >"$tmp/resolved.json"
 python3 "$root/deploy/local/rpc-tls.py" "$tmp/resolved.json" "$tmp/rpc-tls.json" \
     --certificate "$TOPUP_TEST_TLS_DIR/cert.pem" --key "$TOPUP_TEST_TLS_DIR/key.pem" \
-    --trust "$TOPUP_TEST_TLS_DIR/ca.pem" --image "$client_image" --chain 11155111=http://anvil:8545
+    --image "$client_image" --chain 11155111=http://anvil:8545
 cp "$tmp/resolved.json" "$environment/topup.yaml"
 "${compose[@]}" run --rm --no-deps topup topup config check /etc/topup/topup.yaml
 

@@ -80,8 +80,6 @@ pub const CHALLENGE_TTL: Duration = Duration::minutes(10);
 pub const CONTRACT_CHALLENGE_TTL: Duration = Duration::hours(24);
 /// How often every current treasury is screened again.
 pub const RESCREEN_INTERVAL: Duration = Duration::days(1);
-/// Treasuries screened per pass of the worker.
-const SCREEN_BATCH: i64 = 100;
 /// How long spent and expired challenges are kept before they are pruned.
 const CHALLENGE_RETENTION: Duration = Duration::days(1);
 
@@ -537,109 +535,132 @@ pub(crate) async fn set_crediting_paused<'c>(
     Ok(treasury)
 }
 
+/// A treasury that is due: its id, account, mode, chain and address as stored.
+type Due = (Uuid, Uuid, bool, i64, String);
+
 /// Applies every pending treasury whose time-lock ended by `now`, one transaction each, and
 /// returns how many applied. Each is screened again first: a treasury a sanctions list now names
 /// is canceled instead (`cancellation_reason: sanctioned`, `treasury.canceled`), and one
 /// that cannot be screened now, or whose chain has no current route to screen it with, stays
-/// pending until a later pass.
+/// pending until a later pass. So does one that fails, such as on a frozen chain; the pass goes on
+/// with the others and returns the first failure at its end.
 pub async fn apply_due(
     pool: &PgPool,
     routes: &RouteSet,
     screening: &dyn DestinationScreener,
     now: DateTime<Utc>,
 ) -> Result<usize, TreasuryError> {
-    let actor = Actor::system("treasury_time_lock");
-    let due: Vec<(Uuid, Uuid, bool, i64, String)> = sqlx::query_as(
+    // Unbounded, so that changes which stay pending never keep the later ones out of a pass.
+    let due: Vec<Due> = sqlx::query_as(
         r#"
         SELECT id, account_id, livemode, chain_id, address FROM treasuries
         WHERE applied_at IS NULL AND canceled_at IS NULL AND effective_at <= $1
         ORDER BY effective_at, id
-        LIMIT $2
         "#,
     )
     .bind(now)
-    .bind(SCREEN_BATCH)
     .fetch_all(pool)
     .await?;
     let mut applied = 0_usize;
-    for (id, account_id, livemode, chain_id, address) in due {
-        let scope = Scope::new(account_id, livemode);
-        let (chain_id, address) = parse_chain_address(chain_id, &address)?;
-        let Some(route) = chain_route(routes, livemode, chain_id) else {
+    let mut failure = None;
+    for change in due {
+        let id = change.0;
+        match apply_one(pool, routes, screening, now, change).await {
+            Ok(true) => applied = applied.saturating_add(1),
+            Ok(false) => {}
+            Err(error) => {
+                tracing::warn!(treasury = %public_id(id), %error, "a due treasury did not apply; retrying");
+                failure.get_or_insert(error);
+            }
+        }
+    }
+    failure.map_or(Ok(applied), Err)
+}
+
+/// Screens and applies one change of [`apply_due`]; returns whether it applied.
+async fn apply_one(
+    pool: &PgPool,
+    routes: &RouteSet,
+    screening: &dyn DestinationScreener,
+    now: DateTime<Utc>,
+    (id, account_id, livemode, chain_id, address): Due,
+) -> Result<bool, TreasuryError> {
+    let actor = Actor::system("treasury_time_lock");
+    let scope = Scope::new(account_id, livemode);
+    let (chain_id, address) = parse_chain_address(chain_id, &address)?;
+    let Some(route) = chain_route(routes, livemode, chain_id) else {
+        tracing::warn!(
+            chain_id,
+            "a due treasury's chain has no current route to screen it"
+        );
+        return Ok(false);
+    };
+    let sanctioned = match screening.screen(route, address).await {
+        DestinationScreening::Clear => false,
+        DestinationScreening::Sanctioned => true,
+        DestinationScreening::Unavailable => {
             tracing::warn!(
                 chain_id,
-                "a due treasury's chain has no current route to screen it"
+                "screening a due treasury is unavailable; retrying"
             );
-            continue;
-        };
-        let sanctioned = match screening.screen(route, address).await {
-            DestinationScreening::Clear => false,
-            DestinationScreening::Sanctioned => true,
-            DestinationScreening::Unavailable => {
-                tracing::warn!(
-                    chain_id,
-                    "screening a due treasury is unavailable; retrying"
-                );
-                continue;
-            }
-        };
-        let mut transaction = pool.begin().await?;
-        // The scope lock first, as submissions and cancellations take it, then the row.
-        lock(&mut transaction, scope, true).await?;
-        let still_due: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM treasuries WHERE id = $1 \
-             AND applied_at IS NULL AND canceled_at IS NULL AND effective_at <= $2)",
-        )
-        .bind(id)
-        .bind(now)
-        .fetch_one(&mut *transaction)
-        .await?;
-        if still_due && sanctioned {
-            tracing::error!(
-                tags.alert = "TopupTreasurySanctioned",
-                treasury = %public_id(id),
-                chain_id,
-                "a pending treasury is on a sanctions list; its change was canceled"
-            );
-            mark_canceled(
-                &mut transaction,
-                scope,
-                id,
-                CancellationReason::Sanctioned,
-                &actor,
-                "the treasury is on a sanctions list at its effective time",
-            )
-            .await?;
-        } else if still_due {
-            // Recorded when this change applies, under its scope's lock, not when the pass
-            // started: a pass screens up to a batch of changes first, and a restore's re-issue
-            // takes a change as in force from here (`in_force`).
-            let applied_at: DateTime<Utc> =
-                sqlx::query_scalar("SELECT GREATEST($1::timestamptz, clock_timestamp())")
-                    .bind(now)
-                    .fetch_one(&mut *transaction)
-                    .await?;
-            sqlx::query("UPDATE treasuries SET screened_at = $2 WHERE id = $1")
-                .bind(id)
-                .bind(applied_at)
-                .execute(&mut *transaction)
-                .await?;
-            let before = snapshot(&mut transaction, scope, id).await?;
-            apply(
-                &mut transaction,
-                routes,
-                scope,
-                id,
-                applied_at,
-                &actor,
-                Announcement::Updated(&before),
-            )
-            .await?;
-            applied = applied.saturating_add(1);
+            return Ok(false);
         }
-        transaction.commit().await?;
+    };
+    let mut transaction = pool.begin().await?;
+    // The scope lock first, as submissions and cancellations take it, then the row.
+    lock(&mut transaction, scope, true).await?;
+    let still_due: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM treasuries WHERE id = $1 \
+         AND applied_at IS NULL AND canceled_at IS NULL AND effective_at <= $2)",
+    )
+    .bind(id)
+    .bind(now)
+    .fetch_one(&mut *transaction)
+    .await?;
+    if still_due && sanctioned {
+        tracing::error!(
+            tags.alert = "TopupTreasurySanctioned",
+            treasury = %public_id(id),
+            chain_id,
+            "a pending treasury is on a sanctions list; its change was canceled"
+        );
+        mark_canceled(
+            &mut transaction,
+            scope,
+            id,
+            CancellationReason::Sanctioned,
+            &actor,
+            "the treasury is on a sanctions list at its effective time",
+        )
+        .await?;
+    } else if still_due {
+        // Recorded when this change applies, under its scope's lock, not when the pass started: a
+        // pass goes through every due change, and a restore's re-issue takes a change as in force
+        // from here (`in_force`).
+        let applied_at: DateTime<Utc> =
+            sqlx::query_scalar("SELECT GREATEST($1::timestamptz, clock_timestamp())")
+                .bind(now)
+                .fetch_one(&mut *transaction)
+                .await?;
+        sqlx::query("UPDATE treasuries SET screened_at = $2 WHERE id = $1")
+            .bind(id)
+            .bind(applied_at)
+            .execute(&mut *transaction)
+            .await?;
+        let before = snapshot(&mut transaction, scope, id).await?;
+        apply(
+            &mut transaction,
+            routes,
+            scope,
+            id,
+            applied_at,
+            &actor,
+            Announcement::Updated(&before),
+        )
+        .await?;
     }
-    Ok(applied)
+    transaction.commit().await?;
+    Ok(still_due && !sanctioned)
 }
 
 /// Why [`restore_application`] refused.
@@ -799,10 +820,10 @@ pub struct Rescreen {
 }
 
 /// Screens again every current treasury last screened [`RESCREEN_INTERVAL`] or more before `now`
-/// (design §8: "screened when set and daily"), up to a batch per pass. A treasury a sanctions list
-/// now names pauses its account's `quotes` and `settlement` (audited, `account.updated`, and the
+/// (design §8: "screened when set and daily"). A treasury a sanctions list now names pauses its account's `quotes` and `settlement` (audited, `account.updated`, and the
 /// `TopupTreasurySanctioned` alert); the operator lifts the pause after review. A treasury that
-/// cannot be screened now is tried again on a later pass.
+/// cannot be screened now is tried again on a later pass. So is one that fails; the pass goes on
+/// with the others and returns the first failure at its end.
 pub async fn rescreen_due(
     pool: &PgPool,
     routes: &RouteSet,
@@ -812,112 +833,142 @@ pub async fn rescreen_due(
     let before = now
         .checked_sub_signed(RESCREEN_INTERVAL)
         .ok_or(TreasuryError::DatabaseInvariant)?;
-    let current: Vec<(Uuid, Uuid, bool, i64, String)> = sqlx::query_as(
+    // Unbounded, so that treasuries nothing can screen never keep the others out of a pass.
+    let current: Vec<Due> = sqlx::query_as(
         r#"
         SELECT id, account_id, livemode, chain_id, address FROM treasuries
         WHERE applied_at IS NOT NULL AND replaced_at IS NULL AND screened_at <= $1
         ORDER BY screened_at, id
-        LIMIT $2
         "#,
     )
     .bind(before)
-    .bind(SCREEN_BATCH)
     .fetch_all(pool)
     .await?;
-    let actor = Actor::system("treasury_screening");
     let mut outcome = Rescreen::default();
-    for (id, account_id, livemode, chain_id, address) in current {
-        let (chain_id, address) = parse_chain_address(chain_id, &address)?;
-        let Some(route) = chain_route(routes, livemode, chain_id) else {
-            continue;
-        };
-        let answer = screening.screen(route, address).await;
-        if answer == DestinationScreening::Unavailable {
-            tracing::warn!(chain_id, "re-screening a treasury is unavailable; retrying");
-            continue;
-        }
-        let mut transaction = pool.begin().await?;
-        match answer {
-            DestinationScreening::Unavailable => {}
-            DestinationScreening::Clear => outcome.clear = outcome.clear.saturating_add(1),
-            DestinationScreening::Sanctioned => {
+    let mut failure = None;
+    for treasury in current {
+        let id = treasury.0;
+        match rescreen_one(pool, routes, screening, now, treasury).await {
+            Ok(DestinationScreening::Clear) => outcome.clear = outcome.clear.saturating_add(1),
+            Ok(DestinationScreening::Sanctioned) => {
                 outcome.sanctioned = outcome.sanctioned.saturating_add(1);
-                tracing::error!(
-                    tags.alert = "TopupTreasurySanctioned",
-                    treasury = %public_id(id),
-                    chain_id,
-                    "a current treasury is on a sanctions list; the account's quotes and \
-                     settlement are paused"
-                );
-                crate::pause::mutate_account_scopes_in(
-                    &mut transaction,
-                    routes,
-                    account_id,
-                    crate::pause::PauseOwner::Operator,
-                    &["quotes", "settlement"],
-                    true,
-                    &actor,
-                    &format!(
-                        "treasury {} on chain {chain_id} is on a sanctions list",
-                        public_id(id)
-                    ),
-                )
-                .await?;
+            }
+            Ok(DestinationScreening::Unavailable) => {}
+            Err(error) => {
+                tracing::warn!(treasury = %public_id(id), %error, "re-screening a treasury failed; retrying");
+                failure.get_or_insert(error);
             }
         }
-        sqlx::query("UPDATE treasuries SET screened_at = $2 WHERE id = $1")
-            .bind(id)
-            .bind(now)
-            .execute(&mut *transaction)
-            .await?;
-        transaction.commit().await?;
     }
-    Ok(outcome)
+    failure.map_or(Ok(outcome), Err)
+}
+
+/// Screens one treasury of [`rescreen_due`] and records the answer, unless it is unavailable.
+async fn rescreen_one(
+    pool: &PgPool,
+    routes: &RouteSet,
+    screening: &dyn DestinationScreener,
+    now: DateTime<Utc>,
+    (id, account_id, livemode, chain_id, address): Due,
+) -> Result<DestinationScreening, TreasuryError> {
+    let (chain_id, address) = parse_chain_address(chain_id, &address)?;
+    let Some(route) = chain_route(routes, livemode, chain_id) else {
+        return Ok(DestinationScreening::Unavailable);
+    };
+    let answer = screening.screen(route, address).await;
+    if answer == DestinationScreening::Unavailable {
+        tracing::warn!(chain_id, "re-screening a treasury is unavailable; retrying");
+        return Ok(answer);
+    }
+    let mut transaction = pool.begin().await?;
+    if answer == DestinationScreening::Sanctioned {
+        tracing::error!(
+            tags.alert = "TopupTreasurySanctioned",
+            treasury = %public_id(id),
+            chain_id,
+            "a current treasury is on a sanctions list; the account's quotes and \
+             settlement are paused"
+        );
+        crate::pause::mutate_account_scopes_in(
+            &mut transaction,
+            routes,
+            account_id,
+            crate::pause::PauseOwner::Operator,
+            &["quotes", "settlement"],
+            true,
+            &Actor::system("treasury_screening"),
+            &format!(
+                "treasury {} on chain {chain_id} is on a sanctions list",
+                public_id(id)
+            ),
+        )
+        .await?;
+    }
+    sqlx::query("UPDATE treasuries SET screened_at = $2 WHERE id = $1")
+        .bind(id)
+        .bind(now)
+        .execute(&mut *transaction)
+        .await?;
+    transaction.commit().await?;
+    Ok(answer)
 }
 
 /// Re-screens pending changes immediately when a new verified publication activates.
-/// Positive hits cancel through the same audited path as a hit at time-lock expiry.
+/// Positive hits cancel through the same audited path as a hit at time-lock expiry. A change that
+/// cannot be screened fails the pass at its end, after the others.
 pub async fn rescreen_pending(
     pool: &PgPool,
     routes: &RouteSet,
     screening: &dyn DestinationScreener,
 ) -> Result<(), TreasuryError> {
-    let pending: Vec<(Uuid, Uuid, bool, i64, String)> = sqlx::query_as(
+    let pending: Vec<Due> = sqlx::query_as(
         "SELECT id,account_id,livemode,chain_id,address FROM treasuries WHERE applied_at IS NULL AND canceled_at IS NULL ORDER BY id")
         .fetch_all(pool).await?;
-    let actor = Actor::system("sanctions_refresh");
-    for (id, account_id, livemode, chain, address) in pending {
-        let (chain, address) = parse_chain_address(chain, &address)?;
-        let Some(route) = chain_route(routes, livemode, chain) else {
-            continue;
-        };
-        match screening.screen(route, address).await {
-            DestinationScreening::Clear => continue,
-            DestinationScreening::Unavailable => return Err(TreasuryError::Unavailable),
-            DestinationScreening::Sanctioned => {}
-        }
-        let scope = Scope::new(account_id, livemode);
-        let mut tx = pool.begin().await?;
-        lock(&mut tx, scope, true).await?;
-        let pending: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM treasuries WHERE id=$1 AND applied_at IS NULL AND canceled_at IS NULL)")
-            .bind(id).fetch_one(&mut *tx).await?;
-        if pending {
-            mark_canceled(
-                &mut tx,
-                scope,
-                id,
-                CancellationReason::Sanctioned,
-                &actor,
-                "active sanctions snapshot names pending treasury",
-            )
-            .await?;
-            tracing::error!(
-                tags.alert = "TopupTreasurySanctioned",
-                "active sanctions snapshot canceled pending treasury"
-            );
-        }
-        tx.commit().await?;
+    let mut result = Ok(());
+    for change in pending {
+        result = result.and(rescreen_pending_one(pool, routes, screening, change).await);
     }
+    result
+}
+
+/// Screens one change of [`rescreen_pending`], and cancels it when a list names it.
+async fn rescreen_pending_one(
+    pool: &PgPool,
+    routes: &RouteSet,
+    screening: &dyn DestinationScreener,
+    (id, account_id, livemode, chain, address): Due,
+) -> Result<(), TreasuryError> {
+    let actor = Actor::system("sanctions_refresh");
+    let (chain, address) = parse_chain_address(chain, &address)?;
+    let Some(route) = chain_route(routes, livemode, chain) else {
+        return Ok(());
+    };
+    match screening.screen(route, address).await {
+        DestinationScreening::Clear => return Ok(()),
+        DestinationScreening::Unavailable => return Err(TreasuryError::Unavailable),
+        DestinationScreening::Sanctioned => {}
+    }
+    let scope = Scope::new(account_id, livemode);
+    let mut tx = pool.begin().await?;
+    lock(&mut tx, scope, true).await?;
+    let pending: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM treasuries WHERE id=$1 AND applied_at IS NULL AND canceled_at IS NULL)")
+        .bind(id).fetch_one(&mut *tx).await?;
+    if pending {
+        mark_canceled(
+            &mut tx,
+            scope,
+            id,
+            CancellationReason::Sanctioned,
+            &actor,
+            "active sanctions snapshot names pending treasury",
+        )
+        .await?;
+        tracing::error!(
+            tags.alert = "TopupTreasurySanctioned",
+            "active sanctions snapshot canceled pending treasury"
+        );
+    }
+    tx.commit().await?;
     Ok(())
 }
 

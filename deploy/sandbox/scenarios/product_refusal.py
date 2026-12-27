@@ -18,7 +18,8 @@ REFUND_TO = "0x" + "11" * 20
 
 def run(ctx: Context) -> None:
     team = ctx.team("refused", suspended=True)
-    _, quote = ctx.lock(team, amount_minor=2500)
+    # Above the route's refund minimum of 20 PHA at any price up to $2.50.
+    _, quote = ctx.lock(team, amount_minor=5000)
     ctx.pay(quote, int(quote.amount_atomic))
     deposit = ctx.deposit(team, quote.address)
     check(deposit.status == "credited", f"deposit is {deposit.status}, not credited")

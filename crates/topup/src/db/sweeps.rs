@@ -212,14 +212,13 @@ pub(crate) async fn commit_factory_logs_in(
 ///
 /// Only a final deposit is swept, and `flushed` holds only finalized events, so the swept
 /// accounting never depends on an unfinalized sweep or a transfer that could still move. It runs
-/// for one deposit when it becomes final or credited (`deposit_id`), for the addresses of newly
-/// indexed events (`address_ids`), and for every deposit when both are empty.
+/// for one deposit when it becomes final or credited (`deposit_id`), and for the addresses of newly
+/// indexed events (`address_ids`).
 pub(crate) async fn mark_swept(
     transaction: &mut Transaction<'_, Postgres>,
     deposit_id: Option<Uuid>,
     address_ids: &[Uuid],
 ) -> Result<Vec<Uuid>, sqlx::Error> {
-    let everything = deposit_id.is_none() && address_ids.is_empty();
     sqlx::query_scalar(
         r#"
         WITH candidate AS (
@@ -229,7 +228,7 @@ pub(crate) async fn mark_swept(
             WHERE d.state = 'credited'
               AND d.final_at IS NOT NULL
               AND (d.block_number, d.log_index) < (f.block_number, f.log_index)
-              AND ($3 OR d.id = $1 OR d.address_id = ANY($2))
+              AND (d.id = $1 OR d.address_id = ANY($2))
             ORDER BY d.id, f.block_number, f.log_index
         ), updated AS (
             UPDATE deposits d
@@ -241,7 +240,7 @@ pub(crate) async fn mark_swept(
         ), transitions AS (
             INSERT INTO transitions (id, deposit_id, from_state, to_state, attempt, evidence)
             SELECT gen_random_uuid(), id, 'credited', 'swept', 0,
-                   $4::jsonb || jsonb_build_object('tx_hash', tx_hash, 'log_index', log_index)
+                   $3::jsonb || jsonb_build_object('tx_hash', tx_hash, 'log_index', log_index)
             FROM updated
         )
         SELECT id FROM updated ORDER BY id
@@ -249,7 +248,6 @@ pub(crate) async fn mark_swept(
     )
     .bind(deposit_id)
     .bind(address_ids)
-    .bind(everything)
     .bind(json!({"outcome": "advance", "source": "finalized_flushed"}))
     .fetch_all(&mut **transaction)
     .await
