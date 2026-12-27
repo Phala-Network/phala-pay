@@ -18,17 +18,9 @@ use serde_json::json;
 use sqlx::PgPool;
 use topup_adapters::attestation::AttestedWebhookKey;
 use topup_adapters::attestation::DstackAttestor;
-#[cfg(feature = "dev-signer")]
-use topup_adapters::attestation::report_data;
-#[cfg(feature = "dev-signer")]
-use topup_adapters::signer::DevSigner;
 use topup_adapters::signer::actor::SignerHandle;
 use topup_adapters::signer::dstack::DstackSigner;
-#[cfg(feature = "dev-signer")]
-use topup_core::SecretKey32;
 use topup_core::{DB_APP_KEY_DOMAIN, DB_OWNER_KEY_DOMAIN};
-#[cfg(feature = "dev-signer")]
-use topup_core::{Signer as _, WebhookKeyId};
 use tracing_subscriber::util::SubscriberInitExt as _;
 
 #[derive(Parser)]
@@ -287,9 +279,6 @@ struct AttestArgs {
     /// Key versions to attest, current first; repeat during a rotation.
     #[arg(long = "version", value_name = "N", default_value = "1")]
     versions: Vec<u32>,
-    #[cfg(feature = "dev-signer")]
-    #[arg(long, help = "Use development keys without a hardware quote")]
-    dev: bool,
 }
 
 #[derive(Args)]
@@ -638,27 +627,6 @@ async fn attest(args: &AttestArgs) -> Result<(), &'static str> {
         })
     {
         return Err("account must be an acct_ id and every version at least 1");
-    }
-
-    #[cfg(feature = "dev-signer")]
-    if args.dev {
-        let signer = DevSigner::derive(&SecretKey32::new([1; 32]));
-        let mut keys = Vec::with_capacity(args.versions.len());
-        for &version in &args.versions {
-            let id = WebhookKeyId::new(&args.account, args.live, version)
-                .ok_or("account must be an acct_ id")?;
-            let public_key = signer
-                .webhook_public_key(&id)
-                .await
-                .map_err(|_| "development webhook key is invalid")?;
-            keys.push(AttestedWebhookKey {
-                version,
-                public_key,
-            });
-        }
-        let report_data = report_data(&nonce, &args.account, args.live, &keys)
-            .ok_or("nonce or account is too long")?;
-        return print_attestation(args, &keys, &report_data, &[], &[], &[]);
     }
 
     let evidence = DstackAttestor::new()

@@ -13,7 +13,6 @@ path = "src/main.rs"
 [features]
 # Loopback-only fixtures for full-service tests and the rollback drill; never ship this feature.
 test-support = []
-dev-signer = ["topup-adapters/dev-signer"]
 
 [dependencies]
 age = { version = "=0.13.0", features = ["cli-common"] }
