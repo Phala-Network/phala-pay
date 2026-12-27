@@ -17,10 +17,6 @@ record_base() {
     chmod 0644 "$marker_dir/last-base-backup-unix-seconds.tmp.$$"
     mv "$marker_dir/last-base-backup-unix-seconds.tmp.$$" "$marker_dir/last-base-backup-unix-seconds"
 }
-if [ -z "${AWS_ACCESS_KEY_ID:-}" ]; then
-    echo "base backup check waits for sealed object-storage credentials" >&2
-    exit 1
-fi
 timeline=$(psql -XAtq -c 'SELECT timeline_id FROM pg_control_checkpoint()') || {
     echo "could not read the cluster's timeline; the base backup will retry" >&2
     exit 1
