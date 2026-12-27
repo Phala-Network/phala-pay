@@ -859,6 +859,11 @@ mod tests {
     /// An admin request over `body`, signed by the key of [`offline_state`] for an empty body.
     fn signed_admin(method: &str, path: &str, body: Body) -> Request<Body> {
         let digest = topup_adapters::http_signature::content_digest(b"");
+        signed_admin_over(method, path, &digest, body)
+    }
+
+    /// An admin request whose signature covers `digest`, whatever its form.
+    fn signed_admin_over(method: &str, path: &str, digest: &str, body: Body) -> Request<Body> {
         let parameters = format!(
             "(\"@method\" \"@target-uri\" \"content-digest\");created={};keyid=\"admin/v1\"",
             chrono::Utc::now().timestamp()
@@ -906,8 +911,25 @@ mod tests {
             }
             request
         };
+        let repeated = |name: &'static str| {
+            let mut request = signed_admin("POST", path, stalled_body(&reads));
+            let value = request.headers()[name].clone();
+            request.headers_mut().append(name, value);
+            request
+        };
+        // The signature covers these digests, so only their own form refuses them.
+        let malformed =
+            |digest: &str| signed_admin_over("POST", path, digest, stalled_body(&reads));
+        let valid = topup_adapters::http_signature::content_digest(b"");
         let started = tokio::time::Instant::now();
         for request in [
+            repeated("content-digest"),
+            repeated("signature-input"),
+            repeated("signature"),
+            malformed("sha-256=:AAAA:"),
+            malformed("sha-256=:not base64:"),
+            malformed(&valid.replace("sha-256", "sha-512")),
+            malformed(&format!("{valid}, {valid}")),
             altered("signature", None),
             altered("signature-input", None),
             altered("content-digest", None),

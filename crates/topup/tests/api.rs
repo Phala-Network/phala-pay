@@ -501,6 +501,81 @@ async fn admin_signature_verification_vectors() -> Result<()> {
     result.and(cleanup)
 }
 
+/// A signature that expires while its body arrives is refused, whether it was accepted before or
+/// not: its first use cannot be forgotten in time for a second one.
+#[tokio::test]
+async fn a_signature_that_expires_while_its_body_arrives_is_refused() -> Result<()> {
+    support::with_database(|database| {
+        Box::pin(async move {
+            let admin_key = SigningKey::from_bytes(&[10; 32]);
+            let app = test_router(&database.app_pool, &admin_key);
+            let created = Utc::now().timestamp() - 297;
+            let request = |body: &'static str| {
+                signed_request(
+                    Method::GET,
+                    "/v1/admin/reports/daily",
+                    body.into(),
+                    ADMIN_KID,
+                    &admin_key,
+                    created,
+                )
+            };
+            let delayed = |body: &'static str| {
+                let mut request = request(body);
+                *request.body_mut() = Body::from_stream(futures_util::stream::once(async move {
+                    let expired = created + 302 - Utc::now().timestamp();
+                    tokio::time::sleep(std::time::Duration::from_secs(
+                        u64::try_from(expired).unwrap_or(0),
+                    ))
+                    .await;
+                    Ok::<_, std::io::Error>(axum::body::Bytes::from_static(body.as_bytes()))
+                }));
+                app.clone().oneshot(request)
+            };
+            let first = app.clone().oneshot(request("{}")).await?;
+            ensure!(first.status() == StatusCode::OK);
+            let (replayed, unseen) = tokio::join!(delayed("{}"), delayed("{ }"));
+            for response in [replayed?, unseen?] {
+                ensure!(response.status() == StatusCode::UNAUTHORIZED);
+                ensure!(response_json(response).await?["error"]["code"] != "signature_replayed");
+            }
+            let seen: i64 = sqlx::query_scalar("SELECT count(*) FROM seen_signatures")
+                .fetch_one(&database.app_pool)
+                .await?;
+            ensure!(seen == 1, "{seen}");
+            Ok(())
+        })
+    })
+    .await
+}
+
+/// A header the signature covers must be sent once, though the signature covers its first value.
+#[tokio::test]
+async fn a_repeated_idempotency_key_is_refused() -> Result<()> {
+    support::with_database(|database| {
+        Box::pin(async move {
+            let admin_key = SigningKey::from_bytes(&[11; 32]);
+            let app = test_router(&database.app_pool, &admin_key);
+            let mut request = support::signed_request_with_key(
+                Method::GET,
+                "/v1/admin/reports/daily",
+                Vec::new(),
+                ADMIN_KID,
+                &admin_key,
+                Utc::now().timestamp(),
+                "first",
+            );
+            request
+                .headers_mut()
+                .append("idempotency-key", "second".parse()?);
+            let response = app.oneshot(request).await?;
+            ensure!(response.status() == StatusCode::UNAUTHORIZED);
+            Ok(())
+        })
+    })
+    .await
+}
+
 /// Behind the gateway `Host` and `X-Forwarded-*` describe the internal hop; only the configured
 /// public origin determines an admin request's `@target-uri`.
 #[tokio::test]

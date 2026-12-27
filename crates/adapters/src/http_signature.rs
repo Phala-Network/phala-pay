@@ -153,6 +153,7 @@ pub fn verify(
     key: &VerifyingKey,
     now: i64,
 ) -> Result<VerifiedSignature, VerificationFailed> {
+    parse_content_digest(message.content_digest)?;
     let signature_inputs = parse_dictionary(message.signature_input)?;
     let signatures = parse_dictionary(message.signature)?;
     let idempotency_key = message.idempotency_key.map(str::trim);
@@ -209,18 +210,26 @@ pub fn signature_keyids(signature_input: &str) -> Vec<String> {
 
 /// Checks the exact request body bytes against the raw `Content-Digest` header value.
 pub fn verify_content_digest(value: &str, body: &[u8]) -> Result<(), VerificationFailed> {
+    let expected: [u8; 32] = Sha256::digest(body).into();
+    if parse_content_digest(value)? == expected {
+        Ok(())
+    } else {
+        Err(VerificationFailed)
+    }
+}
+
+/// Decodes the one supported form, `sha-256=:<base64 of 32 bytes>:`.
+fn parse_content_digest(value: &str) -> Result<[u8; 32], VerificationFailed> {
     let encoded = value
         .trim()
         .strip_prefix("sha-256=:")
         .and_then(|value| value.strip_suffix(':'))
         .ok_or(VerificationFailed)?;
-    let supplied = STANDARD.decode(encoded).map_err(|_| VerificationFailed)?;
-    let expected: [u8; 32] = Sha256::digest(body).into();
-    if supplied.as_slice() == expected {
-        Ok(())
-    } else {
-        Err(VerificationFailed)
-    }
+    STANDARD
+        .decode(encoded)
+        .map_err(|_| VerificationFailed)?
+        .try_into()
+        .map_err(|_| VerificationFailed)
 }
 
 struct ParsedSignatureInput {

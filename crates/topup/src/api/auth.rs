@@ -389,8 +389,8 @@ fn verify_signature<'a>(
     );
     let headers = request.headers();
     let idempotency_key = headers
-        .get(IDEMPOTENCY_HEADER)
-        .map(|value| value.to_str().map_err(|_| ()))
+        .contains_key(IDEMPOTENCY_HEADER)
+        .then(|| header_value(headers, IDEMPOTENCY_HEADER))
         .transpose()?;
     let message = SignedMessage {
         method: request.method().as_str(),
@@ -413,13 +413,14 @@ fn verify_signature<'a>(
     Err(())
 }
 
+/// The value of a header the signature depends on, which must be sent exactly once: a verifier and
+/// a later reader could otherwise take different values.
 fn header_value<'a>(headers: &'a HeaderMap, name: &'static str) -> Result<&'a str, ()> {
-    headers
-        .get(name)
-        .ok_or(())?
-        .to_str()
-        .map(str::trim)
-        .map_err(|_| ())
+    let mut values = headers.get_all(name).iter();
+    match (values.next(), values.next()) {
+        (Some(value), None) => value.to_str().map(str::trim).map_err(|_| ()),
+        _ => Err(()),
+    }
 }
 
 #[cfg(test)]
