@@ -448,11 +448,6 @@ async fn render_chain_reads_with_clock(
         ),
         &["chain_id"],
     )?;
-    for (chain, stock, entries) in health.unresolved {
-        let chain = chain.to_string();
-        unresolved_gauge.with_label_values(&[&chain]).set(stock);
-        entries_gauge.with_label_values(&[&chain]).set(entries);
-    }
     let slow_gauge = IntGaugeVec::new(
         Opts::new(
             "topup_confirmation_slow",
@@ -467,10 +462,14 @@ async fn render_chain_reads_with_clock(
         ),
         &["chain_id"],
     )?;
-    for (chain, stock, entries) in health.slow {
+    for (chain, unresolved, entered, slow, slow_entered) in health.finality {
         let chain = chain.to_string();
-        slow_gauge.with_label_values(&[&chain]).set(stock);
-        slow_entries.with_label_values(&[&chain]).set(entries);
+        unresolved_gauge
+            .with_label_values(&[&chain])
+            .set(unresolved);
+        entries_gauge.with_label_values(&[&chain]).set(entered);
+        slow_gauge.with_label_values(&[&chain]).set(slow);
+        slow_entries.with_label_values(&[&chain]).set(slow_entered);
     }
     let mut families = lag.collect();
     families.extend(slow_gauge.collect());
