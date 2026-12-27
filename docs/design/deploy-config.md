@@ -175,7 +175,7 @@ recreation is about container identity, not uptime. `make cvm-rehearsal` checks 
 ## 6. Risks
 
 - **The artifact is canonical YAML** (no comments, explicit resource names). Merchants pin only
-  the compose hash (`docs/integration.md` §5.3).
+  the compose hash (`docs/integration.md`, "Pin what you trust").
 - **A pinned tool.** `render.sh` refuses any Compose but v2.26.0 by sha256.
 - **Volume identity.** Rendering under any project name but `dstack` would move the CVM onto new
   empty volumes. `render.sh` fixes `-p dstack`, and the policy asserts the volume names.

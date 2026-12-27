@@ -95,7 +95,7 @@ def stripe_receipt_invoice(
     """Draft invoice params; finalize with auto_advance=False, then pay(paid_out_of_band=True).
 
     Always uses the deposit currency. The invoice must contain only this deposit's line;
-    check its total and amount_remaining before marking it paid (integration guide §2.7).
+    check its total and amount_remaining before marking it paid (docs/receipts.md).
     """
     metadata = _metadata(deposit)
     token = deposit.asset.upper() if isinstance(deposit.asset, str) else deposit.asset_contract

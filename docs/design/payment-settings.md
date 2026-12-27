@@ -1,6 +1,6 @@
 # Design: per-account payment settings
 
-Status: implemented in v0.6.0; current behavior is in [the integration guide](../integration.md#19-payment-settings).
+Status: implemented in v0.6.0; current behavior is in [the integration guide](../integration.md#choose-what-you-accept).
 
 Accepted (2026-10-02). Astra's review approved the model with a change list, and the
 re-check added three final fixes. The owner adopted every recommendation, and this document

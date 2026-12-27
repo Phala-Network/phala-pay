@@ -309,7 +309,7 @@ The service, its images, and its deployment files, and the three JavaScript pack
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html): while the major version is 0, a
 breaking change bumps the minor version. Every release publishes all SDK packages at its version, changed
 or not, so an integrator uses the SDK version equal to the operator's service version
-([integration guide, §5.9](docs/integration.md#59-versioning-and-deprecation)). Operators deploy
+([integration reference](docs/integration-reference.md#versioning)). Operators deploy
 releases, never a commit ([deploy/README.md, "Releases"](deploy/README.md#releases)).
 
 The version's one source is the Cargo workspace version (`version` under `[workspace.package]` in

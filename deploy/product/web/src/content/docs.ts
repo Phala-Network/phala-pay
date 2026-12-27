@@ -19,8 +19,14 @@ export const DOC_SECTIONS: DocSection[] = [
   {
     title: "Integrate",
     pages: [
+      { slug: "quickstart", file: "docs/quickstart.md", label: "Quickstart",
+        description: "Integrate Phala Pay in Node or Python: from your operator's first key to a credited test payment, without coins." },
       { slug: "integration", file: "docs/integration.md", label: "Integration guide",
-        description: "Integrate Phala Pay: quotes, deposit addresses, treasuries, sweeps, signed webhooks and fulfillment, refunds, testing, and go-live." },
+        description: "Integrate Phala Pay: set up, take a payment, give customers deposit addresses, fulfill from signed webhooks, sweep, refund, test, and go live." },
+      { slug: "integration-reference", file: "docs/integration-reference.md", label: "Integration reference",
+        description: "Phala Pay's integration reference: payment outcomes, timing, limits, payment settings, events, webhook delivery, idempotency, and versioning." },
+      { slug: "receipts", file: "docs/receipts.md", label: "Receipts with Stripe",
+        description: "Record Phala Pay's credited deposits as paid Stripe invoices, and refunds and reversals as credit notes, in Node or Python." },
       { slug: "sdk/js", file: "sdk/js/README.md", label: "@phala/pay",
         description: "@phala/pay, the framework-free browser checkout core: render a quote's checkout or a deposit address, and follow its payments." },
       { slug: "sdk/react", file: "sdk/js-react/README.md", label: "@phala/pay-react",

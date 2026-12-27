@@ -88,7 +88,7 @@ changing it is a route PR and Deploy `upgrade` ([deploy/README.md, "Deploy"](../
 | Database loss, restore drill | [RESTORE.md](../RESTORE.md) |
 | After a failed upgrade: mutations get `503 service_maintenance` | [Instance maintenance](instance-maintenance.md) |
 | After a restore: merchants get `503 service_restoring`, `GET /v1/admin/restore` shows `frozen` | [Reconciliation after a restore](restore.md) |
-| A merchant's refund stays `pending` or `failed` | Not a platform action: the merchant pays refunds from the treasury of the deposit's address and attaches the transaction with `POST /v1/refunds/{id}/mark_paid`; a `failed` refund's `failure_reason` says why ([integration guide, §3](../../docs/integration.md#3-refunds)) |
+| A merchant's refund stays `pending` or `failed` | Not a platform action: the merchant pays refunds from the treasury of the deposit's address and attaches the transaction with `POST /v1/refunds/{id}/mark_paid`; a `failed` refund's `failure_reason` says why ([integration guide](../../docs/integration.md#refund)) |
 | A merchant's treasury change, or a pending `treasury.created` it did not request | [Treasury change](treasury-change.md) |
 | A treasury reported compromised: hold its payments uncredited | [Treasury crediting pause](treasury-credit-pause.md) |
 | Removing a route version or a chain's last route | [Route or chain retirement](route-retirement.md) |

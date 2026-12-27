@@ -18,7 +18,7 @@ chain's first treasury apply at once.
 
 1. Request a challenge for the new address and sign it: an EOA with `personal_sign`; a Safe's
    owners as a Safe message, or on chain with `SignMessageLib` and the signature `0x`
-   ([integration guide §1.6](../../docs/integration.md#16-treasuries)). The Safe must be deployed
+   ([integration guide](../../docs/integration.md#set-your-treasury)). The Safe must be deployed
    on that chain; ERC-6492 signatures are refused.
 2. Submit it with `POST /v1/treasuries` before the challenge's `expires_at` (10 minutes for an
    EOA, 24 hours for a Safe). A live change answers `pending` with its
