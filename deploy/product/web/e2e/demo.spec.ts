@@ -2842,12 +2842,13 @@ test("the page's content is the viewport less its gutters, up to 1600px and cent
         expect(widths[0], `${where}: the text's width`).toBeLessThanOrEqual(768);
         continue;
       }
-      // Running text: no paragraph of more than a line or two wider than its measure.
+      // Running text: no paragraph of more than a line or two wider than its measure; the
+      // reference's introduction to the docs' width.
       const measures = await page.locator("main").evaluate((main) => [...main.querySelectorAll<HTMLElement>(".docs-prose > p, section p, details p")]
         .filter((element) => element.checkVisibility() && element.textContent.length > 120)
         .map((element) => element.getBoundingClientRect().width / parseFloat(getComputedStyle(element).fontSize)));
       expect(measures.length, `${where}: paragraphs`).toBeGreaterThan(0);
-      expect(Math.max(...measures), `${where}: the widest paragraph, in em`).toBeLessThanOrEqual(36.01);
+      expect(Math.max(...measures), `${where}: the widest paragraph, in em`).toBeLessThanOrEqual(path === "reference" ? 48.01 : 36.01);
     }
   }
 });
@@ -3257,19 +3258,20 @@ test("the demo sets its text well while it loads, while paying, once credited, a
   await pass("final, awaiting the sweep");
 });
 
-test("the feature cards side by side end on one line, with their scenes", async ({ page }) => {
+test("the feature cards side by side start and end on one line, with their scenes", async ({ page }) => {
   await page.goto(env("SITE_URL"));
   for (const width of [1440, 1280, 1024]) {
     await page.setViewportSize({ width, height: 900 });
     const cards = await page.locator("[data-feature]").evaluateAll((elements) => elements.map((card) => {
       const { top, bottom } = card.getBoundingClientRect();
-      return { row: Math.round(top), bottom: Math.round(bottom), scene: Math.round(card.querySelector("figure")?.getBoundingClientRect().bottom ?? 0) };
+      const scene = card.querySelector("figure")?.getBoundingClientRect();
+      return { row: Math.round(top), bottom: Math.round(bottom), scene: `${Math.round(scene?.top ?? 0)} to ${Math.round(scene?.bottom ?? 0)}` };
     }));
     const rows = [...new Set(cards.map(({ row }) => row))].map((top) => cards.filter(({ row }) => row === top));
     expect(rows.map((row) => row.length), `${width}px`).toEqual([1, 2, 2]);
     for (const row of rows) {
       expect(new Set(row.map(({ bottom }) => bottom)).size, `${width}px: the cards' ends`).toBe(1);
-      expect(new Set(row.map(({ scene }) => scene)).size, `${width}px: the scenes' ends`).toBe(1);
+      expect(new Set(row.map(({ scene }) => scene)).size, `${width}px: the scenes`).toBe(1);
     }
   }
 });

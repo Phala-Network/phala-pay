@@ -264,6 +264,8 @@ function rehypeOutline(outline: { title: string; description: string; toc: TocEn
       if ((node.tagName === "h2" || node.tagName === "h3") && typeof node.properties.id === "string") {
         outline.toc.push({ depth: node.tagName === "h2" ? 2 : 3, id: node.properties.id, text: toString(node).trim() });
       }
+      // Hidden where the page shows its own outline (src/index.css).
+      if (node.tagName === "p" && toString(node).startsWith("Contents:")) node.properties.className = ["doc-contents"];
       if (node.tagName === "p" && outline.description === "") outline.description = toString(node).replace(/\s+/g, " ").trim();
     });
   };

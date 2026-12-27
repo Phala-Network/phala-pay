@@ -218,25 +218,28 @@ export function ReferencePage({ model }: { model: ReferenceModel }) {
         <DocsMobileNav label="API reference menu"><ReferenceNav model={model} /></DocsMobileNav>
         <Eyebrow>API reference · v{model.version}</Eyebrow>
         <h1 className="mt-4 text-title-sm font-semibold sm:text-title">{model.title}</h1>
-        <div className={cn(PROSE, "mt-6 text-lead")} dangerouslySetInnerHTML={{ __html: model.lead }} />
-        <dl className="mt-8 grid max-w-5xl gap-4 text-sm sm:grid-cols-2">
-          {model.servers.map(({ url, description }) => (
-            <div key={url} className="rounded-xl border bg-card px-6 py-5 shadow-card">
-              <dt className="text-muted-foreground">{description}</dt>
-              <dd className="mt-1 font-mono text-mono">{divided(url)}</dd>
-            </div>
+        {/* The introduction to one width, the docs' (src/DocsPage.tsx); the operations below take the column's. */}
+        <div className="max-w-3xl [--container-measure:none]">
+          <div className={cn(PROSE, "mt-6 text-lead")} dangerouslySetInnerHTML={{ __html: model.lead }} />
+          <dl className="mt-8 grid gap-4 text-sm sm:grid-cols-2">
+            {model.servers.map(({ url, description }) => (
+              <div key={url} className="rounded-xl border bg-card px-6 py-5 shadow-card">
+                <dt className="text-muted-foreground">{description}</dt>
+                <dd className="mt-1 font-mono text-mono">{divided(url)}</dd>
+              </div>
+            ))}
+          </dl>
+          {model.intro.map(({ id, title, html }) => (
+            <section key={id} id={id} aria-labelledby={`${id}-title`} className="scroll-mt-20 border-t py-12 first-of-type:mt-12">
+              <h2 id={`${id}-title`} className="text-title-sm font-semibold">{title}</h2>
+              <div className={cn(PROSE, "mt-5")} dangerouslySetInnerHTML={{ __html: html }} />
+            </section>
           ))}
-        </dl>
-        {model.intro.map(({ id, title, html }) => (
-          <section key={id} id={id} aria-labelledby={`${id}-title`} className="scroll-mt-20 border-t py-12 first-of-type:mt-12">
-            <h2 id={`${id}-title`} className="text-title-sm font-semibold">{title}</h2>
-            <div className={cn(PROSE, "mt-5")} dangerouslySetInnerHTML={{ __html: html }} />
-          </section>
-        ))}
+        </div>
         {model.tags.map(({ name, title, anchor, html, operations }) => (
           <section key={name} id={anchor} aria-labelledby={`${anchor}-title`} className="scroll-mt-20 pt-20">
             <h2 id={`${anchor}-title`} className="text-title-sm font-semibold">{title}<span className="sr-only"> operations</span></h2>
-            {html !== "" && <div className={cn(PROSE, "mt-4")} dangerouslySetInnerHTML={{ __html: html }} />}
+            {html !== "" && <div className={cn(PROSE, "mt-4 max-w-3xl [--container-measure:none]")} dangerouslySetInnerHTML={{ __html: html }} />}
             <div className="mt-8">
               {operations.map((operation) => <OperationSection key={operation.id} operation={operation} examples={examples} />)}
             </div>

@@ -3,7 +3,7 @@ import { ComparisonCell } from "./ComparisonCell.js";
 import { COMPARE_ACCESSED, competitors, dimensions, phalaPay, sources } from "./content/compare.js";
 import { ASIDE, GRID, LEFT, MAIN, RIGHT } from "./layout.js";
 import { unbroken } from "./text.js";
-import { CONTAINER, H1, H2, LEAD, LINKS, PHALA_CELL, PHALA_COLUMN, TABLE_FRAME, TEXT_LINK } from "./siteParts.js";
+import { CONTAINER, DeployButton, H1, H2, LEAD, PHALA_CELL, PHALA_COLUMN, TABLE_FRAME, TEXT_LINK } from "./siteParts.js";
 import { Versus } from "./Versus.js";
 
 const vendors = [phalaPay, ...competitors];
@@ -73,7 +73,7 @@ export function ComparePage() {
         <h1 data-column="left" className={cn(H1, LEFT)}>{unbroken("How Phala Pay compares")}</h1>
         <div data-column="right" className={RIGHT}>
           <p className={LEAD}>Custody, fees, chains, speed, and refunds across six ways to accept crypto, each as its vendor states it, with a source for every value.</p>
-          <p className="mt-4 max-w-measure text-sm text-muted-foreground">
+          <p className="mt-4 text-sm text-muted-foreground">
             Last checked {COMPARE_ACCESSED}. Competitor terms change; check their sites before deciding.
           </p>
         </div>
@@ -108,13 +108,13 @@ export function ComparePage() {
           {FIT.map(({ title, text }, index) => {
             const ours = index === FIT.length - 1;
             return (
-              <div key={title} className={cn("flex flex-col rounded-2xl border bg-surface p-5 sm:p-8 xl:p-10", ours && "border-brand-ink/70 ring-1 ring-brand-ink/30 lg:col-span-2 lg:flex-row lg:items-end lg:justify-between lg:gap-12")}>
+              <div key={title} className={cn("flex flex-col rounded-2xl border bg-surface p-5 sm:p-8 xl:p-10", ours && "border-brand-ink/70 ring-1 ring-brand-ink/30 lg:col-span-2 lg:flex-row lg:items-center lg:justify-between lg:gap-12")}>
                 <div>
                   <h3 className="text-heading font-semibold">{unbroken(title)}</h3>
                   <p className="mt-3 max-w-measure text-pretty text-body-foreground lg:text-lg/8">{unbroken(text)}</p>
                 </div>
                 {ours && (
-                  <a href={LINKS.deploy} className={cn(TEXT_LINK, "mt-3 inline-flex min-h-11 shrink-0 items-center self-start text-sm lg:mt-0 lg:self-end")}>Start a testnet instance</a>
+                  <div className="mt-6 flex shrink-0 flex-col sm:items-start lg:mt-0"><DeployButton /></div>
                 )}
               </div>
             );

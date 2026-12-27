@@ -10,12 +10,15 @@ import { CheckoutScene } from "../vignettes/CheckoutScene.js";
 import { LedgerScene } from "../vignettes/LedgerScene.js";
 import { ReversalScene } from "../vignettes/ReversalScene.js";
 
-/** A panel for one feature: what it does and where to read on, over (or beside) the product doing it. */
+/**
+ * A panel for one feature: what it does and where to read on, over (or beside) the product doing it.
+ * From lg, two panels in a row share its two lines (subgrid): their scenes start and end together.
+ */
 function Feature({ title, text, link, scene, wide = false, className, children }: {
   title: string; text: string; link: { href: string; label: string }; scene: ReactNode; wide?: boolean; className?: string; children?: ReactNode;
 }) {
   return (
-    <div data-feature className={cn("grid min-w-0 content-between gap-8 sm:gap-10 rounded-2xl border bg-surface p-5 sm:p-8 xl:p-10", wide && "lg:grid-cols-12 lg:items-center lg:gap-8", className)}>
+    <div data-feature className={cn("grid min-w-0 content-between gap-8 sm:gap-10 rounded-2xl border bg-surface p-5 sm:p-8 xl:p-10", wide ? "lg:grid-cols-12 lg:items-center lg:gap-8" : "lg:row-span-2 lg:grid-rows-subgrid", className)}>
       <div className={cn("min-w-0", wide && "lg:col-span-4")}>
         <h3 className="text-title-xs font-semibold text-balance">{title}</h3>
         <p className="mt-3 max-w-measure text-pretty text-body-foreground">{unbroken(text)}</p>
@@ -24,7 +27,7 @@ function Feature({ title, text, link, scene, wide = false, className, children }
           {link.label}<ArrowRight {...ICON} className={cn("size-4", NUDGE)} />
         </a>
       </div>
-      <div className={cn("min-w-0 self-end", wide && "lg:col-span-8 lg:col-start-5 xl:col-span-7 xl:col-start-6")}>{scene}</div>
+      <div className={cn("min-w-0", wide ? "lg:col-span-8 lg:col-start-5 xl:col-span-7 xl:col-start-6" : "self-end lg:grid lg:self-stretch")}>{scene}</div>
     </div>
   );
 }

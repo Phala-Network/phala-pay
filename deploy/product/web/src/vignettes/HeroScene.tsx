@@ -21,7 +21,7 @@ function Customer() {
         <div className={LAYERS}>
           <div className="scene-paid">
             <Status credited>Payment credited</Status>
-            <div className="grid grid-cols-[1fr_auto] gap-y-3 border-t pt-4">
+            <div className="grid grid-cols-[1fr_auto] gap-y-3 border-t pt-4 [&>:nth-child(even)]:text-right">
               <span className="text-muted-foreground">Credit</span><span className="font-medium">+$25.00</span>
               <span className="text-muted-foreground">New balance</span><span className="font-medium">$67.50</span>
               <span className="text-muted-foreground">Transaction</span><Short>0x5c1e…9a04</Short>
