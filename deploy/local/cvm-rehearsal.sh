@@ -87,8 +87,8 @@ dc() {
     done
     env "${unset[@]}" docker compose --progress quiet -p "$project" --project-directory "$root/deploy/local" \
         --env-file "$cvm/.env" -f "$compose_file" \
-        -f "$root/deploy/local/chains.compose.yml" -f "$root/deploy/local/cvm-rehearsal.compose.yml" \
-        -f "$root/deploy/local/test-tls.compose.yml" -f "$tmp/rpc-tls.json" "$@"
+        -f "$root/deploy/local/chains.compose.yml" -f "$root/deploy/local/sanctions.compose.yml" \
+        -f "$root/deploy/local/cvm-rehearsal.compose.yml" -f "$root/deploy/local/test-tls.compose.yml" -f "$tmp/rpc-tls.json" "$@"
 }
 
 # The reference-product CVM: its rendered compose with its own `.env`, joined to the rehearsal

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Hermetic HTTPS ticker responses for the CVM rehearsal."""
+"""Hermetic exchange ticker responses for the CVM rehearsal, the restore drill, and the sandbox."""
 
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import sys
@@ -7,7 +7,9 @@ import sys
 
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:  # noqa: N802 - stdlib handler API
-        if self.path.startswith("/0/public/Ticker"):
+        if self.path == "/0/public/Ticker?pair=USDTUSD":
+            body = b'{"error":[],"result":{"USDTZUSD":{"a":["1.00000000"],"b":["1.00000000"],"c":["1.00000000"]}}}'
+        elif self.path.startswith("/0/public/Ticker"):
             body = b'{"error":[],"result":{"PHAUSD":{"a":["2.00000000"],"b":["2.00000000"],"c":["2.00000000"]}}}'
         elif self.path.startswith("/api/v3/ticker/price"):
             body = b'{"symbol":"PHAUSDT","price":"2.00000000"}'

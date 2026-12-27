@@ -36,7 +36,8 @@ def run(ctx: Context) -> None:
     check(deposit.quote == lock_ref, "deposit does not reference its quote")
     check(ctx.client.quotes.retrieve(lock_ref).status == "complete", "lock not completed")
 
-    tx_hash = ctx.pay(lock, 1000 * TOKEN_UNIT)
+    # Below the $1,000 cap on credit before finality at any price up to $10.
+    tx_hash = ctx.pay(lock, 100 * TOKEN_UNIT)
     second, credited = ctx.credited(team, lock.address, tx_hash=tx_hash)
     check(credited["price_source"] == "spot", "a second payment was not valued at spot")
     check(second.quote is None, "the second deposit names the quote it did not complete")
