@@ -96,6 +96,34 @@ describe("shared pins fixtures", () => {
       ),
     ).toThrow(ConfigurationError);
   });
+  it("names the field of invalid pins and the missing variable, never a value", () => {
+    const { account, ...missing } = pins;
+    for (const [value, message] of [
+      [missing, "account is missing"],
+      [{ ...pins, account: `${account}SECRET` }, "account"],
+      [{ ...pins, SECRET: 1 }, "unknown field"],
+      [{ ...pins, factory: "SECRET" }, "factory"],
+      [{ ...pins, treasuries: { SECRET: pins.factory } }, "treasuries"],
+      [{ ...pins, webhook_keys: [{ version: 1, public_key: "SECRET" }] }, "webhook_keys"],
+    ] as const)
+      expect(() => parsePins(wrap(JSON.stringify(value)))).toThrow(
+        new ConfigurationError(`Invalid pins: ${message}`),
+      );
+    expect(() => parsePins("SECRET")).toThrow(new ConfigurationError("Invalid pins: encoding"));
+    for (const [env, name] of [
+      [{ PHALA_PAY_PINS: "x" }, "PHALA_PAY_API_KEY"],
+      [{ PHALA_PAY_API_KEY: apiKey, PHALA_PAY_PINS: "" }, "PHALA_PAY_PINS"],
+    ] as const)
+      expect(() => PhalaPay.fromEnv(env)).toThrow(`Missing ${name}: run \`phala-pay setup\``);
+  });
+  it("refuses the local test key in live pins only", () => {
+    const local = { version: 4294967295, public_key: pins.webhook_keys[0]?.public_key ?? "" };
+    const test = { ...pins, webhook_keys: [local] };
+    expect(parsePins(encodePins(test)).webhook_keys).toEqual([local]);
+    expect(() => parsePins(wrap(JSON.stringify({ ...test, livemode: true })))).toThrow(
+      new ConfigurationError("Invalid pins: webhook_keys"),
+    );
+  });
   it("sorts textual chain keys and webhook versions and rejects duplicate public keys", () => {
     const secondKey = `whpk_${Buffer.alloc(32, 7).toString("base64")}`;
     const value = {

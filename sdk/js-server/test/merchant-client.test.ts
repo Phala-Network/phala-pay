@@ -12,7 +12,7 @@ import {
   type Quote,
 } from "../src/index.js";
 import type { CheckoutParams } from "../src/index.js";
-import { quoteAddress, depositAddress } from "../src/helpers.js";
+import { balanceDelta, quoteAddress, depositAddress } from "../src/helpers.js";
 import {
   requestUrl,
   apiKey,
@@ -62,6 +62,19 @@ describe("merchant client resources and checkout", () => {
     );
     expect(() => PhalaPay.fromEnv(env)).toThrow(ConfigurationError);
   });
+  it("tells a chain without a pinned treasury from another treasury", async () => {
+    const { treasuries } = pins;
+    const elsewhere = new PhalaPay({
+      apiKey,
+      pins: { ...pins, treasuries: { "1": treasuries["11155111"] ?? "" } },
+      fetch: () => Promise.resolve(jsonResponse(quoteResponse())),
+    });
+    await expect(elsewhere.quotes.create(params)).rejects.toThrow(
+      "no treasury pinned for chain 11155111",
+    );
+    const other = makeClient({ ...quoteResponse(), treasury: pins.factory });
+    await expect(other.quotes.create(params)).rejects.toThrow("not the pinned one");
+  });
   it("creates a verified quote and returns the shared browser handoff", async () => {
     const response = { ...quoteResponse(), future_field: { enabled: true } };
     const pay = makeClient(response);
@@ -98,6 +111,7 @@ describe("merchant client resources and checkout", () => {
       { chain_id: 1 },
       { livemode: true },
       { account: "acct_other" },
+      { account: 123 },
     ];
     for (const substitution of substitutions) {
       const bad = { ...quote, ...substitution };
@@ -384,6 +398,66 @@ describe("bound webhooks", () => {
       await expect(pay.webhooks.constructEvent(bad.body, bad.headers)).rejects.toBeInstanceOf(
         SignatureVerificationError,
       );
+    }
+  });
+  it("says why a delivery was refused, never what was in it", async () => {
+    const reason = async (body: unknown, headers: Record<string, string>): Promise<string> => {
+      const error: unknown = await pay.webhooks
+        .constructEvent(body as string, headers)
+        .catch((caught: unknown) => caught);
+      expect(error).toBeInstanceOf(SignatureVerificationError);
+      return (error as Error).message;
+    };
+    const valid = signed(envelope());
+    const stale = signed(envelope(), -1000);
+    const refused = (change: object) => signed({ ...envelope(), ...change });
+    const account = refused({ account: "acct_other" });
+    const mode = refused({ livemode: true });
+    const malformed = refused({ request: {} });
+    const resource = refused({ data: { object: { ...example("Deposit"), livemode: true } } });
+    for (const [body, headers, expected] of [
+      [valid.body, {}, "webhook headers missing"],
+      [JSON.parse(valid.body.toString()), valid.headers, "webhook body was already parsed"],
+      [stale.body, stale.headers, "webhook timestamp outside tolerance"],
+      [`${valid.body.toString()} `, valid.headers, "no pinned key signed this exact body"],
+      [account.body, account.headers, "webhook event is for another account"],
+      [mode.body, mode.headers, "webhook event is for the other mode"],
+      [malformed.body, malformed.headers, "malformed webhook envelope or resource"],
+      [resource.body, resource.headers, "webhook resource does not match the pins"],
+    ] as const)
+      expect(await reason(body, headers)).toContain(expected);
+  });
+  it("verifies what `phala-pay trigger` sends, and its deposit nets like a real one", async () => {
+    const trigger = fixture<{
+      pins: string;
+      now: number;
+      deliveries: { headers: Record<string, string>; body: string }[];
+    }>("trigger-v1.json");
+    vi.useFakeTimers();
+    vi.setSystemTime(trigger.now * 1000);
+    const receiver = new PhalaPay({ apiKey, pins: trigger.pins });
+    const deposits = await Promise.all(
+      trigger.deliveries.map(async ({ body, headers }) => {
+        const { deposit } = await receiver.webhooks.constructEvent(body, headers);
+        if (!deposit) throw new Error("no deposit");
+        return { ...deposit, amount: deposit.amount ?? null };
+      }),
+    );
+    // A deposit is refunded or reversed, never both; each event arrives twice.
+    const [credited, refunded, reversed] = deposits;
+    for (const [last, expected] of [
+      [refunded, 1250],
+      [reversed, 0],
+    ] as const) {
+      let stored: ReturnType<typeof balanceDelta>["snapshot"] | null = null;
+      let balance = 0;
+      for (const deposit of [credited, credited, last, last]) {
+        if (!deposit) throw new Error("missing delivery");
+        const change: ReturnType<typeof balanceDelta> = balanceDelta(stored, deposit);
+        stored = change.snapshot;
+        balance += change.delta;
+      }
+      expect(balance).toBe(expected);
     }
   });
   it("ignores clock/trust override fields and rejects lossy UTF-8 strings", async () => {

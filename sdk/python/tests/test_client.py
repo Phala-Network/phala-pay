@@ -197,7 +197,7 @@ def test_live_quotes_are_checked_against_the_pins() -> None:
         assert client.quotes.retrieve(QUOTE_ID).address == _live_quote()["address"]
     with (
         _client(service, live=True, treasuries={2: TREASURY}) as client,
-        pytest.raises(AddressMismatchError, match="not the pinned one"),
+        pytest.raises(AddressMismatchError, match="no treasury pinned for chain"),
     ):
         client.quotes.retrieve(QUOTE_ID)
 

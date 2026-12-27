@@ -113,11 +113,10 @@ class PhalaPay:
         cls, env: Mapping[str, str] | None = None, *, api_base: str | None = None
     ) -> PhalaPay:
         values = os.environ if env is None else env
-        try:
-            key, encoded = values["PHALA_PAY_API_KEY"], values["PHALA_PAY_PINS"]
-        except KeyError as exc:
-            raise ConfigurationError(f"missing {exc.args[0]}") from None
-        return cls(key, pins=encoded, api_base=api_base)
+        for name in ("PHALA_PAY_API_KEY", "PHALA_PAY_PINS"):
+            if not values.get(name):
+                raise ConfigurationError(f"missing {name}: run `phala-pay setup`")
+        return cls(values["PHALA_PAY_API_KEY"], pins=values["PHALA_PAY_PINS"], api_base=api_base)
 
     @property
     def pins(self) -> Pins | AddressPins:
@@ -151,7 +150,7 @@ def _parsed(pins: Pins | AddressPins | str) -> Pins | AddressPins:
     try:
         parsed = parse_pins(pins) if isinstance(pins, str) else pins
     except ValueError as error:
-        raise ConfigurationError("invalid pins") from error
+        raise ConfigurationError(f"invalid pins: {error}") from error
     if not isinstance(parsed, AddressPins):
         raise ConfigurationError("invalid pins")
     return parsed

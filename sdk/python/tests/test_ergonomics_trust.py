@@ -27,6 +27,7 @@ from phala_pay import (
     parse_pins,
     sign_webhook,
 )
+from phala_pay._pins import LOCAL_KEY_VERSION
 
 from ._support import (
     ACCOUNT,
@@ -704,6 +705,7 @@ def test_historical_expanded_objects_pass(
     [
         ({"object": "deposit", "livemode": True}, ResponseValidationError),
         ({"object": "account", "id": "acct_" + "99" * 16}, ResponseValidationError),
+        ({"object": "deposit", "account": 123}, ResponseValidationError),
         (_quote(address=OTHER), AddressMismatchError),
         ({"object": "quote", "status": "open"}, ResponseValidationError),
         (_quote(address=OTHER, status="expired"), None),
@@ -721,3 +723,80 @@ def test_event_snapshots_are_checked_and_old_ones_pass(
         else:
             with pytest.raises(expected):
                 client.events.retrieve("evt_1")
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"chain_id": "11155111"},
+        {"chain_id": 11155111.0},
+        {"chain_id": []},
+        {"treasury": 1},
+        {"treasury": "0xzz"},
+        {"address": None},
+        {"deposit_address_version": "1"},
+        {"deposit_address_version": True},
+    ],
+)
+def test_wrongly_typed_fields_of_an_open_quote_are_a_malformed_response(
+    changes: dict[str, object],
+) -> None:
+    with (
+        pay(lambda _: httpx.Response(200, json=_quote(**changes))) as client,
+        pytest.raises(ResponseValidationError),
+    ):
+        client.quotes.retrieve("qt_1")
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("chain_id", "1"),
+        ("chain_id", None),
+        ("treasury", 1),
+        ("address", 1),
+        ("version", "1"),
+        ("summary", 123),
+        ("summary", 0),
+    ],
+)
+def test_wrongly_typed_fields_of_an_active_address_are_a_malformed_response(
+    field: str, value: object
+) -> None:
+    body = cast(dict[str, Any], _deposit_address())
+    if field == "summary":  # the top-level address, which names the networks' common one
+        body["address"] = value
+    else:
+        (body if field == "version" else body["networks"][0])[field] = value
+    with (
+        pay(lambda _: httpx.Response(200, json=body)) as client,
+        pytest.raises(ResponseValidationError),
+    ):
+        client.deposit_addresses.retrieve("da_1")
+
+
+def test_only_test_pins_may_hold_the_local_key() -> None:
+    keys = ((LOCAL_KEY_VERSION, SERVICE_PUBLIC_KEY),)
+    parse_pins(encode_pins(replace(pins(), webhook_keys=keys)))
+    with pytest.raises(ConfigurationError, match="local test key"):
+        replace(pins(), livemode=True, webhook_keys=keys)
+    live = {**pin_document(), "livemode": True}
+    live["webhook_keys"] = [{"version": 4294967295, "public_key": SERVICE_PUBLIC_KEY}]
+    with pytest.raises(ConfigurationError, match="local test key"):
+        parse_pins(encoded(live))
+
+
+def test_configuration_errors_name_what_is_missing() -> None:
+    env = {"PHALA_PAY_API_KEY": KEY, "PHALA_PAY_PINS": encode_pins(pins())}
+    for name in env:
+        for value in ({}, {name: ""}):
+            with pytest.raises(ConfigurationError, match=f"missing {name}: run `phala-pay setup`"):
+                PhalaPay.from_env({key: env[key] for key in env if key != name} | value)
+    with pytest.raises(ConfigurationError, match=r"invalid pins: .*treasury chain id"):
+        PhalaPay(KEY, pins=encoded({**pin_document(), "treasuries": {"01": OTHER}}))
+    trust = replace(pins(), treasuries={1: OTHER})
+    with (
+        pay(lambda _: httpx.Response(200, json=_quote()), trust=trust) as client,
+        pytest.raises(AddressMismatchError, match="no treasury pinned for chain 11155111"),
+    ):
+        client.quotes.retrieve("qt_1")
