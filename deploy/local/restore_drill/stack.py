@@ -44,9 +44,10 @@ def output(
     env: Mapping[str, str] | None = None,
     cwd: Path | None = None,
     quiet: bool = False,
+    timeout: float | None = None,
 ) -> str:
-    """Runs a command that must succeed, and returns its stdout. Its stderr goes to the log, or
-    with `quiet` only into the error it raises."""
+    """Runs a command that must succeed, within `timeout` seconds if given, and returns its stdout.
+    Its stderr goes to the log, or with `quiet` only into the error it raises."""
     return subprocess.run(
         command,
         check=True,
@@ -56,6 +57,7 @@ def output(
         input=stdin,
         env=env,
         cwd=cwd,
+        timeout=timeout,
     ).stdout
 
 
@@ -197,13 +199,16 @@ class Stack:
             command += ["-f", overlay]
         return self.run([*command, *self.profiles, *arguments])
 
-    def exec(self, service: str, *command: str, stdin: str = "") -> str:
+    def exec(
+        self, service: str, *command: str, stdin: str = "", timeout: float | None = None
+    ) -> str:
         """Runs a command in a running service. The project's labels name it: nothing to render."""
         return output(
             ["docker", "compose", "-p", self.name, "exec", "-T", service, *command],
             stdin=stdin,
             env=self.env,
             quiet=True,
+            timeout=timeout,
         )
 
     def logs(self, service: str) -> list[str]:
@@ -252,12 +257,13 @@ class Stack:
 
     # Database
 
-    def sql(self, statement: str) -> str:
+    def sql(self, statement: str, *, timeout: float | None = None) -> str:
         """Runs a statement as the owner, and returns its unaligned output."""
         return self.exec(
             "postgres",
             *("psql", "-U", "postgres", "-d", "topup", "-Atq", "-v", "ON_ERROR_STOP=1"),
             *("-c", statement),
+            timeout=timeout,
         ).strip()
 
     def sql_file(self, name: str, **variables: str) -> None:
