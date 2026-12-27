@@ -119,10 +119,10 @@ deterministic factory ([Contracts](README.md#contracts)); any test key quotes on
 
 | Route | Token | Pricing | Test tokens |
 |---|---|---|---|
-| `phala-cloud-sepolia-pha-usd` ([config](environments/phala-network/staging/topup/topup.yaml)) | test PHA `0x8F40e7E99678F44c88158f049E62817580ab113B` (`MockERC20`, 18 decimals) | volatile: Uniswap V2 TWAP, checked against Kraken `PHAUSD`; Chainlink USDT/USD FX | `mint(address,uint256)` is public |
-| `phala-cloud-sepolia-usdc-usd` ([config](environments/phala-network/staging/topup/topup.yaml)) | Circle's testnet USDC `0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238` ([Circle's list](https://developers.circle.com/stablecoins/usdc-contract-addresses), 6 decimals) | stablecoin: 1.00 while every fresh USDC/USD rate is within 1% | [Circle's faucet](https://faucet.circle.com) (Ethereum Sepolia) |
-| `phala-cloud-sepolia-usdt-usd` ([config](environments/phala-network/staging/topup/topup.yaml)) | Aave's testnet USDT `0xaA8E23Fb1079EA71e0a56F48a2aA51851D8433D0` ([Aave's address book](https://github.com/bgd-labs/aave-address-book), 6 decimals) | stablecoin: 1.00 while every fresh USDT/USD rate is within 1% | Aave's faucet contract `0xC959483DBa39aa9E78757139af0e9a2EDEb3f42D`: `mint(token, to, amount)` is public, up to 10 000 per call |
-| `phala-cloud-base-sepolia-usdc-usd` ([config](environments/phala-network/staging/topup/topup.yaml)) | Circle's testnet USDC `0x036CbD53842c5426634e7929541eC2318f3dCF7e` ([Circle's list](https://developers.circle.com/stablecoins/usdc-contract-addresses), 6 decimals) | as on Sepolia | [Circle's faucet](https://faucet.circle.com) (Base Sepolia) |
+| `phala-cloud-sepolia-pha-usd` ([config](environments/phala-network/staging/topup-okms/topup.yaml)) | test PHA `0x8F40e7E99678F44c88158f049E62817580ab113B` (`MockERC20`, 18 decimals) | volatile: Uniswap V2 TWAP, checked against Kraken `PHAUSD`; Chainlink USDT/USD FX | `mint(address,uint256)` is public |
+| `phala-cloud-sepolia-usdc-usd` ([config](environments/phala-network/staging/topup-okms/topup.yaml)) | Circle's testnet USDC `0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238` ([Circle's list](https://developers.circle.com/stablecoins/usdc-contract-addresses), 6 decimals) | stablecoin: 1.00 while every fresh USDC/USD rate is within 1% | [Circle's faucet](https://faucet.circle.com) (Ethereum Sepolia) |
+| `phala-cloud-sepolia-usdt-usd` ([config](environments/phala-network/staging/topup-okms/topup.yaml)) | Aave's testnet USDT `0xaA8E23Fb1079EA71e0a56F48a2aA51851D8433D0` ([Aave's address book](https://github.com/bgd-labs/aave-address-book), 6 decimals) | stablecoin: 1.00 while every fresh USDT/USD rate is within 1% | Aave's faucet contract `0xC959483DBa39aa9E78757139af0e9a2EDEb3f42D`: `mint(token, to, amount)` is public, up to 10 000 per call |
+| `phala-cloud-base-sepolia-usdc-usd` ([config](environments/phala-network/staging/topup-okms/topup.yaml)) | Circle's testnet USDC `0x036CbD53842c5426634e7929541eC2318f3dCF7e` ([Circle's list](https://developers.circle.com/stablecoins/usdc-contract-addresses), 6 decimals) | as on Sepolia | [Circle's faucet](https://faucet.circle.com) (Base Sepolia) |
 
 | Chain | `confirmations` | RPC providers | Legacy oracle (unused by screening) |
 |---|---|---|---|
@@ -153,7 +153,7 @@ Base Sepolia, Ethereum and Base. The mainnets are used for prices only. Sealed c
 BlockPI verify on Ethereum and Base, with `TOPUP_RPC_BLOCKPI_ETHEREUM_KEY` and
 `TOPUP_RPC_BLOCKPI_BASE_KEY` from one free account. Production uses
 D=132/H=300/Q=600/factory=150/Safe=10; staging retains D=10/H=20/Q=30/factory=20/Safe=2.
-The [configuration](environments/phala-network/staging/topup/topup.yaml) uses strict HTTPS
+The [configuration](environments/phala-network/staging/topup-okms/topup.yaml) uses strict HTTPS
 key templates. Run compose-path preflight with the complete sealed env before an authorized
 upgrade, including restore-check. The typed self-test checks actual receipt, transaction,
 coverage-filter and canonical-state capabilities on both endpoints.

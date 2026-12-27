@@ -7,8 +7,8 @@ checklist for a merchant account.
 
 This is the ordered, **HUMAN-ONLY** go-live procedure for Phala's production stablecoin pilot on
 the **approved release** selected in §1.1. Agents and CI run none of it. The committed live routes
-are USDC and USDT on Ethereum (chain 1) and USDC on Base (chain 8453), in
-[production/topup](../environments/phala-network/production/topup). Base USDC adds a one-hour
+are USDC, USDT and PHA on Ethereum (chain 1) and USDC on Base (chain 8453), in
+[production/topup-okms](../environments/phala-network/production/topup-okms). Base USDC adds a one-hour
 sequencer uptime grace period. Both chains use the same deterministic factory, deployed on each chain
 separately. Production reads with Ankr and verifies with BlockPI on both mainnets. Before §2,
 the reviewed production RPC allocation and complete sealed mappings must be merged and pass
@@ -61,6 +61,11 @@ PDT (4:00 PM PST).
 > `FINANCE_MAX_UNFINALIZED_CREDIT` and `SMOKE_MERCHANT_SECRET_KEY`. Re-define the §1.1 and §6
 > helpers and recreate `SMOKE_DEPOSIT_IDS` before continuing.
 
+**Production already runs on Base KMS** in `production/topup-okms`; never repeat §§2–4 against it.
+Deploy rejects the Phala KMS modes `provision` and `upgrade` for that directory. Wherever this
+procedure dispatches them, use `prepare`, the Safe approval and `commit` from the
+[Base upgrade runbook](onchain-kms-upgrade.md).
+
 ## 1. Owner prerequisites
 
 Each required check is a gate for §2, including the production RPC allocation in §1.8; §1.10
@@ -91,7 +96,7 @@ export LAUNCH_WORK_DIR="$(cd "$LAUNCH_WORK_DIR" && pwd -P)"
 [[ "$LAUNCH_WORK_DIR/" != "$REPO_DIR/"* ]]
 cd "$LAUNCH_WORK_DIR"
 export GITHUB_REPOSITORY=Phala-Network/phala-pay
-export ENV_DIR="$REPO_DIR/deploy/environments/phala-network/production/topup"
+export ENV_DIR="$REPO_DIR/deploy/environments/phala-network/production/topup-okms"
 export KIT_DIR="$LAUNCH_WORK_DIR/kit"
 # Read the one caller pin at the approved configuration commit, shared by both environments.
 git -C "$REPO_DIR" show "$APPROVED_COMMIT:.github/workflows/deploy-phala.yml" > deploy-caller.yml
@@ -122,7 +127,8 @@ dispatch_deploy() {
     return 1
   }
   if ! dispatch_output="$(gh workflow run deploy-phala.yml --repo "$GITHUB_REPOSITORY" --ref main \
-    -f environment=production -f target=topup -f mode="$mode")"; then
+    -f environment=production -f target=topup -f mode="$mode" \
+    -f environment_dir=deploy/environments/phala-network/production/topup-okms)"; then
     echo "dispatch outcome uncertain; do not re-dispatch; check the Actions UI" >&2
     return 1
   fi
@@ -248,7 +254,7 @@ Both public keys match: `admin/production-v1` and `maintenance/production-v1`.
 ### 1.4 R2 bucket and tokens
 
 Create the empty **`phala-pay-production`** bucket with account-level R2 credentials. The committed
-prefix is `s3://phala-pay-production/production-v1`, never staging's. Then issue two tokens,
+prefix is `s3://phala-pay-production/production-okms1`, never staging's. Then issue two tokens,
 both scoped to that bucket only. The first is read-write and is sealed into the CVM. The second is
 **Object Read only**, for backup checks and the restore drill:
 
@@ -266,7 +272,7 @@ read -rs -p "R2 read-only access key: " AWS_ACCESS_KEY_ID; echo
 export AWS_ACCESS_KEY_ID
 read -rs -p "R2 read-only secret key: " AWS_SECRET_ACCESS_KEY; echo
 export AWS_SECRET_ACCESS_KEY
-test -z "$(aws s3 ls s3://phala-pay-production/production-v1/ --recursive --endpoint-url "$AWS_ENDPOINT")"
+test -z "$(aws s3 ls s3://phala-pay-production/production-okms1/ --recursive --endpoint-url "$AWS_ENDPOINT")"
 unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY
 ```
 
@@ -472,9 +478,9 @@ everything else:
 | `environment` | `production` |
 | `target` | `topup` |
 | `mode` | `provision` (here), then `upgrade` (§5) |
-| Fixed by the caller | `version: RELEASE_TAG`, `deploy.yml@RELEASE_COMMIT` from §1.1, `environment_dir: deploy/environments/phala-network/production/topup` |
+| Fixed by the caller | `version: RELEASE_TAG`, `deploy.yml@RELEASE_COMMIT` from §1.1, `environment_dir: deploy/environments/phala-network/production/topup-okms` |
 | Environment placement | `PHALA_NODE: prod5` (node id 26, US-WEST-1); provision only, upgrade keeps the node |
-| Fixed by Deploy | OS image `dstack-0.6.7` non-dev, `tdx.medium`, Phala KMS, name `phala-pay-production-<run id>` |
+| Fixed by Deploy | OS image `dstack-0.6.7` non-dev, `tdx.medium`, name `phala-pay-production-<run id>` |
 
 ```sh
 dispatch_deploy provision
@@ -582,7 +588,7 @@ read -rs -p "R2 read-only access key: " AWS_ACCESS_KEY_ID; echo
 export AWS_ACCESS_KEY_ID
 read -rs -p "R2 read-only secret key: " AWS_SECRET_ACCESS_KEY; echo
 export AWS_SECRET_ACCESS_KEY
-aws s3 ls "s3://phala-pay-production/production-v1/wal_005/" --endpoint-url "$AWS_ENDPOINT" | tail -1
+aws s3 ls "s3://phala-pay-production/production-okms1/wal_005/" --endpoint-url "$AWS_ENDPOINT" | tail -1
 shred -u .env.production
 ```
 
@@ -609,7 +615,7 @@ export INSTANCE_ID="$("$KIT_DIR/deploy/phala-cvm.sh" instance-id attestation.jso
 export GATEWAY_DOMAIN="$(jq -er '.gateway.base_domain' cvm.json)"
 curl -fsS "https://pay-api.phala.com/v1/attestation/info" > info.json
 EXPECTED_OS_IMAGE_HASH="$(cat "$ENV_DIR/os-image-hash")"
-"$KIT_DIR/deploy/verify-attestation.sh" attestation.json info.json "$APP_ID" "$UPGRADE_COMPOSE" service "$EXPECTED_OS_IMAGE_HASH"
+"$KIT_DIR/deploy/verify-attestation.sh" attestation.json info.json "$APP_ID" "$UPGRADE_COMPOSE" service "$EXPECTED_OS_IMAGE_HASH" "$ENV_DIR"
 "$KIT_DIR/deploy/verify-ingress-evidence.sh" pay-api.phala.com "$APP_ID"
 test "$(curl -sS -o healthz.body -w '%{http_code}' https://pay-api.phala.com/healthz)" = 200
 test ! -s healthz.body
@@ -910,7 +916,8 @@ done
 
 Drill the production backup before enabling the merchant account's charges. Follow
 [RESTORE.md, Staging restore drill](../RESTORE.md#staging-restore-drill) and steps 1–5 of
-[Restore](../RESTORE.md#restore), with production values. Use the §1.4 **Object Read only** token
+[Restore](../RESTORE.md#restore), with production values. Step 4 is not needed: the approved render
+already has the instance's own origin. Use the §1.4 **Object Read only** token
 only. `live_isolated` is a hard abort: run it before the instance exists, immediately after
 creation, before each step, and at least every five minutes. On failure, delete the drill instance
 by its `vm_uuid` and record the drill as aborted. The `RETURN` trap always deletes the throwaway
@@ -940,6 +947,35 @@ informational only. Neither observation proves failure-time RPO. Full merchant-s
 RTO and failure-time RPO require the controlled/crash drills or an actual failure anchor;
 the one-hour bound below covers creation through the final read-only verification only.
 
+**Approve the restore compose first.** Production uses Base KMS, so the instance gets its keys only
+if the DstackApp allows its full app-compose hash and its device. The restore origin is fixed by the
+app and node, so render once with it and approve one hash. Keep the drill on the live node, whose
+device is already allowed; for another node, add an `addDevice` batch
+([device drift](device-drift.md)):
+
+```sh
+export DSTACK_APP="$(cat "$ENV_DIR/dstack-app")" SAFE="$(cat "$ENV_DIR/dstack-owner")"
+test "$(tr 'A-F' 'a-f' <<<"${DSTACK_APP#0x}")" = "$ATTESTED_APP_ID"
+export RESTORE_NODE="$(jq -er '.node_info.name' cvm.json)"
+export RESTORE_DEVICE_ID="$(jq -er '.node_info.device_id' cvm.json)"
+export RESTORE_URL="https://$ATTESTED_APP_ID-8081.$GATEWAY_DOMAIN"
+"$KIT_DIR/deploy/render.sh" --restore-check --images release/images.json --origin "$RESTORE_URL" \
+  "$ENV_DIR" > restore-check.yml
+jq --rawfile compose restore-check.yml --rawfile pre_launch "$KIT_DIR/deploy/phala-cloud-pre-launch.sh" \
+  '.compose_file | .docker_compose_file=$compose | .pre_launch_script=$pre_launch' \
+  "$ENV_DIR/provision.json" > restore-check.app-compose.json
+export RESTORE_APPROVED_HASH="$(node "$KIT_DIR/deploy/tools/onchain-kms.mjs" hash restore-check.app-compose.json)"
+node "$KIT_DIR/deploy/tools/onchain-kms.mjs" batch approve-restore-check.json \
+  "$SAFE" "$DSTACK_APP" addComposeHash "$RESTORE_APPROVED_HASH"
+```
+
+Review `restore-check.yml` and the batch, execute it with the Safe on Base (8453), and wait for the
+transaction to finalize. This check must pass before the drill; the drill repeats it:
+
+```sh
+"$KIT_DIR/deploy/verify-onchain-app.sh" "$DSTACK_APP" "$SAFE" "$RESTORE_APPROVED_HASH" "$RESTORE_DEVICE_ID"
+```
+
 ```sh
 live_isolated() {
   for _ in $(seq 20); do
@@ -966,6 +1002,8 @@ restore_drill() {
   trap restore_cleanup RETURN
 
   live_isolated || { restore_cleanup; return 1; }
+  "$KIT_DIR/deploy/verify-onchain-app.sh" "$DSTACK_APP" "$SAFE" "$RESTORE_APPROVED_HASH" \
+    "$RESTORE_DEVICE_ID" || return 1
   RESTORE_ENV_DIR="$(mktemp -d "$LAUNCH_WORK_DIR/restore-env.XXXXXX")" || return 1
   export RESTORE_ENV_DIR
   umask 077
@@ -973,8 +1011,6 @@ restore_drill() {
   ${EDITOR:-vi} "$RESTORE_ENV_DIR/restore.env" || return 1
   # Exactly AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY (the new read-only token, never the live values), SENTRY_DSN,
   # TOPUP_RPC_ANKR_KEY, TOPUP_RPC_BLOCKPI_ETHEREUM_KEY and TOPUP_RPC_BLOCKPI_BASE_KEY.
-  "$KIT_DIR/deploy/render.sh" --restore-check --images release/images.json --origin https://pending.invalid \
-    "$ENV_DIR" > restore-check.yml || return 1
   docker pull "$(jq -er '.["phala-pay"]' release/images.json)" || return 1
   "$KIT_DIR/deploy/preflight.sh" --env "$RESTORE_ENV_DIR/restore.env" --compose restore-check.yml \
     --environment-dir "$ENV_DIR" --restore-check --workspace "$PHALA_WORKSPACE" \
@@ -987,7 +1023,7 @@ restore_drill() {
   RESTORE_RTO_DEADLINE=$((SECONDS + 3600))
   "$KIT_DIR/deploy/phala" instances add --app-id "$APP_ID" --compose-file restore-check.yml \
     --pre-launch-script "$KIT_DIR/deploy/phala-cloud-pre-launch.sh" --env-file "$RESTORE_ENV_DIR/restore.env" \
-    --name phala-pay-production-restore --json > restore-instance.json || return 1
+    --node "$RESTORE_NODE" --name phala-pay-production-restore --json > restore-instance.json || return 1
   RESTORE_CVM_ID="$(jq -er '.vm_uuid' restore-instance.json)" || return 1
   export RESTORE_CVM_ID
 
@@ -1016,15 +1052,21 @@ restore_drill() {
   "$KIT_DIR/deploy/phala" cvms get "$RESTORE_CVM_ID" --json > restore-cvm.json || return 1
   RESTORE_GATEWAY_DOMAIN="$(jq -er '.gateway.base_domain' restore-cvm.json)" || return 1
   export RESTORE_GATEWAY_DOMAIN
+  [[ "$RESTORE_GATEWAY_DOMAIN" == "$GATEWAY_DOMAIN" ]] || { echo "restore instance is on another gateway" >&2; return 1; }
+  jq -e --arg device "${RESTORE_DEVICE_ID#0x}" '.node_info.device_id | ltrimstr("0x") == $device' \
+    restore-cvm.json >/dev/null || { echo "restore instance is on another device" >&2; return 1; }
   curl -fsS --max-time 30 --retry 20 --retry-delay 10 --retry-max-time 600 --retry-all-errors "https://${RESTORE_INSTANCE_ID}-8081.$RESTORE_GATEWAY_DOMAIN/v1/attestation/info" \
     > restore-info.json || return 1
   EXPECTED_OS_IMAGE_HASH="$(cat "$ENV_DIR/os-image-hash")" || return 1
   "$KIT_DIR/deploy/verify-attestation.sh" restore-attestation.json restore-info.json "$APP_ID" \
-    restore-check.yml restore-check "$EXPECTED_OS_IMAGE_HASH" || return 1
+    restore-check.yml restore-check "$EXPECTED_OS_IMAGE_HASH" "$ENV_DIR" || return 1
+  RESTORE_COMPOSE_HASH="$(jq -j '.compose_file' restore-attestation.json | sha256sum | cut -d' ' -f1)" || return 1
+  export RESTORE_COMPOSE_HASH
+  [[ "$RESTORE_COMPOSE_HASH" == "${RESTORE_APPROVED_HASH#0x}" ]] ||
+    { echo "attested compose differs from the approved restore compose" >&2; return 1; }
 
   # Restore step 3: wait for the report, checking live isolation at least every five minutes.
   live_isolated || { restore_cleanup; return 1; }
-  export RESTORE_URL="https://${APP_ID#0x}-8081.$RESTORE_GATEWAY_DOMAIN"
   RESTORE_DEADLINE=$RESTORE_RTO_DEADLINE
   RESTORE_NEXT_ISOLATION=$SECONDS
   while (( SECONDS < RESTORE_DEADLINE )); do
@@ -1042,41 +1084,6 @@ restore_drill() {
   RESTORE_REPORTED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)" || return 1
   export RESTORE_REPORTED_AT
 
-  # Restore step 4: give the drill its own origin and rerun the restore-check variant.
-  live_isolated || { restore_cleanup; return 1; }
-  "$KIT_DIR/deploy/render.sh" --restore-check --images release/images.json --origin "$RESTORE_URL" \
-    "$ENV_DIR" > restore-check.yml || return 1
-  live_isolated || { restore_cleanup; return 1; }
-  "$KIT_DIR/deploy/phala" deploy --json --cvm-id "$RESTORE_CVM_ID" --compose restore-check.yml \
-    --pre-launch-script "$KIT_DIR/deploy/phala-cloud-pre-launch.sh" --no-public-logs --no-public-sysinfo --wait || return 1
-
-  # The report is rerun after the origin change; keep the same one-hour bound and isolation checks.
-  RESTORE_DEADLINE=$RESTORE_RTO_DEADLINE
-  RESTORE_NEXT_ISOLATION=$SECONDS
-  while (( SECONDS < RESTORE_DEADLINE )); do
-    if (( SECONDS >= RESTORE_NEXT_ISOLATION )); then
-      live_isolated || { restore_cleanup; return 1; }
-      RESTORE_NEXT_ISOLATION=$((SECONDS + 300))
-    fi
-    if curl -fsS "$RESTORE_URL/healthz" | tee restore-healthz-final.json | \
-      jq -e '.mode == "read-only" and .restore_check.status == "ok" and .restore_check.post_restore_reconciliation.status == "complete"' >/dev/null; then
-      break
-    fi
-    sleep 15
-  done
-  (( SECONDS < RESTORE_DEADLINE )) || { echo "restore report did not complete after the origin update" >&2; return 1; }
-
-  # Verify the final restore attestation against the compose re-rendered in step 4.
-  live_isolated || { restore_cleanup; return 1; }
-  curl -fsS -H "X-API-Key: $PHALA_CLOUD_API_KEY" "$PHALA_ATTESTATION_URL" \
-    > restore-attestation-final.json || return 1
-  RESTORE_INSTANCE_ID="$("$KIT_DIR/deploy/phala-cvm.sh" instance-id restore-attestation-final.json)" || return 1
-  export RESTORE_INSTANCE_ID
-  curl -fsS --max-time 30 --retry 20 --retry-delay 10 --retry-max-time 600 --retry-all-errors "https://${RESTORE_INSTANCE_ID}-8081.$RESTORE_GATEWAY_DOMAIN/v1/attestation/info" \
-    > restore-info-final.json || return 1
-  "$KIT_DIR/deploy/verify-attestation.sh" restore-attestation-final.json restore-info-final.json "$APP_ID" \
-    restore-check.yml restore-check "$EXPECTED_OS_IMAGE_HASH" || return 1
-
   # Restore step 5: verify a nonce-bound admin attestation, the frozen state, and every smoke deposit.
   live_isolated || { restore_cleanup; return 1; }
   BASE_URL="$RESTORE_URL"
@@ -1085,9 +1092,6 @@ restore_drill() {
   export NONCE
   admin GET "/v1/admin/attestation?account=$SMOKE_ACCOUNT_ID&livemode=true&nonce=$NONCE" \
     > restore-public-attestation.json || return 1
-  jq -e '.compose_file != null' restore-attestation-final.json >/dev/null || return 1
-  RESTORE_COMPOSE_HASH="$(jq -j '.compose_file' restore-attestation-final.json | sha256sum | cut -d' ' -f1)" || return 1
-  export RESTORE_COMPOSE_HASH
   RESTORE_PUBLIC_REPORT_DATA="$(jq -er '.report_data' restore-public-attestation.json)" || return 1
   export RESTORE_PUBLIC_REPORT_DATA
   jq '{quote: null, attestation: .tdx_quote}' restore-public-attestation.json \
@@ -1132,7 +1136,7 @@ verify_attestation_binding(
        - ($initial[0].restore_check.restored_heartbeat_at | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601)),
      failure_time_rpo_verified: false, full_service_rto_verified: false,
      restore_check: .restore_check}' \
-    restore-healthz-final.json > restore-drill-record.json || return 1
+    restore-healthz.json > restore-drill-record.json || return 1
   jq -e '.read_only_rto_seconds >= 0 and .read_only_rto_seconds <= 3600
     and .restored_heartbeat_offset_seconds >= -60
     and .restore_check.failures == [] and .restore_check.in_recovery == false
@@ -1164,7 +1168,7 @@ If Phala Cloud retains a deleted CVM record, the 404 check fails safely. Confirm
 **Checks:**
 
 - `restore_drill` returned 0 and live isolation held throughout.
-- The final attestation matches the original app id and the compose hash of the `--origin
+- The attestation matches the original app id and the Safe-approved compose hash of the `--origin
   "$RESTORE_URL"` render, with the pinned OS image.
 - The report is `ok`, with reconciliation `complete`, and the service is frozen.
 - All three smoke deposits keep their recorded state.
@@ -1345,7 +1349,7 @@ seven-day RU run rate. BlockPI payload surcharges are visible in its dashboard. 
 | Signal | Stop action | Runbook |
 |---|---|---|
 | S or L stock above 1, or S or L entries in rolling 24 h above 1 | Pause `quotes` on every route of the affected chain (below) and escalate. Keep verifying funded work and keep its reservations. Resume only when stock, entries and the day's work all fit | [Deposit reversed](deposit-reversed.md), [RPC health](rpc-health.md) |
-| D reaches 132 in a UTC day, factory 150/day, or Safe 10/day | Pause `quotes` on all three routes until 00:00 UTC (5:00 PM PDT) and coordinate merchant intake. Start no proof batch | [RPC operations](../RPC.md#monitoring-and-stop-actions) |
+| D reaches 132 in a UTC day, factory 150/day, or Safe 10/day | Pause `quotes` on every production route (`pause_quotes all`, below) until 00:00 UTC (5:00 PM PDT) and coordinate merchant intake. Start no proof batch | [RPC operations](../RPC.md#monitoring-and-stop-actions) |
 | Shared Ankr seven-day run rate ≥ 25,000 calls/day, staging Infura ≥ 1,500,000 credits/day, or production BlockPI seven-day run rate ≥ 1,250,000 RU/day | Add no merchant, route or test load. Investigate retry or range growth. Never add a second free account | [RPC health](rpc-health.md) |
 | Staging Infura `402`, or production BlockPI quota/throughput exhaustion | Infura verify halts until UTC midnight; BlockPI verify waits for provider recovery. Preserve pending work and do not switch endpoints | [RPC health](rpc-health.md) |
 | `TopupAddressCapacity` or 70% of a chain's configured address cap; 90% is critical | Plan the capacity upgrade and stop growth before the configured cap | [Address capacity](address-capacity.md) |
@@ -1356,18 +1360,28 @@ seven-day RU run rate. BlockPI payload surcharges are visible in its dashboard. 
 | Any other Sentry alert or missed Crons check-in | Follow its runbook | [Alert index](README.md#alert-and-symptom-index) |
 
 ```sh
-pause_chain_quotes() {
-  local route
-  case "$1" in
-    1) set -- phala-cloud-ethereum-usdc-usd phala-cloud-ethereum-usdt-usd ;;
-    8453) set -- phala-cloud-base-usdc-usd ;;
-    *) echo "unknown production chain $1" >&2; return 1 ;;
-  esac
-  for route in "$@"; do
-    admin POST "/v1/admin/routes/$route/pause" '{"scopes":["quotes"]}' || return 1
+# pause_quotes CHAIN_ID|all: pauses every configured route of the chain, and confirms each one.
+pause_quotes() {
+  local routes route response failed=0
+  routes="$(awk -v chain="$1" '/^  - route: / { route = $3 }
+    /^      chain_id: / && (chain == "all" || $2 == chain) { print route }' "$ENV_DIR/topup.yaml")"
+  [[ -n "$routes" ]] || { echo "no production route on chain $1" >&2; return 1; }
+  for route in $routes; do
+    if response="$(admin POST "/v1/admin/routes/$route/pause" '{"scopes":["quotes"]}')" &&
+      jq -en --argjson r "$response" '$r.paused_scopes | index("quotes") != null' >/dev/null; then
+      echo "paused: $route"
+    else
+      echo "NOT PAUSED: $route" >&2
+      failed=1
+    fi
   done
+  return "$failed"
 }
 ```
+
+`pause_quotes all` must print `paused:` for all four routes: `phala-cloud-ethereum-usdc-usd`,
+`phala-cloud-ethereum-usdt-usd`, `phala-cloud-ethereum-pha-usd` and `phala-cloud-base-usdc-usd`.
+Retry any `NOT PAUSED` route at once; the stop is not in force until every route is paused.
 
 Resume with the same body on `/v1/admin/routes/<route>/resume`. A pause does not stop transfers to
 persistent addresses, so coordinate merchant intake as well. External `/healthz` availability
@@ -1410,7 +1424,8 @@ verified configuration and review its hard-coded sampler cadence and RPC budget.
   paused and fix forward with an approved, staging-soaked release; never choose an older release
   that has not served production as a substitute.
 - **Lost or corrupted database:** follow [RESTORE.md](../RESTORE.md) and the
-  [restore runbook](restore.md). This launch's §9 drill is the rehearsal.
+  [restore runbook](restore.md). After a binary rollback, restore with the
+  [release that matches the backup](../RESTORE.md#render-it-and-its-env-file), not the older one. This launch's §9 drill is the rehearsal.
 
 Retain this launch's verified kit, `release/images.json`, release tag/commit, `$ENV_DIR` commit
 and both deployment records as the recovery point for the next upgrade.

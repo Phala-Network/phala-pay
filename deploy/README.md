@@ -166,7 +166,7 @@ GitHub-hosted `ubuntu-latest` runners.
 
    Every setting of the CVM is committed instead, in the Environment's directory, for example
    `production/topup/` (Phala's:
-   [deploy/environments/phala-network/staging/topup](environments/phala-network/staging/topup)), copied
+   [deploy/environments/phala-network/staging/topup-okms](environments/phala-network/staging/topup-okms)), copied
    from the kit's [deploy/environments/example](environments/example/topup) ([Attested settings](#attested-settings)):
    the domain, the object store's endpoint and backup prefix, the admin public key (from
    `topup-sdk keygen --keyid admin/<Environment>-v1`, a separate key per Environment; the seed stays
@@ -1247,6 +1247,8 @@ Binary rollback goes to the previous stable release (N-1), unless the release's
 `COMPATIBILITY_FLOOR` in [migrations.rs](../crates/topup/src/db/migrations.rs) is the schema floor:
 going to a release whose newest migration is older requires
 [restore and reconciliation](RESTORE.md), not a binary downgrade.
+A rollback keeps the newer schema, so a backup taken after the upgrade restores only with the newer
+release ([RESTORE.md](RESTORE.md#render-it-and-its-env-file)).
 Use each target's retained verified kit, images, configuration, and RPC alert rules.
 The [client address passthrough requirements](#custom-domain) still apply.
 
