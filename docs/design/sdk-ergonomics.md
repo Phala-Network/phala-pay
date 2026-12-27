@@ -1,6 +1,6 @@
 # Design: SDK integration ergonomics
 
-Status: Phases 1–2 implemented in 0.9.0; phase 3 (setup CLI) pending
+Status: Implemented
 
 ## 1. Purpose and precedents
 
@@ -277,8 +277,8 @@ serializers.
   unknown fields/event types; this does not authorize unknown deposit statuses to credit.
 - Announce deprecation in CHANGELOG/docs; retain behaviour at least 12 months. Removals and semantic
   changes ship only in /v2, after that window; never remove behaviour from /v1.
-- Until 1.0, 0.x retains exact SDK/service pairing; integration §5.9 is unchanged now. Pins format
-  version stays independent of API/service version.
+- Until 1.0, 0.x retains exact SDK/service pairing (integration reference, "Compatibility"). Pins
+  format version stays independent of API/service version.
 
 ## 9. Phased delivery and gates
 

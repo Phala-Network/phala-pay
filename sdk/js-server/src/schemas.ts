@@ -819,6 +819,7 @@ export const schemas: Record<string, Schema> = {
     "additionalProperties": false,
     "properties": {
       "amount": {
+        "maximum": 9007199254740991,
         "minimum": 0,
         "type": "integer"
       },
@@ -1915,6 +1916,7 @@ export const schemas: Record<string, Schema> = {
         ]
       },
       "min_amount": {
+        "maximum": 9007199254740991,
         "minimum": 0,
         "type": [
           "integer",

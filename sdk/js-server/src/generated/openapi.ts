@@ -2958,7 +2958,7 @@ export interface components {
          *               },
          *               "min_amount": {
          *                 "default": 100,
-         *                 "max": 18446744073709552000,
+         *                 "max": 9007199254740991,
          *                 "min": 100
          *               },
          *               "min_deposit_atomic": {
@@ -3002,7 +3002,7 @@ export interface components {
          *               },
          *               "min_amount": {
          *                 "default": 100,
-         *                 "max": 18446744073709552000,
+         *                 "max": 9007199254740991,
          *                 "min": 100
          *               },
          *               "min_deposit_atomic": {

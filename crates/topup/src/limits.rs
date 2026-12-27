@@ -6,6 +6,7 @@
 
 use serde::Serialize;
 use sqlx::PgConnection;
+use topup_core::money::MAX_CENTS;
 use utoipa::ToSchema;
 
 use crate::tenancy::Scope;
@@ -109,6 +110,11 @@ pub async fn load(connection: &mut PgConnection, scope: Scope) -> Result<Limits,
     })
 }
 
+/// An amount of a request as stored; `None` above [`MAX_CENTS`].
+pub(crate) fn cents(value: u64) -> Option<i64> {
+    i64::try_from(value).ok().filter(|_| value <= MAX_CENTS)
+}
+
 /// Stores `change` for `scope`, keeping the columns it leaves absent.
 pub async fn update(
     connection: &mut PgConnection,
@@ -125,7 +131,7 @@ pub async fn update(
     };
     let amount = |value: Option<u64>, field: &'static str| {
         value
-            .map(|value| i64::try_from(value).map_err(|_| LimitsError::OutOfRange(field)))
+            .map(|value| cents(value).ok_or(LimitsError::OutOfRange(field)))
             .transpose()
     };
     sqlx::query(

@@ -11,7 +11,7 @@ uv add phala-pay        # or: pip install phala-pay
 ```
 
 `phala-pay` shares the service's version: pin the one equal to your operator's service version
-([compatibility](../../docs/integration.md#compatibility)). `phala-pay[eoa]` adds the signer an EOA treasury's proof needs (`pay.treasuries.set_eoa`).
+([compatibility](../../docs/integration-reference.md#compatibility)). `phala-pay[eoa]` adds the signer an EOA treasury's proof needs (`pay.treasuries.set_eoa`).
 
 ## Receipt helpers
 
@@ -21,7 +21,7 @@ uv add phala-pay        # or: pip install phala-pay
 `stripe_receipt_credit_note`. These typed pure functions build Stripe parameters for a credited
 `Deposit`, including the transaction hash, explorer link and live/test metadata, without a
 Stripe dependency. Amounts always use the deposit currency. Credit notes cover refund/reversal
-growth only. See [the receipt flow and examples](../../docs/integration.md#27-receipts) for
+growth only. See [the receipt flow and examples](../../docs/receipts.md) for
 queue processing, durable resume, tax policy and official `stripe` library calls.
 
 ## Quickstart
@@ -61,17 +61,17 @@ except SignatureVerificationError:
     return Response(status_code=400)
 
 if event.type in {"deposit.credited", "deposit.refunded", "deposit.reversed", "deposit.rejected"}:
-    # Credit, refund, and reversal alike: per deposit, serially, merge the snapshot and move the
-    # balance to `amount - amount_refunded - amount_reversed` (0 unless credited or reversed).
+    # Credit, refund, and reversal alike: in one transaction per deposit, `balance_delta` merges the
+    # snapshot into the one you stored and returns the change of the balance.
     apply_deposit(event.deposit)
 ```
 
 Events arrive in any order; the snapshot's cumulative `amount_refunded` and `amount_reversed`
-make the result independent of it (docs/integration.md §2.3; `apply_deposit` in
-`sdk/examples/fastapi_app.py`).
+make the result independent of it ([Fulfill](../../docs/integration.md#fulfill); `apply_deposit` in
+[fastapi_app.py](../examples/fastapi_app.py)).
 
 `WEBHOOK_PUBLIC_KEY` is your account's webhook key in the mode, `whpk_…`, pinned from `GET
-/v1/attestation` (docs/integration.md §5.3); pass a list of keys while a rotation overlaps.
+/v1/attestation` ([pins](../../docs/integration.md#pin-what-you-trust)); pass a list of keys while a rotation overlaps.
 `construct_event` fails closed: it checks the Standard Webhooks signature, the timestamp (five
 minutes' tolerance), that the body's id is the `webhook-id`, and that the event's `account` and
 `livemode` are the expected ones;
@@ -150,11 +150,11 @@ forwarders (`pay.export_account` writes them all), so funds stay sweepable witho
 
 **Treasuries.** An EOA proves itself with `pay.treasuries.set_eoa(chain_id=, address=,
 private_key=)` (install `phala-pay[eoa]`); a Safe's owners sign the challenge's `message` as a Safe
-message with the Safe{Core} SDK and submit it with `pay.treasuries.create` (docs/integration.md
-§1.6, "Safe treasuries").
+message with the Safe{Core} SDK and submit it with `pay.treasuries.create` ([Safe
+treasuries](../../docs/integration.md#safe-treasuries)).
 
 For metadata limits, merge semantics, and sensitive-data guidance, see
-[Metadata](../../docs/integration.md#14-metadata).
+[Metadata](../../docs/integration-reference.md#metadata).
 
 Beside the client, `phala_pay` exports the pieces that need none: webhook and admin request
 signatures (`phala_pay.webhooks`, `phala_pay.signing`), address derivation (`phala_pay.addresses`),

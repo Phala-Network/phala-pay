@@ -780,7 +780,7 @@ shred -u smoke-account.json smoke-account-limits.json smoke-live.json
 
 Prove the smoke Safes, accept exactly the three committed live assets, register the webhook
 receiver, and pin its keys from the verified live attestation. The owners' signing steps are in
-[integration §1.6](../../docs/integration.md#16-treasuries):
+[integration guide](../../docs/integration.md#set-your-treasury):
 
 ```sh
 export ETH_TREASURY_SAFE="<ethereum-smoke-safe>" BASE_TREASURY_SAFE="<base-smoke-safe>"

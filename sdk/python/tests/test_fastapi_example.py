@@ -2,17 +2,21 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import sqlite3
 import sys
+import threading
 import time
 from pathlib import Path
+from typing import Annotated, Any
 
 import httpx
 import pytest
+from fastapi import Header
 from fastapi.testclient import TestClient
 
-from phala_pay import PhalaPay, sign_webhook
+from phala_pay import PhalaPay, balance_delta, sign_webhook
 
 from ._support import (
     ACCOUNT,
@@ -27,7 +31,14 @@ from ._support import _quote as quote_object
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "examples"))
 
+import fastapi_app
 from fastapi_app import create_app
+
+
+def signed_in(x_team: Annotated[str, Header()]) -> str:
+    """The tests' authentication."""
+    return x_team
+
 
 SECRET = f"{QUOTE_ID}_secret_{'ab' * 24}"
 
@@ -39,6 +50,8 @@ def app(tmp_path: Path) -> tuple[TestClient, list[httpx.Request], Path]:
     def service(request: httpx.Request) -> httpx.Response:
         requests.append(request)
         body = json.loads(request.content)
+        if body["amount"] == 5000:
+            raise httpx.ConnectError("down")
         if body["amount"] < 100:
             return httpx.Response(
                 400,
@@ -54,11 +67,12 @@ def app(tmp_path: Path) -> tuple[TestClient, list[httpx.Request], Path]:
             )
         return httpx.Response(200, json=quote_object(client_secret=SECRET))
 
-    client = PhalaPay(KEY, pins=pins(), transport=httpx.MockTransport(service))
+    client = PhalaPay(KEY, pins=pins(), transport=httpx.MockTransport(service), max_attempts=1)
     database = tmp_path / "product.sqlite3"
     api = create_app(
         client,
         str(database),
+        signed_in,
         chain_id=11155111,
         asset="pha",
     )
@@ -69,7 +83,7 @@ def test_topup_returns_the_client_secret_and_keys_the_quote_by_order(
     app: tuple[TestClient, list[httpx.Request], Path],
 ) -> None:
     http, requests, _ = app
-    response = http.post("/topups", json={"amount": 2500}, headers={"x-team-id": "team-42"})
+    response = _topup(http, 2500)
     assert response.status_code == 200
     assert response.json()["client_secret"] == SECRET
     assert response.json()["expected_address"] == quote_object()["address"]
@@ -79,15 +93,55 @@ def test_topup_returns_the_client_secret_and_keys_the_quote_by_order(
     assert sent.headers["idempotency-key"] == f'"{response.json()["order_id"]}"'
 
 
+def test_a_retried_attempt_reuses_its_order_and_only_its_teams(
+    app: tuple[TestClient, list[httpx.Request], Path],
+) -> None:
+    http, requests, _ = app
+    first, retry = _topup(http, 2500), _topup(http, 2500)
+    assert first.json() == retry.json()
+    assert requests[0].headers["idempotency-key"] == requests[1].headers["idempotency-key"]
+    others = [_topup(http, 2500, key="second"), _topup(http, 2500, team="team-43")]
+    assert len({first.json()["order_id"], *(other.json()["order_id"] for other in others)}) == 3
+    assert _topup(http, 2600).json() == {"detail": {"code": "idempotency_key_reused"}}
+
+
+def test_a_retry_after_the_service_forgot_the_key_keeps_the_orders_quote(
+    app: tuple[TestClient, list[httpx.Request], Path],
+) -> None:
+    http, _, database = app
+    assert _topup(http, 2500).status_code == 200
+    # The retry's quote then differs from the one the order has.
+    first = "qt_" + "0f" * 16
+    with sqlite3.connect(database) as db:
+        db.execute("UPDATE orders SET quote = ?", (first,))
+    late = _topup(http, 2500)
+    assert (late.status_code, late.json()) == (409, {"detail": {"code": "attempt_expired"}})
+    with sqlite3.connect(database) as db:
+        assert db.execute("SELECT quote FROM orders").fetchall() == [(first,)]
+
+
+def test_an_unreachable_service_is_worth_a_retry(
+    app: tuple[TestClient, list[httpx.Request], Path],
+) -> None:
+    response = _topup(app[0], 5000)
+    assert response.status_code == 503
+    assert response.json() == {"detail": {"code": "unavailable"}}
+
+
 def test_topup_passes_on_only_the_error_code(
     app: tuple[TestClient, list[httpx.Request], Path],
 ) -> None:
     http, _, _ = app
-    response = http.post("/topups", json={"amount": 99}, headers={"x-team-id": "team-42"})
+    response = _topup(http, 99)
     assert response.status_code == 400
     assert response.json() == {"detail": {"code": "amount_too_small"}}
-    assert http.post("/topups", json={"amount": 0}, headers={"x-team-id": "t"}).status_code == 422
-    assert http.post("/topups", json={"amount": 100}).status_code == 422
+    assert _topup(http, 0).status_code == 422
+    assert http.post("/topups", json={"amount": 100, "idempotency_key": "k"}).status_code == 422
+
+
+def _topup(http: TestClient, amount: int, key: str = "first", team: str = "team-42") -> Any:
+    body = {"amount": amount, "idempotency_key": key}
+    return http.post("/topups", json=body, headers={"x-team": team})
 
 
 def _delivery(
@@ -178,7 +232,8 @@ def test_a_reversal_delivered_before_the_credit_nets_to_zero(
     _deliver(http, _credited())
     assert _balance(database) == 0
     with sqlite3.connect(database) as db:
-        assert db.execute("SELECT status, applied FROM deposits").fetchall() == [("reversed", 0)]
+        (stored,) = db.execute("SELECT snapshot FROM deposits").fetchone()
+    assert json.loads(stored)["status"] == "reversed"
 
 
 def test_a_reversal_after_the_credit_takes_it_back(
@@ -192,6 +247,57 @@ def test_a_reversal_after_the_credit_takes_it_back(
         _delivery("deposit.reversed", _event_id(4), status="reversed", amount_reversed=2500),
     )
     assert _balance(database) == 0
+
+
+def test_another_amount_keeps_the_first_credit_and_is_reported(
+    app: tuple[TestClient, list[httpx.Request], Path], caplog: pytest.LogCaptureFixture
+) -> None:
+    http, _, database = app
+    _deliver(http, _credited())
+    _deliver(http, _credited(2600))
+    assert _balance(database) == 2500
+    assert "not applied: valuation changed" in caplog.text
+
+
+def test_simultaneous_deliveries_credit_once(
+    app: tuple[TestClient, list[httpx.Request], Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    http, _, database = app
+    both_have_read = threading.Barrier(2)
+
+    def meet(previous: Any, deposit: Any) -> Any:
+        # Without a lock both deliveries get here, having read no snapshot. With it, one waits for
+        # the other's commit instead, and this gives up.
+        with contextlib.suppress(threading.BrokenBarrierError):
+            both_have_read.wait(timeout=1)
+        return balance_delta(previous, deposit)
+
+    monkeypatch.setattr(fastapi_app, "balance_delta", meet)
+    deliveries = [threading.Thread(target=_deliver, args=(http, _credited())) for _ in range(2)]
+    for thread in deliveries:
+        thread.start()
+    for thread in deliveries:
+        thread.join()
+    assert _balance(database) == 2500
+
+
+def test_every_delivery_is_kept_as_received(
+    app: tuple[TestClient, list[httpx.Request], Path],
+) -> None:
+    http, _, database = app
+    credit = _credited()
+    contradiction = _delivery("deposit.refunded", _event_id(5), amount=2600)
+    unknown = _delivery("deposit.archived", _event_id(6))
+    for delivery in (credit, credit, contradiction, unknown):
+        _deliver(http, delivery)
+    assert _balance(database) == 2500
+    with sqlite3.connect(database) as db:
+        kept = db.execute("SELECT * FROM deliveries").fetchall()
+    expected = [
+        (headers["webhook-id"], body, headers["webhook-timestamp"], headers["webhook-signature"])
+        for body, headers in (credit, contradiction, unknown)
+    ]
+    assert sorted(kept) == sorted(expected)
 
 
 def test_webhook_refuses_a_forged_delivery(
@@ -208,3 +314,14 @@ def test_webhook_refuses_a_forged_delivery(
     assert response.status_code == 400
     with sqlite3.connect(database) as db:
         assert db.execute("SELECT count(*) FROM balances").fetchone() == (0,)
+
+
+def test_the_quickstart_shows_the_example_files() -> None:
+    root = Path(__file__).resolve().parents[3]
+    quickstart = (root / "docs/quickstart.md").read_text()
+    for language, path in (
+        ("js", "sdk/examples/express_quickstart.mjs"),
+        ("python", "sdk/examples/fastapi_quickstart.py"),
+        ("tsx", "deploy/product/web/src/snippets/Quickstart.tsx"),
+    ):
+        assert f"```{language}\n{(root / path).read_text()}```" in quickstart, path

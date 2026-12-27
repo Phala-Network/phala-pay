@@ -933,7 +933,7 @@ TDX quote and TCB, RTMR3 event-log replay, OS image measurements). It requires t
 app id, and a compose hash whose app-compose holds exactly the rendered compose. The compose hash
 is the hash of the full app-compose JSON the Phala CLI builds (with `allowed_envs` and the CVM
 options), not of the YAML file, so every upgrade's hash is new and goes to merchants
-([docs/integration.md §5.3](../docs/integration.md#53-pin-your-accounts-webhook-keys)). It then
+([integration guide](../docs/integration.md#pin-what-you-trust)). It then
 requires `allowed_envs` to name only the compose's sealed names, and the variant's
 [compose-policy.jq](compose-policy.jq): for the service, the only published port is
 `dstack-ingress` on 443 (`tls-alpn-01`, PROXY v2 forwarding to `topup:8082`, for the host of
@@ -947,7 +947,7 @@ set root's password and SSH keys, from sealed names or the Cloud account's saved
 CVM gets root access. The production OS image has no SSH server or login console either.
 
 An account's webhook keys come only from the nonce-bound attestation, fetched with a secret key of
-that account and mode (merchants run the same check, docs/integration.md §5.3):
+that account and mode (merchants run the same check, docs/integration.md, "Pin what you trust"):
 
 ```sh
 export NONCE="$(openssl rand -hex 32)"
@@ -1093,11 +1093,17 @@ helper](runbooks/README.md#environment), in order:
    The admin seed converts to the PEM the helper signs with once:
    `(umask 077 && { printf '302e020100300506032b657004220420'; tr -d '\n' < admin.seed; } | xxd -r -p | openssl pkey -inform DER -out admin.pem)`.
 3. **Key hand-over** (HUMAN-ONLY): send the account id and key to the recorded contact through an
-   encrypted channel, then delete `account.json`. The merchant rolls the key at once
-   (`POST /v1/api_keys/{id}/roll`), keeps secret keys offline for administration, and runs its
-   servers with a restricted key (`POST /v1/api_keys {"type": "restricted", "permissions": […]}`,
-   `ppay_rk_…`), which cannot manage keys, treasuries, endpoints, webhook keys, or account settings
-   (docs/integration.md §5.4). Everything else the merchant does itself through the API or SDKs:
+   encrypted channel, with your release's version and this line, then delete `account.json`:
+
+   ```sh
+   uvx phala-pay@X.Y.Z setup --api-base https://<service origin> --app-id <app id> --compose-hash <compose hash>
+   ```
+
+   The merchant completes it with its treasuries and assets
+   ([quickstart](../docs/quickstart.md)). It replaces the key at once, keeps the new secret key offline
+   for administration, and runs its servers with a restricted key, which cannot manage keys,
+   treasuries, endpoints, webhook keys, or account settings
+   ([API keys](../docs/integration.md#manage-api-keys)). Everything else the merchant does itself:
    [treasury](#treasury-setup), [payment settings](#payment-settings) (a new account accepts
    nothing until it configures them), [webhook endpoint](#webhook-endpoint) and webhook key
    pinning, `quotes` pause, refunds, and [sweeps](#sweeping). The operator sets no merchant term:
@@ -1133,26 +1139,26 @@ The [integration guide](../docs/integration.md) is the full reference.
 
 ### Treasury setup
 
-Follow [Treasuries](../docs/integration.md#16-treasuries) to prove a treasury per chain and mode,
+Follow [Treasuries](../docs/integration.md#set-your-treasury) to prove a treasury per chain and mode,
 using an EOA or Safe. Update the merchant's pinned treasury when a change takes effect;
 previously issued addresses keep paying the old treasury.
 
 ### Payment settings
 
 New accounts accept nothing. Configure the chains, assets, and terms with the merchant's secret
-key as described in [Payment settings](../docs/integration.md#19-payment-settings). `GET /v1/config`
+key as described in [Payment settings](../docs/integration.md#choose-what-you-accept). `GET /v1/config`
 then lists the effective assets on chains with an active treasury.
 
 ### Webhook endpoint
 
-[Pin the account's webhook keys](../docs/integration.md#53-pin-your-accounts-webhook-keys), then
-[register its endpoint](../docs/integration.md#511-webhook-endpoints-and-events). Credit from
-verified events using [the balance rule](../docs/integration.md#the-balance-rule-and-event-ordering).
+[Pin the account's webhook keys](../docs/integration.md#pin-what-you-trust), then
+[register its endpoint](../docs/integration.md#register-your-webhook-endpoint). Credit from
+verified events using [the balance rule](../docs/integration.md#fulfill).
 
 ### Sweeping
 
 The merchant sweeps with its own wallet or Safe, paying gas. The SDKs build calls offline from the
-forwarder export; see [Balance, sweeps, and the forwarder export](../docs/integration.md#17-balance-sweeps-and-the-forwarder-export).
+forwarder export; see [Balance, sweeps, and the forwarder export](../docs/integration.md#sweep).
 Failed `FlushFailed` targets remain the merchant's to resolve.
 
 ## After a restore: the merchant notice

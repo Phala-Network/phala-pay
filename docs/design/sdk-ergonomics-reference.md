@@ -76,8 +76,8 @@ For GET and replayable idempotent POST only, a network failure (including connec
 attempt timeout), HTTP 502/503/504, or `503 service_maintenance` activates the upgrade retry
 budget: at most **300 seconds from the original request start**, including attempts, response body
 reads, and sleeps. This budget replaces the ordinary attempt-count cap for those failures only.
-An explicitly configured client or per-call deadline remains a hard limit and takes precedence;
-never extend it. Other responses retain the ordinary attempt cap. Keep one serialized body and one
+An explicitly configured client or per-call deadline takes precedence; never extend it (in Python, a
+network call already blocking may end after it). Other responses retain the ordinary attempt cap. Keep one serialized body and one
 Idempotency-Key across every retry. Never retry DELETE, canceled requests, replayed responses
 (`Idempotent-Replayed: true`), redirects, invalid successful responses, or permanent 4xx errors.
 

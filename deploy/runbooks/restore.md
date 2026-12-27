@@ -79,7 +79,7 @@ reversals reference that amount. Its API keys answer `503` until the unfreeze (s
 Refunds it created or marked paid after the restore point are gone too: after the unfreeze it
 creates them again and marks them paid with the same transaction. Their `deposit.refunded` carries
 a new id, but the deposit's cumulative `amount_refunded` is the same, so the balance rule of the
-[integration guide](../../docs/integration.md#the-balance-rule-and-event-ordering) takes nothing
+[integration guide](../../docs/integration.md#fulfill) takes nothing
 back twice.
 
 Keys and endpoints it created after the restore point are gone; it creates them again after the

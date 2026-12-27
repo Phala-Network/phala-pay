@@ -5,7 +5,7 @@ use axum::extract::{Extension, RawQuery, State};
 use axum::response::{IntoResponse as _, Response};
 use sha2::{Digest as _, Sha256};
 use sqlx::PgPool;
-use topup_core::money::MinorAmount;
+use topup_core::money::{MAX_CENTS, MinorAmount};
 use topup_core::route::{PricingMode, RouteFile};
 
 use crate::payment_config::{self, Terms};
@@ -181,6 +181,12 @@ pub(crate) async fn create_quote(
         return Err(ApiError::amount_too_small(
             "amount",
             format!("amount must be at least {}", terms.min_amount.max(1)),
+        ));
+    }
+    if request.amount > MAX_CENTS {
+        return Err(ApiError::amount_too_large(
+            "amount",
+            format!("amount must be at most {MAX_CENTS}"),
         ));
     }
     let credit = MinorAmount::new(request.amount);

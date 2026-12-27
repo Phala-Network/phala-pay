@@ -18,6 +18,10 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
 
 - The local restore drill is now a Python package: run `make restore-drill` instead of
   `deploy/local/restore-drill.sh`, which is gone. It is a repository test tool, not part of the kit.
+- The integration guide is now a [quickstart](docs/quickstart.md), a [guide](docs/integration.md), a
+  [reference](docs/integration-reference.md) and [Stripe receipts](docs/receipts.md). It corrects two
+  rules: a deposit names a quote, and carries its metadata, only when it completed that quote; and a
+  reversed deposit counts as zero, whatever amount it reports.
 - After a second restore check on the same volume, `/healthz` no longer shows the earlier check's
   report while the new check runs, or if it dies: `restore_check` is `null` until it finishes.
 - Deploy's health check requires `200` from `/healthz`; it accepted a redirect.
@@ -72,6 +76,11 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
   assumed 18, so a USDC amount could be wrong. Its timeline names the first sweep after the deposit on
   the chain, and none when the service lists more sweeps than it reads.
 - The crash restore drill fails when no archived WAL was replayed after the base backup.
+- `@phala/pay-server` reads payment settings again: the highest `min_amount` of an asset whose route
+  sets none is 9007199254740991 (2^53 - 1), the largest integer JavaScript reads exactly. It was
+  18446744073709551615, so `payment_settings.updated` webhooks and the answers of
+  `paymentSettings.retrieve()` and `update()` were refused. A route's larger
+  `merchant.min_amount.max` is lowered to it, and a larger amount in a request is refused.
 
 ### JS SDK (`@phala/pay`, `@phala/pay-react`, `@phala/pay-server`)
 

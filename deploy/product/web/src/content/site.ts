@@ -24,7 +24,7 @@ export const DEMO_TAIL = "Test tokens, live testnets.";
 export const DEMO_STATUS = "Live on Sepolia and Base Sepolia";
 export const DEMO_LEAD = "Mint test tokens, pay as a customer, and watch the merchant's backend follow the payment.";
 
-// Where a payment goes, as docs/overview.md ("Payment lifecycle") and docs/integration.md §§1.6, 1.7
+// Where a payment goes, as docs/overview.md ("Payment lifecycle") and docs/integration.md
 // describe it.
 export const MONEY = {
   title: "Money moves one way.",
@@ -38,7 +38,7 @@ export const PAYMENT_STEPS = [
   { title: "Sweep", text: "You move the funds to your treasury when you choose, from your own wallet or Safe." },
 ];
 
-// Facts: README.md, "Features"; docs/overview.md; docs/integration.md §§1.2, 1.5, 2, 3, 5.3.
+// Facts: README.md, "Features"; docs/overview.md; docs/integration.md; docs/integration-reference.md.
 export const FEATURES = {
   title: "Built for products that sell credits.",
   tail: "AI APIs, cloud, compute.",

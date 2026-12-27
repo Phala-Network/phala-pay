@@ -331,13 +331,13 @@ const anchors = {
 type HtmlHandler = NonNullable<NonNullable<RemarkRehypeOptions["handlers"]>["html"]>;
 
 /**
- * A named anchor (`<a id="account-credentials"></a>`) as an empty element with its id; any other
+ * Named anchors (`<a id="account-credentials"></a>`) as empty elements with their ids; any other
  * raw HTML, nothing. Inline in a paragraph, its opening tag is a node of its own (its `</a>`, the
  * next, is dropped).
  */
 const namedAnchor: HtmlHandler = (_state, node: { value: string }) => {
-  const id = /^<a id="([A-Za-z][\w-]*)">(?:<\/a>)?$/.exec(node.value.trim())?.[1];
-  return id === undefined ? undefined : element("span", { id }, []);
+  if (!/^(?:<a id="[\w-]+">(?:<\/a>)?\s*)+$/.test(node.value)) return undefined;
+  return [...node.value.matchAll(/id="([\w-]+)"/g)].map(([, id]) => element("span", { id }, []));
 };
 
 async function toHtml(source: string, plugins: PluggableList): Promise<string> {
