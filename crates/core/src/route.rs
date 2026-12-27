@@ -737,8 +737,6 @@ pub const TYPICAL_SAFE_SECONDS: u64 = 300;
 /// Typical Ethereum delay from inclusion to the `finalized` tag: a block in epoch `n` is final
 /// once the checkpoint of epoch `n + 1` finalizes, 64 to 95 slots of 12 s.
 pub const TYPICAL_FINALIZED_SECONDS: u64 = 900;
-/// Provider ids of a route that names none: the configuration's `provider-a` and `provider-b`.
-pub const DEFAULT_RPC_PROVIDERS: [&str; 2] = ["provider-a", "provider-b"];
 /// A 15-minute payment window.
 pub const DEFAULT_QUOTE_WINDOW_S: u64 = 900;
 /// Quotes are priced 0.5% below spot.
