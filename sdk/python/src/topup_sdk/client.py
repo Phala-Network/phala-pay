@@ -52,6 +52,7 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from functools import partial
 from typing import Any
 
+from topup_client import AuthenticatedClient  # noqa: F401
 from topup_client.api.account import (
     get_account,
     pause_account,
@@ -115,7 +116,7 @@ from topup_client.api.webhook_endpoints import (
     test_webhook_endpoint,
     update_webhook_endpoint,
 )
-from topup_client.models import (
+from topup_client.models import (  # noqa: F401
     AccountObject,
     AccountSelfPauseRequest,
     ApiKeyList,
@@ -140,6 +141,8 @@ from topup_client.models import (
     Forwarder,
     ForwarderList,
     MarkRefundPaidRequest,
+    MetadataClear,
+    MetadataParamType0,
     PaymentSettingsChain,
     PaymentSettingsObject,
     Quote,
@@ -166,20 +169,37 @@ from topup_client.models import (
 )
 from topup_client.types import UNSET, Response, Unset
 
-from ._core import (
-    API_KEY_PREFIXES,
-    LIVE_KEY_PREFIXES,
-    RETRYABLE_STATUSES,
+# Names this module offered before `_core` was split out of it stay importable from here, also with
+# `import *`, so it has no `__all__`. The aliases export the public ones to type checkers.
+from ._core import API_KEY_PREFIXES as API_KEY_PREFIXES  # noqa: PLC0414
+from ._core import LIVE_KEY_PREFIXES as LIVE_KEY_PREFIXES  # noqa: PLC0414
+from ._core import RETRYABLE_STATUSES as RETRYABLE_STATUSES  # noqa: PLC0414
+from ._core import (  # noqa: F401
     ClientCore,
-    Metadata,
+    T,
+    _api_error,
     _check_limit,
+    _ErrorResponseError,
+    _idempotency_key,
     _metadata,
     _paginate,
+    _raise_error_response,
+    _seconds,
+    _unexpected,
     _unset,
+)
+from ._core import Metadata as Metadata  # noqa: PLC0414
+from ._origin import normalize_origin  # noqa: F401
+from ._secrets import Secret, protect, redact  # noqa: F401
+from ._transport import (  # noqa: F401
+    REQUEST_STATE,
+    BorrowedTransport,
+    HTTPClient,
+    RequestState,
 )
 from .addresses import deposit_address, same_address
 from .attestation import verify_attestation_binding
-from .errors import (
+from .errors import (  # noqa: F401
     AddressMismatchError,
     ApiError,
     ConfigurationError,
@@ -187,18 +207,7 @@ from .errors import (
     TransportError,
     UnpinnedTreasuryWarning,
 )
-
-# Beside the client, the names this module offered before `_core` was split out of it.
-__all__ = [
-    "API_KEY_PREFIXES",
-    "LIVE_KEY_PREFIXES",
-    "RETRYABLE_STATUSES",
-    "ApiError",
-    "ConfigurationError",
-    "Metadata",
-    "TopupClient",
-    "TransportError",
-]
+from .signing import sf_string  # noqa: F401
 
 
 class TopupClient(ClientCore):

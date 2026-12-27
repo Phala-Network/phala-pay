@@ -33,6 +33,7 @@ from topup_client.models import (
 )
 from topup_client.types import UNSET, Unset
 from topup_sdk import TopupClient, export_account, sign_treasury_challenge
+from topup_sdk._core import _paginate  # noqa: F401 (stays importable from here)
 from topup_sdk._origin import normalize_origin
 from topup_sdk.client import Metadata
 
