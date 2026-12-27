@@ -100,6 +100,7 @@ if [[ "${*: -1}" == */v1/attestation/info ]]; then
     exit 0
 fi
 jq -nc '["health"] + $ARGS.positional' --args -- "$@" >>"$STUB_LOG"
+printf '%s' "${STUB_HEALTH_STATUS:-200}"
 ''')
         curl.chmod(0o755)
         sleep = bin_dir / "sleep"
@@ -229,6 +230,14 @@ jq -nc '["health"] + $ARGS.positional' --args -- "$@" >>"$STUB_LOG"
         self.assertTrue(all(args[-1] == f"{self.env['PUBLIC_URL']}/healthz" for args in probes))
         leases = [args for args in self.calls() if args[0] == "maintenance"]
         self.assertEqual(leases[0], leases[1])
+
+    def test_health_requires_200_not_a_redirect(self):
+        command = [str(self.kit / "deploy/phala-cvm.sh"), "healthz", "https://example.invalid"]
+        for status, accepted in (("200", True), ("302", False), ("204", False)):
+            with self.subTest(status=status):
+                env = {**self.env, "HEALTH_WAIT_SECONDS": "1", "STUB_HEALTH_STATUS": status}
+                result = subprocess.run(command, env=env, capture_output=True, text=True, timeout=30)
+                self.assertEqual(result.returncode == 0, accepted, result.stderr)
 
     def test_product_os_image_change_without_maintenance(self):
         self.env.update(MODE="upgrade", TARGET="product", VARIANT="product")

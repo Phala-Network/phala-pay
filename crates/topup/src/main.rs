@@ -522,6 +522,14 @@ async fn healthcheck(args: &HealthcheckArgs) -> ExitCode {
 }
 
 async fn restore_check(args: &RestoreCheckArgs) -> anyhow::Result<ExitCode> {
+    // `/healthz` must not serve an earlier run's report while this one runs, or if it dies.
+    if let Some(path) = &args.report
+        && let Err(error) = std::fs::remove_file(path)
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        return Err(error)
+            .with_context(|| format!("failed to remove the earlier report {}", path.display()));
+    }
     let result = run_restore_check(args).await;
     let encoded = match &result {
         Ok(report) => {

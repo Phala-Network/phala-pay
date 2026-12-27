@@ -57,8 +57,8 @@ def _validated(value: Any) -> DepositSnapshot:
         raise LedgerSnapshotError("credited snapshots require a valuation")
     if status == "reversed" and amount is not None and reversed_amount != amount:
         raise LedgerSnapshotError("valued reversed snapshots must reverse the full amount")
-    if refunded and reversed_amount:
-        raise LedgerSnapshotError("refund and reversal cannot coexist")
+    if status != "reversed" and reversed_amount:
+        raise LedgerSnapshotError("only a reversed deposit has a reversal amount")
     return DepositSnapshot(
         id=_get(value, "id"),
         livemode=_get(value, "livemode"),
