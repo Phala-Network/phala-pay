@@ -72,6 +72,11 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
   was issued. A sweep moves that amount too, so later deposits to the address were missing from both.
 - A `410 Gone` from the URL a webhook endpoint had before you changed it no longer disables the
   endpoint, nor shows as its last attempt: the event is retried at the new URL.
+- `@phala/pay-server` reads payment settings again: the highest `min_amount` of an asset whose route
+  sets none is 9007199254740991 (2^53 - 1), the largest integer JavaScript reads exactly. It was
+  18446744073709551615, so `payment_settings.updated` webhooks and the answers of
+  `paymentSettings.retrieve()` and `update()` were refused. A route's larger
+  `merchant.min_amount.max` is lowered to it, and a larger amount in a request is refused.
 
 ### JS SDK (`@phala/pay`, `@phala/pay-react`, `@phala/pay-server`)
 

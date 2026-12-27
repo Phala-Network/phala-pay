@@ -29,15 +29,15 @@ class PaymentSettingsObject:
         Example:
             {'available': [{'assets': [{'accepted': True, 'asset': 'usdc', 'contract':
                 '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48', 'decimals': 6, 'enabled': True, 'max_deposit_atomic': {'default':
-                '10000000000', 'max': '10000000000', 'min': '0'}, 'min_amount': {'default': 100, 'max': 18446744073709551615,
-                'min': 100}, 'min_deposit_atomic': {'default': '0', 'max':
+                '10000000000', 'max': '10000000000', 'min': '0'}, 'min_amount': {'default': 100, 'max': 9007199254740991, 'min':
+                100}, 'min_deposit_atomic': {'default': '0', 'max':
                 '115792089237316195423570985008687907853269984665640564039457584007913129639935', 'min': '0'},
                 'min_refund_atomic': {'default': '1000000', 'max': '1000000', 'min': '1000000'}, 'pricing': 'stablecoin',
                 'quote_amount_decimals': 4, 'quote_spread_bps': {'default': 0, 'max': 500, 'min': 0}, 'quote_tolerance_bps':
                 {'default': 100, 'max': 500, 'min': 0}, 'quote_ttl_seconds': {'default': 900, 'max': 3600, 'min': 30}},
                 {'accepted': True, 'asset': 'usdt', 'contract': '0xdac17f958d2ee523a2206206994597c13d831ec7', 'decimals': 6,
                 'enabled': True, 'max_deposit_atomic': {'default': '10000000000', 'max': '10000000000', 'min': '0'},
-                'min_amount': {'default': 100, 'max': 18446744073709551615, 'min': 100}, 'min_deposit_atomic': {'default': '0',
+                'min_amount': {'default': 100, 'max': 9007199254740991, 'min': 100}, 'min_deposit_atomic': {'default': '0',
                 'max': '115792089237316195423570985008687907853269984665640564039457584007913129639935', 'min': '0'},
                 'min_refund_atomic': {'default': '1000000', 'max': '1000000', 'min': '1000000'}, 'pricing': 'stablecoin',
                 'quote_amount_decimals': 4, 'quote_spread_bps': {'default': 0, 'max': 500, 'min': 0}, 'quote_tolerance_bps':

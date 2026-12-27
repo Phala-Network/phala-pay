@@ -1198,6 +1198,7 @@
           "amount": {
             "description": "The credit to quote, a positive integer in the currency's minor unit (US cents).",
             "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -2998,6 +2999,7 @@
           "min_amount": {
             "description": "The minimum credit in cents of a quote or a deposit valued at spot.",
             "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": [
               "integer",
@@ -3101,7 +3103,7 @@
                   },
                   "min_amount": {
                     "default": 100,
-                    "max": 18446744073709551615,
+                    "max": 9007199254740991,
                     "min": 100
                   },
                   "min_deposit_atomic": {
@@ -3145,7 +3147,7 @@
                   },
                   "min_amount": {
                     "default": 100,
-                    "max": 18446744073709551615,
+                    "max": 9007199254740991,
                     "min": 100
                   },
                   "min_deposit_atomic": {

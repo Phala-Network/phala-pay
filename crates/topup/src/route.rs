@@ -46,6 +46,26 @@ mod tests {
     }
 
     #[test]
+    fn a_minimum_amount_has_a_maximum_javascript_reads_exactly() {
+        for (merchant, max) in [
+            ("{ default: 100 }", 9_007_199_254_740_991),
+            // What v0.15.0 wrote out for a route without a maximum.
+            (
+                "{ default: 100, max: 18446744073709551615 }",
+                9_007_199_254_740_991,
+            ),
+            ("{ default: 100, max: 5000 }", 5_000),
+        ] {
+            let yaml = VALID.replace(
+                "min_amount: { default: 100 }",
+                &format!("min_amount: {merchant}"),
+            );
+            let route = parse_and_validate(&yaml, false).expect("valid route");
+            assert_eq!(route.merchant.min_amount.max, max, "{merchant}");
+        }
+    }
+
+    #[test]
     fn legacy_pricing_section_is_rejected() {
         let legacy = include_str!("../tests/fixtures/legacy-price-route.yaml");
         let error = parse_and_validate(legacy, false).expect_err("legacy pricing must be rejected");

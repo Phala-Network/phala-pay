@@ -81,7 +81,7 @@ pub struct PaymentSettingsAsset {
     pub quote_tolerance_bps: Option<u16>,
     /// The minimum credit in cents of a quote or a deposit valued at spot.
     #[serde(default)]
-    #[schema(required = false)]
+    #[schema(required = false, maximum = 9007199254740991_u64)]
     pub min_amount: Option<u64>,
     /// The minimum creditable deposit in base units, a decimal string.
     #[serde(default)]
