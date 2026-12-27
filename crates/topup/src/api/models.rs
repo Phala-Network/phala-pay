@@ -1255,10 +1255,12 @@ pub struct BalanceAmount {
     pub token: String,
     /// Asset code; `null` for a token without a route.
     pub asset: Option<String>,
-    /// Every deposit not reversed, minus finalized sweeps, in base units, as a decimal string.
+    /// Every deposit not reversed, plus tokens your forwarders received without a deposit (finalized
+    /// ignored transfers, and what an address already held when it was issued), minus finalized
+    /// sweeps, in base units, as a decimal string.
     pub amount_atomic: String,
-    /// The part of `amount_atomic` from final deposits, which can no longer be reversed: what is
-    /// safe to sweep.
+    /// The part of `amount_atomic` that can no longer be reversed, all but deposits not final yet:
+    /// what is safe to sweep.
     pub final_amount_atomic: String,
 }
 

@@ -32,8 +32,9 @@ type ApiResult<T> = Result<T, ApiError>;
 const SWEEPABLE_SCREENING_CONCURRENCY: usize = 4;
 
 /// Starts a query with `held`: per forwarder of the scope and token, every deposit not reversed
-/// plus finalized ignored amounts minus sweeps (`unswept`), the final part (`final_unswept`), and
-/// whether it holds a deposit rejected as sanctioned.
+/// plus finalized ignored amounts and what the address held when it was issued, minus the sweeps
+/// since (`unswept`), the final part (`final_unswept`), and whether it holds a deposit rejected as
+/// sanctioned. An address's `created_block` never changes once it is issued.
 fn with_held(scope: Scope) -> QueryBuilder<Postgres> {
     let mut builder = QueryBuilder::new(
         "WITH incoming AS ( \
@@ -53,17 +54,19 @@ fn with_held(scope: Scope) -> QueryBuilder<Postgres> {
         .push(
             " GROUP BY deposit.address_id, deposit.asset_contract \
              UNION ALL \
-             SELECT ignored.address_id, ignored.token, SUM(ignored.amount_atomic), \
-                    SUM(ignored.amount_atomic), false \
-             FROM ignored_transfer_totals AS ignored \
-             JOIN addresses AS address ON address.id = ignored.address_id \
+             SELECT other.address_id, other.token, SUM(other.amount_atomic), \
+                    SUM(other.amount_atomic), false \
+             FROM (SELECT address_id, token, amount_atomic FROM ignored_transfer_totals \
+                   UNION ALL \
+                   SELECT address_id, token, amount_atomic FROM custody_opening_balances) AS other \
+             JOIN addresses AS address ON address.id = other.address_id \
              WHERE address.account_id = ",
         )
         .push_bind(scope.account_id())
         .push(" AND address.livemode = ")
         .push_bind(scope.livemode())
         .push(
-            " GROUP BY ignored.address_id, ignored.token \
+            " GROUP BY other.address_id, other.token \
              ), deposited AS ( \
                  SELECT address_id, token, SUM(total) AS total, SUM(final_total) AS final_total, \
                         bool_or(sanctioned) AS sanctioned \
@@ -71,6 +74,7 @@ fn with_held(scope: Scope) -> QueryBuilder<Postgres> {
              ), swept AS ( \
                  SELECT flushed.address_id, flushed.token, SUM(flushed.amount_atomic) AS total \
                  FROM flushed JOIN addresses AS address ON address.id = flushed.address_id \
+                     AND flushed.block_number >= address.created_block \
                  WHERE address.account_id = ",
         )
         .push_bind(scope.account_id())
@@ -101,9 +105,8 @@ fn with_held(scope: Scope) -> QueryBuilder<Postgres> {
     security(("api_key" = [])),
     tag = "balance"
 )]
-/// What the account's forwarders hold in the key's mode, per chain and token: deposits not
-/// reversed minus finalized sweeps, and the part of it from final deposits, which is safe to
-/// sweep. A forwarder's funds can only ever reach its treasury.
+/// What the account's forwarders hold in the key's mode, per chain and token, and the final part
+/// of it, which is safe to sweep. A forwarder's funds can only ever reach its treasury.
 pub(crate) async fn get_balance(
     State(state): State<AppState>,
     Extension(merchant): Extension<Merchant>,

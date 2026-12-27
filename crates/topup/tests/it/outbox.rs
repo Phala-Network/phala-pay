@@ -1666,6 +1666,54 @@ async fn gone_disables_the_endpoint_at_once() -> Result<()> {
     .await
 }
 
+/// A `410 Gone` of the URL an endpoint had when the request was sent says nothing about its new
+/// URL, which stays enabled and gets the event.
+#[tokio::test]
+async fn gone_from_a_replaced_url_retries_at_the_new_one() -> Result<()> {
+    support::with_database(async |context| {
+        let pool = &context.app_pool;
+        let signer = Arc::new(TestSigner::fixed());
+        let account = Uuid::new_v4();
+        let key = signer.verifying_key(account);
+        let old =
+            ReferenceReceiver::start(key, StatusCode::GONE, StdDuration::from_secs(1)).await?;
+        let new = ReferenceReceiver::accepting(key).await?;
+        let event_id = Uuid::new_v4();
+        seed_event(pool, account, &old.url, event_id).await?;
+        let endpoint = endpoint_id(pool, &old.url).await?;
+        let delivery = worker(pool, signer)?;
+        let moved = async {
+            while old.count().await == 0 {
+                sleep(StdDuration::from_millis(10)).await;
+            }
+            sqlx::query("UPDATE webhook_endpoints SET url = $2 WHERE id = $1")
+                .bind(endpoint)
+                .bind(&new.url)
+                .execute(pool)
+                .await
+        };
+        let (sent, changed) = tokio::join!(delivery.run_once(), moved);
+        ensure!(sent? == 1);
+        changed?;
+        let (status, last): (String, Option<i32>) = sql::row_for(
+            pool,
+            "SELECT status, last_attempt_status FROM webhook_endpoints WHERE id = $1",
+            endpoint,
+        )
+        .await?;
+        ensure!(status == "enabled", "the new URL was disabled");
+        ensure!(
+            last.is_none(),
+            "the old URL's answer is the new one's health"
+        );
+        make_due(pool, event_id).await?;
+        ensure!(delivery.run_once().await? == 1);
+        ensure!(new.ids().await == vec![evt(event_id)]);
+        Ok(())
+    })
+    .await
+}
+
 /// A resend delivers the event again with the same `webhook-id` and body, to an endpoint that
 /// got it, and to one that was never sent it; a disabled endpoint is refused.
 #[tokio::test]

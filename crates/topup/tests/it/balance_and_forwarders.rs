@@ -255,6 +255,57 @@ async fn ignored_amounts_preserve_balances_and_sweep_selection_after_a_full_flus
     Ok(())
 }
 
+/// An address funded before it was issued holds that amount too, and a sweep moves it with the
+/// deposits: opening 100, deposit 10, sweep 110, deposit 20 leaves 20.
+#[tokio::test]
+async fn an_opening_balance_counts_until_it_is_swept() -> Result<()> {
+    with_database(async |database| {
+        let pool = &database.app_pool;
+        let fixture = Fixture::new(pool).await?;
+        let address = fixture.address(1).await?;
+        let token = format!("{:#x}", fixture.route.asset.contract);
+        // A sweep before the address was issued is already part of its opening.
+        fixture.flushed(&address, 7).await?;
+        for statement in [
+            "UPDATE flushed SET block_number = 5 WHERE address_id = $1",
+            "UPDATE addresses SET created_block = 6 WHERE id = $1",
+        ] {
+            sqlx::query(statement)
+                .bind(address.id)
+                .execute(&database.owner_pool)
+                .await?;
+        }
+        // Without a recorded opening, what is recorded still shows.
+        fixture.credited(&address, 1, 10).await?;
+        ensure!(fixture.held().await? == json!(["10", "10"]));
+        sqlx::query(
+            "INSERT INTO custody_opening_balances \
+                 (address_id, token, start_block, block_hash, amount_atomic) \
+             SELECT id, $2, created_block, $3, 100 FROM addresses WHERE id = $1",
+        )
+        .bind(address.id)
+        .bind(&token)
+        .bind(format!("{:#x}", B256::repeat_byte(0x91)))
+        .execute(pool)
+        .await?;
+        ensure!(fixture.held().await? == json!(["110", "110"]));
+        fixture.flushed(&address, 110).await?;
+        ensure!(fixture.held().await? == Value::Null);
+        fixture.credited(&address, 2, 20).await?;
+        ensure!(fixture.held().await? == json!(["20", "20"]));
+        let page = fixture
+            .get(&format!("/v1/forwarders?sweepable={token}"))
+            .await?
+            .ok()?;
+        ensure!(
+            page["data"][0]["address"] == format!("{:#x}", address.address),
+            "{page}"
+        );
+        Ok(())
+    })
+    .await
+}
+
 #[tokio::test]
 async fn the_forwarder_export_names_every_derivation_and_pages() -> Result<()> {
     with_database(async |database| {
@@ -463,7 +514,10 @@ impl Fixture {
              amount_atomic, block_number, block_hash) \
              VALUES (1, $1, 0, $2, $3, $4, $5::numeric, 11, $6)",
         )
-        .bind(format!("{:#x}", B256::repeat_byte(0xf1)))
+        .bind(format!(
+            "{:#x}",
+            B256::left_padding_from(&amount.to_be_bytes())
+        ))
         .bind(address.id)
         .bind(format!("{:#x}", self.route.asset.contract))
         .bind(format!("{:#x}", seed::FIXTURE_TREASURY))
@@ -489,6 +543,16 @@ impl Fixture {
     /// Reads `path` with the live key.
     async fn get(&self, path: &str) -> Result<Answer> {
         self.api().merchant(&self.live_key).get(path).await
+    }
+
+    /// `[amount, final amount]` of the balance's first entry; null without one.
+    async fn held(&self) -> Result<Value> {
+        let balance = self.get("/v1/balance").await?.ok()?;
+        let held = &balance["unswept"][0];
+        Ok(match held {
+            Value::Null => Value::Null,
+            held => json!([held["amount_atomic"], held["final_amount_atomic"]]),
+        })
     }
 
     async fn report(&self, created: i64) -> Result<Value> {

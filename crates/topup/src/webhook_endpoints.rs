@@ -589,24 +589,32 @@ pub async fn resend<'c>(
     Ok(())
 }
 
-/// Disables an enabled endpoint that answered `410 Gone` (`disabled_reason: "gone"`), the
-/// receiver's own request under Standard Webhooks, stops its pending deliveries, and announces it
-/// as `webhook_endpoint.updated` to the mode's other endpoints. Returns whether it was enabled.
-pub async fn disable_gone(connection: &mut PgConnection, id: Uuid) -> Result<bool, EndpointError> {
-    let mut transaction = sqlx::Connection::begin(&mut *connection).await?;
-    let before = sqlx::query_as::<_, WebhookEndpoint>(concat!(
+/// Locks the endpoint if it is enabled and still at `url`, the one that answered.
+pub(crate) async fn lock_enabled_at(
+    transaction: &mut Transaction<'_, Postgres>,
+    id: Uuid,
+    url: &str,
+) -> Result<Option<WebhookEndpoint>, sqlx::Error> {
+    sqlx::query_as(concat!(
         "SELECT ",
         endpoint_columns!(),
-        " FROM webhook_endpoints WHERE id = $1 AND status = 'enabled' AND deleted_at IS NULL \
-         FOR UPDATE"
+        " FROM webhook_endpoints \
+         WHERE id = $1 AND url = $2 AND status = 'enabled' AND deleted_at IS NULL FOR UPDATE"
     ))
     .bind(id)
-    .fetch_optional(&mut *transaction)
-    .await?;
-    let Some(before) = before else {
-        transaction.rollback().await?;
-        return Ok(false);
-    };
+    .bind(url)
+    .fetch_optional(&mut **transaction)
+    .await
+}
+
+/// Disables the locked endpoint `before`, which answered `410 Gone` (`disabled_reason: "gone"`),
+/// the receiver's own request under Standard Webhooks, stops its pending deliveries, announces it
+/// as `webhook_endpoint.updated` to the mode's other endpoints, and commits.
+pub async fn disable_gone(
+    mut transaction: Transaction<'_, Postgres>,
+    before: WebhookEndpoint,
+) -> Result<(), EndpointError> {
+    let id = before.id;
     let before_object = snapshot(&mut transaction, &before).await?;
     let after = sqlx::query_as::<_, WebhookEndpoint>(concat!(
         "UPDATE webhook_endpoints SET status = 'disabled', disabled_reason = 'gone' \
@@ -632,7 +640,7 @@ pub async fn disable_gone(connection: &mut PgConnection, id: Uuid) -> Result<boo
         endpoint = %after.public_id(),
         "webhook endpoint answered 410 Gone and was disabled"
     );
-    Ok(true)
+    Ok(())
 }
 
 async fn locked(

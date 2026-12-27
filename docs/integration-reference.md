@@ -264,7 +264,8 @@ webhook-signature: v1a,<base64 Ed25519 over "{webhook-id}.{webhook-timestamp}.{r
   long, up to 1 hour. Only `webhook_endpoint.test` stops, after 8 attempts.
 - A failing endpoint is probed about once an hour, one event at a time. After its first `2xx` the backlog
   follows.
-- `410 Gone` disables the endpoint (`disabled_reason: "gone"`). Nothing else does.
+- `410 Gone` disables the endpoint (`disabled_reason: "gone"`), unless you changed its `url` meanwhile:
+  the event is then retried at the new one. No other answer disables it.
 - Deliveries never go to private, loopback, link-local or other addresses that are not publicly routable.
 
 ## Webhook endpoints

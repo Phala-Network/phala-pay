@@ -214,9 +214,8 @@ export interface paths {
             readonly cookie?: never;
         };
         /**
-         * What the account's forwarders hold in the key's mode, per chain and token: deposits not
-         *     reversed minus finalized sweeps, and the part of it from final deposits, which is safe to
-         *     sweep. A forwarder's funds can only ever reach its treasury.
+         * What the account's forwarders hold in the key's mode, per chain and token, and the final part
+         *     of it, which is safe to sweep. A forwarder's funds can only ever reach its treasury.
          */
         readonly get: operations["get_balance"];
         readonly put?: never;
@@ -1244,7 +1243,11 @@ export interface components {
         };
         /** @description A token's unswept amounts on one chain. */
         readonly BalanceAmount: {
-            /** @description Every deposit not reversed, minus finalized sweeps, in base units, as a decimal string. */
+            /**
+             * @description Every deposit not reversed, plus tokens your forwarders received without a deposit (finalized
+             *     ignored transfers, and what an address already held when it was issued), minus finalized
+             *     sweeps, in base units, as a decimal string.
+             */
             readonly amount_atomic: string;
             /** @description Asset code; `null` for a token without a route. */
             readonly asset?: string | null;
@@ -1254,8 +1257,8 @@ export interface components {
              */
             readonly chain_id: number;
             /**
-             * @description The part of `amount_atomic` from final deposits, which can no longer be reversed: what is
-             *     safe to sweep.
+             * @description The part of `amount_atomic` that can no longer be reversed, all but deposits not final yet:
+             *     what is safe to sweep.
              */
             readonly final_amount_atomic: string;
             /** @description The token contract. */
