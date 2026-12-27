@@ -31,10 +31,9 @@ use topup_core::address::{deposit_address_salt, forwarder_address};
 use topup_core::route::RouteFile;
 use uuid::Uuid;
 
-use crate::api::error::ApiError;
-use crate::api::metadata::MetadataUpdate;
 use crate::audit::{self, Actor};
 use crate::db::{Account, Customer};
+use crate::metadata::{InvalidMetadata, MetadataUpdate};
 use crate::tenancy::Scope;
 
 /// Rotations one customer may make in a rolling hour.
@@ -165,7 +164,7 @@ pub struct DepositAddress {
     pub created_at: DateTime<Utc>,
     /// Retirement time.
     pub retired_at: Option<DateTime<Utc>>,
-    /// The merchant's metadata (`crate::api` validates it).
+    /// The merchant's metadata ([`crate::metadata`]).
     pub metadata: BTreeMap<String, String>,
     /// The current forwarder on each chain it was issued on, by chain id. Networks superseded by
     /// a treasury change are not listed; they are still credited.
@@ -209,7 +208,7 @@ pub enum DepositAddressError {
     InvalidInput(&'static str),
     /// The merged metadata breaks a limit.
     #[error("invalid metadata")]
-    Metadata(ApiError),
+    Metadata(InvalidMetadata),
     /// Persisted data violated an internal invariant.
     #[error("deposit address database invariant failed")]
     DatabaseInvariant,
@@ -506,70 +505,15 @@ pub async fn reissue(
             version,
         )
     };
-    let found = match target.address {
-        None => None,
-        Some(address) => {
-            let recorded: Option<i64> = sqlx::query_scalar(
-                r#"
-                SELECT deposit_address.version
-                FROM addresses AS address
-                JOIN deposit_addresses AS deposit_address
-                  ON deposit_address.id = address.deposit_address_id
-                WHERE deposit_address.customer_id = $1 AND address.address = $2
-                LIMIT 1
-                "#,
-            )
-            .bind(customer.id)
-            .bind(format!("{address:#x}"))
-            .fetch_optional(&mut *transaction)
-            .await?;
-            Some(match recorded {
-                Some(version) => {
-                    u64::try_from(version).map_err(|_| DepositAddressError::DatabaseInvariant)?
-                }
-                None => (1..=latest.saturating_add(REISSUE_VERSIONS_AHEAD))
-                    .find(|version| {
-                        let salt = salt(*version);
-                        in_force.iter().any(|chain| {
-                            forwarder_address(
-                                chain.factory,
-                                chain.implementation,
-                                chain.treasury,
-                                salt,
-                            ) == address
-                        })
-                    })
-                    .ok_or(DepositAddressError::InvalidInput(
-                        "the address is not one of the customer's deposit addresses over the \
-                         account's treasuries in force since the restore point",
-                    ))?,
-            })
-        }
-    };
-    let version = match (target.version, found) {
-        (Some(0), _) => {
-            return Err(DepositAddressError::InvalidInput(
-                "version must be at least 1",
-            ));
-        }
-        (Some(version), Some(found)) if version != found => {
-            return Err(DepositAddressError::InvalidInput(
-                "the address is not the customer's address of this version",
-            ));
-        }
-        (Some(version), _) | (None, Some(version)) => version,
-        (None, None) => {
-            return Err(DepositAddressError::InvalidInput(
-                "send the address, its version, or both",
-            ));
-        }
-    };
-    if version > latest.saturating_add(REISSUE_VERSIONS_AHEAD) {
-        return Err(DepositAddressError::InvalidInput(
-            "version is more than 32 past the customer's latest one: re-issue it in steps of 32 \
-             versions (32, 64, ...)",
-        ));
-    }
+    let version = target_version(
+        &mut transaction,
+        customer.id,
+        target,
+        latest,
+        &in_force,
+        salt,
+    )
+    .await?;
     if version <= latest {
         let existing: Uuid = sqlx::query_scalar(
             "SELECT id FROM deposit_addresses WHERE customer_id = $1 AND version = $2",
@@ -709,6 +653,83 @@ pub async fn reissue(
         .ok_or(DepositAddressError::DatabaseInvariant)?;
     transaction.commit().await?;
     Ok((address, true))
+}
+
+/// The version `target` names: its address's, recorded or derived over the treasuries `in_force`,
+/// or its own, at most [`REISSUE_VERSIONS_AHEAD`] past the `latest` one.
+async fn target_version(
+    transaction: &mut Transaction<'_, Postgres>,
+    customer: Uuid,
+    target: ReissueTarget,
+    latest: u64,
+    in_force: &[Chain],
+    salt: impl Fn(u64) -> B256,
+) -> Result<u64, DepositAddressError> {
+    let found = match target.address {
+        None => None,
+        Some(address) => {
+            let recorded: Option<i64> = sqlx::query_scalar(
+                r#"
+                SELECT deposit_address.version
+                FROM addresses AS address
+                JOIN deposit_addresses AS deposit_address
+                  ON deposit_address.id = address.deposit_address_id
+                WHERE deposit_address.customer_id = $1 AND address.address = $2
+                LIMIT 1
+                "#,
+            )
+            .bind(customer)
+            .bind(format!("{address:#x}"))
+            .fetch_optional(&mut **transaction)
+            .await?;
+            Some(match recorded {
+                Some(version) => {
+                    u64::try_from(version).map_err(|_| DepositAddressError::DatabaseInvariant)?
+                }
+                None => (1..=latest.saturating_add(REISSUE_VERSIONS_AHEAD))
+                    .find(|version| {
+                        let salt = salt(*version);
+                        in_force.iter().any(|chain| {
+                            forwarder_address(
+                                chain.factory,
+                                chain.implementation,
+                                chain.treasury,
+                                salt,
+                            ) == address
+                        })
+                    })
+                    .ok_or(DepositAddressError::InvalidInput(
+                        "the address is not one of the customer's deposit addresses over the \
+                         account's treasuries in force since the restore point",
+                    ))?,
+            })
+        }
+    };
+    let version = match (target.version, found) {
+        (Some(0), _) => {
+            return Err(DepositAddressError::InvalidInput(
+                "version must be at least 1",
+            ));
+        }
+        (Some(version), Some(found)) if version != found => {
+            return Err(DepositAddressError::InvalidInput(
+                "the address is not the customer's address of this version",
+            ));
+        }
+        (Some(version), _) | (None, Some(version)) => version,
+        (None, None) => {
+            return Err(DepositAddressError::InvalidInput(
+                "send the address, its version, or both",
+            ));
+        }
+    };
+    if version > latest.saturating_add(REISSUE_VERSIONS_AHEAD) {
+        return Err(DepositAddressError::InvalidInput(
+            "version is more than 32 past the customer's latest one: re-issue it in steps of 32 \
+             versions (32, 64, ...)",
+        ));
+    }
+    Ok(version)
 }
 
 /// Gives each re-issued deposit address of `versions` (its id and salt) a network over every

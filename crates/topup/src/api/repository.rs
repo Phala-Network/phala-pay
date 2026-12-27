@@ -441,7 +441,7 @@ pub struct NewRefund<'a> {
     /// Requested amount; `None` refunds the remainder.
     pub amount: Option<AtomicAmount>,
     /// The refund's validated metadata.
-    pub metadata: &'a super::metadata::Metadata,
+    pub metadata: &'a crate::metadata::Metadata,
     /// Audit actor.
     pub actor: &'a Actor,
 }

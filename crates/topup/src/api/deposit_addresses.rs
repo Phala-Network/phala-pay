@@ -18,6 +18,7 @@ use crate::client_secret::ClientSecretKey;
 use crate::db::{Account, Customer};
 use crate::deposit_addresses::{self, ChainContracts, DepositAddressError, ListFilter, Status};
 use crate::ids;
+use crate::metadata::MetadataUpdate;
 use crate::payment_config;
 use crate::routes::RouteSet;
 use crate::tenancy::Scope;
@@ -29,7 +30,7 @@ use super::error::{ApiError, ErrorResponse};
 use super::extract::{ApiJson, ApiPath, query_pairs};
 use super::handlers::validate_client_reference_id;
 use super::idempotency::Idempotent;
-use super::metadata::{self, MetadataUpdate, Object};
+use super::metadata::{self, Object};
 use super::models::{
     ClientDepositAddress, ClientDepositAddressNetwork, ClientDepositAddressPayment,
     CreateDepositAddressRequest, DepositAddress, DepositAddressAsset, DepositAddressList,
@@ -728,7 +729,7 @@ async fn recent_payments(
                 amount_atomic: transfer.amount_atomic.value().to_string(),
                 confirmations: Some(transfer.confirmations()),
                 estimated_final_at: Some(
-                    super::pending::estimated_final_at(transfer.block_time).timestamp(),
+                    crate::objects::estimated_final_at(transfer.block_time).timestamp(),
                 ),
                 matches_quote: None,
                 deposit: ids::format(ids::DEPOSIT, transfer.deposit_id),
@@ -915,7 +916,7 @@ pub(super) fn map_error(error: DepositAddressError) -> ApiError {
         DepositAddressError::NoChain => ApiError::paused("new addresses are paused"),
         DepositAddressError::NoTreasury => ApiError::treasury_not_set(),
         DepositAddressError::InvalidInput(message) => ApiError::bad_request(message),
-        DepositAddressError::Metadata(error) => error,
+        DepositAddressError::Metadata(error) => error.into(),
         DepositAddressError::DatabaseInvariant => ApiError::internal(),
         DepositAddressError::Database(error) => ApiError::from(error),
     }

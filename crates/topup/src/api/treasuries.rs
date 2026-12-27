@@ -12,6 +12,7 @@ use chrono::Utc;
 use topup_core::route::RouteFile;
 
 use crate::ids;
+use crate::objects::treasury_object;
 use crate::refunds::DestinationScreening;
 use crate::treasuries::{self, ListFilter, MessageOrigin, Proof, Status, TreasuryError};
 
@@ -422,28 +423,6 @@ async fn set_crediting_paused(
     idempotent
         .commit(transaction, Json(treasury_object(&treasury)))
         .await
-}
-
-/// The API representation of a treasury.
-pub(crate) fn treasury_object(treasury: &treasuries::Treasury) -> Treasury {
-    Treasury {
-        id: treasuries::public_id(treasury.id),
-        object: "treasury".to_owned(),
-        livemode: treasury.livemode,
-        chain_id: treasury.chain_id,
-        address: format!("{:#x}", treasury.address),
-        kind: treasury.kind.code().to_owned(),
-        status: treasury.status.code().to_owned(),
-        effective_at: treasury.effective_at.timestamp(),
-        created: treasury.created_at.timestamp(),
-        replaced_at: treasury.replaced_at.map(|at| at.timestamp()),
-        canceled_at: treasury.canceled_at.map(|at| at.timestamp()),
-        cancellation_reason: treasury
-            .cancellation_reason
-            .map(|reason| reason.code().to_owned()),
-        crediting_paused: !treasury.crediting_paused_by.is_empty(),
-        crediting_paused_by: treasury.crediting_paused_by.clone(),
-    }
 }
 
 /// A current route of the mode on `chain_id` used to screen the treasury.

@@ -17,9 +17,9 @@ use std::num::NonZeroU32;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
+use topup_adapters::http_signature::{PublicOrigin, VerificationKey};
 use topup_core::route::RouteFile;
 
-use crate::api::{PublicOrigin, VerificationKey};
 use crate::chain_rpc::ChainRpcSpec;
 use crate::routes::RouteSet;
 use crate::rpc_provider::ProviderUrl;

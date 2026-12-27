@@ -59,6 +59,7 @@ use alloy_primitives::Address;
 use alloy_primitives::eip191_hash_message;
 use chrono::{DateTime, Duration, Utc};
 use sqlx::{Acquire, PgConnection, PgPool, Postgres, Transaction};
+use topup_adapters::http_signature::PublicOrigin;
 use topup_core::route::RouteFile;
 use uuid::Uuid;
 
@@ -260,7 +261,7 @@ pub struct MessageOrigin {
 impl MessageOrigin {
     /// The identity of the service at `origin`, such as `https://api.example`.
     #[must_use]
-    pub fn new(origin: &crate::api::PublicOrigin) -> Self {
+    pub fn new(origin: &PublicOrigin) -> Self {
         let uri = origin.to_string();
         let domain = uri
             .split_once("://")
@@ -1076,7 +1077,7 @@ async fn snapshot(
     let treasury = get_in(connection, scope, id)
         .await?
         .ok_or(TreasuryError::DatabaseInvariant)?;
-    Ok(crate::db::to_object(&crate::api::treasury_object(
+    Ok(crate::db::to_object(&crate::objects::treasury_object(
         &treasury,
     ))?)
 }
@@ -1187,9 +1188,7 @@ mod tests {
     use alloy_primitives::address;
 
     fn origin() -> MessageOrigin {
-        MessageOrigin::new(
-            &crate::api::PublicOrigin::parse("https://api.example:8443").expect("origin"),
-        )
+        MessageOrigin::new(&PublicOrigin::parse("https://api.example:8443").expect("origin"))
     }
 
     #[test]

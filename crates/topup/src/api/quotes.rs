@@ -4,7 +4,7 @@ use axum::Json;
 use axum::extract::{Extension, RawQuery, State};
 use axum::response::{IntoResponse as _, Response};
 use sha2::{Digest as _, Sha256};
-use sqlx::{PgConnection, PgPool};
+use sqlx::PgPool;
 use topup_core::money::MinorAmount;
 use topup_core::route::{PricingMode, RouteFile};
 
@@ -14,8 +14,10 @@ use uuid::Uuid;
 use crate::db::{Account, Customer};
 use crate::ids;
 use crate::locks::{self, RateLock, RateLockError, RateLockStatus};
-use crate::routes::RouteSet;
-use crate::tenancy::Scope;
+use crate::objects::{
+    QuotePayments, find_deposit, find_quote, payment_uri, quote_object, quote_payment, quote_route,
+    quote_status, render_quote,
+};
 
 use super::AppState;
 use super::auth::Merchant;
@@ -27,7 +29,7 @@ use super::idempotency::Idempotent;
 use super::metadata::{self, Object};
 use super::models::{
     ClientQuote, Config, ConfigAsset, CreateQuoteRequest, ExpandableDeposit, Quote, QuoteList,
-    QuoteTerms, QuoteView, UpdateMetadataRequest,
+    QuoteView, UpdateMetadataRequest,
 };
 use super::repository;
 
@@ -101,22 +103,6 @@ fn config_asset(route: &RouteFile, terms: &Terms) -> ConfigAsset {
         confirmations: confirmations.policy_value(),
         typical_credit_seconds: confirmations.typical_credit_seconds(route.chain.chain_id),
         typical_finality_seconds: TYPICAL_FINALIZED_SECONDS,
-    }
-}
-
-/// The terms a quote was issued with, exactly as stored: a later catalog never changes them. A
-/// payment's current wait is the payer's view's `typical_credit_seconds`.
-pub(super) fn quote_terms(terms: &Terms) -> QuoteTerms {
-    QuoteTerms {
-        quote_ttl_seconds: terms.quote_ttl_seconds,
-        quote_spread_bps: terms.quote_spread_bps.value(),
-        quote_tolerance_bps: terms.quote_tolerance_bps.value(),
-        quote_amount_decimals: terms.quote_amount_decimals,
-        min_amount: terms.min_amount,
-        min_deposit_atomic: terms.min_deposit_atomic.value().to_string(),
-        max_deposit_atomic: terms.max_deposit_atomic.value().to_string(),
-        min_refund_atomic: terms.min_refund_atomic.value().to_string(),
-        confirmations: terms.confirmations.policy_value(),
     }
 }
 
@@ -336,7 +322,7 @@ pub(crate) async fn list_quotes(
     })?;
     let mut connection = state.pool.acquire().await?;
     let quote_ids = locks.iter().map(|lock| lock.id).collect::<Vec<_>>();
-    let payments = super::pending::QuotePayments::load(&mut connection, &quote_ids).await?;
+    let payments = QuotePayments::load(&mut connection, &quote_ids).await?;
     let mut data = Vec::with_capacity(locks.len());
     for lock in locks {
         let route = quote_route(&state.routes, &lock)?;
@@ -468,10 +454,9 @@ pub(crate) async fn get_quote(
         if expand.contains(&"deposit")
             && let Some(deposit) = consumed_by
         {
-            let deposit =
-                super::deposits::find_deposit(&state.pool, &state.routes, merchant.scope, deposit)
-                    .await?
-                    .ok_or_else(ApiError::internal)?;
+            let deposit = find_deposit(&state.pool, &state.routes, merchant.scope, deposit)
+                .await?
+                .ok_or_else(ApiError::internal)?;
             quote.deposit = Some(ExpandableDeposit::Object(Box::new(deposit)));
         }
         Ok::<_, ApiError>(quote)
@@ -509,16 +494,8 @@ async fn client_quote_view(
         .await
         .map_err(map_error)?
         .ok_or_else(ApiError::not_found)?;
-    let route = state
-        .routes
-        .current()
-        .find(|route| route.route == lock.route)
-        .ok_or_else(|| {
-            tracing::error!(route = %lock.route, "quote route is not loaded");
-            ApiError::internal()
-        })?;
-    let payment =
-        super::pending::quote_payment(&mut *state.pool.acquire().await?, route, &lock).await?;
+    let route = quote_route(&state.routes, &lock)?;
+    let payment = quote_payment(&mut *state.pool.acquire().await?, route, &lock).await?;
     let (payment_status, confirmations, amount_credited) = match payment {
         // A reversed deposit is no payment; the page says so rather than ask for one again.
         None if quote_has_reversed_deposit(&state.pool, route, &lock).await? => {
@@ -553,7 +530,7 @@ async fn client_quote_view(
         id: locks::quote_id(lock.id),
         object: "quote".to_owned(),
         livemode: lock.livemode,
-        status: status(lock.status).to_owned(),
+        status: quote_status(lock.status).to_owned(),
         amount: lock.credit_minor.value(),
         currency: "usd".to_owned(),
         asset: route.asset.symbol.clone(),
@@ -644,120 +621,6 @@ pub(crate) async fn cancel_quote(
     idempotent.commit(transaction, Json(quote)).await
 }
 
-fn payment_uri(route: &RouteFile, lock: &RateLock) -> String {
-    format!(
-        "ethereum:{:#x}@{}/transfer?address={:#x}&uint256={}",
-        route.asset.contract,
-        lock.chain_id,
-        lock.address,
-        lock.amount_atomic.value()
-    )
-}
-
-/// Returns the scope's quote `id`.
-pub(crate) async fn find_quote(
-    connection: &mut PgConnection,
-    routes: &RouteSet,
-    scope: Scope,
-    id: Uuid,
-) -> ApiResult<Option<Quote>> {
-    match locks::get(&mut *connection, scope, id)
-        .await
-        .map_err(map_error)?
-    {
-        Some(lock) => quote_object(connection, routes, lock).await.map(Some),
-        None => Ok(None),
-    }
-}
-
-/// The API representation of a quote.
-pub(crate) async fn quote_object(
-    connection: &mut PgConnection,
-    routes: &RouteSet,
-    lock: RateLock,
-) -> ApiResult<Quote> {
-    let route = quote_route(routes, &lock)?;
-    let payment = super::pending::quote_payment(connection, route, &lock).await?;
-    Ok(render_quote(route, lock, payment))
-}
-
-fn quote_route<'a>(routes: &'a RouteSet, lock: &RateLock) -> ApiResult<&'a RouteFile> {
-    // Retired quote versions use the current route's unchanged chain and asset, and frozen terms.
-    routes
-        .current()
-        .find(|route| route.route == lock.route)
-        .ok_or_else(|| {
-            tracing::error!(route = %lock.route, "quote route is not loaded");
-            ApiError::internal()
-        })
-}
-
-fn render_quote(
-    route: &RouteFile,
-    lock: RateLock,
-    payment: Option<super::models::Payment>,
-) -> Quote {
-    let payment_uri = payment_uri(route, &lock);
-    Quote {
-        id: locks::quote_id(lock.id),
-        object: "quote".to_owned(),
-        livemode: lock.livemode,
-        client_reference_id: lock.client_reference_id,
-        amount: lock.credit_minor.value(),
-        currency: "usd".to_owned(),
-        chain_id: lock.chain_id,
-        asset: route.asset.symbol.clone(),
-        amount_atomic: lock.amount_atomic.value().to_string(),
-        exchange_rate: decimal(lock.price.value()),
-        address: format!("{:#x}", lock.address),
-        deposit_address: lock
-            .deposit_address_id
-            .map(crate::deposit_addresses::public_id),
-        deposit_address_version: lock.deposit_address_version,
-        replaced_by: lock.replaced_by.map(locks::quote_id),
-        window_start: lock.window_start.timestamp(),
-        treasury: format!("{:#x}", lock.treasury),
-        payment_uri,
-        status: status(lock.status).to_owned(),
-        expires_at: lock.expires_at.timestamp(),
-        cancel_requested_at: lock.cancel_requested_at.map(|at| at.timestamp()),
-        created: lock.created_at.timestamp(),
-        payment,
-        deposit: lock
-            .consumed_by
-            .map(|deposit| ExpandableDeposit::Id(ids::format(ids::DEPOSIT, deposit))),
-        client_secret: None,
-        terms: quote_terms(&lock.terms),
-        metadata: lock.metadata,
-    }
-}
-
-const fn status(status: RateLockStatus) -> &'static str {
-    match status {
-        RateLockStatus::Open => "open",
-        RateLockStatus::Consumed => "complete",
-        RateLockStatus::Expired => "expired",
-        RateLockStatus::Cancelled => "canceled",
-    }
-}
-
-/// An eight-decimal scaled price as an exact decimal string, such as `0.24875621`.
-pub(super) fn decimal(scaled: u64) -> String {
-    let digits = format!("{scaled:09}");
-    let (integer, fraction) = digits.split_at(digits.len().saturating_sub(8));
-    format!("{integer}.{fraction}")
-}
-
-/// The scaled price of an exact decimal string as [`decimal`] writes it, such as `0.24875621`.
-pub(super) fn parse_decimal(text: &str) -> Option<u64> {
-    let (integer, fraction) = text.split_once('.')?;
-    let scaled = format!("{integer}{fraction}")
-        .parse::<u64>()
-        .ok()
-        .filter(|_| fraction.len() == 8 && integer.bytes().all(|byte| byte.is_ascii_digit()))?;
-    (decimal(scaled) == text).then_some(scaled)
-}
-
 fn has_quotes_pause(account: &Account, customer: &Customer, route_scopes: &[String]) -> bool {
     account.paused_scopes.iter().any(|scope| scope == "quotes")
         || customer.paused_scopes.iter().any(|scope| scope == "quotes")
@@ -781,42 +644,12 @@ pub(super) fn map_error(error: RateLockError) -> ApiError {
             ApiError::exposure_cap(error.to_string())
         }
         RateLockError::NotFound => ApiError::not_found(),
-        RateLockError::NotOpen(current) => ApiError::quote_unexpected_state(status(current)),
+        RateLockError::NotOpen(current) => ApiError::quote_unexpected_state(quote_status(current)),
         RateLockError::WindowClosed => ApiError::quote_window_closed(),
         RateLockError::PendingPayment => ApiError::quote_payment_received(),
         RateLockError::Arithmetic
         | RateLockError::EntropyUnavailable
         | RateLockError::DatabaseInvariant => ApiError::internal(),
         RateLockError::Database(error) => ApiError::from(error),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn scaled_prices_render_exactly() {
-        assert_eq!(decimal(24_875_621), "0.24875621");
-        assert_eq!(decimal(100_000_000), "1.00000000");
-        assert_eq!(decimal(1_234_500_000_001), "12345.00000001");
-        assert_eq!(decimal(0), "0.00000000");
-    }
-
-    #[test]
-    fn rendered_prices_parse_back_and_nothing_else_does() {
-        for scaled in [24_875_621, 100_000_000, 1_234_500_000_001, 0] {
-            assert_eq!(parse_decimal(&decimal(scaled)), Some(scaled));
-        }
-        for text in [
-            "0.2487562",
-            "00.24875621",
-            "+0.24875621",
-            "1",
-            "1.000000000",
-            ".24875621",
-        ] {
-            assert_eq!(parse_decimal(text), None, "{text}");
-        }
     }
 }
