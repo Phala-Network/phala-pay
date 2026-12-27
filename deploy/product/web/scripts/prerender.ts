@@ -35,6 +35,21 @@ function checkStyleAttributes(file: string, html: string, stylePolicy: string[])
   }
 }
 
+/**
+ * A year's immutable caching for each built asset, by its exact path: a `/assets/*` rule would apply
+ * to a missing file's 404 as well, which a browser would keep after the file arrives (a deployment
+ * takes a while to reach every Cloudflare location).
+ */
+async function cacheAssets(headers: string) {
+  const rules = (await readdir(resolve(assets, "assets"))).sort()
+    .map((name) => `/assets/${name}\n  Cache-Control: public, max-age=31536000, immutable\n`);
+  const all = `${headers.trimEnd()}\n\n${rules.join("")}`;
+  // Cloudflare's limit (developers.cloudflare.com/workers/static-assets/headers/).
+  const count = all.split("\n").filter((line) => /^[^\s#]/.test(line)).length;
+  if (count > 100) throw new Error(`_headers has ${count} rules; Cloudflare allows 100`);
+  await writeFile(resolve(assets, "_headers"), all);
+}
+
 async function prerender() {
   // Mermaid embeds every Geist subset. For ASCII diagrams keep just the Latin
   // face in the published copy. Preserve all subsets for international labels.
@@ -75,6 +90,7 @@ async function prerender() {
     [`  <url><loc>${origin}${path}</loc>${lastmod === null ? "" : `<lastmod>${lastmod}</lastmod>`}</url>`]);
   const sitemap = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.join("\n")}\n</urlset>\n`;
   await writeFile(resolve(assets, "sitemap.xml"), sitemap);
+  await cacheAssets(headers);
 }
 
 try {

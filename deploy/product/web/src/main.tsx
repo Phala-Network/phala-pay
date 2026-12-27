@@ -10,6 +10,19 @@ import { DeployCommand } from "./home/Closing.js";
 import { playScenes } from "./vignettes/play.js";
 import "./index.css";
 
+// A chunk loaded on demand can be missing while a deployment spreads, or once it has replaced the
+// one this page came from: reload, as Vite documents (vite.dev/guide/build#load-error-handling).
+// Once per tab, so that a chunk that stays missing shows its error instead of a reload loop.
+window.addEventListener("vite:preloadError", () => {
+  try {
+    if (sessionStorage.getItem("chunk-reload") !== null) return;
+    sessionStorage.setItem("chunk-reload", "1");
+  } catch {
+    return; // Without storage, nothing would stop a loop.
+  }
+  location.reload();
+});
+
 mountChrome();
 playScenes();
 const codeTabs = document.getElementById("code-tabs");

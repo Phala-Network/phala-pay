@@ -622,6 +622,48 @@ test("a cold phone visit defers the demo until navigation and trust until its ta
   await expect(chip).toHaveAccessibleName("Attestation verified");
 });
 
+test("a built asset is cached for a year, a missing one is revalidated", async ({ page }) => {
+  const [asset] = (await (await page.request.get(env("SITE_URL"))).text()).match(/\/assets\/[^"]+\.js/) ?? [];
+  expect(asset).toBeDefined();
+  const built = await page.request.get(new URL(asset ?? "", env("SITE_URL")).href);
+  expect(built.status()).toBe(200);
+  expect(built.headers()["cache-control"]).toBe("public, max-age=31536000, immutable");
+  const missing = await page.request.get(new URL("/assets/missing-00000000.js", env("SITE_URL")).href);
+  expect(missing.status()).toBe(404);
+  expect(missing.headers()["cache-control"]).toBe("public, max-age=0, must-revalidate");
+});
+
+for (const chunk of ["Demo", "sdk"]) {
+  test(`a missing ${chunk} chunk reloads the page once: it recovers, or says so without a loop`, async ({ page }) => {
+    // Documents requested: the test's own navigation, then the page's reload of itself.
+    let documents = 0;
+    page.on("request", (request) => { if (request.isNavigationRequest()) documents += 1; });
+    let missing = 1;
+    let requests = 0;
+    await page.route(`**/assets/${chunk}-*.js`, async (route) => {
+      requests += 1;
+      if (requests > missing) await route.continue();
+      else await route.fulfill({ status: 404, contentType: "text/html", body: "" });
+    });
+    const demo = new URL("#demo", env("SITE_URL")).href;
+    // Missing once, as while a deployment spreads: the page reloads itself, and the demo works.
+    await page.goto(demo);
+    await expect.poll(() => documents).toBe(2);
+    await expect(page.getByTestId("balance")).toHaveText("$0.00");
+    await expect(page.getByRole("button", { name: PAY })).toBeVisible();
+    expect(requests).toBe(2);
+    // Missing for good, for a new visitor: one reload, then the message stays.
+    await page.evaluate(() => { sessionStorage.clear(); });
+    await page.goto("about:blank");
+    [missing, requests, documents] = [Infinity, 0, 0];
+    await page.goto(demo);
+    await expect.poll(() => documents).toBe(2);
+    await expect(page.getByRole("alert").filter({ hasText: "The demo could not load" })).toBeVisible();
+    await page.waitForTimeout(1_000);
+    expect({ documents, requests }).toEqual({ documents: 2, requests: 2 });
+  });
+}
+
 test("custom USD rejects invalid input and retries a lost quote response", async ({ page }) => {
   const attempts: { amount: number; idempotency_key: string }[] = [];
   const quotes: CreatedQuote[] = [];
