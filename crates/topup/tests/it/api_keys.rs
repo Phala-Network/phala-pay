@@ -625,7 +625,7 @@ async fn posts_are_idempotent_per_account_and_mode() -> Result<()> {
 
         let first = create(json!({"name": "a"}), key.clone(), "retry-1").await?;
         ensure!(first.status == StatusCode::OK && first.body.get("secret").is_some());
-        ensure!(!first.headers.contains_key("idempotent-replayed"));
+        ensure!(first.fresh());
         let replay = create(json!({"name": "a"}), key.clone(), "\"retry-1\"").await?;
         ensure!(replay.status == StatusCode::OK);
         ensure!(replay.replayed());
@@ -658,7 +658,7 @@ async fn posts_are_idempotent_per_account_and_mode() -> Result<()> {
         // Keys are scoped per account and mode.
         let other_account = create(json!({"name": "a"}), other_key.clone(), "retry-1").await?;
         ensure!(other_account.status == StatusCode::OK);
-        ensure!(!other_account.headers.contains_key("idempotent-replayed"));
+        ensure!(other_account.fresh());
         let live_key = seed::create_api_key(pool, account, true).await?;
         sql::execute_for(
             pool,
@@ -668,7 +668,7 @@ async fn posts_are_idempotent_per_account_and_mode() -> Result<()> {
         .await?;
         let other_mode = create(json!({"name": "a"}), live_key, "retry-1").await?;
         ensure!(other_mode.status == StatusCode::OK && other_mode.body["livemode"] == true);
-        ensure!(!other_mode.headers.contains_key("idempotent-replayed"));
+        ensure!(other_mode.fresh());
 
         // A request that failed validation did not execute and is not saved (Stripe): the same
         // key then runs a corrected request.
@@ -678,7 +678,7 @@ async fn posts_are_idempotent_per_account_and_mode() -> Result<()> {
         ensure!(refused.body["error"]["code"] == "parameter_invalid");
         let refused_again = create(long, key.clone(), "retry-2").await?;
         ensure!(refused_again.status == StatusCode::BAD_REQUEST);
-        ensure!(!refused_again.headers.contains_key("idempotent-replayed"));
+        ensure!(refused_again.fresh());
         let corrected = create(json!({"name": "b"}), key.clone(), "retry-2").await?;
         ensure!(corrected.status == StatusCode::OK, "{}", corrected.body);
 
@@ -909,7 +909,7 @@ async fn a_saved_result_commits_with_the_changes_it_reports() -> Result<()> {
         age_key().await?;
         let ran = create().await?;
         ensure!(ran.status == StatusCode::OK, "{}", ran.body);
-        ensure!(!ran.headers.contains_key("idempotent-replayed"));
+        ensure!(ran.fresh());
         ensure!(count().await? == before + 1);
 
         // Its response is lost on the way back: a repeat, however late, replays it.
@@ -1088,13 +1088,13 @@ async fn authorization_runs_before_an_idempotent_replay() -> Result<()> {
         let refused = create("ci", restricted.clone(), "shared").await?;
         ensure!(refused.status == StatusCode::FORBIDDEN, "{}", refused.body);
         ensure!(refused.body["error"]["code"] == "permission_denied");
-        ensure!(!refused.headers.contains_key("idempotent-replayed"));
+        ensure!(refused.fresh());
 
         let denied = create("later", restricted, "fresh").await?;
         ensure!(denied.status == StatusCode::FORBIDDEN, "{}", denied.body);
         let ran = create("later", key.clone(), "fresh").await?;
         ensure!(ran.status == StatusCode::OK, "{}", ran.body);
-        ensure!(!ran.headers.contains_key("idempotent-replayed"));
+        ensure!(ran.fresh());
         ensure!(ran.body["name"] == "later" && ran.body.get("secret").is_some());
         Ok(())
     })

@@ -7,6 +7,9 @@ async fn a_created_quote_is_replayed_by_its_key_and_read_with_its_secret() -> Re
     support::with_database(async |database| {
         let pool = &database.app_pool;
         let seller = Seller::open(pool, "phala-cloud").await?;
+        seller.customer("payer").await?;
+        // The creation spends the customer's rate, which holds back neither replays nor reads.
+        seller.limit_rate(1).await?;
         let route = test_route();
         let merchant = seller.api();
         let now = Utc::now().timestamp();
@@ -271,21 +274,33 @@ async fn a_pause_refuses_new_quotes_but_replays_earlier_ones() -> Result<()> {
     .await
 }
 
+/// A pause of the route refuses new quotes only: the merchant still reads and cancels the ones it
+/// has. The quotes are one customer's, so they share an address.
 #[tokio::test]
 async fn an_unpaid_quote_is_canceled_once_the_chain_is_covered() -> Result<()> {
     support::with_database(async |database| {
         let pool = &database.app_pool;
-        let seller = Seller::open(pool, "phala-cloud").await?.api();
-        let create = async |payer: &str| {
-            let created = seller
-                .post("/v1/quotes", &pha_quote(payer, 100))
+        let seller = Seller::open(pool, "phala-cloud").await?;
+        let route = test_route().route;
+        let merchant = seller.api();
+        let create = async || {
+            let created = merchant
+                .post("/v1/quotes", &pha_quote("payer", 100))
                 .await?
                 .ok()?;
             anyhow::Ok(created["id"].as_str().context("id")?.to_owned())
         };
-        let cancel = |id: &str| seller.post(&format!("/v1/quotes/{id}/cancel"), &Value::Null);
+        let cancel = |id: &str| merchant.post(&format!("/v1/quotes/{id}/cancel"), &Value::Null);
 
-        let unpaid = create("unpaid").await?;
+        let unpaid = create().await?;
+        sql::execute_for(
+            pool,
+            "INSERT INTO route_pauses (route, paused_scopes) VALUES ($1, ARRAY['quotes'])",
+            &route,
+        )
+        .await?;
+        let read = merchant.get(&format!("/v1/quotes/{unpaid}")).await?.ok()?;
+        ensure!(read["status"] == "open", "{read}");
         let requested = cancel(&unpaid).await?.ok()?;
         ensure!(requested["status"] == "open" && requested["cancel_requested_at"].is_number());
         // Completion waits for this address's own complete dual coverage.
@@ -297,9 +312,10 @@ async fn an_unpaid_quote_is_canceled_once_the_chain_is_covered() -> Result<()> {
         let audited = "SELECT count(*) FROM audit WHERE action = 'quote.cancel'";
         ensure!(sql::count(pool, audited).await? == 1);
         ensure!(quote_status(pool, &unpaid).await? == "cancelled");
+        sql::execute_for(pool, "DELETE FROM route_pauses WHERE route = $1", &route).await?;
 
         // A quote whose fixed customer address already received funds is no longer unpaid.
-        let paid = create("paid").await?;
+        let paid = create().await?;
         let paid_address = quote_address_id(pool, &paid).await?;
         insert_rejected_deposit(pool, &test_route(), paid_address).await?;
         let refused = cancel(&paid).await?;
@@ -308,7 +324,7 @@ async fn an_unpaid_quote_is_canceled_once_the_chain_is_covered() -> Result<()> {
 
         // An unpaid quote whose payment window has closed stays open until chain-time expiry,
         // and can no longer be canceled.
-        let lapsed = create("lapsed").await?;
+        let lapsed = create().await?;
         sql::execute_for(
             pool,
             "UPDATE quotes SET expires_at = now() - interval '1 second' WHERE id = $1",
@@ -328,6 +344,11 @@ async fn the_config_states_the_accounts_caps_and_assets() -> Result<()> {
     support::with_database(async |database| {
         let seller = Seller::open(&database.app_pool, "phala-cloud").await?;
         let merchant = seller.api();
+        // Open quotes use up the caps, which the config states whole.
+        for _ in 0..2 {
+            let quote = pha_quote("payer", 100);
+            merchant.post("/v1/quotes", &quote).await?.ok()?;
+        }
         let read_config = async || merchant.get("/v1/config").await?.ok();
 
         let config = read_config().await?;

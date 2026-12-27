@@ -309,4 +309,9 @@ impl Answer {
     pub fn replayed(&self) -> bool {
         self.header("idempotent-replayed") == Some("true")
     }
+
+    /// Whether the response has no replay header at all, not even a false one.
+    pub fn fresh(&self) -> bool {
+        !self.headers.contains_key("idempotent-replayed")
+    }
 }

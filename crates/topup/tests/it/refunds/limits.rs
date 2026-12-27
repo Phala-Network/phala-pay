@@ -22,7 +22,7 @@ async fn refund_attachment_daily_cap_is_atomic_across_merchants_and_keeps_reserv
             tasks.spawn(async move {
                 barrier.wait().await;
                 let answer = merchant.mark_paid(&id, REFUND_TX).await?;
-                ensure!(answer.header("retry-after").is_none());
+                ensure!(!answer.headers.contains_key("retry-after"));
                 anyhow::Ok((merchant, deposit, id, answer))
             });
         }
@@ -112,7 +112,7 @@ async fn configured_refund_daily_cap_admits_exactly_three_concurrent_attachments
                     let (status, code) = (answer.status, &answer.body["error"]["code"]);
                     if status == StatusCode::SERVICE_UNAVAILABLE && code == "unavailable" {
                         ensure!(
-                            answer.header("idempotent-replayed").is_none() && attempt < 3,
+                            answer.fresh() && attempt < 3,
                             "unsaved overload did not recover: {answer:?}"
                         );
                         ensure!(answer.header("retry-after") == Some("1"));

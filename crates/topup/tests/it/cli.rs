@@ -12,22 +12,41 @@ fn command(args: &[&str]) -> Command {
     command
 }
 
-/// Runs the command, which must succeed, and returns what it printed.
-#[track_caller]
-fn succeeds(command: &mut Command) -> String {
-    let output = command.output().expect("topup process should start");
-    assert!(output.status.success(), "{command:?}: {output:?}");
-    String::from_utf8(output.stdout).expect("UTF-8 output")
+/// What a command printed.
+struct Printed {
+    stdout: String,
+    stderr: String,
 }
 
-/// Runs the command, which must fail and print `message`: as a log line, or as a usage error.
+/// Runs the command, which must succeed or fail as `success` says.
+#[track_caller]
+fn run(command: &mut Command, success: bool) -> Printed {
+    let output = command.output().expect("topup process should start");
+    assert_eq!(output.status.success(), success, "{command:?}: {output:?}");
+    Printed {
+        stdout: String::from_utf8(output.stdout).expect("UTF-8 output"),
+        stderr: String::from_utf8(output.stderr).expect("UTF-8 diagnostics"),
+    }
+}
+
+/// Runs the command, which must succeed.
+#[track_caller]
+fn succeeds(command: &mut Command) -> Printed {
+    run(command, true)
+}
+
+/// Runs the command, which must fail with `message` on stderr.
 #[track_caller]
 fn fails(command: &mut Command, message: &str) {
-    let output = command.output().expect("topup process should start");
-    assert!(!output.status.success(), "{command:?}: {output:?}");
-    let printed = [output.stdout, output.stderr].concat();
-    let printed = String::from_utf8_lossy(&printed);
-    assert!(printed.contains(message), "{command:?}: {printed}");
+    let Printed { stderr, .. } = run(command, false);
+    assert!(stderr.contains(message), "{command:?}: {stderr}");
+}
+
+/// Runs the command, which must fail with `message` in its log, on stdout.
+#[track_caller]
+fn logs_failure(command: &mut Command, message: &str) {
+    let Printed { stdout, .. } = run(command, false);
+    assert!(stdout.contains(message), "{command:?}: {stdout}");
 }
 
 /// A service configuration around the route fixture, written to a temporary file removed on drop.
@@ -98,7 +117,7 @@ fn commands_on_the_database_require_its_url() {
         &["migrate"],
         &["run", "--config", config.path()],
     ] {
-        fails(
+        logs_failure(
             command(arguments).env_remove("DATABASE_URL"),
             &format!("DATABASE_URL is required for {}", arguments[0]),
         );
@@ -109,14 +128,14 @@ fn commands_on_the_database_require_its_url() {
 fn run_refuses_an_invalid_configuration_or_origin() {
     let database = "postgres://unused@127.0.0.1:1/unused";
     let config = ConfigFile::new("https://topup.example/v1");
-    fails(
+    logs_failure(
         command(&["run", "--config", config.path()]).env("DATABASE_URL", database),
         "public origin must not include a path, query, or fragment",
     );
 
     let config = ConfigFile::new("https://topup.example");
     let origin = ["--public-origin", "ftp://topup.example"];
-    fails(
+    logs_failure(
         command(&["run", "--config", config.path()])
             .args(origin)
             .env("DATABASE_URL", database),
@@ -174,7 +193,7 @@ fn config_commands_validate_without_secrets_and_check_them_on_request() {
     succeeds(command(&["config", "check", config.path()]).env_remove(sealed.0));
 
     let shown = succeeds(command(&["config", "show", config.path()]).env(sealed.0, sealed.1));
-    let resolved = json(&shown);
+    let resolved = json(&shown.stdout);
     assert_eq!(
         resolved["rpc"][0]["read"]["url"],
         "https://rpc.ankr.com/eth/{key}"
@@ -183,20 +202,16 @@ fn config_commands_validate_without_secrets_and_check_them_on_request() {
         resolved["routes"][0]["merchant"]["quote_ttl_seconds"]["default"],
         900
     );
-    assert!(!shown.contains("sealed-key"));
+    assert!(!shown.stdout.contains("sealed-key"));
 
     let check = ["config", "check", "--secrets", config.path()];
     fails(
         command(&check).env_remove(sealed.0),
         "TOPUP_RPC_ANKR_KEY is required",
     );
-    let output = command(&check)
-        .env(sealed.0, sealed.1)
-        .output()
-        .expect("topup process should start");
-    assert!(output.status.success(), "{output:?}");
-    for printed in [output.stdout, output.stderr] {
-        assert!(!String::from_utf8_lossy(&printed).contains("sealed-key"));
+    let checked = succeeds(command(&check).env(sealed.0, sealed.1));
+    for printed in [checked.stdout, checked.stderr] {
+        assert!(!printed.contains("sealed-key"), "{printed}");
     }
 
     succeeds(&mut command(&["config", "check", &repository(STAGING)]));
@@ -212,10 +227,12 @@ fn config_check_reports_the_configured_twap_sampler_interval() {
     )
     .unwrap();
     let checked = succeeds(&mut command(&["config", "check", config.path()]));
-    assert!(checked.contains("sample_interval_s=120"));
-    assert!(!checked.contains("sample_interval_s=300"));
+    assert!(checked.stdout.contains("sample_interval_s=120"));
+    for printed in [checked.stdout, checked.stderr] {
+        assert!(!printed.contains("sample_interval_s=300"), "{printed}");
+    }
     let shown = succeeds(&mut command(&["config", "show", config.path()]));
-    assert_eq!(json(&shown)["twap_sample_interval_s"], 120);
+    assert_eq!(json(&shown.stdout)["twap_sample_interval_s"], 120);
 }
 
 #[test]
@@ -251,7 +268,7 @@ fn attest_requires_a_hex_nonce_and_an_account() {
 
 #[test]
 fn route_validate_accepts_the_valid_fixture() {
-    let printed = succeeds(&mut command(&["route", "validate", &repository(ROUTE)]));
+    let printed = succeeds(&mut command(&["route", "validate", &repository(ROUTE)])).stdout;
     assert!(printed.contains("valid at schema level"));
     assert!(printed.contains("on-chain deployment and Safe control were not checked"));
 }
@@ -269,14 +286,14 @@ fn route_validate_requires_template_mode_for_placeholders() {
         "--template",
         &template,
     ]));
-    assert!(printed.contains("route template"));
+    assert!(printed.stdout.contains("route template"));
 }
 
 #[test]
 fn route_show_prints_the_resolved_route_as_json() {
     let shown = succeeds(&mut command(&["route", "show", &repository(ROUTE)]));
     assert_eq!(
-        json(&shown)["merchant"]["quote_ttl_seconds"]["default"],
+        json(&shown.stdout)["merchant"]["quote_ttl_seconds"]["default"],
         900
     );
 }
@@ -295,7 +312,7 @@ fn route_commands_refuse_invalid_content_and_missing_files() {
 
 #[test]
 fn restore_check_help_requires_a_stopped_service() {
-    let help = succeeds(&mut command(&["restore-check", "--help"]));
+    let help = succeeds(&mut command(&["restore-check", "--help"])).stdout;
     assert!(help.contains("--config"));
     assert!(help.contains("processes are stopped"));
 }

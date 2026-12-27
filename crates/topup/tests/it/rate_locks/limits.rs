@@ -207,7 +207,7 @@ async fn permanent_chain_capacity_counts_closed_history_and_returns_same_nonretr
         ensure!(quote["deposit_address_version"] == 1);
         for (path, body) in address_issuances() {
             let full = merchant.post(path, &body).await?;
-            ensure!(full.header("retry-after").is_none(), "{path}");
+            ensure!(!full.headers.contains_key("retry-after"), "{path}");
             let error =
                 full.refused(StatusCode::UNPROCESSABLE_ENTITY, "address_capacity_reached")?;
             ensure!(error["type"] == "invalid_request_error");

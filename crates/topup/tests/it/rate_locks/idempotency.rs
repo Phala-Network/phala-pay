@@ -89,7 +89,7 @@ async fn a_failure_before_the_response_is_saved_creates_no_quote_and_is_replayed
         // Rendering the response fails after the quote is inserted.
         sql::execute(owner, "REVOKE SELECT ON pending_transfers FROM topup_app").await?;
         let failed = create().await?;
-        ensure!(!failed.replayed());
+        ensure!(failed.fresh());
         failed.refused(StatusCode::INTERNAL_SERVER_ERROR, "internal_error")?;
         sql::execute(owner, "GRANT SELECT ON pending_transfers TO topup_app").await?;
         let retried = create().await?.expect(StatusCode::INTERNAL_SERVER_ERROR)?;
@@ -245,7 +245,7 @@ async fn a_takeover_fences_the_slow_request_it_replaced() -> Result<()> {
         let first = slow.start().await;
         slow.age_key().await?;
         let repeat = slow.create().await?;
-        ensure!(!repeat.replayed());
+        ensure!(repeat.fresh());
         let created = repeat.ok()?;
 
         slow.prices.release.notify_one();
@@ -273,7 +273,7 @@ async fn a_repeat_during_the_transaction_waits_and_replays_it() -> Result<()> {
         wait_for_lock_wait(database, &["transactionid", "tuple"]).await?;
         gate.release().await?;
         let first = first.await??;
-        ensure!(!first.replayed());
+        ensure!(first.fresh());
         let created = first.ok()?;
         let repeat = repeat.await??;
         ensure!(repeat.replayed());
@@ -303,7 +303,7 @@ async fn a_request_dropped_in_its_transaction_commits_nothing() -> Result<()> {
         wait_for_lock_wait(database, &["transactionid", "tuple"]).await?;
         gate.release().await?;
         let repeat = repeat.await??;
-        ensure!(!repeat.replayed());
+        ensure!(repeat.fresh());
         slow.ensure_replays(&repeat.ok()?).await
     })
     .await
@@ -343,7 +343,7 @@ async fn a_transaction_rolled_back_by_a_conflict_is_an_unsaved_503() -> Result<(
             );
         }
         let retried = slow.create().await?;
-        ensure!(!retried.replayed());
+        ensure!(retried.fresh());
         slow.ensure_replays(&retried.ok()?).await
     })
     .await

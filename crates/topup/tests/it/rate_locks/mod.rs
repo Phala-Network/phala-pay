@@ -215,8 +215,6 @@ async fn insert_rejected_deposit(pool: &PgPool, route: &RouteFile, address_id: U
     Ok(())
 }
 
-/// A live customer paid to [`seed::FIXTURE_TREASURY`] on [`test_route`], and the prices its quotes
-/// are created at.
 /// A live account paid to [`seed::FIXTURE_TREASURY`] on [`test_route`], and the prices its quotes
 /// are created at.
 #[derive(Clone)]

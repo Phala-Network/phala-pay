@@ -1546,7 +1546,7 @@ async fn instance_maintenance_admission_and_expiry() -> Result<()> {
                 .await?
                 .expect(StatusCode::SERVICE_UNAVAILABLE)?;
             ensure!(response.headers["retry-after"] == "5");
-            ensure!(!response.headers.contains_key("idempotent-replayed"));
+            ensure!(response.fresh());
             let body = response.body;
             ensure!(body["error"]["code"] == "service_maintenance");
         }
