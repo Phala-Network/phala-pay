@@ -664,6 +664,37 @@ for (const chunk of ["Demo", "sdk"]) {
   });
 }
 
+test("a missing wallet chunk keeps the deposit address on the page, and sending again loads it", async ({ page }) => {
+  await installWallet(page);
+  let documents = 0;
+  page.on("request", (request) => { if (request.isNavigationRequest()) documents += 1; });
+  let requests = 0;
+  await page.route("**/assets/testTokens-*.js", async (route) => {
+    requests += 1;
+    if (requests > 1) await route.continue();
+    else await route.fulfill({ status: 404, contentType: "text/html", body: "" });
+  });
+  await page.goto(new URL("#demo", env("SITE_URL")).href);
+  const product = page.getByRole("region", { name: "Customer view" });
+  await page.getByRole("tab", { name: "Deposit address" }).click();
+  await product.getByRole("button", { name: "Show my deposit address" }).click();
+  const form = product.getByRole("form", { name: "Pay to the deposit address from a browser wallet" });
+  const address = page.getByTestId("deposit-address-verified");
+  await expect(address).toContainText("Verified");
+  await form.getByRole("button", { name: "Send" }).click();
+  await expect(form).toContainText("The wallet code could not load. Try again, or reload the page.");
+  await page.waitForTimeout(1_000);
+  await expect(address).toBeVisible();
+  await expect(form).toBeVisible();
+  expect({ documents, requests }).toEqual({ documents: 1, requests: 1 });
+  // The chunk is back: this browser fetches a failed import again, so sending again works.
+  await form.getByRole("button", { name: "Send" }).click();
+  await expect(form).not.toContainText("could not load");
+  await expect.poll(() => requests).toBe(2);
+  await expect(form).toContainText(/Sent: 0x|Your wallet holds/);
+  expect(documents).toBe(1);
+});
+
 test("custom USD rejects invalid input and retries a lost quote response", async ({ page }) => {
   const attempts: { amount: number; idempotency_key: string }[] = [];
   const quotes: CreatedQuote[] = [];

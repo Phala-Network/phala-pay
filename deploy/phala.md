@@ -577,6 +577,7 @@ on their old settings until each is edited too.
   `sitemap.xml`, and `X-Robots-Tag: noindex` on `workers.dev`. The build
   ([scripts/prerender.ts](product/web/scripts/prerender.ts)) appends a year's immutable caching for
   each content-hashed file of `/assets/`, by its exact path: `_headers` rules apply to every status,
-  so a `/assets/*` rule would have browsers keep a missing file's `404` for a year. A page that asks
-  for a chunk while a deployment spreads reloads itself once (`src/main.tsx`). `vite preview` serves
-  the Build Output in the Workers runtime with these headers, as the end-to-end tests do.
+  so a `/assets/*` rule would have browsers keep a missing file's `404` for a year. A page that
+  cannot load the demo's code while a deployment spreads reloads itself once
+  (`src/reload-once.ts`). `vite preview` serves the Build Output in the Workers runtime with these
+  headers, as the end-to-end tests do.
