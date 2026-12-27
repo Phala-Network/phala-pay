@@ -204,8 +204,18 @@ async fn recorded_origin(pool: &PgPool, id: Uuid) -> Result<(Option<String>, Opt
 /// Names [`OTHER_TX`] as the replacement of the refund's transaction.
 #[track_caller]
 fn replace(merchant: &Seller, id: &str) -> impl Future<Output = Result<Answer>> + use<> {
+    mark_replaced(merchant, id, REFUND_TX, OTHER_TX)
+}
+/// `mark_paid` of the refund `id` with `original` and its `replacement`.
+#[track_caller]
+fn mark_replaced(
+    merchant: &Seller,
+    id: &str,
+    original: &str,
+    replacement: &str,
+) -> impl Future<Output = Result<Answer>> + use<> {
     let body = json!({
-        "transaction_hash": REFUND_TX, "replacement_transaction_hash": OTHER_TX,
+        "transaction_hash": original, "replacement_transaction_hash": replacement,
     });
     merchant
         .api
@@ -734,6 +744,115 @@ async fn replacement_requires_dual_finalized_receipt_and_same_original_sender_an
         )
         .await?;
         ensure!(events == 1 && counts(&a, &b, "eth_getTransactionCount") == (0, 0));
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn a_finalized_replacement_that_pays_the_refund_succeeds_with_its_transaction() -> Result<()>
+{
+    const THIRD_TX: &str = "0xcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
+
+    support::with_database(async |database| {
+        let pool = &database.app_pool;
+        let merchant = Seller::open(pool).await?;
+        let deposit = merchant.rejected_deposit(100).await?;
+        let id = merchant.refund(deposit, "100").await?;
+        let uuid = refund_id(&id)?;
+        // The merchant names a log of the original; the replacement pays in its log 0.
+        let original = json!({"transaction_hash": REFUND_TX, "receipt_log_index": 3});
+        let path = format!("/v1/refunds/{id}/mark_paid");
+        merchant.api.post(&path, &original).await?.ok()?;
+        replace(&merchant, &id).await?.ok()?;
+        let a = Endpoint::start().await?;
+        let b = Endpoint::start().await?;
+        for endpoint in [&a, &b] {
+            endpoint.state.receipt(OTHER_TX, 90, 100);
+        }
+        let heads = test_heads(100);
+        let worker = worker(pool, &a, &b, &heads);
+        let time = next(pool, uuid).await? + Duration::seconds(1);
+        ensure!(worker.check_once_at(time).await? == Verification::Succeeded);
+
+        let paid = merchant.get(&id).await?.ok()?;
+        ensure!(
+            paid["status"] == "succeeded"
+                && paid["transaction_hash"] == OTHER_TX
+                && paid["receipt_log_index"] == 0
+                && paid["failure_reason"].is_null(),
+            "{paid}"
+        );
+        let evidence: Value = sql::value_for(
+            pool,
+            "SELECT confirmation_evidence FROM refunds WHERE id = $1",
+            uuid,
+        )
+        .await?;
+        ensure!(
+            evidence["original_transaction_hash"] == REFUND_TX,
+            "{evidence}"
+        );
+        let updated: Value = sql::value(
+            pool,
+            "SELECT data -> 'previous_attributes' FROM events WHERE type = 'refund.updated' \
+             AND data -> 'object' ->> 'status' = 'succeeded'",
+        )
+        .await?;
+        ensure!(updated["transaction_hash"] == REFUND_TX, "{updated}");
+        let outcomes: Vec<String> = sqlx::query_scalar(
+            "SELECT type FROM events WHERE type IN ('refund.failed', 'deposit.refunded')",
+        )
+        .fetch_all(pool)
+        .await?;
+        ensure!(outcomes == ["deposit.refunded"], "{outcomes:?}");
+
+        // Repeating any request that attached either transaction returns the refund.
+        for repeat in [
+            merchant.api.post(&path, &original).await?,
+            replace(&merchant, &id).await?,
+            merchant.mark_paid(&id, REFUND_TX).await?,
+            merchant.mark_paid(&id, OTHER_TX).await?,
+        ] {
+            let repeat = repeat.ok()?;
+            ensure!(repeat == paid, "{repeat}");
+        }
+        for other in [
+            merchant.mark_paid(&id, THIRD_TX).await?,
+            mark_replaced(&merchant, &id, REFUND_TX, THIRD_TX).await?,
+        ] {
+            other.refused(StatusCode::BAD_REQUEST, "refund_unexpected_state")?;
+        }
+        // The customer was paid, so nothing is left to refund.
+        merchant
+            .request_refund(deposit, REFUND_DESTINATION, "100")
+            .await?
+            .refused(StatusCode::BAD_REQUEST, "amount_too_large")?;
+
+        // The transfer pays one refund: neither naming it nor replacing with it pays another.
+        age_attachment(pool, &id).await?;
+        let deposit = merchant.rejected_deposit(100).await?;
+        let second = merchant.refund(deposit, "100").await?;
+        merchant
+            .api
+            .post(
+                &format!("/v1/refunds/{second}/mark_paid"),
+                &json!({"transaction_hash": OTHER_TX, "receipt_log_index": 0}),
+            )
+            .await?
+            .refused(StatusCode::BAD_REQUEST, "transfer_already_used")?;
+        merchant.mark_paid(&second, THIRD_TX).await?.ok()?;
+        mark_replaced(&merchant, &second, THIRD_TX, OTHER_TX)
+            .await?
+            .ok()?;
+        let time = next(pool, refund_id(&second)?).await? + Duration::seconds(1);
+        ensure!(worker.check_once_at(time).await? == Verification::Failed);
+        let second = merchant.get(&second).await?.ok()?;
+        ensure!(
+            second["failure_reason"] == "transaction_dropped"
+                && second["transaction_hash"] == THIRD_TX,
+            "{second}"
+        );
         Ok(())
     })
     .await

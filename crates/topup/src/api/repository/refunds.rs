@@ -201,7 +201,7 @@ pub struct RefundPayment<'a> {
 /// it at finality. Repeating the same transaction is a no-op; another one is
 /// `refund_unexpected_state`, since only the verification outcome ends a refund with a
 /// transaction attached. An optional replacement candidate does not change the attachment or
-/// consume quota; only the worker's positive finalized proof can release it. Audited, and
+/// consume quota; only the worker's positive finalized proof ends the refund with it. Audited, and
 /// announced as `refund.updated`.
 pub async fn mark_refund_paid<'c>(
     db: impl Acquire<'c, Database = Postgres>,
@@ -230,9 +230,10 @@ async fn mark_refund_paid_in(
     if !clear {
         return Err(ApiError::deposit_not_refundable());
     }
-    let (status, current_hash, current_log) = locked_refund(transaction, scope, refund_id)
-        .await?
-        .ok_or_else(ApiError::not_found)?;
+    let (status, current_hash, current_log, replaced_hash) =
+        locked_refund(transaction, scope, refund_id)
+            .await?
+            .ok_or_else(ApiError::not_found)?;
     let tx_hash = format!("{:#x}", payment.tx_hash);
     let receipt_log_index = payment
         .receipt_log_index
@@ -243,6 +244,16 @@ async fn mark_refund_paid_in(
         })
         .transpose()?;
     if let Some(current) = current_hash {
+        // The finalized replacement that paid the refund took its transaction's place: repeating
+        // the attachment of the original, with or without that replacement, is still a no-op.
+        if status == "succeeded"
+            && replaced_hash.as_ref() == Some(&tx_hash)
+            && payment
+                .replacement
+                .is_none_or(|replacement| format!("{replacement:#x}") == current)
+        {
+            return Ok(());
+        }
         let same =
             current == tx_hash && receipt_log_index.is_none_or(|index| current_log == Some(index));
         if same && status != "canceled" {
@@ -445,7 +456,7 @@ async fn cancel_refund_in(
     refund_id: Uuid,
     actor: &Actor,
 ) -> Result<(), ApiError> {
-    let (status, tx_hash, _) = locked_refund(transaction, scope, refund_id)
+    let (status, tx_hash, ..) = locked_refund(transaction, scope, refund_id)
         .await?
         .ok_or_else(ApiError::not_found)?;
     match status.as_str() {
@@ -477,15 +488,19 @@ async fn cancel_refund_in(
     Ok(())
 }
 
-/// The scope's refund `refund_id`, locked: its status, transaction, and log.
+/// A refund's status, transaction, log, and the original transaction a finalized replacement ended.
+type LockedRefund = (String, Option<String>, Option<i64>, Option<String>);
+
+/// The scope's refund `refund_id`, locked.
 async fn locked_refund(
     transaction: &mut sqlx::Transaction<'_, Postgres>,
     scope: Scope,
     refund_id: Uuid,
-) -> Result<Option<(String, Option<String>, Option<i64>)>, ApiError> {
+) -> Result<Option<LockedRefund>, ApiError> {
     Ok(sqlx::query_as(
         r#"
-        SELECT status, tx_hash, receipt_log_index
+        SELECT status, tx_hash, receipt_log_index,
+               confirmation_evidence ->> 'original_transaction_hash'
         FROM refunds
         WHERE id = $1 AND account_id = $2 AND livemode = $3
         FOR UPDATE

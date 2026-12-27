@@ -1638,7 +1638,8 @@ POST /v1/refunds/re_…/mark_paid
   position among the logs of the transaction's receipt (0 for the first), not the block-wide
   `logIndex` explorers show, which changes if the transaction is re-included in another block
   before finality. Without it, any matching transfer in the transaction counts. One transfer log
-  pays one refund: naming a log another refund holds is `400 transfer_already_used`. A
+  pays one refund: naming a log another refund holds is `400 transfer_already_used`, and a refund
+  whose only matching log another pending refund names waits until that one ends. A
   transaction re-included in another block keeps paying the refund.
 - Once the transaction is final on both of the service's providers (refunds need no speed), the
   refund is `succeeded`, `deposit.refunded` is sent, and the deposit's `amount_refunded_atomic`
@@ -1663,17 +1664,16 @@ POST /v1/refunds/re_…/mark_paid
   have evicted it, include optional `original_signed_transaction` alongside the candidate: the
   0x-prefixed signed EIP-2718 bytes must hash to the original `transaction_hash` and yield a
   valid recovered signer/nonce. Legacy and EIP-2930/1559/4844/7702 are supported. Only recovered
-  fields are stored, with zero RPC; a previously agreed origin is preserved. Then the original
-  refund becomes `failed` with
-  `transaction_dropped`; unknown origins, missing receipts, nonce changes and disagreements
-  never release it. Inspect the replacement's transfers before paying a new refund: the
-  replacement may already have returned the funds. Each candidate has eight automatic recovery
-  passes on the normal backoff; exhaustion stops candidate reads and preserves the reservation.
-  Before exhaustion or 24 hours, repeating the same candidate is an idempotent no-op. After
-  both, an explicit re-POST with a fresh `Idempotency-Key` can renew the same hash or submit
-  another, at most once per rolling 24 hours per attachment. The worker never renews it.
-  Historical failed refunds may still carry
-  `transaction_not_found`.
+  fields are stored, with zero RPC; a previously agreed origin is preserved. If the replacement pays
+  the refund, as a wallet's speed-up does, the refund becomes `succeeded` with the replacement as
+  its `transaction_hash`, and repeating `mark_paid` with either hash returns it. If it does not, the
+  refund becomes `failed` with `transaction_dropped`, and you can create a new one. Unknown origins,
+  missing receipts, nonce changes and disagreements never release it. Each candidate has eight
+  automatic recovery passes on the normal backoff; exhaustion stops candidate reads and preserves
+  the reservation. Before exhaustion or 24 hours, repeating the same candidate is an idempotent
+  no-op. After both, an explicit re-POST with a fresh `Idempotency-Key` can renew the same hash or
+  submit another, at most once per rolling 24 hours per attachment. The worker never renews it.
+  Historical failed refunds may still carry `transaction_not_found`.
 - Refund verification first polls read receipts at 0, 1, 2, 5, 10 minutes, then every ten minutes
   through two hours, then hourly; verify probes hourly too. After 24 hours of absence, both
   probe every six hours. Once a receipt is observed, no RPC is made until the agreed checkpoint
