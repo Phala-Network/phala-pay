@@ -68,6 +68,10 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
 - A refund is no longer `failed` with `transfer_already_used` because another pending refund names
   its transfer's log. It waits until that refund ends, and fails only if that refund succeeds.
 - A deposit's `amount_refunded` is exact for token amounts near the 256-bit limit. It was too low.
+- `GET /v1/balance` and `GET /v1/forwarders?sweepable=` count what an address already held when it
+  was issued. A sweep moves that amount too, so later deposits to the address were missing from both.
+- A `410 Gone` from the URL a webhook endpoint had before you changed it no longer disables the
+  endpoint, nor shows as its last attempt: the event is retried at the new URL.
 
 ### JS SDK (`@phala/pay`, `@phala/pay-react`, `@phala/pay-server`)
 

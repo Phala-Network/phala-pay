@@ -914,10 +914,11 @@ move them, and a forwarder can pay only the treasury in its address. You choose 
 gas, with one `factory.flush(treasury, salts, token)` per token and treasury (design D4).
 
 - `GET /v1/balance` (`pay.balance.retrieve()`, Stripe's Balance): per chain and token, the
-  `amount_atomic` your forwarders hold (deposits not reversed plus finalized ignored transfers,
-  minus finalized sweeps) and its final `final_amount_atomic` part, which is safe to sweep.
-  Ignored amounts contribute to balances and sweep selection even though they create no
-  merchant deposit or rejection webhook; a whole-balance sweep moves these tokens too.
+  `amount_atomic` your forwarders hold (deposits not reversed plus finalized ignored transfers
+  and what an address already held when it was issued, minus finalized sweeps) and its final
+  `final_amount_atomic` part, which is safe to sweep. Ignored and earlier amounts contribute to
+  balances and sweep selection even though they are never credited and create no merchant deposit
+  or rejection webhook; a whole-balance sweep moves these tokens too.
 - `GET /v1/forwarders` (`pay.forwarders.list()`): every forwarder issued in the mode, for quotes
   and for deposit address networks (current and superseded, `superseded_at`), with its `chain_id`,
   `address`, `factory`, `salt`, and `treasury`: the export that keeps your funds recomputable and
@@ -1321,7 +1322,8 @@ Standard Webhooks, not `Stripe-Signature`, because you hold only the service's p
   `webhook_endpoint.test` event stops after 8 failed attempts; send another. An endpoint is never disabled for
   failing, so a credit is never dropped. While your endpoint keeps failing it is probed about once
   an hour, one event at a time; once it answers `2xx` its backlog is delivered. Answer `410 Gone`
-  only to stop deliveries for good: it disables the endpoint at once (`disabled_reason: "gone"`)
+  only to stop deliveries for good: it disables the endpoint at once (`disabled_reason: "gone"`),
+  unless you changed its `url` meanwhile (the event is then retried at the new one),
   and your other endpoints get `webhook_endpoint.updated`. Every event stays in
   `GET /v1/events`; resend any with §5.11.
 - Deduplicate by `webhook-id`; delivery is at least once.

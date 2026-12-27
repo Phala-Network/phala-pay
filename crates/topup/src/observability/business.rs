@@ -278,19 +278,19 @@ fn report_pilot(state: &mut AlertState, now: DateTime<Utc>, routes: &RouteSet, h
     for (alert, observed) in [
         (
             "TopupRpcUnresolvedDepositStock",
-            health.unresolved.iter().map(|row| row.1).sum(),
+            health.finality.iter().map(|row| row.1).sum(),
         ),
         (
             "TopupRpcUnresolvedDepositEntries",
-            health.unresolved.iter().map(|row| row.2).sum(),
+            health.finality.iter().map(|row| row.2).sum(),
         ),
         (
             "TopupRpcConfirmationSlowStock",
-            health.slow.iter().map(|row| row.1).sum(),
+            health.finality.iter().map(|row| row.3).sum(),
         ),
         (
             "TopupRpcConfirmationSlowEntries",
-            health.slow.iter().map(|row| row.2).sum(),
+            health.finality.iter().map(|row| row.4).sum(),
         ),
     ] {
         state.observe(
@@ -302,7 +302,7 @@ fn report_pilot(state: &mut AlertState, now: DateTime<Utc>, routes: &RouteSet, h
             1,
         );
     }
-    let slow_stock: i64 = health.slow.iter().map(|row| row.1).sum();
+    let slow_stock: i64 = health.finality.iter().map(|row| row.3).sum();
     state.observe_sustained(
         now.timestamp(),
         "TopupRpcConfirmationProviderLag",
@@ -695,8 +695,7 @@ mod tests {
             coverage: vec![(1, 7200, 0)],
             budgets: Vec::new(),
             issued: vec![(1, 699)],
-            unresolved: vec![(1, 0, 0), (2, 0, 0)],
-            slow: vec![(1, 0, 0), (2, 0, 0)],
+            finality: vec![(1, 0, 0, 0, 0), (2, 0, 0, 0, 0)],
             ignored: Vec::new(),
             activity: vec![(1, 2_000, 50)],
         }
@@ -745,10 +744,10 @@ mod tests {
                         let mut state = AlertState::default();
                         let mut health = healthy_pilot();
                         match kind {
-                            0 => health.unresolved[0].1 = 1,
-                            1 => health.unresolved[0].2 = 1,
-                            2 => health.slow[0].1 = 1,
-                            3 => health.slow[0].2 = 1,
+                            0 => health.finality[0].1 = 1,
+                            1 => health.finality[0].2 = 1,
+                            2 => health.finality[0].3 = 1,
+                            3 => health.finality[0].4 = 1,
                             _ => {}
                         }
                         let now = DateTime::from_timestamp(1_000_000, 0).unwrap();
@@ -759,10 +758,10 @@ mod tests {
                         );
                         // Two different chains still consume one environment-wide S/L allowance.
                         match kind {
-                            0 => health.unresolved[1].1 = 1,
-                            1 => health.unresolved[1].2 = 1,
-                            2 => health.slow[1].1 = 1,
-                            3 => health.slow[1].2 = 1,
+                            0 => health.finality[1].1 = 1,
+                            1 => health.finality[1].2 = 1,
+                            2 => health.finality[1].3 = 1,
+                            3 => health.finality[1].4 = 1,
                             _ => health.coverage[0].1 = 7201,
                         }
                         report_pilot(&mut state, now, &routes, &health);
@@ -923,7 +922,7 @@ mod tests {
                                 if alert == "TopupRpcAddressBackfillLag" {
                                     health.coverage[0].2 = i64::from(unhealthy);
                                 } else {
-                                    health.slow[0].1 = i64::from(unhealthy);
+                                    health.finality[0].3 = i64::from(unhealthy);
                                 }
                                 report_pilot(
                                     &mut state,

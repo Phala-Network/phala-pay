@@ -20,11 +20,14 @@ class BalanceAmount:
     """A token's unswept amounts on one chain.
 
     Attributes:
-        amount_atomic (str): Every deposit not reversed, minus finalized sweeps, in base units, as a decimal string.
+        amount_atomic (str): Every deposit not reversed, plus tokens your forwarders received without a deposit
+            (finalized
+            ignored transfers, and what an address already held when it was issued), minus finalized
+            sweeps, in base units, as a decimal string.
         chain_id (int): EVM chain identifier.
-        final_amount_atomic (str): The part of `amount_atomic` from final deposits, which can no longer be reversed:
-            what is
-            safe to sweep.
+        final_amount_atomic (str): The part of `amount_atomic` that can no longer be reversed, all but deposits not
+            final yet:
+            what is safe to sweep.
         token (str): The token contract.
         asset (None | str | Unset): Asset code; `null` for a token without a route.
     """

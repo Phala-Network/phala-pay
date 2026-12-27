@@ -507,7 +507,7 @@
         "description": "A token's unswept amounts on one chain.",
         "properties": {
           "amount_atomic": {
-            "description": "Every deposit not reversed, minus finalized sweeps, in base units, as a decimal string.",
+            "description": "Every deposit not reversed, plus tokens your forwarders received without a deposit (finalized\nignored transfers, and what an address already held when it was issued), minus finalized\nsweeps, in base units, as a decimal string.",
             "type": "string"
           },
           "asset": {
@@ -524,7 +524,7 @@
             "type": "integer"
           },
           "final_amount_atomic": {
-            "description": "The part of `amount_atomic` from final deposits, which can no longer be reversed: what is\nsafe to sweep.",
+            "description": "The part of `amount_atomic` that can no longer be reversed, all but deposits not final yet:\nwhat is safe to sweep.",
             "type": "string"
           },
           "token": {
@@ -7388,7 +7388,7 @@
             "api_key": []
           }
         ],
-        "summary": "What the account's forwarders hold in the key's mode, per chain and token: deposits not\nreversed minus finalized sweeps, and the part of it from final deposits, which is safe to\nsweep. A forwarder's funds can only ever reach its treasury.",
+        "summary": "What the account's forwarders hold in the key's mode, per chain and token, and the final part\nof it, which is safe to sweep. A forwarder's funds can only ever reach its treasury.",
         "tags": [
           "balance"
         ]

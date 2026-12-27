@@ -8,8 +8,8 @@ use futures_util::stream::{FuturesUnordered, StreamExt as _};
 use reqwest::header::{HeaderMap, RETRY_AFTER};
 use reqwest::{Client, Proxy, StatusCode, Url};
 use serde_json::{Value, json};
-use sqlx::Row;
 use sqlx::postgres::PgPool;
+use sqlx::{PgExecutor, Row};
 use tokio::time::{Instant, sleep_until};
 use tokio_util::sync::CancellationToken;
 use topup_core::{Signer, retry::backoff};
@@ -618,7 +618,7 @@ where
     /// Records the outcome under the claim's lease. A failure is retried with backoff, forever,
     /// except a test event's last ([`MAX_TEST_ATTEMPTS`]); a `410 Gone` stops the delivery and
     /// disables its endpoint, except for an endpoint's own notice sent to its previous URL, which
-    /// only stops.
+    /// only stops, and for an endpoint moved to another URL meanwhile, which is retried there.
     async fn record(&self, event: &ClaimedEvent, outcome: Outcome) -> Result<(), DeliveryError> {
         match &outcome {
             Outcome::Delivered(response) => {
@@ -649,18 +649,27 @@ where
         let gone = endpoint_fault && status == Some(410);
         let given_up = event.event_type == webhook_endpoints::TEST_EVENT
             && event.attempts.saturating_add(1) >= MAX_TEST_ATTEMPTS;
-        if !gone && !given_up {
+        if gone && !event.notice {
+            // The endpoint is locked before the delivery, as every change of an endpoint does.
+            let mut transaction = self.pool.begin().await?;
+            if let Some(endpoint) =
+                webhook_endpoints::lock_enabled_at(&mut transaction, event.endpoint_id, &event.url)
+                    .await?
+            {
+                if stop(&mut *transaction, event, &response).await? {
+                    webhook_endpoints::disable_gone(transaction, endpoint).await?;
+                }
+                return Ok(());
+            }
+        }
+        if !(given_up || gone && event.notice) {
             // A receiver's `Retry-After` defers the retry, never hastens it past the backoff.
             let delay = retry_delay(event.attempts, self.entropy.as_ref())
                 .max(retry_after.unwrap_or_default());
             schedule_retry(&self.pool, event, &response, delay).await?;
             return Ok(());
         }
-        let stopped = stop(&self.pool, event, &response).await?;
-        if stopped && gone && !event.notice {
-            let mut connection = self.pool.acquire().await?;
-            webhook_endpoints::disable_gone(&mut connection, event.endpoint_id).await?;
-        }
+        stop(&self.pool, event, &response).await?;
         Ok(())
     }
 }
@@ -738,7 +747,7 @@ fn validate_config(config: &DeliveryConfig) -> Result<(), DeliveryError> {
     Ok(())
 }
 
-/// Records an attempt that reached the network on the endpoint, its delivery health; a notice to
+/// Records an attempt that reached the network on the endpoint, its delivery health; a request to
 /// a former URL is not an attempt at the endpoint's current one.
 async fn record_attempt(
     pool: &PgPool,
@@ -750,10 +759,11 @@ async fn record_attempt(
     }
     sqlx::query(
         "UPDATE webhook_endpoints SET last_attempt_at = now(), last_attempt_status = $2 \
-         WHERE id = $1",
+         WHERE id = $1 AND url = $3",
     )
     .bind(event.endpoint_id)
     .bind(status.and_then(|status| i32::try_from(status).ok()))
+    .bind(&event.url)
     .execute(pool)
     .await?;
     Ok(())
@@ -811,7 +821,11 @@ async fn schedule_retry(
 }
 
 /// Stops the delivery after its last failed attempt; returns whether this call stopped it.
-async fn stop(pool: &PgPool, event: &ClaimedEvent, response: &Value) -> Result<bool, sqlx::Error> {
+async fn stop(
+    db: impl PgExecutor<'_>,
+    event: &ClaimedEvent,
+    response: &Value,
+) -> Result<bool, sqlx::Error> {
     let stopped = sqlx::query(
         r#"
         UPDATE webhook_deliveries
@@ -826,7 +840,7 @@ async fn stop(pool: &PgPool, event: &ClaimedEvent, response: &Value) -> Result<b
     .bind(event.endpoint_id)
     .bind(event.claim_until)
     .bind(response)
-    .execute(pool)
+    .execute(db)
     .await?
     .rows_affected();
     Ok(stopped > 0)

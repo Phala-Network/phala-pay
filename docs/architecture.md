@@ -984,7 +984,8 @@ webhook-signature: v1a,<base64 ed25519 by settlement/{acct}/{mode}/v{n} over
   most 1 h later; the endpoint's cooldown (below) waits as long. A failing
   endpoint is never disabled automatically, since without an email channel a disabled endpoint
   would leave a paid deposit uncredited silently (owner decision, design §11). Only `410 Gone`
-  disables an endpoint (`disabled_reason: gone`), as Standard Webhooks asks, announced to the
+  disables an endpoint (`disabled_reason: gone`), if its URL is still the one that answered, as
+  Standard Webhooks asks, announced to the
   account's other endpoints as `webhook_endpoint.updated`. A disabled or deleted endpoint's
   pending deliveries stop; the merchant re-enables it and resends what it missed
   (`POST /v1/events/{id}/resend`). A `webhook_endpoint.test` event alone stops after 8 failed
@@ -1353,7 +1354,8 @@ its progress (`seen`, `confirming`, `credited`, `rejected`, `reversed`) and no d
 treasury, customer, or metadata, under the quote reads' CORS and rate limit.
 
 **Balance, sweeps, forwarders.** `GET /v1/balance` sums per chain and token what the account's
-forwarders hold (deposits not reversed minus finalized `flushed` amounts) and its final part.
+forwarders hold (opening balances, deposits not reversed, and ignored transfers, minus finalized
+`flushed` amounts since issuance) and its final part.
 `GET /v1/sweeps` lists `flushed` rows as `sw_…` objects (the id is a UUID of the event's identity).
 `GET /v1/forwarders` exports every address row with its `(factory, salt, treasury)`; with
 `sweepable=<token>` only rows with a final unswept balance of it, none holding a `sanctioned`
