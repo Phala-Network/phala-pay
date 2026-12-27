@@ -81,21 +81,33 @@ export function Backend({
             Attestation{verified && <span className="max-[30rem]:sr-only"> verified</span>}
           </button>
         </div>
-        <dl className="flex max-w-full flex-wrap items-center gap-x-5 gap-y-1 text-sm">
-          {account !== null && selected === null && <MetaItem label="Workspace" value={account.account_id} testId="meta-workspace" />}
-          {/* The workspace's line kept while the account loads (as the page is prerendered), so the
-              panel under it does not move when it arrives. */}
-          {account === null && selected === null && accountView.error === null && (
-            <div aria-hidden="true" className="flex min-w-0 items-center gap-2">
-              <dt className="text-muted-foreground">Workspace</dt>
-              <dd className="min-w-0 font-mono text-mono"><Skeleton className="h-[1lh] w-64 max-w-full" /></dd>
-            </div>
-          )}
-          {selected !== null && order !== undefined && <MetaItem label="Order" value={order} testId="meta-order" />}
-          {selected !== null && (
-            <MetaItem label={selected.kind === "quote" ? "Quote" : "Deposit"} value={selected.id} testId="meta-selected" />
-          )}
-        </dl>
+        {/* The ids' place from the start: as tall as a quote's two, unseen under what is shown, however
+            they wrap at this width. */}
+        <div className="grid w-full grid-cols-1 items-start text-sm *:col-start-1 *:row-start-1">
+          <dl className={META} aria-hidden="true">
+            <MetaItem label="Order" value={UNSEEN_ORDER} unseen />
+            <MetaItem label="Quote" value={UNSEEN_QUOTE} unseen />
+          </dl>
+          <dl className={META}>
+            {account !== null && selected === null && <MetaItem label="Workspace" value={account.account_id} testId="meta-workspace" />}
+            {/* The workspace's line kept while the account loads (as the page is prerendered), so the
+                panel under it does not move when it arrives. */}
+            {account === null && selected === null && accountView.error === null && (
+              <div aria-hidden="true" className="flex min-w-0 items-center gap-2">
+                <dt className="text-muted-foreground">Workspace</dt>
+                <dd className="min-w-0 font-mono text-mono"><Skeleton className="h-[1lh] w-64 max-w-full" /></dd>
+              </div>
+            )}
+            {selected !== null && order !== undefined && <MetaItem label="Order" value={order} testId="meta-order" />}
+            {/* Until a quote's order arrives, its place, so the quote's id does not move. */}
+            {selected?.kind === "quote" && timeline === null && timelineView.error === null && (
+              <MetaItem label="Order" value={UNSEEN_ORDER} unseen />
+            )}
+            {selected !== null && (
+              <MetaItem label={selected.kind === "quote" ? "Quote" : "Deposit"} value={selected.id} testId="meta-selected" />
+            )}
+          </dl>
+        </div>
       </CardHeader>
       {/* The stepper, one row high; opened steps add their details under it. */}
       <div className={cn("@container py-4", CARD_INSET)} aria-live="off">
@@ -111,7 +123,7 @@ export function Backend({
           // the row scrolls sideways (its tabs' focus rings drawn inside them, so none is cut). Its
           // tabs' labels on the card's inset (each trigger pads its label by 6px on a phone, 8px
           // from sm); under 384px the row's end gives up its inset to the fifth tab.
-          className="h-auto w-full flex-nowrap justify-start gap-x-0 overflow-x-auto pr-1 pl-3.5 min-[24rem]:px-5.5 sm:gap-x-2 sm:px-8 2xl:px-10"
+          className="h-auto w-full flex-nowrap justify-start gap-x-0 overflow-x-auto pr-1 pl-3.5 min-[24rem]:px-5.5 sm:gap-x-6 sm:px-8 2xl:px-10"
         >
           <Tab value="credits" count={account?.payments.length}>
             Credits
@@ -167,10 +179,16 @@ export function Backend({
   );
 }
 
-/** A key and its value in the card's header, with a copy button. */
-function MetaItem({ label, value, testId }: { label: string; value: string; testId: string }) {
+/** The header's ids, side by side where they fit. */
+const META = "flex flex-wrap items-center gap-x-5 gap-y-1";
+/** Ids as long as the product's and the service's, for the place they take. */
+const UNSEEN_ORDER = `order_${"0".repeat(12)}`;
+const UNSEEN_QUOTE = `qt_${"0".repeat(32)}`;
+
+/** A key and its value in the card's header, with a copy button; `unseen`, only its place. */
+function MetaItem({ label, value, testId, unseen = false }: { label: string; value: string; testId?: string; unseen?: boolean }) {
   return (
-    <div className="flex items-center gap-2">
+    <div className={cn("flex items-center gap-2", unseen && "invisible")} aria-hidden={unseen || undefined}>
       <dt className="text-muted-foreground">{label}</dt>
       <dd data-testid={testId}>
         <Hash value={value} copyLabel={`Copy ${label.toLowerCase()} id`} />
@@ -181,13 +199,14 @@ function MetaItem({ label, value, testId }: { label: string; value: string; test
 
 /**
  * A tab, with its count as plain text once there is one, from sm: on a phone the five tabs fit the
- * row without them.
+ * row without them. The count sits in the gap after its tab, outside the layout,
+ * so its arrival moves no tab; the gap holds two digits.
  */
 function Tab({ value, count, children }: { value: string; count?: number | undefined; children: string }) {
   return (
     <TabsTrigger value={value} className="h-11 min-w-11 flex-none px-1.5 tabular-nums focus-visible:-outline-offset-2 sm:px-2">
       {children}
-      {count !== undefined && count > 0 && <span className="max-sm:hidden">({count})</span>}
+      {count !== undefined && count > 0 && <span className="absolute left-full -ml-1 max-sm:hidden forced-colors:text-[CanvasText]">({count})</span>}
     </TabsTrigger>
   );
 }

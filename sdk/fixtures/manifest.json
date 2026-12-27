@@ -17,6 +17,11 @@
       "js": true,
       "python": true
     },
+    "trigger": {
+      "status": "implemented",
+      "js": true,
+      "python": true
+    },
     "ledger": {
       "status": "pending",
       "js": true,

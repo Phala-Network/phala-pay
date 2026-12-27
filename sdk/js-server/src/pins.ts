@@ -9,8 +9,9 @@ export interface Pins {
   readonly treasuries: Readonly<Record<string, string>>;
   readonly webhook_keys: readonly Readonly<{ version: number; public_key: string }>[];
 }
-const invalid = (): never => {
-  throw new ConfigurationError("Invalid pins");
+/** Names the field, never its value. */
+const invalid = (field: string): never => {
+  throw new ConfigurationError(`Invalid pins: ${field}`);
 };
 export function normalizeOrigin(input: string, allowHttpLoopback = false): string {
   if (typeof input !== "string") throw new ConfigurationError("Invalid API origin");
@@ -35,15 +36,13 @@ export function normalizeOrigin(input: string, allowHttpLoopback = false): strin
   return url.origin;
 }
 function fields(value: Record<string, unknown>, expected: string[]): void {
-  if (
-    Object.keys(value).length !== expected.length ||
-    expected.some((key) => !Object.hasOwn(value, key))
-  )
-    invalid();
+  const missing = expected.find((key) => !Object.hasOwn(value, key));
+  if (missing !== undefined) invalid(`${missing} is missing`);
+  if (Object.keys(value).length !== expected.length) invalid("unknown field");
 }
-function address(value: unknown): string {
+function address(value: unknown, field: string): string {
   if (typeof value !== "string" || !/^0x[0-9a-fA-F]{40}$/.test(value) || /^0x0{40}$/i.test(value))
-    return invalid();
+    return invalid(field);
   return value.toLowerCase();
 }
 function base64(bytes: Uint8Array): string {
@@ -53,21 +52,23 @@ function base64url(bytes: Uint8Array): string {
   return base64(bytes).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 export function parsePins(encoded: string): Pins {
+  let value: unknown;
   try {
-    if (!encoded.startsWith("ppay_pins_v1.")) invalid();
+    if (!encoded.startsWith("ppay_pins_v1.")) invalid("encoding");
     const content = encoded.slice(13);
-    if (!/^[A-Za-z0-9_-]+$/.test(content) || content.length > 21846) invalid();
+    if (!/^[A-Za-z0-9_-]+$/.test(content) || content.length > 21846) invalid("encoding");
     const bytes = Uint8Array.from(atob(content.replace(/-/g, "+").replace(/_/g, "/")), (char) =>
       char.charCodeAt(0),
     );
-    if (bytes.length > 16384 || base64url(bytes) !== content) invalid();
-    return validatePins(parseJson(new TextDecoder("utf-8", { fatal: true }).decode(bytes)));
+    if (bytes.length > 16384 || base64url(bytes) !== content) invalid("encoding");
+    value = parseJson(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
   } catch {
-    return invalid();
+    return invalid("encoding");
   }
+  return validatePins(value);
 }
 export function validatePins(value: unknown): Pins {
-  if (!isRecord(value)) return invalid();
+  if (!isRecord(value)) return invalid("not an object");
   fields(value, [
     "api_base",
     "account",
@@ -78,27 +79,22 @@ export function validatePins(value: unknown): Pins {
     "webhook_keys",
   ]);
   const { api_base, account, livemode, treasuries, webhook_keys } = value;
-  if (
-    typeof api_base !== "string" ||
-    typeof account !== "string" ||
-    !/^acct_[0-9a-f]{32}$/.test(account) ||
-    typeof livemode !== "boolean" ||
-    !isRecord(treasuries) ||
-    !Object.keys(treasuries).length ||
-    !Array.isArray(webhook_keys) ||
-    !webhook_keys.length
-  )
-    return invalid();
+  if (typeof api_base !== "string") return invalid("api_base");
+  if (typeof account !== "string" || !/^acct_[0-9a-f]{32}$/.test(account))
+    return invalid("account");
+  if (typeof livemode !== "boolean") return invalid("livemode");
+  if (!isRecord(treasuries) || !Object.keys(treasuries).length) return invalid("treasuries");
+  if (!Array.isArray(webhook_keys) || !webhook_keys.length) return invalid("webhook_keys");
   const normalized: Record<string, string> = {};
   for (const [chain, treasury] of Object.entries(treasuries)) {
-    if (!/^[1-9]\d*$/.test(chain) || !Number.isSafeInteger(Number(chain))) invalid();
-    normalized[chain] = address(treasury);
+    if (!/^[1-9]\d*$/.test(chain) || !Number.isSafeInteger(Number(chain))) invalid("treasuries");
+    normalized[chain] = address(treasury, "treasuries");
   }
   const versions = new Set<number>();
   const keys = new Set<string>();
   const parsedKeys = webhook_keys
     .map((entry: unknown) => {
-      if (!isRecord(entry)) return invalid();
+      if (!isRecord(entry)) return invalid("webhook_keys");
       fields(entry, ["version", "public_key"]);
       const { version, public_key } = entry;
       if (
@@ -106,14 +102,16 @@ export function validatePins(value: unknown): Pins {
         !Number.isInteger(version) ||
         version < 1 ||
         version > 0xffffffff ||
+        (livemode && version === 0xffffffff) || // the local test key of `phala-pay setup`
         versions.has(version) ||
         typeof public_key !== "string" ||
         !/^whpk_[A-Za-z0-9+/]{43}=$/.test(public_key) ||
         keys.has(public_key)
       )
-        return invalid();
+        return invalid("webhook_keys");
       const raw = Uint8Array.from(atob(public_key.slice(5)), (char) => char.charCodeAt(0));
-      if (raw.length !== 32 || base64(raw) !== public_key.slice(5)) return invalid();
+      if (raw.length !== 32 || base64(raw) !== public_key.slice(5))
+        return invalid("webhook_keys");
       versions.add(version);
       keys.add(public_key);
       return Object.freeze({ version, public_key });
@@ -123,8 +121,8 @@ export function validatePins(value: unknown): Pins {
     api_base: normalizeOrigin(api_base, !livemode),
     account,
     livemode,
-    factory: address(value["factory"]),
-    implementation: address(value["implementation"]),
+    factory: address(value["factory"], "factory"),
+    implementation: address(value["implementation"], "implementation"),
     treasuries: Object.freeze(normalized),
     webhook_keys: Object.freeze(parsedKeys),
   });
@@ -141,7 +139,7 @@ function canonical(value: unknown): string {
 export function encodePins(pins: Pins): string {
   const json = canonical(validatePins(pins));
   const bytes = new TextEncoder().encode(json);
-  if (bytes.length > 16384) return invalid();
+  if (bytes.length > 16384) return invalid("over 16 KiB");
   return `ppay_pins_v1.${base64url(bytes)}`;
 }
 /** Service key format: CRC-32/ISO-HDLC, six base62 digits, after 43 random digits. */

@@ -66,6 +66,11 @@ export async function constructEvent(
   if (!Number.isFinite(now) || !Number.isFinite(tolerance) || tolerance < 0) {
     throw new TypeError("webhook now must be finite and tolerance finite and non-negative");
   }
+  // isView, unlike instanceof, knows the Uint8Array of another realm, such as a test runner's.
+  if (typeof payload !== "string" && !ArrayBuffer.isView(payload))
+    throw new SignatureVerificationError(
+      "webhook body was already parsed: pass the raw request body",
+    );
   const body = typeof payload === "string" ? new TextEncoder().encode(payload) : payload;
   if (
     typeof payload === "string" &&
@@ -107,7 +112,9 @@ export async function constructEvent(
     }
   }
   if (!verified) {
-    throw new SignatureVerificationError("no valid webhook signature");
+    throw new SignatureVerificationError(
+      "no valid webhook signature: no pinned key signed this exact body",
+    );
   }
   let event: unknown;
   try {
