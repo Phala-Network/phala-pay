@@ -131,7 +131,9 @@ def balance(
     else:
         database = str(world.directory / "product.sqlite3")
         pay = PhalaPay(KEY, pins=local_pins())
-        app = TestClient(create_app(pay, database, chain_id=11155111, asset="pha"))
+        app = TestClient(
+            create_app(pay, database, lambda: "team-42", chain_id=11155111, asset="pha")
+        )
     world.answer = lambda sent: app.post(
         sent.url.path, content=sent.content, headers=dict(sent.headers)
     )

@@ -72,7 +72,7 @@ from typing import Any
 from fastapi import FastAPI, HTTPException, Request
 from pydantic import BaseModel
 
-from phala_pay import DepositSnapshot, PhalaPay, SignatureVerificationError, balance_delta
+from phala_pay import Deposit, DepositSnapshot, PhalaPay, SignatureVerificationError, balance_delta
 
 pay = PhalaPay.from_env()  # PHALA_PAY_API_KEY and PHALA_PAY_PINS
 deposits: dict[str, DepositSnapshot] = {}  # deposit id: the snapshot last applied
@@ -105,10 +105,10 @@ async def webhook(request: Request) -> None:
         event = pay.webhooks.construct_event(await request.body(), request.headers)
     except SignatureVerificationError as error:
         raise HTTPException(400) from error
-    if event.type.startswith("deposit."):
-        customer = event.deposit.client_reference_id
-        change = balance_delta(deposits.get(event.deposit.id), event.deposit)
-        deposits[event.deposit.id] = change.snapshot  # with the balance, in one transaction
+    if isinstance(deposit := event.data.object, Deposit):  # acknowledge any other event
+        customer = deposit.client_reference_id
+        change = balance_delta(deposits.get(deposit.id), deposit)
+        deposits[deposit.id] = change.snapshot  # with the balance, in one transaction
         balances[customer] = balances.get(customer, 0) + change.delta
         print(f"{customer}: {change.delta} cents, balance {balances[customer]}")
 ```

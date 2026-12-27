@@ -1,14 +1,16 @@
 """A minimal product backend on FastAPI with Phala Pay: quotes for the checkout, and webhook
 fulfillment.
 
-- `POST /topups` `{"amount": 2500}` creates a quote for the signed-in team and returns its
-  `client_secret` and the `expected_address` the SDK recomputed, which the browser passes to
-  `<Checkout clientSecret apiBase expectedAddress />`. The order id rides along as the quote's
+- `POST /topups` `{"amount": 2500, "idempotency_key": "…"}` creates a quote for the signed-in team
+  and returns its `client_secret` and the `expected_address` the SDK recomputed, which the browser
+  passes to `<Checkout clientSecret apiBase expectedAddress />`. The browser makes a new key for
+  each attempt and repeats it only to retry a lost response. The order id rides along as the quote's
   `metadata`, and arrives in the `metadata` of the deposit that completes the quote; a payment
   credited at spot names no quote and does not carry it.
 - `POST /webhooks/phala-pay` verifies each delivery with `pay.webhooks.construct_event`, which
   fails closed unless it is signed by your account's key in the key's mode and names your account
-  and mode, then applies every `deposit.*` event to the team's balance before answering `200`.
+  and mode, keeps the delivery as received, which a service restored from backup asks you for, and
+  applies the deposit events to the team's balance, all in one transaction before answering `200`.
 
 The balance is driven by the deposit snapshot each `deposit.*` event carries, never by the event
 type or its arrival order: events may arrive out of order, repeated, or after a later one. The SDK's
@@ -25,19 +27,16 @@ Run it in test mode (install with `uv add phala-pay fastapi uvicorn`):
     uv run --env-file .env uvicorn --factory fastapi_app:app_from_env
 """
 
-from __future__ import annotations
-
 import json
 import logging
 import os
 import sqlite3
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from typing import Annotated
 
-import httpx
-from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from phala_pay import (
@@ -46,6 +45,7 @@ from phala_pay import (
     LedgerSnapshotError,
     PhalaPay,
     SignatureVerificationError,
+    TransportError,
     balance_delta,
 )
 
@@ -53,7 +53,12 @@ LOG = logging.getLogger(__name__)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS orders (
-    id TEXT PRIMARY KEY, team TEXT NOT NULL, amount INTEGER NOT NULL, quote TEXT
+    id TEXT PRIMARY KEY, team TEXT NOT NULL, idempotency_key TEXT NOT NULL,
+    amount INTEGER NOT NULL, quote TEXT, UNIQUE (team, idempotency_key)
+);
+-- Each delivery as first received, by event id (its `webhook-id`): the raw body and other headers.
+CREATE TABLE IF NOT EXISTS deliveries (
+    event TEXT PRIMARY KEY, body BLOB NOT NULL, timestamp TEXT NOT NULL, signature TEXT NOT NULL
 );
 -- One row per deposit: the merged snapshot last applied, as JSON.
 CREATE TABLE IF NOT EXISTS deposits (deposit TEXT PRIMARY KEY, snapshot TEXT NOT NULL);
@@ -63,6 +68,7 @@ CREATE TABLE IF NOT EXISTS balances (team TEXT PRIMARY KEY, amount INTEGER NOT N
 
 class TopupRequest(BaseModel):
     amount: int = Field(gt=0, le=10_000_000, description="US cents")
+    idempotency_key: str = Field(min_length=1, max_length=255)
 
 
 class TopupResponse(BaseModel):
@@ -95,25 +101,25 @@ def apply_deposit(db: sqlite3.Connection, deposit: Deposit) -> int:
     return change.delta
 
 
-def current_team(x_team_id: Annotated[str, Header(pattern=r"^[A-Za-z0-9._-]{1,64}$")]) -> str:
-    """Stands in for the product's session: replace it with your authentication."""
-    return x_team_id
-
-
 def create_app(
     pay: PhalaPay,
     database: str,
+    current_team: Callable[..., str],
     *,
     chain_id: int,
     asset: str,
 ) -> FastAPI:
+    """`current_team` is your authentication, as a FastAPI dependency: the signed-in team's id."""
     app = FastAPI()
 
     @contextmanager
     def transaction() -> Iterator[sqlite3.Connection]:
-        connection = sqlite3.connect(database, isolation_level="IMMEDIATE")
+        # Locks before the first read. sqlite3's own `isolation_level` would begin only at the first
+        # write, and two deliveries could both read the old snapshot and both credit it.
+        connection = sqlite3.connect(database, isolation_level=None)
         try:
             with connection:
+                connection.execute("BEGIN IMMEDIATE")
                 yield connection
         finally:
             connection.close()
@@ -125,15 +131,21 @@ def create_app(
     def create_topup(
         body: TopupRequest, team: Annotated[str, Depends(current_team)]
     ) -> TopupResponse:
-        order_id = str(uuid.uuid4())
         with transaction() as db:
             db.execute(
-                "INSERT INTO orders (id, team, amount) VALUES (?, ?, ?)",
-                (order_id, team, body.amount),
+                "INSERT OR IGNORE INTO orders (id, team, idempotency_key, amount) "
+                "VALUES (?, ?, ?, ?)",
+                (str(uuid.uuid4()), team, body.idempotency_key, body.amount),
             )
+            order_id, amount = db.execute(
+                "SELECT id, amount FROM orders WHERE team = ? AND idempotency_key = ?",
+                (team, body.idempotency_key),
+            ).fetchone()
+        if amount != body.amount:
+            raise HTTPException(400, detail={"code": "idempotency_key_reused"})
         try:
-            # The order id as the Idempotency-Key: repeating the call within 24 hours replays the
-            # same quote and client secret, for example to resume the checkout after a reload.
+            # The browser's retry finds its order, whose id is the service's Idempotency-Key: within
+            # 24 hours it replays the same quote and client secret.
             quote = pay.quotes.create(
                 client_reference_id=team,
                 amount=body.amount,
@@ -147,7 +159,7 @@ def create_app(
             # `503` (`unavailable`, or `service_restoring` after a restore) is worth a retry.
             status = error.status_code if error.status_code in (400, 409, 429, 503) else 502
             raise HTTPException(status, detail={"code": error.code}) from error
-        except httpx.HTTPError as error:
+        except TransportError as error:
             raise HTTPException(503, detail={"code": "unavailable"}) from error
         if not isinstance(quote.client_secret, str):
             raise HTTPException(502, detail={"code": "unexpected_response"})
@@ -166,25 +178,39 @@ def create_app(
         except (SignatureVerificationError, ValueError) as error:
             raise HTTPException(400) from error
 
-        if event.type.startswith("deposit."):
-            try:
-                with transaction() as db:
-                    change = apply_deposit(db, event.deposit)
-                LOG.info("%s %s: balance %+d", event.type, event.deposit.id, change)
-            except LedgerSnapshotError as error:
-                # Keep the first credit and have a person look. A 5xx would be retried forever and
-                # slow down every other delivery.
-                LOG.error("%s of %s not applied: %s", event.id, event.deposit.id, error)
+        with transaction() as db:
+            db.execute(
+                "INSERT OR IGNORE INTO deliveries VALUES (?, ?, ?, ?)",
+                (
+                    event.id,
+                    payload,
+                    request.headers["webhook-timestamp"],
+                    request.headers["webhook-signature"],
+                ),
+            )
+            # A repeated event is applied again, which changes nothing, or shows a contradiction.
+            # Any other type, also a `deposit.*` one added later, is kept and acknowledged.
+            deposit = event.data.object
+            if isinstance(deposit, Deposit):
+                try:
+                    change = apply_deposit(db, deposit)
+                    LOG.info("%s %s: balance %+d", event.type, deposit.id, change)
+                except LedgerSnapshotError as error:
+                    # Keep the first credit and have a person look. A 5xx would be retried forever
+                    # and slow down every other delivery.
+                    LOG.error("%s of %s not applied: %s", event.id, deposit.id, error)
         return {"received": True}
 
     return app
 
 
 def app_from_env() -> FastAPI:
+    """For a test run: every request is `team-42`'s. Your product passes its authentication."""
     pay = PhalaPay.from_env()
     return create_app(
         pay,
         os.environ.get("DATABASE", "topups.sqlite3"),
+        lambda: "team-42",
         chain_id=int(os.environ.get("PHALA_PAY_CHAIN_ID", "11155111")),
         asset=os.environ.get("PHALA_PAY_ASSET", "pha"),
     )

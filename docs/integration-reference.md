@@ -17,8 +17,8 @@ built from [openapi.json](../crates/topup/openapi.json); every SDK method and op
 ## Quotes
 
 - **Amounts.** `amount` is an integer in US cents. `amount_atomic` is the exact token amount to pay, in
-  base units, rounded up to four token decimals so that the payer reads a short number: show every
-  digit. The rounding is the payer's; the credit stays exactly `amount`.
+  base units, rounded up to the asset's `quote_amount_decimals` so that the payer reads a short number:
+  show exactly what is returned. The rounding is the payer's; the credit stays exactly `amount`.
 - **Price.** A quote is priced at `spot / (1 + quote_spread_bps / 10 000)`. A payment credited at the
   market (spot) price carries no spread. Network and exchange fees are the payer's.
 - **`amount` of a deposit is a valuation** in cents at the locked or spot price. Phala Pay converts
@@ -55,20 +55,21 @@ replaced before finality. `final` turns true about 15 minutes after paying on Et
 is never reversed, and only a final one is refunded. `swept` says that its tokens reached your treasury.
 
 **A deposit names a `quote` only when it completed it.** Its `price_source` is then `quote` and its
-`amount` is the quote's. Any other payment has `quote: null`, `price_source: "spot"`, and the
-`deposit_address` it reached.
+`amount` is the quote's, but it is paid only once it is `credited`. Any other payment has `quote: null`
+and the `deposit_address` it reached; its `price_source` is `spot`, or `null` when it is rejected before
+it is valued.
 
 | Payment | Outcome |
 |---|---|
-| The quoted amount, within `quote_tolerance_bps`, mined in the window | Completes the quote: `credited` at exactly its `amount`. |
+| The quoted amount, within `quote_tolerance_bps`, mined in the window | Completes the quote: `credited` at exactly its `amount`, unless screening rejects it. |
 | Too little or too much, beyond the tolerance | `credited` at spot for what arrived. The quote is not completed and later expires. Payments do not add up to one quote: offer a new quote for a shortfall. |
 | Mined after `expires_at`, before the window, or after it closed | `credited` at spot. The quote expires separately; `quote.expired` can come before or after the credit. |
 | A second payment, or one to a canceled quote's address | `credited` at spot. |
 | A listed token within its limits, without a quote | `credited` at spot. |
-| A token with a route that your payment settings do not accept | `rejected` (`asset_not_accepted`), refundable once final. The settings current when the payment is recorded decide; one that completes a quote is honored at the quote's terms. |
+| A token with a route that your payment settings do not accept | `rejected` (`asset_not_accepted`), [refundable](integration.md#refund) once final. The settings current when the payment is recorded decide; one that completes a quote is honored at the quote's terms. |
 | Worth less than your `min_amount` | `rejected` (`below_minimum`). |
 | Outside `min_deposit_atomic` to `max_deposit_atomic`, or more credit than can be represented | `rejected` (`out_of_bounds`, `out_of_range`). |
-| From a sanctioned sender | `rejected` (`sanctioned`), not refundable. |
+| From a sanctioned sender, also one that completed a quote | `rejected` (`sanctioned`), not refundable. |
 | A token without a route, a zero amount, or less than the operator's guaranteed floor | No deposit and no webhook (below). |
 | Replaced before finality: another transaction with the payer's nonce became final, or the transfer is gone at finality | `reversed`; `deposit.reversed` if you were told of the deposit. A quote it completed opens again. |
 | Left the chain, with the payer's nonce unspent | Stays `credited` and not final, since it can still be included. It counts toward your [cap](#confirmations-and-caps), and the operator is alerted. |
@@ -111,8 +112,8 @@ three hints in 24 hours, a deposit address 3 a minute and 10 a day.
 in the browser, `pay.quotes.check(id)` on the server. Only an open, unexpired quote qualifies: three
 checks in 24 hours, 15 seconds apart per address.
 
-Both answer `202` with `"status": "received"` for every request, also for an unknown object, a duplicate
-or a spent limit, and work within an operator budget per day. The answer says nothing about the payment:
+Both answer `202` with `"status": "received"`, also for an unknown object, a duplicate or a spent limit,
+and work within an operator budget per day. Only an overloaded service refuses them, with a `503`. The answer says nothing about the payment:
 keep polling, and credit from webhooks. What a hint or check misses, the scan finds.
 
 ## Confirmations and caps
@@ -322,7 +323,8 @@ Permissions of a restricted key: `account.read`, `api_keys.read`, `quotes.read`,
 `forwarders.read`. A `write` includes its `read`. No other permission can be granted.
 
 A rolled key keeps working for `expires_in` seconds, up to 7 days; `0`, the default, revokes it at once.
-A key that rolls itself needs at least 3600. The last active key of a mode cannot be revoked.
+A key that rolls itself needs at least 3600. The last secret key of a mode that does not
+expire cannot be revoked.
 
 ## Requests
 
@@ -331,8 +333,8 @@ A key that rolls itself needs at least 3600. The last active key of a mode canno
 - **Rate limits:** 100 requests a second per account in live mode and 25 in test mode. A `429` says when
   to retry in `Retry-After`.
 - **Request ids:** every response has a `Request-Id`; quote it to support.
-- **Idempotency:** every `POST` accepts an `Idempotency-Key` of up to 255 characters, kept for 24 hours
-  per account and mode. Once a request has started, its outcome is saved, an error included, and a repeat
+- **Idempotency:** every `POST` but transaction hints and checks accepts an `Idempotency-Key` of up to
+  255 characters, kept for 24 hours per account and mode. Once a request has started, its outcome is saved, an error included, and a repeat
   returns it with `Idempotent-Replayed: true`. A request that was refused before it started
   (authentication, permissions, validation, `429`, `503`) runs again. A replayed key creation has no
   `secret`.

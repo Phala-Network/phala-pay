@@ -62,7 +62,9 @@ Grant `refunds.write` only to the internal admin that requests refunds. The refe
 
 - **Planned rotation:** roll with an overlap, `pay.api_keys.roll(id, expires_in=86400)`, deploy the
   new key, and let the old one expire.
-- **Leaked key:** roll it with `expires_in=3600`, then revoke it with the new key. A key that rolls
+- **Leaked restricted key:** roll it with the offline secret key, which revokes it at once
+  (`expires_in=0`, the default). A restricted key can neither roll nor revoke a key.
+- **Leaked secret key:** roll it with `expires_in=3600`, then revoke it with the new key. A key that rolls
   itself keeps working for at least an hour. If the roll's response is lost, a retry with the same
   `Idempotency-Key` returns the new key's id without its secret: roll that new key with the old one.
 - **Every key lost, or an attacker who rolls too:** ask your operator from the recorded contact. They
@@ -293,8 +295,10 @@ return pay.checkout_params(quote)  # clientSecret, expectedAddress, apiBase
   you could not have derived. Without an SDK, do the same: see
   [address derivation](integration-reference.md#address-derivation).
 - A quote is an instruction at a locked price, not a guarantee of payment in full. **An order is paid
-  in full only when a deposit names its quote.** Every other payment to the address is credited at the
-  market price for what arrived ([payment outcomes](integration-reference.md#payment-outcomes)).
+  only when a `credited` deposit names its quote:** screening can still reject a deposit that completed
+  one. Wait until the deposit is `final` before you deliver what you cannot take back. Every other
+  payment follows the [payment outcomes](integration-reference.md#payment-outcomes), most at the market
+  price for what arrived.
 - When the customer switches token, cancel the old quote with `pay.quotes.cancel(id)` before you create
   the next, and hide its address.
 
@@ -302,7 +306,7 @@ Map a refused creation (`ApiError.code`) to your own words, never the service's 
 
 | `code` | Tell the customer |
 |---|---|
-| `amount_too_small` | The minimum top-up is `min_amount`. |
+| `amount_too_small` | The minimum top-up is `min_amount`, or the token's `min_deposit_atomic` where that is worth more. |
 | `amount_too_large` | The amount is above the maximum for one payment; split it. |
 | `exposure_cap_exceeded` | Too many unpaid quotes are open; pay one, wait, or enter a smaller amount. |
 | `paused`, `chain_frozen` | Crypto top-ups are temporarily unavailable. |
@@ -401,11 +405,16 @@ async def webhook(request: Request) -> Response:
     except SignatureVerificationError:
         return Response(status_code=400)
     with db.transaction():
-        if inbox.insert(event.id, body, request.headers) and event.type.startswith("deposit."):
-            row = deposits.lock_or_insert(event.deposit.id)  # unique; one delivery at a time
-            change = balance_delta(row.snapshot, event.deposit)
-            row.save(change.snapshot)
-            ledger.credit(event.deposit.client_reference_id, change.delta)
+        deliveries.keep(event.id, body, request.headers)  # the first of each id, whatever its type
+        if isinstance(deposit := event.data.object, Deposit):  # acknowledge any other event
+            row = deposits.lock_or_insert(deposit.id)  # before reading; one delivery at a time
+            try:
+                change = balance_delta(row.snapshot, deposit)
+            except LedgerSnapshotError as error:
+                alert(event.id, error)  # keep the first credit
+            else:
+                row.save(change.snapshot)
+                ledger.credit(deposit.client_reference_id, change.delta)
     return Response(status_code=200)  # only after the commit
 ```
 
@@ -421,13 +430,13 @@ Your receiver must:
 2. **Credit once per deposit id** (`dep_…`), under a unique index. Deliveries repeat, and can be
    concurrent.
 3. **Answer `2xx` only after the commit,** within 20 seconds. Send emails from a queue. Anything else is
-   retried, forever.
+   retried until it succeeds, except `410 Gone`, which disables the endpoint.
 4. **Refuse by holding,** never by failing the delivery (below).
 5. **Keep the first credit** when the SDK raises `LedgerSnapshotError`, for example because the same
    deposit names another amount: change nothing, answer `2xx`, and report it to the operator. Only a
    service restored from backup reprices a deposit, and only one whose delivery you did not give the
    operator.
-6. **Keep each delivery as received,** once per `webhook-id`: the raw body bytes and the three
+6. **Keep each delivery as received,** also one you do not apply, once per `webhook-id`: the raw body bytes and the three
    `webhook-*` headers, in the transaction that applies it. After a
    [restore](#after-a-service-restore), only the service's own signature proves a credit.
 
@@ -516,7 +525,9 @@ pay.refunds.mark_paid(refund.id, transaction_hash="0x…")
 
 1. **Request it.** `amount_atomic` defaults to what is not refunded yet. A pending refund reserves its
    amount. The deposit must be final, about 15 minutes after its block on Ethereum
-   (`400 deposit_not_final` before), and credited, or rejected for a reason other than `sanctioned`.
+   (`400 deposit_not_final` before). `400 deposit_not_refundable` means that it is smaller than the
+   asset's `min_refund_atomic`, sanctioned, or neither credited nor rejected. The destination is screened
+   too: `400 destination_sanctioned` needs another address, and `503 unavailable` a retry.
 2. **Agree on capacity.** The operator limits how many refunds can be in verification at once and how
    many are attached per day, across all merchants. Ask before you pay a batch. An attachment that is
    refused with `422 refund_attachment_limit_exceeded` keeps its reservation: do not pay again.
@@ -597,7 +608,7 @@ automatically.
 
 ### Watch your deliveries
 
-A failing endpoint is never disabled; it builds a backlog. Since there is no dashboard or email, poll
+Only an answer of `410 Gone` disables an endpoint; any other failure builds a backlog. Since there is no dashboard or email, poll
 `GET /v1/webhook_endpoints` from your monitoring: a growing `pending_deliveries` or an old
 `oldest_pending_at` means that your endpoint fails, and `last_attempt` has its last answer. Once it
 works, the backlog is delivered within the hour. `pay.events.list(delivery_success=False)` lists what an
@@ -637,14 +648,16 @@ operator asks you for your records since the restore point:
   `deposit_address_version`): the operator issues the same addresses again. Quote windows and prices are
   not restored; their payments are credited at the market price, unless a delivery you kept proves a
   credit.
-- **Every `deposit.*` delivery** you received, byte for byte with its three `webhook-*` headers. Each
-  proves the credit you were told of, which then stands.
+- **Every `deposit.credited`, `deposit.rejected` and `deposit.reversed` delivery** you received, byte for
+  byte with its three `webhook-*` headers. Each proves the outcome you were told of, which then stands.
+  No other type is accepted.
 
 So keep these from the start, and store a `client_secret` like a credential. What you cannot produce is
 lost with the restore: a payment to a lost address is not found, and a spot credit is valued again.
 
 After the freeze lifts, create again the keys, endpoints and refunds you made after the restore point,
-and mark those refunds paid with the same transaction. Then **send your complete payment settings**,
+and mark those refunds paid with the same transaction. Their `deposit.refunded` has a new event id and
+the same cumulative amount, so the [balance rule](#fulfill) takes nothing back twice. Then **send your complete payment settings**,
 even if unchanged. Until you do, they are `held`: nothing is quoted, and new payments wait, neither
 credited nor rejected.
 
