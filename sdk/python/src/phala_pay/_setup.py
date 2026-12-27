@@ -27,14 +27,14 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from ._client import PhalaPay
 from ._generated.models import ApiKeyObject, AttestationResponse
 from ._local_webhooks import (
-    LOCAL_KEY_VERSION,
     SEED_FILE,
     STATE_DIRECTORY,
     local_public_key,
     read_env,
 )
 from ._origin import normalize_origin
-from ._pins import AddressPins, Pins, encode_pins, key_livemode, parse_pins
+from ._pins import LOCAL_KEY_VERSION, AddressPins, Pins, encode_pins, key_livemode, parse_pins
+from ._secrets import printable
 from ._transport import Transport
 from .addresses import FORWARDER_FACTORY, FORWARDER_IMPLEMENTATION, same_address
 from .attestation import verify_attestation_binding
@@ -162,6 +162,10 @@ def _works(key: ApiKeyObject) -> bool:
     return key.status in ("active", "expiring")
 
 
+def _named(key: ApiKeyObject) -> str:
+    return printable(f"{key.id} ({key.redacted}, {key.name!r})")
+
+
 def _new_key(pay: PhalaPay, name: str, permissions: list[str] | None = None) -> str:
     created = pay.api_keys.create(name=name, permissions=permissions)
     if not isinstance(created.secret, str):  # a replay after a lost response omits it
@@ -177,7 +181,7 @@ def _revoke_replaced(pay: PhalaPay, key: str) -> list[ApiKeyObject]:
     for entry in others:
         if own.name == REPLACES + entry.id:
             pay.api_keys.revoke(entry.id)
-            print(f"Replaced and revoked {entry.id} ({entry.redacted}).")
+            print(f"Replaced and revoked {_named(entry)}.")
     return [entry for entry in others if own.name != REPLACES + entry.id]
 
 
@@ -455,7 +459,7 @@ Your decision: that each treasury is yours. The service accepted its signature.
 
 Move {admin_file} offline: it controls keys, treasuries and settings.""")
     for entry in others:
-        print(f"Review: another secret key works, {entry.id} ({entry.redacted}, {entry.name!r}).")
+        print(f"Review: another secret key works, {_named(entry)}.")
     folder, name = str(args.env_file.parent), args.env_file.name
     if (
         shutil.which("git")

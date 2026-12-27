@@ -7,6 +7,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from ._generated.models import AccountObject, Deposit, DepositAddress, Quote
+from ._generated.types import Unset
 from ._pins import AddressPins
 from .addresses import deposit_address, same_address
 from .errors import AddressMismatchError, ResponseValidationError
@@ -70,7 +71,7 @@ class Trust:
             raise ResponseValidationError("response mode does not match client")
         kind, status = fields.get("object"), fields.get("status")
         account = fields.get("id" if kind == "account" else "account")
-        if isinstance(account, str) and account != self.pins.account:
+        if account is not None and account != self.pins.account:
             raise ResponseValidationError("response account does not match pins")
         payable: type[Quote | DepositAddress]
         if kind == "quote" and status == "open":
@@ -97,6 +98,8 @@ class Trust:
     def _verify_deposit_address(self, address: DepositAddress) -> None:
         if not address.networks:
             raise AddressMismatchError("active deposit address has no networks")
+        if not isinstance(address.address, str | Unset | None):
+            raise TypeError("address")
         chains: set[int] = set()
         for network in address.networks:
             if network.chain_id in chains:

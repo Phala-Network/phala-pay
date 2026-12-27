@@ -17,6 +17,11 @@ def redact(value: str) -> str:
     return _PATTERN.sub("[REDACTED]", value)
 
 
+def printable(value: object) -> str:
+    """Text for a terminal: control characters escaped, so that nothing received can drive it."""
+    return "".join(c if c.isprintable() else ascii(c)[1:-1] for c in str(value))
+
+
 class Secret(str):
     def __repr__(self) -> str:
         return "'[REDACTED]'"

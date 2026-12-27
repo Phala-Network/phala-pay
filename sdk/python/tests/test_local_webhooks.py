@@ -7,7 +7,8 @@ import json
 import sqlite3
 import sys
 import time
-from collections.abc import Callable
+import uuid
+from collections.abc import Callable, Iterator
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
@@ -18,15 +19,23 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from fastapi.testclient import TestClient
 
-from phala_pay import PhalaPay, Pins, encode_pins, sign_webhook
+from phala_pay import (
+    PhalaPay,
+    Pins,
+    encode_pins,
+    sign_webhook,
+    verify_webhook,
+)
 from phala_pay.__main__ import main
 from phala_pay._local_webhooks import (
-    LOCAL_KEY_VERSION,
     TRIGGERS,
     deposit_event,
     local_public_key,
 )
+from phala_pay._pins import LOCAL_KEY_VERSION
 from phala_pay._transport import Transport
+from phala_pay.addresses import DEPOSIT_NAMESPACE
+from phala_pay.errors import SignatureError
 from phala_pay.models import Quote
 
 from ._support import EPOCH, FIXTURES, KEY, QUOTE_ID, _delivery, _quote, load, pins, valid_key
@@ -54,7 +63,9 @@ class World:
         self.service: list[httpx.Request] = []
         self.received: list[httpx.Request] = []
         self.answer: Callable[[httpx.Request], httpx.Response] = lambda _: httpx.Response(204)
-        self.polls: list[list[dict[str, Any]] | Exception] = []
+        self.polls: list[list[dict[str, Any]] | Exception | httpx.Response] = []
+        self.account = pins().account  # the one the key belongs to
+        self.quote: dict[str, object] = {}
         self.configure(KEY, local_pins())
 
     def configure(self, key: str, trust: Pins, seed: str = LOCAL_SEED.hex()) -> None:
@@ -73,13 +84,20 @@ class World:
             page = self.polls.pop(0)
             if isinstance(page, Exception):
                 raise page
+            if isinstance(page, httpx.Response):
+                return page
             return httpx.Response(
                 200, json={"object": "list", "url": "u", "has_more": False, "data": page}
             )
-        return httpx.Response(200, json=_quote(id=request.url.path.rpartition("/")[2]))
+        if request.url.path == "/v1/account":
+            account = {"id": self.account, "object": "account", "livemode": False, "name": "n"}
+            state = {"charges_enabled": True, "paused_scopes": [], "webhook_keys": []}
+            return httpx.Response(200, json={**account, **state, "created": 1})
+        quote = _quote(id=request.url.path.rpartition("/")[2], **self.quote)
+        return httpx.Response(200, json=quote)
 
-    def run(self, *argv: str) -> int:
-        return main([*argv, "--forward-to", URL, "--env-file", str(self.directory / ".env")])
+    def run(self, *argv: str, url: str = URL) -> int:
+        return main([*argv, "--forward-to", url, "--env-file", str(self.directory / ".env")])
 
 
 @pytest.fixture
@@ -145,14 +163,14 @@ def test_check_passes_the_example_and_fails_a_receiver_that_skips_verification(
     assert balance() == 2500
     world.answer = lambda _: httpx.Response(200)
     assert world.run(*command) == 1
-    assert capsys.readouterr().out.count("expected 4xx") == 2
+    assert capsys.readouterr().out.count("expected 400") == 2
 
 
 @pytest.mark.parametrize("command", [("listen",), ("trigger", "deposit.credited", "--quote", "q")])
 def test_live_mode_and_an_unpinned_local_key_are_refused_before_any_request(
     world: World, command: tuple[str, ...], capsys: pytest.CaptureFixture[str]
 ) -> None:
-    live, live_pins = valid_key(live=True), local_pins(livemode=True)
+    live, live_pins = valid_key(live=True), replace(pins(), livemode=True)
     for key, trust, seed in (
         (live, live_pins, LOCAL_SEED.hex()),
         (live, local_pins(), LOCAL_SEED.hex()),
@@ -200,7 +218,9 @@ def test_listen_outlives_an_unreachable_service_and_receiver(
     world: World, capsys: pytest.CaptureFixture[str]
 ) -> None:
     event = listed("deposit.credited", 1, int(time.time()))
-    unreachable: list[list[dict[str, Any]] | Exception] = [httpx.ConnectError("down")] * 4
+    unreachable: list[list[dict[str, Any]] | Exception | httpx.Response] = [
+        httpx.ConnectError("down")
+    ] * 4
     world.polls = [*unreachable, [event], [event]]
     world.answer = lambda _: httpx.Response(500)
     assert world.run("listen") == 130
@@ -208,6 +228,106 @@ def test_listen_outlives_an_unreachable_service_and_receiver(
     captured = capsys.readouterr()
     assert "trying again" in captured.err
     assert captured.out.count("<-- 500") == 1
+
+
+def test_trigger_refuses_pins_of_another_account_than_the_key(world: World) -> None:
+    world.account, world.quote = "acct_" + "0b" * 16, {"status": "expired"}
+    assert world.run("trigger", "deposit.credited", "--quote", QUOTE_ID) == 1
+    assert world.received == []
+
+
+def verify(request: httpx.Request, *, signature: bool = True, account: bool = True) -> int:
+    sent = json.loads(request.content)
+    if account and sent["account"] != pins().account:
+        return 400
+    try:
+        if signature:
+            verify_webhook(
+                request.headers,
+                request.content,
+                LOCAL_KEY.public_key(),
+                expected_account=sent["account"],
+                expected_livemode=False,
+            )
+    except SignatureError:
+        return 400
+    return 204
+
+
+@pytest.mark.parametrize(
+    ("receiver", "unexpected"),
+    [
+        (verify, []),
+        (partial(verify, signature=False), ["foreign signature"]),
+        (partial(verify, account=False), ["other account"]),
+    ],
+)
+def test_check_names_the_one_verification_a_receiver_skips(
+    world: World,
+    capsys: pytest.CaptureFixture[str],
+    receiver: Callable[[httpx.Request], int],
+    unexpected: list[str],
+) -> None:
+    world.answer = lambda sent: httpx.Response(receiver(sent))
+    command = ("trigger", "deposit.credited", "--quote", QUOTE_ID, "--check")
+    assert world.run(*command) == bool(unexpected)
+    lines = capsys.readouterr().out.splitlines()
+    assert len(lines) == 4
+    assert [line for line in lines if "expected 400" in line] == [
+        line for line in lines if any(case in line for case in unexpected)
+    ]
+
+
+def test_check_takes_a_rate_limit_for_no_refusal(world: World) -> None:
+    world.answer = lambda _: httpx.Response(204 if len(world.received) <= 2 else 429)
+    assert world.run("trigger", "deposit.credited", "--quote", QUOTE_ID, "--check") == 1
+
+
+def test_a_triggered_refund_is_what_the_service_would_send(world: World) -> None:
+    # 100 cents for 101 units: half is 50 units, whose share is 49.5 cents, rounded down.
+    world.quote = {"amount": 100, "amount_atomic": "101"}
+    assert world.run("trigger", "deposit.refunded", "--quote", QUOTE_ID) == 0
+    event = json.loads(world.received[0].content)
+    deposit = event["data"]["object"]
+    assert (deposit["amount_refunded_atomic"], deposit["amount_refunded"]) == ("50", 49)
+    # Its id derives from the refund, not from the deposit.
+    of_deposit = f"deposit.refunded:{uuid.UUID(deposit['id'].removeprefix('dep_'))}"
+    assert event["id"] != "evt_" + uuid.uuid5(DEPOSIT_NAMESPACE, of_deposit).hex
+
+    for too_small in ({"amount": 1}, {"amount_atomic": "1"}):
+        world.quote = dict(too_small)
+        assert world.run("trigger", "deposit.refunded", "--quote", QUOTE_ID) == 1
+    assert len(world.received) == 1
+
+
+def test_output_hides_the_urls_secrets_and_escapes_control_characters(
+    world: World, capsys: pytest.CaptureFixture[str]
+) -> None:
+    world.polls = [[listed("new.\x1b[2Jtype", 1, int(time.time()))]]
+    url = "http://user:hunter2@localhost:3000/hook?token=s3cret#part"
+    assert world.run("listen", url=url) == 130
+    assert str(world.received[0].url).startswith("http://user:hunter2@localhost:3000/hook?token")
+    failure = {"error": {"code": "invalid", "message": "no\x1b]0;title\x07\u009b"}}
+    world.polls = [httpx.Response(400, json=failure)]
+    assert world.run("listen", url=url) == 1
+    captured = capsys.readouterr()
+    assert "to http://localhost:3000/hook\n" in captured.out
+    assert "\\x1b[2J" in captured.out
+    assert "\\x1b]0;title" in captured.err
+    output = captured.out + captured.err
+    assert all(char.isprintable() or char == "\n" for char in output)
+    assert not [secret for secret in ("user", "hunter2", "token", "part") if secret in output]
+
+
+def test_listen_never_reads_a_response_body(world: World) -> None:
+    class Endless(httpx.SyncByteStream):
+        def __iter__(self) -> Iterator[bytes]:
+            raise AssertionError("read")
+
+    world.polls = [[listed("deposit.credited", 1, int(time.time()))]]
+    world.answer = lambda _: httpx.Response(200, stream=Endless())
+    assert world.run("listen") == 130
+    assert len(world.received) == 1
 
 
 def fixture() -> dict[str, Any]:

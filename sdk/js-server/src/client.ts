@@ -143,7 +143,7 @@ export class PhalaPay {
     if (!isRecord(value)) return;
     if (
       Object.hasOwn(value, "account") &&
-      typeof value["account"] === "string" &&
+      value["account"] != null &&
       value["account"] !== this.pins.account
     )
       throw new ResponseValidationError("Response account differs from pins");

@@ -15,7 +15,7 @@ from typing import NoReturn
 import httpx
 
 from ._local_webhooks import TRIGGERS, listen, open_test_client, trigger
-from ._secrets import redact
+from ._secrets import printable, redact
 from ._setup import setup
 from .errors import PhalaPayError
 from .signing import RequestSigner
@@ -60,8 +60,8 @@ development tool, not a delivery system.
 
 TRIGGER = f"""\
 Sends your server one signed event of a deposit that would pay the quote, so you can test
-crediting without coins. It reads the quote (permission quotes.read, which quotes.write implies)
-and writes nothing to the service.
+crediting without coins. It reads the account and the quote (permissions account.read, and
+quotes.read, which quotes.write implies) and writes nothing to the service.
 
 deposit.credited credits the quote's amount, deposit.refunded takes half of it back, and
 deposit.reversed all of it. All three describe one deposit, and the same command sends the same
@@ -73,7 +73,9 @@ paying the quote is a second deposit, which credits again.
 
 {LOCAL_WEBHOOKS}
 
-Exits 0 when your server accepts the event, or passes every case of --check, else 1."""
+--check compares your server's answers to four requests, and does not prove that it is correct:
+look at your ledger too. Exits 0 when your server accepts the event, or answers every request of
+--check as expected, else 1."""
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -90,10 +92,12 @@ def main(argv: list[str] | None = None) -> int:
                     pay, key, args.forward_to, args.type, args.quote, http=http, check=args.check
                 )
                 return 0 if passed else 1
-            print(f"Forwarding test events of {pay.pins.account} to {args.forward_to}", flush=True)
+            url = httpx.URL(args.forward_to)  # it may hold a password or a token
+            url = url.copy_with(username=None, password=None, query=None, fragment=None)
+            print(f"Forwarding test events of {pay.pins.account} to {printable(url)}", flush=True)
             listen(pay, key, args.forward_to, args.events, http=http)
     except (PhalaPayError, OSError) as error:
-        print(f"phala-pay: {error}", file=sys.stderr)
+        print(f"phala-pay: {printable(error)}", file=sys.stderr)
         return 1
     except KeyboardInterrupt:
         return 130
@@ -103,7 +107,9 @@ def main(argv: list[str] | None = None) -> int:
 class _Parser(argparse.ArgumentParser):
     def error(self, message: str) -> NoReturn:
         self.print_usage(sys.stderr)
-        self.exit(1, f"{self.prog}: {redact(message)}\n")  # 2 is `setup`'s "a person must act"
+        self.exit(
+            1, f"{self.prog}: {printable(redact(message))}\n"
+        )  # 2 is `setup`'s "a person must act"
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -177,7 +183,7 @@ def _parser() -> argparse.ArgumentParser:
         "--check",
         action="store_true",
         help="also send it twice, signed by a foreign key, and as another account's event, and "
-        "require 2xx, 2xx, 4xx, 4xx",
+        "require 2xx, 2xx, 400, 400",
     )
     for local in (listening, triggering):
         local.add_argument(

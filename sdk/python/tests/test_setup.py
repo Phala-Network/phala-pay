@@ -19,7 +19,8 @@ import pytest
 
 from phala_pay import PhalaPay, _setup, parse_pins
 from phala_pay.__main__ import main
-from phala_pay._local_webhooks import LOCAL_KEY_VERSION, open_test_client, read_env
+from phala_pay._local_webhooks import open_test_client, read_env
+from phala_pay._pins import LOCAL_KEY_VERSION
 from phala_pay.addresses import FORWARDER_FACTORY, FORWARDER_IMPLEMENTATION, same_address
 from phala_pay.attestation import attestation_report_data
 
@@ -461,6 +462,16 @@ def test_a_secret_key_given_as_an_argument_is_not_repeated(world: World) -> None
         with pytest.raises(SystemExit) as stopped:
             world.run(*argv)
         assert stopped.value.code == 1
+
+
+def test_another_secret_key_is_listed_for_review_and_kept(world: World) -> None:
+    other = world.issue("theirs\x1b[2J", None)
+    world.secrets[other]["id"] += "\x1b[2J"
+    code, output = world.run(*IDENTITY)
+    assert code == 0
+    assert "Review: another secret key works, key_" in output
+    assert "\x1b" not in output
+    assert world.secrets[other]["status"] == "active"
 
 
 def test_the_forwarder_constants_are_the_deployed_pair() -> None:

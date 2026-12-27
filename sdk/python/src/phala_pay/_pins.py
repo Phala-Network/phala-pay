@@ -17,6 +17,9 @@ from .errors import ConfigurationError
 
 MAX_CHAIN = 2**53 - 1
 MAX_BYTES = 16 * 1024
+# The version of the key that `listen` and `trigger` sign with, held by test pins only. The service,
+# whose versions count up from 1, never reaches it.
+LOCAL_KEY_VERSION = 2**32 - 1
 
 
 class PinsError(ConfigurationError):
@@ -75,6 +78,8 @@ class Pins(AddressPins):
         for version, key in self.webhook_keys:
             if type(version) is not int or not 1 <= version <= 2**32 - 1 or version in versions:
                 raise PinsError("invalid webhook key version")
+            if self.livemode and version == LOCAL_KEY_VERSION:
+                raise PinsError("live pins cannot hold a local test key")
             if not isinstance(key, str) or not key.startswith("whpk_"):
                 raise PinsError("invalid webhook public key")
             try:
