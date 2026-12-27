@@ -48,6 +48,13 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
   due after it, and treasuries that cannot be screened no longer keep others from their daily
   screening or from a new sanctions list.
 - A frozen chain no longer stops the custody check of the other chains.
+- A refund whose transaction was replaced by one that also pays it, such as a wallet's speed-up, is
+  `succeeded` with the replacement as its `transaction_hash`. It was `failed` with
+  `transaction_dropped`, which released the amount for a second refund although the customer was
+  paid. Repeating `mark_paid` with the original hash still returns the refund.
+- A refund is no longer `failed` with `transfer_already_used` because another pending refund names
+  its transfer's log. It waits until that refund ends, and fails only if that refund succeeds.
+- A deposit's `amount_refunded` is exact for token amounts near the 256-bit limit. It was too low.
 
 ### Python SDK (`phala-pay`)
 

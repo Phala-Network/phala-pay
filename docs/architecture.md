@@ -1369,7 +1369,8 @@ pays the refund from and attaches with `mark_paid`. At `finalized`, both provide
 `Transfer` of the deposit's token from that treasury to the destination for exactly the amount, in
 a log no other refund holds, named by its position in the receipt (`receipt_log_index`, which
 survives the transaction's re-inclusion, as a deposit's identity does); then `succeeded` and
-`deposit.refunded`. Agreed finalized evidence of a failed transaction or mismatched payout
+`deposit.refunded`. A log only another pending refund names is not used yet: the refund waits until
+that one ends. Agreed finalized evidence of a failed transaction or mismatched payout
 instead marks it `failed` with `failure_reason` and releases the reservation. Once `mark_paid`
 attaches a transaction, the refund cannot be canceled: it may still be mined and remains pending
 and reserved while missing, provisional or disputed. Twenty-four hours without an observed
@@ -1385,13 +1386,16 @@ Use a fresh `Idempotency-Key` for the deliberate renewal. If providers have evic
 before its origin was captured, include optional `original_signed_transaction` with the
 candidate: Alloy decodes the signed EIP-2718 envelope, checks its keccak256 against the original
 hash, and recovers its sender/nonce locally. Legacy and EIP-2930/1559/4844/7702 are supported.
-Only the recovered fields are stored and audited; an already agreed origin is preserved. This
-adds no RPC and does not renew candidate attempts. Only identical
-finalized replacement receipts on both providers, at or below the agreed checkpoint, with both
-replacement origins equal to the original's verified sender and nonce, resolve it as
-`failed` / `transaction_dropped`. Unknown origins, absence and disagreements keep the reservation;
-there is no nonce inference (including EIP-7702 authorization nonce changes). Historical failed
-refunds may still carry `transaction_not_found`.
+Only the recovered fields are stored and audited; an already agreed origin is preserved. This adds
+no RPC and does not renew candidate attempts. Only identical finalized replacement receipts on both
+providers, at or below the agreed checkpoint, with both replacement origins equal to the original's
+verified sender and nonce, resolve it. A replacement whose transfer pays the refund (a wallet's
+speed-up; any matching log counts, since a named log is the original's) makes it `succeeded` with
+the replacement as its `transaction_hash`; the evidence keeps the original hash, and repeating
+`mark_paid` with either is a no-op. One that does not pay it makes it `failed` /
+`transaction_dropped`. Unknown origins, absence and disagreements keep the reservation; there is no
+nonce inference (including EIP-7702 authorization nonce changes). Historical failed refunds may
+still carry `transaction_not_found`.
 
 Refund verification persists its phase and due time before RPC, so restart causes no catch-up
 burst. Phase A uses `eth_getTransactionReceipt` as a scheduling hint: read at 0, 1, 2, 5,

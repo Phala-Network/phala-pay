@@ -135,10 +135,6 @@ impl ChainReader for ScriptedChain {
             })),
         })
     }
-
-    async fn nonce_at(&self, _account: Address, _block: u64) -> Result<u64, ChainError> {
-        Ok(0)
-    }
 }
 
 async fn insert(pool: &sqlx::PgPool, address_id: Uuid, index: u64, block: u64) -> Result<Uuid> {

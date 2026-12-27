@@ -682,7 +682,9 @@ export interface paths {
          *     idempotent no-ops. After both, an explicit re-POST renews that candidate (or supplies another)
          *     at most once per 24 hours per attachment; never automatically. Only identical
          *     finalized replacement receipts on both providers and the original's verified sender and
-         *     nonce prove `transaction_dropped`; missing receipts and account nonce changes never suffice.
+         *     nonce prove a replacement; missing receipts and account nonce changes never suffice. A
+         *     replacement that pays the refund makes it `succeeded` and becomes its `transaction_hash`;
+         *     repeating the original stays a no-op. Any other makes it `failed` with `transaction_dropped`.
          *     If providers have forgotten the original, supply `original_signed_transaction` alongside
          *     the candidate. Its hash must equal `transaction_hash`; local signature recovery supplies the
          *     original sender/nonce only when they were not already captured from both providers. Raw
@@ -3467,8 +3469,9 @@ export interface components {
              * @description Why the refund failed: `transaction_failed`, `transfer_not_found`, `sender_mismatch`,
              *     `destination_mismatch`, `amount_mismatch`, or `transfer_already_used`.
              *     `transaction_dropped` requires a distinct replacement finalized on both providers with
-             *     the original transaction's dual-verified sender and nonce. Historical refunds may retain
-             *     `transaction_not_found`; missing transactions remain pending and alert after 24 hours.
+             *     the original transaction's dual-verified sender and nonce, which does not pay the refund.
+             *     Historical refunds may retain `transaction_not_found`; missing transactions remain pending
+             *     and alert after 24 hours.
              *     New values may be added.
              */
             readonly failure_reason?: string | null;
@@ -3499,7 +3502,10 @@ export interface components {
              *     `failed`.
              */
             readonly status: string;
-            /** @description The attached refund transaction, once marked paid. */
+            /**
+             * @description The attached refund transaction, once marked paid; the finalized replacement of it, if that
+             *     paid the refund.
+             */
             readonly transaction_hash?: string | null;
             /**
              * @description The treasury the refund must be paid from: the one the deposit's address pays, which may

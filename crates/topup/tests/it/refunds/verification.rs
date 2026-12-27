@@ -362,60 +362,118 @@ async fn a_deposit_address_refund_is_paid_from_that_networks_own_treasury() -> R
     .await
 }
 
+/// Two pending refunds attached to [`REFUND_TX`]: the first, of `amount`, names log 7, and the
+/// second, of 100, names none.
+async fn rivals(pool: &PgPool, amount: u64) -> Result<(Seller, String, String)> {
+    let merchant = Seller::open(pool).await?;
+    let first_deposit = merchant.rejected_deposit(amount).await?;
+    let second_deposit = merchant.rejected_deposit(100).await?;
+    let first = merchant.refund(first_deposit, &amount.to_string()).await?;
+    let second = merchant.refund(second_deposit, "100").await?;
+    let named = json!({"transaction_hash": REFUND_TX, "receipt_log_index": 7});
+    merchant
+        .api
+        .post(&format!("/v1/refunds/{first}/mark_paid"), &named)
+        .await?
+        .ok()?;
+    age_attachment(pool, &first).await?;
+    // Naming a log another refund holds is refused at once.
+    merchant
+        .api
+        .post(&format!("/v1/refunds/{second}/mark_paid"), &named)
+        .await?
+        .refused(StatusCode::BAD_REQUEST, "transfer_already_used")?;
+    merchant.mark_paid(&second, REFUND_TX).await?.ok()?;
+    Ok((merchant, first, second))
+}
+
+/// One verification pass of the refund `id` alone, in which both providers return `receipt`.
+async fn verify_only(pool: &PgPool, id: &str, receipt: RefundReceipt) -> Result<Verification> {
+    sql::execute_for(
+        pool,
+        "UPDATE refunds SET observed_block = 0, \
+         next_check_at = now() + CASE WHEN id = $1 THEN interval '0' ELSE interval '1 day' END \
+         WHERE status = 'pending'",
+        refund_id(id)?,
+    )
+    .await?;
+    let worker = test_worker(pool, vec![receipt.clone()], vec![receipt]);
+    Ok(worker.inner.check_once().await?)
+}
+
 #[tokio::test]
 async fn a_transfer_log_pays_only_one_refund() -> Result<()> {
+    for named_first in [true, false] {
+        support::with_database(async |database| {
+            let pool = &database.app_pool;
+            let (merchant, first, second) = rivals(pool, 100).await?;
+            let paying = payment(FIXTURE_TREASURY, 100, 7);
+            if !named_first {
+                // The only log that pays it is named by a refund still pending: it waits.
+                ensure!(verify_only(pool, &second, paying.clone()).await? == Verification::Waiting);
+            }
+            ensure!(verify_only(pool, &first, paying.clone()).await? == Verification::Succeeded);
+            ensure!(verify_only(pool, &second, paying).await? == Verification::Failed);
+            let refund = merchant.get(&first).await?.ok()?;
+            ensure!(
+                refund["status"] == "succeeded" && refund["receipt_log_index"] == 7,
+                "{refund}"
+            );
+            let refund = merchant.get(&second).await?.ok()?;
+            ensure!(refund["status"] == "failed", "{refund}");
+            ensure!(
+                refund["failure_reason"] == "transfer_already_used",
+                "{refund}"
+            );
+            Ok(())
+        })
+        .await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_log_a_pending_refund_names_wrongly_still_pays_the_refund_it_matches() -> Result<()> {
+    for named_first in [true, false] {
+        support::with_database(async |database| {
+            let pool = &database.app_pool;
+            // Log 7 pays 100, so the refund of 50 that names it fails.
+            let (merchant, first, second) = rivals(pool, 50).await?;
+            let paying = payment(FIXTURE_TREASURY, 100, 7);
+            if !named_first {
+                ensure!(verify_only(pool, &second, paying.clone()).await? == Verification::Waiting);
+                let retried: bool = sql::value_for(
+                    pool,
+                    "SELECT status = 'pending' AND next_check_at <= now() + interval '1 hour' \
+                     FROM refunds WHERE id = $1",
+                    refund_id(&second)?,
+                )
+                .await?;
+                ensure!(retried, "the refund is not checked again");
+            }
+            ensure!(verify_only(pool, &first, paying.clone()).await? == Verification::Failed);
+            ensure!(verify_only(pool, &second, paying).await? == Verification::Succeeded);
+            let refund = merchant.get(&first).await?.ok()?;
+            ensure!(refund["failure_reason"] == "amount_mismatch", "{refund}");
+            let refund = merchant.get(&second).await?.ok()?;
+            ensure!(refund["receipt_log_index"] == 7, "{refund}");
+            Ok(())
+        })
+        .await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_free_log_pays_a_refund_before_one_a_pending_refund_names() -> Result<()> {
     support::with_database(async |database| {
         let pool = &database.app_pool;
-        let merchant = Seller::open(pool).await?;
-        let first_deposit = merchant.rejected_deposit(100).await?;
-        let second_deposit = merchant.rejected_deposit(100).await?;
-        let first = merchant.refund(first_deposit, "100").await?;
-        let second = merchant.refund(second_deposit, "100").await?;
-
-        merchant
-            .api
-            .post(
-                &format!("/v1/refunds/{first}/mark_paid"),
-                &json!({"transaction_hash": REFUND_TX, "receipt_log_index": 7}),
-            )
-            .await?
-            .ok()?;
-        age_attachment(pool, &first).await?;
-        // Naming a log another refund holds is refused at once.
-        merchant
-            .api
-            .post(
-                &format!("/v1/refunds/{second}/mark_paid"),
-                &json!({"transaction_hash": REFUND_TX, "receipt_log_index": 7}),
-            )
-            .await?
-            .refused(StatusCode::BAD_REQUEST, "transfer_already_used")?;
-        // Without a log the transaction is accepted, and verification finds its only log taken.
-        merchant.mark_paid(&second, REFUND_TX).await?.ok()?;
-
-        let paying = payment(FIXTURE_TREASURY, 100, 7);
-        let worker = test_worker(
-            pool,
-            vec![paying.clone(), paying.clone()],
-            vec![paying.clone(), paying],
-        );
-        let mut outcomes = vec![worker.check_once().await?, worker.check_once().await?];
-        outcomes.sort_by_key(|outcome| format!("{outcome:?}"));
-        ensure!(
-            outcomes == [Verification::Failed, Verification::Succeeded],
-            "{outcomes:?}"
-        );
-        let refund = merchant.get(&first).await?.ok()?;
-        ensure!(
-            refund["status"] == "succeeded" && refund["receipt_log_index"] == 7,
-            "{refund}"
-        );
+        let (merchant, _, second) = rivals(pool, 100).await?;
+        let transfers = [7, 9].map(|log| transfer(FIXTURE_TREASURY, REFUND_DESTINATION, 100, log));
+        let batch = finalized(transfers.to_vec());
+        ensure!(verify_only(pool, &second, batch).await? == Verification::Succeeded);
         let refund = merchant.get(&second).await?.ok()?;
-        ensure!(refund["status"] == "failed", "{refund}");
-        ensure!(
-            refund["failure_reason"] == "transfer_already_used",
-            "{refund}"
-        );
+        ensure!(refund["receipt_log_index"] == 9, "{refund}");
         Ok(())
     })
     .await

@@ -908,7 +908,6 @@ async fn every_reader_request_times_out_instead_of_hanging() {
                 .await
                 .map(drop),
             reader.receipt_transfer(B256::ZERO, 0).await.map(drop),
-            reader.nonce_at(address, 1).await.map(drop),
         ]
     };
     let results = timeout(Duration::from_secs(10), reads)

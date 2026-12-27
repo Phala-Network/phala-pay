@@ -64,10 +64,6 @@ impl ChainReader for MockChain {
         }))
     }
 
-    async fn nonce_at(&self, _account: Address, _block: u64) -> Result<u64, ChainError> {
-        panic!("the confirm step never reads nonces")
-    }
-
     async fn transfer_logs_to(
         &self,
         _addresses: &[Address],

@@ -1292,10 +1292,6 @@ impl ChainReader for UnreachableReader {
     ) -> Result<topup_adapters::chain::evm::ReceiptLookup, ChainError> {
         Err(ChainError::Rpc("unreachable"))
     }
-
-    async fn nonce_at(&self, _account: Address, _block: u64) -> Result<u64, ChainError> {
-        Err(ChainError::Rpc("unreachable"))
-    }
 }
 
 #[tokio::test]

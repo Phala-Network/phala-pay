@@ -1249,10 +1249,6 @@ impl ChainReader for ConfirmChain {
                 transfer: Some(Box::new(log)),
             }))
     }
-
-    async fn nonce_at(&self, _account: Address, _block: u64) -> Result<u64, ChainError> {
-        panic!("the confirm step never reads nonces")
-    }
 }
 
 struct FixedPrice(Observation);

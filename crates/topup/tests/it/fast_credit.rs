@@ -1407,10 +1407,6 @@ impl ChainReader for LaggingReader {
             .receipt_transfer(tx_hash, receipt_log_index)
             .await
     }
-
-    async fn nonce_at(&self, account: Address, block: u64) -> Result<u64, ChainError> {
-        self.inner.nonce_at(account, block).await
-    }
 }
 
 #[tokio::test]
