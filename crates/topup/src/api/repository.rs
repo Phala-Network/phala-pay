@@ -8,16 +8,14 @@ pub mod accounts;
 pub mod daily_report;
 pub mod refunds;
 
-use std::collections::BTreeSet;
-
 use chrono::{DateTime, Utc};
-use serde_json::Value;
 use sqlx::{FromRow, PgPool, Postgres};
 use topup_adapters::http_signature::MAX_CLOCK_SKEW_SECONDS;
 use uuid::Uuid;
 
 use crate::audit::{self, Actor};
 use crate::db::Customer;
+use crate::pause::updated_scopes;
 use crate::routes::RouteSet;
 use crate::tenancy::Scope;
 
@@ -101,7 +99,7 @@ pub async fn find_customer(
     scope: Scope,
     client_reference_id: &str,
 ) -> Result<Option<Customer>, ApiError> {
-    let row = sqlx::query_as::<_, CustomerRow>(
+    Ok(sqlx::query_as(
         r#"
         SELECT id, account_id, livemode, client_reference_id, paused_scopes
         FROM customers
@@ -112,8 +110,7 @@ pub async fn find_customer(
     .bind(scope.livemode())
     .bind(client_reference_id)
     .fetch_optional(pool)
-    .await?;
-    Ok(row.map(Into::into))
+    .await?)
 }
 
 /// A deposit's account, mode, and internals with its transitions and events, for the operator:
@@ -139,7 +136,7 @@ pub async fn admin_deposit(
     let Some(row) = row else {
         return Ok(None);
     };
-    let transitions = sqlx::query_as::<_, DepositTransitionRow>(
+    let transitions = sqlx::query_as::<_, DepositTransition>(
         r#"
         SELECT id, from_state, to_state, attempt, evidence, created_at
         FROM transitions
@@ -184,7 +181,7 @@ pub async fn admin_deposit(
         final_at: row.final_at,
         price_scaled: row.price_scaled,
         updated_at: row.updated_at,
-        transitions: transitions.into_iter().map(Into::into).collect(),
+        transitions,
         events: events.into_iter().map(Into::into).collect(),
     };
     Ok(Some((Scope::new(row.account_id, row.livemode), admin)))
@@ -336,7 +333,7 @@ pub async fn mutate_customer_scopes(
             .bind(customer.id)
             .fetch_one(&mut *transaction)
             .await?;
-    let updated = updated_scopes(current, requested, pause);
+    let updated = updated_scopes(&current, requested, pause);
     sqlx::query("UPDATE customers SET paused_scopes = $2 WHERE id = $1")
         .bind(customer.id)
         .bind(&updated)
@@ -374,7 +371,7 @@ pub async fn mutate_route_scopes(
             .bind(route)
             .fetch_one(&mut *transaction)
             .await?;
-    let updated = updated_scopes(current, requested, pause);
+    let updated = updated_scopes(&current, requested, pause);
     sqlx::query("UPDATE route_pauses SET paused_scopes = $2 WHERE route = $1")
         .bind(route)
         .bind(&updated)
@@ -404,27 +401,6 @@ pub async fn route_paused_scopes(pool: &PgPool, route: &str) -> Result<Vec<Strin
 }
 
 #[derive(FromRow)]
-struct CustomerRow {
-    id: Uuid,
-    account_id: Uuid,
-    livemode: bool,
-    client_reference_id: String,
-    paused_scopes: Vec<String>,
-}
-
-impl From<CustomerRow> for Customer {
-    fn from(row: CustomerRow) -> Self {
-        Self {
-            id: row.id,
-            account_id: row.account_id,
-            livemode: row.livemode,
-            client_reference_id: row.client_reference_id,
-            paused_scopes: row.paused_scopes,
-        }
-    }
-}
-
-#[derive(FromRow)]
 struct DepositAdminRow {
     account_id: Uuid,
     livemode: bool,
@@ -439,29 +415,6 @@ struct DepositAdminRow {
     updated_at: DateTime<Utc>,
     settings_revision_id: Option<Uuid>,
     settings_hold_id: Option<Uuid>,
-}
-
-#[derive(FromRow)]
-struct DepositTransitionRow {
-    id: Uuid,
-    from_state: String,
-    to_state: String,
-    attempt: i32,
-    evidence: Value,
-    created_at: DateTime<Utc>,
-}
-
-impl From<DepositTransitionRow> for DepositTransition {
-    fn from(row: DepositTransitionRow) -> Self {
-        Self {
-            id: row.id,
-            from_state: row.from_state,
-            to_state: row.to_state,
-            attempt: row.attempt,
-            evidence: row.evidence,
-            created_at: row.created_at,
-        }
-    }
 }
 
 #[derive(FromRow)]
@@ -512,18 +465,6 @@ impl TryFrom<ReconciliationBlockRow> for ReconciliationBlockReport {
 
 fn count_u64(value: i64) -> Result<u64, ApiError> {
     u64::try_from(value).map_err(|_| ApiError::internal())
-}
-
-fn updated_scopes(current: Vec<String>, requested: &[String], pause: bool) -> Vec<String> {
-    let mut scopes = current.into_iter().collect::<BTreeSet<_>>();
-    for scope in requested {
-        if pause {
-            scopes.insert(scope.clone());
-        } else {
-            scopes.remove(scope);
-        }
-    }
-    scopes.into_iter().collect()
 }
 
 async fn insert_audit_tx(

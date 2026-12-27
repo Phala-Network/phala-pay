@@ -47,6 +47,15 @@ impl Scope {
     }
 }
 
+/// The modes an account acts in: test, and live once `charges_enabled`.
+pub(crate) const fn enabled_modes(charges_enabled: bool) -> &'static [bool] {
+    if charges_enabled {
+        &[false, true]
+    } else {
+        &[false]
+    }
+}
+
 /// A permission a merchant route requires (design D13).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Permission {

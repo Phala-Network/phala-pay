@@ -10,7 +10,7 @@ use crate::api::keys;
 use crate::api_keys::{self, IssuedKey};
 use crate::audit::{self, Actor};
 use crate::routes::RouteSet;
-use crate::tenancy::Scope;
+use crate::tenancy::{Scope, enabled_modes};
 
 /// An account as the admin API shows it.
 #[derive(FromRow)]
@@ -105,11 +105,7 @@ pub async fn create_account(
         },
     )
     .await?;
-    let modes: &[bool] = if account.charges_enabled {
-        &[false, true]
-    } else {
-        &[false]
-    };
+    let modes = enabled_modes(account.charges_enabled);
     let mut issued = Vec::with_capacity(modes.len());
     for &livemode in modes {
         issued.push(
@@ -257,11 +253,7 @@ pub async fn update_account(
             api_keys: Vec::new(),
         });
     }
-    let modes: &[bool] = if after.charges_enabled {
-        &[false, true]
-    } else {
-        &[false]
-    };
+    let modes = enabled_modes(after.charges_enabled);
     let mut issued = Vec::new();
     if after.charges_enabled && !before.charges_enabled {
         let has_live_key: bool = sqlx::query_scalar(

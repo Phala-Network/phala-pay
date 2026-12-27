@@ -34,7 +34,7 @@ pub async fn daily_report(
         let key = unrouted_key(chain_id, &asset_contract);
         reports
             .entry(key.clone())
-            .or_insert_with(|| empty_unrouted_report(key, chain_id, asset_contract));
+            .or_insert_with(|| empty_report(key, chain_id, asset_contract));
     }
 
     for row in sqlx::query(
@@ -100,7 +100,7 @@ pub async fn daily_report(
                 let key = unrouted_key(chain, &token);
                 reports
                     .entry(key.clone())
-                    .or_insert_with(|| empty_unrouted_report(key, chain, token))
+                    .or_insert_with(|| empty_report(key, chain, token))
             }
         };
         report.unflushed_balance_atomic = row.try_get("amount")?;
@@ -343,35 +343,14 @@ async fn failing_webhook_endpoints(
 }
 
 fn empty_route_report(route: &RouteFile) -> RouteDailyReport {
-    RouteDailyReport {
-        route: route.route.clone(),
-        chain_id: route.chain.chain_id,
-        asset_contract: format!("{:#x}", route.asset.contract),
-        unflushed_balance_atomic: "0".to_owned(),
-        open_rate_lock_exposure_atomic: "0".to_owned(),
-        rejected_holds_atomic: "0".to_owned(),
-        deposits_by_state: zero_counts(&[
-            "detected",
-            "confirmed",
-            "credited",
-            "swept",
-            "rejected",
-            "reversed",
-        ]),
-        credited_undelivered: 0,
-        credited_undelivered_max_age_seconds: 0,
-        refunds_by_status: zero_counts(&["pending", "succeeded", "failed", "canceled"]),
-        age_in_state_max_seconds: zero_counts(&[
-            "detected",
-            "confirmed",
-            "credited",
-            "swept",
-            "rejected",
-        ]),
-    }
+    empty_report(
+        route.route.clone(),
+        route.chain.chain_id,
+        format!("{:#x}", route.asset.contract),
+    )
 }
 
-fn empty_unrouted_report(route: String, chain_id: u64, asset_contract: String) -> RouteDailyReport {
+fn empty_report(route: String, chain_id: u64, asset_contract: String) -> RouteDailyReport {
     RouteDailyReport {
         route,
         chain_id,

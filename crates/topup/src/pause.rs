@@ -5,7 +5,7 @@ use topup_core::screening::PauseScopes;
 use uuid::Uuid;
 
 use crate::audit::{self, Actor};
-use crate::tenancy::Scope;
+use crate::tenancy::{Scope, enabled_modes};
 
 pub(crate) struct PauseScopeSources {
     pub(crate) customer: PauseScopes,
@@ -153,15 +153,7 @@ pub(crate) async fn mutate_account_scopes_in(
     else {
         return Ok(None);
     };
-    let mut updated = current.iter().cloned().collect::<BTreeSet<_>>();
-    for scope in scopes {
-        if pause {
-            updated.insert((*scope).to_owned());
-        } else {
-            updated.remove(*scope);
-        }
-    }
-    let updated: Vec<String> = updated.into_iter().collect();
+    let updated = updated_scopes(&current, scopes, pause);
     audit::insert(
         &mut **transaction,
         &audit::Entry {
@@ -178,11 +170,7 @@ pub(crate) async fn mutate_account_scopes_in(
     if updated == before {
         return Ok(Some(updated));
     }
-    let modes: &[bool] = if charges_enabled {
-        &[false, true]
-    } else {
-        &[false]
-    };
+    let modes = enabled_modes(charges_enabled);
     let object = crate::db::EventObject::Account(account_id);
     let mut previous = Vec::with_capacity(modes.len());
     for &livemode in modes {
@@ -200,6 +188,23 @@ pub(crate) async fn mutate_account_scopes_in(
         crate::db::enqueue_in(transaction, routes, &event, Some(before)).await?;
     }
     Ok(Some(updated))
+}
+
+/// `current` with the `requested` scopes added (`pause`) or removed, sorted.
+pub(crate) fn updated_scopes(
+    current: &[String],
+    requested: &[impl AsRef<str>],
+    pause: bool,
+) -> Vec<String> {
+    let mut scopes = current.iter().cloned().collect::<BTreeSet<_>>();
+    for scope in requested {
+        if pause {
+            scopes.insert(scope.as_ref().to_owned());
+        } else {
+            scopes.remove(scope.as_ref());
+        }
+    }
+    scopes.into_iter().collect()
 }
 
 /// Request-admission pause owned by one running API process. A new process starts paused until
