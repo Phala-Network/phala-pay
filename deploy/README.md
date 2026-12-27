@@ -736,6 +736,32 @@ dstack 0.6.7. Older guests fall back
 to `quote.json`, which the verifier above continues to check. The quote's compose hash records
 the app-compose at publication time.
 
+**Live acceptance.** Deploy's checks do not cover two things. Check the first after the domain's
+first deployment and after any change to the PROXY settings, and the second at the first renewal.
+Record each as unverified until it has been seen.
+
+- **Client addresses are distinct.** From two clients with different public egress addresses, send
+  a short burst of `https://$DOMAIN/healthz` requests, closing each connection, and note each time
+  window; every answer must be 200. In the private HAProxy access log, the two windows must show
+  the two clients' own egress addresses, not the gateway's. Record only pass or fail, the windows,
+  the release, and the compose hash; never copy log lines or addresses out. With
+  `public_logs=false` the kit offers no way to read that log, so without an authorized private
+  route the check is blocked: record that, and do not make logs public or add an endpoint that
+  shows addresses. Attested PROXY settings and a healthy domain show that the path works, not that
+  the addresses differ.
+- **The certificate renews.** Note the served certificate's serial and expiry before a renewal is
+  due, and let ingress renew it on its own schedule: do not force it, change DNS, or delete the
+  `ingress_certs` volume. Afterwards the domain must serve a new serial with a later expiry from a
+  publicly trusted chain, `/healthz` must still answer 200, and `verify-ingress-evidence.sh` must
+  pass again, since evidence checked before a renewal says nothing about the new certificate.
+
+  ```sh
+  openssl s_client -connect "$DOMAIN:443" -servername "$DOMAIN" -verify_hostname "$DOMAIN" \
+    -verify_return_error </dev/null 2>/dev/null | openssl x509 -noout -serial -dates -issuer
+  curl -fsS -o /dev/null -w '%{http_code}\n' "https://$DOMAIN/healthz"
+  kit/deploy/verify-ingress-evidence.sh "$DOMAIN" "$APP_ID"
+  ```
+
 ### Database credentials
 
 PostgreSQL runs inside the CVM, so its passwords are derived there, never supplied. `keys`
