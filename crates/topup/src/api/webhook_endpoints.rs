@@ -12,7 +12,7 @@ use sqlx::PgConnection;
 
 use crate::ids;
 use crate::metadata::MetadataUpdate;
-use crate::webhook_endpoints::{self, Changes, EndpointError, NewEndpoint, Page};
+use crate::webhook_endpoints::{self, Changes, EndpointError, NewEndpoint};
 
 use super::AppState;
 use super::auth::Merchant;
@@ -24,11 +24,10 @@ use super::models::{
     CreateWebhookEndpointRequest, DeletedWebhookEndpoint, EventObjectResponse,
     UpdateWebhookEndpointRequest, WebhookEndpointList, WebhookEndpointObject,
 };
+use super::pagination::PageParams;
 
 type ApiResult<T> = Result<T, ApiError>;
 
-const DEFAULT_LIMIT: i64 = 10;
-const MAX_LIMIT: i64 = 100;
 const MAX_URL_BYTES: usize = 2048;
 const MAX_DESCRIPTION_CHARS: usize = 5000;
 
@@ -107,18 +106,15 @@ pub(crate) async fn list_webhook_endpoints(
     Extension(merchant): Extension<Merchant>,
     RawQuery(query): RawQuery,
 ) -> ApiResult<Json<WebhookEndpointList>> {
-    let page = parse_page(&query_pairs(query.as_deref()))?;
+    let mut page = PageParams::default();
+    for (name, value) in query_pairs(query.as_deref()) {
+        page.parse(&name, &value, ids::WEBHOOK_ENDPOINT)?;
+    }
+    let page = page.page()?;
     let (endpoints, has_more) = webhook_endpoints::list(&state.pool, merchant.scope, page)
         .await
         .map_err(|error| match error {
-            EndpointError::NotFound => ApiError::invalid_param(
-                if page.before {
-                    "ending_before"
-                } else {
-                    "starting_after"
-                },
-                "no such webhook endpoint",
-            ),
+            EndpointError::NotFound => page.unknown_cursor("webhook endpoint"),
             error => map_error(error),
         })?;
     let ids: Vec<_> = endpoints.iter().map(|endpoint| endpoint.id).collect();
@@ -388,54 +384,6 @@ fn description(value: Option<&str>) -> ApiResult<Option<&str>> {
         Some("") | None => Ok(None),
         Some(value) => Ok(Some(value)),
     }
-}
-
-fn parse_page(pairs: &[(String, String)]) -> ApiResult<Page> {
-    let mut page = Page {
-        limit: DEFAULT_LIMIT,
-        ..Page::default()
-    };
-    let mut starting_after = None;
-    let mut ending_before = None;
-    for (name, value) in pairs {
-        match name.as_str() {
-            "limit" => {
-                page.limit = value
-                    .parse::<i64>()
-                    .ok()
-                    .filter(|limit| (1..=MAX_LIMIT).contains(limit))
-                    .ok_or_else(|| ApiError::invalid_param("limit", "limit must be 1 to 100"))?;
-            }
-            "starting_after" | "ending_before" => {
-                let id = ids::parse(ids::WEBHOOK_ENDPOINT, value)
-                    .ok_or_else(|| ApiError::invalid_param(name.clone(), "not a we_ id"))?;
-                if name == "starting_after" {
-                    starting_after = Some(id);
-                } else {
-                    ending_before = Some(id);
-                }
-            }
-            other => {
-                return Err(
-                    ApiError::unknown_param(format!("unknown parameter {other}")).with_param(other),
-                );
-            }
-        }
-    }
-    match (starting_after, ending_before) {
-        (Some(_), Some(_)) => {
-            return Err(ApiError::bad_request(
-                "starting_after and ending_before are mutually exclusive",
-            ));
-        }
-        (Some(id), None) => page.cursor = Some(id),
-        (None, Some(id)) => {
-            page.cursor = Some(id);
-            page.before = true;
-        }
-        (None, None) => {}
-    }
-    Ok(page)
 }
 
 pub(super) fn map_error(error: EndpointError) -> ApiError {

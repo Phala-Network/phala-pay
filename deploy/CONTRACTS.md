@@ -131,7 +131,7 @@ architecture explicitly selects another deterministic deployer.
 ## Sepolia
 
 The committed Sepolia routes (Phala's [staging routes](phala.md#staging-routes) on Sepolia, in
-`deploy/environments/phala-network/staging/topup/topup.yaml`) use the #202 build's deterministic factory `0x45466D37587E6E46DC35eB96b74ba3D3b1E5b747` and implementation
+`deploy/environments/phala-network/staging/topup-okms/topup.yaml`) use the #202 build's deterministic factory `0x45466D37587E6E46DC35eB96b74ba3D3b1E5b747` and implementation
 `0x49F2F1F1a25269Ea0C6FF2AB1C7B09dCBE9c5bA9`, **deployed and verified on Sepolia**
 (`verify-deployment.sh` passes on two providers; the Verify contracts workflow checks it daily).
 `topup run` checks the factory's `implementation()` and both runtime code hashes at startup.

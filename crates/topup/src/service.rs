@@ -878,7 +878,6 @@ fn webhook_proxy(
     }
 }
 
-/// Starts the dstack webhook signer actor.
 /// The key of quotes' and deposit addresses' client secrets, derived from dstack like the
 /// service's other keys, so every release and CVM of the application checks the same secrets.
 async fn client_secret_key() -> anyhow::Result<topup::client_secret::ClientSecretKey> {

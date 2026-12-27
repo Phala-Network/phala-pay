@@ -21,11 +21,9 @@ use super::error::{ApiError, ErrorResponse};
 use super::extract::{ApiJson, ApiPath, query_pairs};
 use super::idempotency::Idempotent;
 use super::models::{EventData, EventList, EventObjectResponse, EventRequest, ResendEventRequest};
+use super::pagination::{Page, PageParams, created_bound};
 
 type ApiResult<T> = Result<T, ApiError>;
-
-const DEFAULT_LIMIT: i64 = 10;
-const MAX_LIMIT: i64 = 100;
 
 #[utoipa::path(
     get,
@@ -105,52 +103,27 @@ pub(crate) async fn list_events(
             .push(format!(" AND event.created {operator} "))
             .push_bind(*bound);
     }
-    if let Some(cursor) = filter.cursor {
-        let found: Option<(DateTime<Utc>, Uuid)> = sqlx::query_as(
-            "SELECT created, id FROM events WHERE id = $1 AND account_id = $2 AND livemode = $3",
-        )
-        .bind(cursor)
-        .bind(merchant.scope.account_id())
-        .bind(merchant.scope.livemode())
-        .fetch_optional(&state.pool)
-        .await?;
-        let (created, id) = found.ok_or_else(|| {
-            ApiError::invalid_param(
-                if filter.before {
-                    "ending_before"
-                } else {
-                    "starting_after"
-                },
-                "no such event",
+    let page = filter.page;
+    let cursor = match page.cursor {
+        Some(id) => Some(
+            sqlx::query_as(
+                "SELECT created, id FROM events WHERE id = $1 AND account_id = $2 AND livemode = $3",
             )
-        })?;
-        builder
-            .push(if filter.before {
-                " AND (event.created, event.id) > ("
-            } else {
-                " AND (event.created, event.id) < ("
-            })
-            .push_bind(created)
-            .push(", ")
-            .push_bind(id)
-            .push(")");
-    }
-    builder.push(if filter.before {
-        " ORDER BY event.created ASC, event.id ASC LIMIT "
-    } else {
-        " ORDER BY event.created DESC, event.id DESC LIMIT "
-    });
-    builder.push_bind(filter.limit.saturating_add(1));
+            .bind(id)
+            .bind(merchant.scope.account_id())
+            .bind(merchant.scope.livemode())
+            .fetch_optional(&state.pool)
+            .await?
+            .ok_or_else(|| page.unknown_cursor("event"))?,
+        ),
+        None => None,
+    };
+    page.select(&mut builder, ["event.created", "event.id"], cursor);
     let mut rows = builder
         .build_query_as::<EventRow>()
         .fetch_all(&state.pool)
         .await?;
-    let limit = usize::try_from(filter.limit).map_err(|_| ApiError::internal())?;
-    let has_more = rows.len() > limit;
-    rows.truncate(limit);
-    if filter.before {
-        rows.reverse();
-    }
+    let has_more = page.cut(&mut rows);
     let data = rows
         .into_iter()
         .map(event_object)
@@ -324,23 +297,21 @@ fn event_object(row: EventRow) -> ApiResult<EventObjectResponse> {
 /// At most this many `types[]`, Stripe's limit.
 const MAX_TYPES: usize = 20;
 
-#[derive(Default)]
 struct Filter {
     types: Vec<String>,
     delivery_success: Option<bool>,
     created: Vec<(&'static str, DateTime<Utc>)>,
-    limit: i64,
-    cursor: Option<Uuid>,
-    before: bool,
+    page: Page,
 }
 
 fn parse_filter(pairs: &[(String, String)]) -> ApiResult<Filter> {
     let mut filter = Filter {
-        limit: DEFAULT_LIMIT,
-        ..Filter::default()
+        types: Vec::new(),
+        delivery_success: None,
+        created: Vec::new(),
+        page: Page::default(),
     };
-    let mut starting_after = None;
-    let mut ending_before = None;
+    let mut page = PageParams::default();
     let mut single_type = false;
     for (name, value) in pairs {
         match name.as_str() {
@@ -368,31 +339,9 @@ fn parse_filter(pairs: &[(String, String)]) -> ApiResult<Filter> {
                 });
             }
             "created[gt]" | "created[gte]" | "created[lt]" | "created[lte]" => {
-                filter
-                    .created
-                    .extend(super::pagination::created_bound(name, value)?);
+                filter.created.extend(created_bound(name, value)?);
             }
-            "limit" => {
-                filter.limit = value
-                    .parse::<i64>()
-                    .ok()
-                    .filter(|limit| (1..=MAX_LIMIT).contains(limit))
-                    .ok_or_else(|| ApiError::invalid_param("limit", "limit must be 1 to 100"))?;
-            }
-            "starting_after" | "ending_before" => {
-                let id = ids::parse(ids::EVENT, value)
-                    .ok_or_else(|| ApiError::invalid_param(name.clone(), "not an evt_ id"))?;
-                if name == "starting_after" {
-                    starting_after = Some(id);
-                } else {
-                    ending_before = Some(id);
-                }
-            }
-            other => {
-                return Err(
-                    ApiError::unknown_param(format!("unknown parameter {other}")).with_param(other),
-                );
-            }
+            _ => page.parse(name, value, ids::EVENT)?,
         }
     }
     if single_type && filter.types.len() > 1 {
@@ -407,19 +356,7 @@ fn parse_filter(pairs: &[(String, String)]) -> ApiResult<Filter> {
             format!("types[] takes at most {MAX_TYPES} types"),
         ));
     }
-    match (starting_after, ending_before) {
-        (Some(_), Some(_)) => {
-            return Err(ApiError::bad_request(
-                "starting_after and ending_before are mutually exclusive",
-            ));
-        }
-        (Some(id), None) => filter.cursor = Some(id),
-        (None, Some(id)) => {
-            filter.cursor = Some(id);
-            filter.before = true;
-        }
-        (None, None) => {}
-    }
+    filter.page = page.page()?;
     Ok(filter)
 }
 

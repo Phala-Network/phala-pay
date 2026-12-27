@@ -232,7 +232,7 @@ fn config_commands_validate_without_secrets_and_check_them_on_request() {
     assert!(!output_text(&sealed).contains("sealed-key"));
 
     let staging = format!(
-        "{}/../../deploy/environments/phala-network/staging/topup/topup.yaml",
+        "{}/../../deploy/environments/phala-network/staging/topup-okms/topup.yaml",
         env!("CARGO_MANIFEST_DIR")
     );
     assert!(topup(&["config", "check", &staging]).status.success());
@@ -247,7 +247,9 @@ fn config_check_reports_the_configured_twap_sampler_interval() {
         config.path(),
         format!(
             "twap_sample_interval_s: 120\n{}",
-            include_str!("../../../deploy/environments/phala-network/staging/topup/topup.yaml")
+            include_str!(
+                "../../../deploy/environments/phala-network/staging/topup-okms/topup.yaml"
+            )
         ),
     )
     .unwrap();

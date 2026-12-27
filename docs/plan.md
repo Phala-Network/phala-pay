@@ -1,11 +1,12 @@
 # Post-launch status
 
 Phala's production instance has been live since October 23, 2026 PDT and runs v0.15.0 on Base
-onchain KMS for RedPill. Phala Cloud onboarding is planned; the instance takes no third-party
-merchants. [Phala's instance](../deploy/phala.md#production) is the source for the current routes,
-RPC providers, pilot caps, and [launch evidence](../deploy/phala.md#launch-evidence). The
-deterministic factory is [deployed and verified on Ethereum and Base](../deploy/CONTRACTS.md#mainnet),
-and screening uses verified OFAC SDN snapshots with audited operator supplements.
+onchain KMS for RedPill. Phala Cloud is integrated but has not taken a live payment yet; the
+instance takes no third-party merchants.
+[Phala's instance](../deploy/phala.md#production) is the source for the current routes, RPC
+providers, pilot caps, and [launch evidence](../deploy/phala.md#launch-evidence). The deterministic
+factory is [deployed and verified on Ethereum and Base](../deploy/CONTRACTS.md#mainnet), and
+screening uses verified OFAC SDN snapshots with audited operator supplements.
 
 ## Gates before widening RedPill access
 
@@ -28,9 +29,11 @@ and screening uses verified OFAC SDN snapshots with audited operator supplements
 
 ## Phala Cloud and follow-ups
 
-Phala Cloud still needs its merchant integration, account onboarding, treasury proofs, payment
-settings, pinned webhook keys, and live acceptance. The production PHA route uses on-chain TWAP and
-an explicitly opted-in PermissionRequired Kraken check; its live acceptance remains pending.
+Phala Cloud has its integration code, account, treasuries, payment settings and live webhook endpoint.
+Its pinned webhook keys and live acceptance, including its first live payment, remain gates.
+
+The production PHA route uses on-chain TWAP and an explicitly opted-in PermissionRequired Kraken
+check; its live acceptance remains pending.
 
 Resolve or re-review each vulnerability exception in
 [Trivy's policy](../.github/security/trivy-ignore.yaml) before its `expired_at`. Account closure

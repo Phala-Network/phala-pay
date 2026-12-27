@@ -73,7 +73,6 @@ pub struct UpdateMetadataRequest {
 /// unset every key.
 #[derive(Serialize, ToSchema)]
 #[serde(untagged)]
-#[allow(dead_code)]
 pub enum MetadataParam {
     /// Keys to set, or with `""` to unset.
     Pairs(std::collections::BTreeMap<String, String>),

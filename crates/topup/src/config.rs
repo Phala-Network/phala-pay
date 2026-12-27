@@ -528,7 +528,7 @@ mod tests {
             }
         }
         let production = Config::parse(include_str!(
-            "../../../deploy/environments/phala-network/production/topup/topup.yaml"
+            "../../../deploy/environments/phala-network/production/topup-okms/topup.yaml"
         ))
         .unwrap();
         assert_eq!(production.twap_sample_interval_s, 300);
@@ -546,7 +546,7 @@ mod tests {
     #[test]
     fn twap_sampling_must_fit_every_enabled_source_freshness_limit() {
         let mut config = Config::parse(include_str!(
-            "../../../deploy/environments/phala-network/staging/topup/topup.yaml"
+            "../../../deploy/environments/phala-network/staging/topup-okms/topup.yaml"
         ))
         .unwrap();
         assert_eq!(config.twap_sample_interval_s, 300);
@@ -605,13 +605,15 @@ mod tests {
         for (yaml, refunds, addresses) in [
             (
                 include_str!(
-                    "../../../deploy/environments/phala-network/production/topup/topup.yaml"
+                    "../../../deploy/environments/phala-network/production/topup-okms/topup.yaml"
                 ),
                 10,
                 [12_000, 1_000].as_slice(),
             ),
             (
-                include_str!("../../../deploy/environments/phala-network/staging/topup/topup.yaml"),
+                include_str!(
+                    "../../../deploy/environments/phala-network/staging/topup-okms/topup.yaml"
+                ),
                 1,
                 &[1_000; 4],
             ),
@@ -817,12 +819,14 @@ mod tests {
         for (yaml, expected) in [
             (
                 include_str!(
-                    "../../../deploy/environments/phala-network/production/topup/topup.yaml"
+                    "../../../deploy/environments/phala-network/production/topup-okms/topup.yaml"
                 ),
                 (300, 600),
             ),
             (
-                include_str!("../../../deploy/environments/phala-network/staging/topup/topup.yaml"),
+                include_str!(
+                    "../../../deploy/environments/phala-network/staging/topup-okms/topup.yaml"
+                ),
                 (20, 30),
             ),
             (
@@ -909,11 +913,11 @@ mod tests {
             );
         }
         let production = Config::parse(include_str!(
-            "../../../deploy/environments/phala-network/production/topup/topup.yaml"
+            "../../../deploy/environments/phala-network/production/topup-okms/topup.yaml"
         ))
         .expect("production");
         let staging = Config::parse(include_str!(
-            "../../../deploy/environments/phala-network/staging/topup/topup.yaml"
+            "../../../deploy/environments/phala-network/staging/topup-okms/topup.yaml"
         ))
         .expect("staging");
         assert_eq!(production.max_attached_pending_refunds.get(), 10);
@@ -1023,8 +1027,9 @@ mod tests {
 
     #[test]
     fn production_permission_required_sources_need_explicit_acceptance() {
-        let yaml =
-            include_str!("../../../deploy/environments/phala-network/production/topup/topup.yaml");
+        let yaml = include_str!(
+            "../../../deploy/environments/phala-network/production/topup-okms/topup.yaml"
+        );
         Config::parse(yaml).expect("owner-accepted Kraken check");
         assert!(
             Config::parse(&yaml.replace(
@@ -1048,7 +1053,9 @@ mod tests {
     #[test]
     fn committed_stablecoin_defaults_are_production_eligible() {
         for yaml in [
-            include_str!("../../../deploy/environments/phala-network/staging/topup/topup.yaml"),
+            include_str!(
+                "../../../deploy/environments/phala-network/staging/topup-okms/topup.yaml"
+            ),
             include_str!("../../../deploy/environments/phala-cloud-template/topup/topup.yaml"),
         ] {
             let config = Config::parse(yaml).unwrap();
