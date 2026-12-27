@@ -30,7 +30,8 @@ do not free historical capacity. Capacity increases need a reviewed budget and a
 Older rollback targets require their retained configuration and compatible inventory limits.
 
 CI resolves the latest stable release other than the current ref as N-1 for rollback rehearsal.
-The rollback floor is v0.13.0; going below it requires [restore and reconciliation](RESTORE.md).
+Rollback below the [schema floor](README.md#rollback-compatibility) requires
+[restore and reconciliation](RESTORE.md).
 Use the target's retained verified configuration, kit and image digests, and keep operational
 inventory and load controls in force. See
 [launch rollback](runbooks/production-launch.md#12-rollback) and
@@ -463,19 +464,10 @@ applies the existing ×1.1 factor:
 | 60 s (default) | 1,440 | 1,440 | 4,320 | 86,400 | 1,584 calls / 95,040 RU |
 | 300 s (production PHA) | 288 | 288 | 864 | 17,280 | 317 calls / 19,008 RU |
 
-At the previous D152/H300/Q600/F240 allocation, the shared Ankr total would rise from
-22,498/day to **24,082/day at 60 s** or **22,814/day at 300 s**, leaving only 3.67% or 8.74%
-headroom below the 25,000/day stop line. BlockPI would rise from 506,317 to 601,357 or
-525,325 RU/day. Totals round after combining the existing model and sampler allowance.
-Both intervals require a revised allocation to retain the reviewed
-ten-percent Ankr headroom: under the same model, D must fall to at most **56 at 60 s** or
-**132 at 300 s**, unless another allowance is reduced or more capacity is approved.
 Production PHA uses **D132**, `max_sample_age_s: 600` and the default 500 bps sample jump limit.
 Its sample age must exceed 300 s and production validation caps it at 600 s; the default 180 s
 age cannot support that cadence. The allocation retains Q600 and the existing provider stop
-lines. It then modeled 22,484 Ankr calls/day; the totals below also include
-Base's 200 ms blocks and its 1,000-address cap.
-The owner separately accepted the Kraken licence risk and $50,000 WETH reserve floor on
+lines. The owner separately accepted the Kraken licence risk and $50,000 WETH reserve floor on
 2026-11-13; deploying still requires operator approval.
 
 A deposit enters S at its first unresolved check, persisted as `first_unresolved_at`. This
@@ -637,9 +629,7 @@ plan or a larger read log window. Automatic rounds add
 `(2×100×2 + 2×10×2)×1.1 = 484` calls/day. Each on-demand check is one latest header plus one
 recipient-topic log query (not the hot set's two-page bound). Cold completion remains in D's
 three discovery methods, with shared immutable endpoint caches eliminating repeated completion;
-cache churn, reorgs and unusually wide ranges use recovery. Reducing D from 152 to 132 saves
-`20×15×1.1 = 330` calls/day, funding the production sampler's 317-call allowance.
-H, Q, refunds and dual confirmation remain unchanged.
+cache churn, reorgs and unusually wide ranges use recovery.
 D is an operational allowance and early-warning threshold, not a new payment admission gate.
 **Production: D132/H300/Q600/F240 per chain, refunds N10/R10, per-account R3, 12,000 Ethereum and 1,000 Base addresses.**
 **Staging: D10/H20/Q30/F30 per chain, refunds N1/R1, 1,000 addresses/chain.** Factory remains 150/20 and Safe
@@ -679,17 +669,9 @@ archival baseline. Distinct fake tokens × watched addresses × blocks can still
 Diagnostic raw samples are capped at 20 per address/token/UTC observation day; samples and daily
 counters older than 30 days are removed in bounded batches (up to 1,000 each coverage round).
 Counters use first observation time, so historical backfill counts on the day it is read.
-This is a declared restore-only schema boundary: **no rollback to 0.13.4; restore required**.
-`COMPATIBILITY_FLOOR=20261111000001` makes v0.13.4's required Compose migration step reject the
-unknown migration before service startup. A directly launched old binary has no startup schema
-gate. Its custody query cannot include ignored totals; bypassing the deployment gate would
-freeze that chain on a nonzero routed dust mismatch and stop crediting.
-Never bypass the gate or force-unfreeze such a mismatch. Before upgrade, preserve and verify a
-pre-upgrade backup, image/config and merchant delivered-event exports, and exercise the
-[restore procedure](RESTORE.md). Recovery restores the pre-upgrade database with its matching
-image/config, reconciles post-backup delivered events and reissues addresses as required, then
-runs the documented operator checks/unfreeze. Prefer a forward fix using the accounting-aware
-binary. The down migration preserves evidence; it does not make an old binary compatible.
+An old binary's custody query cannot include ignored totals: rolling back below the
+[schema floor](README.md#rollback-compatibility) would freeze that chain on a nonzero routed dust
+mismatch and stop crediting. Never bypass the gate or force-unfreeze such a mismatch.
 
 `TopupIgnoredTransferVolume` warns when any address on a chain reaches 100 ignored events in a
 UTC observation day. It groups only by chain, with a count field, and resolves when that day's
@@ -773,10 +755,8 @@ pre-upgrade calls manually. Restarts preserve committed daily tallies and UTC ro
 new day. A read-only restore process does not write these monitoring tables.
 
 Older binaries reject `quota_alerts` and `discovery.fresh_quote_rounds_per_day`/`quote_checks_per_day`; use the target release's retained configuration and kit
-for rollback. The drill strips this key when the target configuration lacks it. The fresh-quote key is omitted from resolved output when zero (disabled). The expand-only `quote_checks` table retains rolling check history; the compatibility floor
-remains `20261112000000`. The existing daily budget table retains F/check counts across rollback
-and restore. Roll back to v0.13.5 with its retained config and D280/F0 allocation; do not reuse
-the new config with that binary. Disabled quota
+for rollback. The drill strips this key when the target configuration lacks it. The fresh-quote key is omitted from resolved output when zero (disabled). The `quote_checks` table retains rolling check
+history, and the daily budget table F/check counts, across rollback and restore. Disabled quota
 configuration is omitted from resolved/attested output for compatibility.
 
 Maintain manual daily tallies of factory verification instances and Safe attempts, including

@@ -212,9 +212,7 @@ release's budget; a rollback never clears rolling attachment history.
   accounting and add `workload="fresh_quote"`; daily usage/limits and the business exhaustion
   alert expose the cap. The funded allocation lowers production D to 132 while preserving H/Q
   and refunds; see the [budget arithmetic](../deploy/RPC.md#worst-case-pilot-budget).
-  **Rollback to v0.13.5:** use its retained verified configuration without the new discovery key;
-  the floor is unchanged and F/check claims survive rollback and restore. The additive
-  `quote_checks` table retains rolling admission history.
+  F/check claims and rolling admission history survive rollback and restore.
   `quote_checks_per_day` has the same 0–1,440 bounds/default/rollback omission and limits
   on-demand `POST /v1/quotes/{id}/check` passes independently: production 100, staging 10 per
   payment chain/UTC day. Each check also requires an open, unexpired quote, at most three
@@ -396,10 +394,6 @@ window before prices become available. `config show` includes the resolved guard
 Production PHA sets `twap_sample_interval_s: 300` with `max_sample_age_s: 600`; the sample jump
 limit keeps its 500 bps default. Its D132 pilot preserves the reviewed RPC headroom with the
 existing 600 fresh quote snapshots per chain per day; see [RPC budget](../deploy/RPC.md).
-Rollback to v0.13.12 must restore its prior production configuration, removing both
-`twap_sample_interval_s` and the PHA route: its strict parser rejects the interval key and its
-licensing gate refuses the opted-in Kraken check.
-PHA deposits in flight stay uncredited until the route is restored.
 
 The staging PHA routes use 300 s TWAP samples with `max_sample_age_s: 900` and
 `max_sample_jump_bps: 1100`. The gap bound retains three sample intervals, tolerating two

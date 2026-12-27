@@ -51,13 +51,3 @@ pub async fn lock_reconciliation_in(
         .await?;
     Ok(())
 }
-/// Read N-1's sweep epoch without changing its state.
-pub async fn sweep_epoch(pool: &PgPool, chain: u64) -> Result<i64, sqlx::Error> {
-    Ok(
-        sqlx::query_scalar("SELECT epoch FROM rpc_chain_state WHERE chain_id=$1")
-            .bind(to_i64(chain, "chain id")?)
-            .fetch_optional(pool)
-            .await?
-            .unwrap_or(0),
-    )
-}

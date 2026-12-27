@@ -95,19 +95,6 @@ async fn insert_rejected_event(
     super::outbox::enqueue_in(transaction, &no_routes, &event, None).await
 }
 
-/// Returns the last completely committed block for a chain.
-pub async fn get_cursor(pool: &PgPool, chain_id: u64) -> Result<Option<u64>, sqlx::Error> {
-    let chain_id = to_i64(chain_id, "cursors.chain_id")?;
-    let scanned_block =
-        sqlx::query_scalar::<_, i64>("SELECT scanned_block FROM cursors WHERE chain_id = $1")
-            .bind(chain_id)
-            .fetch_optional(pool)
-            .await?;
-    scanned_block
-        .map(|value| to_u64(value, "cursors.scanned_block"))
-        .transpose()
-}
-
 /// Starts a chain's finalized cursor at `scanned_block`, the provider's `finalized` head read when
 /// the chain is first configured, unless the chain has a cursor; returns whether it started one.
 ///

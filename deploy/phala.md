@@ -15,9 +15,6 @@ API-key authentication that cannot acquire a database slot within 250 ms returns
 [Service configuration](../docs/configuration.md#api-admission-limits) for the authentication
 gate and protection model.
 
-The unknown-key cache and source-IP failed-auth bucket are unreleased protections for the next
-upgrade. Deployed v0.13.4 uses the database admission gate above.
-
 ## Ingress
 
 Staging and production run dstack-ingress 2.8. Topup enables gateway PROXY on 443 and ingress
@@ -37,31 +34,29 @@ account after its gates pass. Phala, as the operator of this
 instance, is responsible for its compliance, as every operator is for its own (architecture §15,
 "Compliance").
 
-## KMS migration preparation
+## KMS
 
-The active production and staging directories remain on Phala Cloud KMS (`kms` files say
-`phala`). The staging reference product stays on Phala KMS after service cutover. The prepared
-[staging cutover directory](environments/phala-network/staging/topup-okms/README.md) selects Base,
-records `dstack-owner`, pins the node and uses a new backup prefix; `dstack-app` is recorded
-after the factory transaction. Staging and production use the 1/1 code-approval Safe
+The active production and staging services run on Base onchain KMS (`kms` says `base`) from
+[production/topup-okms](environments/phala-network/production/topup-okms/README.md) and
+[staging/topup-okms](environments/phala-network/staging/topup-okms/README.md); dispatch Deploy with
+that `environment_dir`. The `topup` directories keep the former Phala KMS configuration. The staging
+reference product stays on Phala KMS. Both environments use the 1/1 code-approval Safe
 `0x604384C9053437ebcf8A74EAD80774D5c6653097` as DstackApp owner, with a separate app per
-environment. Do not change the existing CVM's KMS in place. Follow the
-[upgrade runbook](runbooks/onchain-kms-upgrade.md) for prepare/sign/commit, and the
-[migration preparation and cutover runbook](runbooks/onchain-kms-migration.md).
+environment. Follow the [upgrade runbook](runbooks/onchain-kms-upgrade.md) for prepare/sign/commit.
 
 ## Production
 
-Production has been live since October 23, 2026 PDT. `https://pay-api.phala.com` runs v0.13.4
-for RedPill; Phala Cloud onboarding is pending. Its committed production
-[configuration](environments/phala-network/production/topup/topup.yaml) contains live routes only;
-the PHA addition still needs deployment and live acceptance:
+Production has been live since October 23, 2026 PDT. `https://pay-api.phala.com` runs v0.15.0
+for RedPill; Phala Cloud onboarding is pending. Its
+[configuration](environments/phala-network/production/topup-okms/topup.yaml) contains live-mode
+routes only; the PHA route's live acceptance is pending:
 
 | Route | Chain | Token | Confirmations |
 |---|---|---|---|
 | `phala-cloud-ethereum-usdc-usd` | Ethereum (1) | USDC | 2 |
 | `phala-cloud-ethereum-usdt-usd` | Ethereum (1) | USDT | 2 |
 | `phala-cloud-ethereum-pha-usd` | Ethereum (1) | PHA | 2 |
-| `phala-cloud-base-usdc-usd` | Base (8453) | USDC | 3; sequencer uptime grace of one hour |
+| `phala-cloud-base-usdc-usd` | Base (8453) | USDC | 21; sequencer uptime grace of one hour |
 
 The `phala-cloud-*` route ids predate RedPill onboarding. They are persistent catalog identifiers,
 not merchant bindings: accounts select accepted assets through payment settings and supply their
@@ -78,7 +73,7 @@ See the [RPC budget](RPC.md#worst-case-pilot-budget) for reserve and stop lines.
 
 | Pilot limit | Production value | Enforcement |
 |---|---:|---|
-| D: deposits per UTC day | 152 | Operator tally and stop |
+| D: deposits per UTC day | 132 | Operator tally and stop; alert at the limit |
 | F: extra fresh-quote rounds per payment chain per UTC day | 240 | Service; exhaustion falls back to five-minute scanning |
 | H: hint tasks per UTC day | 300 | Service; excess hints fall back to scanning |
 | Q: fresh quote snapshots per price chain per UTC day | 600 | Service; `503 price_unavailable`, with 12-second snapshot reuse |
@@ -87,11 +82,10 @@ See the [RPC budget](RPC.md#worst-case-pilot-budget) for reserve and stop lines.
 | R: pending refund attachments | 10 per environment, 3 per account across modes | Service |
 
 Staging retains D10/H20/Q30/F30 and 1,000 historical addresses per chain. The `quota_alerts`
-configuration on `main` adds service-generated daily RPC/D monitoring for the next upgrade;
-it is not part of deployed v0.13.4. Ankr's monitoring allocations are 19,950 calls/day for
+configuration generates daily RPC/D alerts. Ankr's monitoring allocations are 19,950 calls/day for
 production and 5,050 for staging, including staging's recovery reserve, totaling the shared
 25,000 stop line. Each environment warns at 80% of its allocation. D remains an operational
-stop without a deposit admission gate; before upgrading, keep the manual RPC/D checks.
+stop without a deposit admission gate.
 See [service quota monitoring](RPC.md#monitoring-and-stop-actions) for persistence and accounting gaps.
 
 Quotes on an existing customer network consume no address capacity and continue at the cap.
@@ -102,17 +96,18 @@ quotes and retiring addresses free no capacity. The
 
 ### Launch evidence
 
-The [v0.13.4 production upgrade](https://github.com/Phala-Network/phala-pay/actions/runs/41181934742)
-completed October 31, 2026 at 12:51 AM PDT, with `/healthz` 200 and TCB status `UpToDate`.
-The production-backup restore drill passed on v0.13.2 on October 29: read-only RTO 340 seconds,
-valid attestation, restore CVM deleted, and production health 200 afterward. That read-only
-result does not establish full merchant-service RTO or failure-time RPO.
-The [automated v0.13.4 restore drill](https://github.com/Phala-Network/phala-pay/actions/runs/41200978141)
-passed October 31 on `18508073`; it uses the workflow's disposable stack, not production backups.
+The v0.15.0 upgrades of
+[staging](https://github.com/Phala-Network/phala-pay/actions/runs/51669942615) and
+[production](https://github.com/Phala-Network/phala-pay/actions/runs/51682920871) completed
+December 24, 2026 PST. The last recorded production-backup restore drill passed on v0.13.2 on
+October 29: read-only RTO 340 seconds, valid attestation, restore CVM deleted, and production health
+200 afterward. That read-only result does not establish full merchant-service RTO or failure-time
+RPO. The weekly [restore drill](../.github/workflows/restore-drill.yml) uses a disposable stack, not
+production backups.
 Keep private recovery material and sign-off evidence in the operator recovery store
 specified by the [launch checklist](runbooks/production-launch.md#13-sign-off-checklist).
-No completed production sign-off report is committed here: confirm supplements, all three smoke
-payments, and the current production restore drill before widening access. RedPill's owner
+No completed production sign-off report is committed here: confirm supplements, every route's smoke
+payment, and the current production restore drill before widening access. RedPill's owner
 real-money acceptance test remains pending; a successful upgrade does not establish it.
 
 ## Staging routes
@@ -124,10 +119,10 @@ deterministic factory ([Contracts](README.md#contracts)); any test key quotes on
 
 | Route | Token | Pricing | Test tokens |
 |---|---|---|---|
-| `phala-cloud-sepolia-pha-usd` ([config](environments/phala-network/staging/topup/topup.yaml)) | test PHA `0x8F40e7E99678F44c88158f049E62817580ab113B` (`MockERC20`, 18 decimals) | volatile: Uniswap V2 TWAP, checked against Kraken `PHAUSD`; Chainlink USDT/USD FX | `mint(address,uint256)` is public |
-| `phala-cloud-sepolia-usdc-usd` ([config](environments/phala-network/staging/topup/topup.yaml)) | Circle's testnet USDC `0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238` ([Circle's list](https://developers.circle.com/stablecoins/usdc-contract-addresses), 6 decimals) | stablecoin: 1.00 while every fresh USDC/USD rate is within 1% | [Circle's faucet](https://faucet.circle.com) (Ethereum Sepolia) |
-| `phala-cloud-sepolia-usdt-usd` ([config](environments/phala-network/staging/topup/topup.yaml)) | Aave's testnet USDT `0xaA8E23Fb1079EA71e0a56F48a2aA51851D8433D0` ([Aave's address book](https://github.com/bgd-labs/aave-address-book), 6 decimals) | stablecoin: 1.00 while every fresh USDT/USD rate is within 1% | Aave's faucet contract `0xC959483DBa39aa9E78757139af0e9a2EDEb3f42D`: `mint(token, to, amount)` is public, up to 10 000 per call |
-| `phala-cloud-base-sepolia-usdc-usd` ([config](environments/phala-network/staging/topup/topup.yaml)) | Circle's testnet USDC `0x036CbD53842c5426634e7929541eC2318f3dCF7e` ([Circle's list](https://developers.circle.com/stablecoins/usdc-contract-addresses), 6 decimals) | as on Sepolia | [Circle's faucet](https://faucet.circle.com) (Base Sepolia) |
+| `phala-cloud-sepolia-pha-usd` ([config](environments/phala-network/staging/topup-okms/topup.yaml)) | test PHA `0x8F40e7E99678F44c88158f049E62817580ab113B` (`MockERC20`, 18 decimals) | volatile: Uniswap V2 TWAP, checked against Kraken `PHAUSD`; Chainlink USDT/USD FX | `mint(address,uint256)` is public |
+| `phala-cloud-sepolia-usdc-usd` ([config](environments/phala-network/staging/topup-okms/topup.yaml)) | Circle's testnet USDC `0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238` ([Circle's list](https://developers.circle.com/stablecoins/usdc-contract-addresses), 6 decimals) | stablecoin: 1.00 while every fresh USDC/USD rate is within 1% | [Circle's faucet](https://faucet.circle.com) (Ethereum Sepolia) |
+| `phala-cloud-sepolia-usdt-usd` ([config](environments/phala-network/staging/topup-okms/topup.yaml)) | Aave's testnet USDT `0xaA8E23Fb1079EA71e0a56F48a2aA51851D8433D0` ([Aave's address book](https://github.com/bgd-labs/aave-address-book), 6 decimals) | stablecoin: 1.00 while every fresh USDT/USD rate is within 1% | Aave's faucet contract `0xC959483DBa39aa9E78757139af0e9a2EDEb3f42D`: `mint(token, to, amount)` is public, up to 10 000 per call |
+| `phala-cloud-base-sepolia-usdc-usd` ([config](environments/phala-network/staging/topup-okms/topup.yaml)) | Circle's testnet USDC `0x036CbD53842c5426634e7929541eC2318f3dCF7e` ([Circle's list](https://developers.circle.com/stablecoins/usdc-contract-addresses), 6 decimals) | as on Sepolia | [Circle's faucet](https://faucet.circle.com) (Base Sepolia) |
 
 | Chain | `confirmations` | RPC providers | Legacy oracle (unused by screening) |
 |---|---|---|---|
@@ -158,7 +153,7 @@ Base Sepolia, Ethereum and Base. The mainnets are used for prices only. Sealed c
 BlockPI verify on Ethereum and Base, with `TOPUP_RPC_BLOCKPI_ETHEREUM_KEY` and
 `TOPUP_RPC_BLOCKPI_BASE_KEY` from one free account. Production uses
 D=132/H=300/Q=600/factory=150/Safe=10; staging retains D=10/H=20/Q=30/factory=20/Safe=2.
-The [configuration](environments/phala-network/staging/topup/topup.yaml) uses strict HTTPS
+The [configuration](environments/phala-network/staging/topup-okms/topup.yaml) uses strict HTTPS
 key templates. Run compose-path preflight with the complete sealed env before an authorized
 upgrade, including restore-check. The typed self-test checks actual receipt, transaction,
 coverage-filter and canonical-state capabilities on both endpoints.
@@ -184,7 +179,7 @@ owner, except the workflow runs, which the owner dispatches; agents and CI run n
 exported and the release's verified kit in `kit/`:
 
 ```sh
-version=v0.13.4   # the release deploy-phala.yml pins
+version=v0.15.0   # the release deploy-phala.yml pins
 bash deploy/verify-release.sh "$version" release
 mkdir kit && tar -xzf "release/phala-pay-deploy-$version.tar.gz" -C kit --strip-components=1
 npm ci --prefix kit/deploy/tools --ignore-scripts

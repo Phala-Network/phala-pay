@@ -38,7 +38,7 @@ coming:
 
 ```sh
 curl -fsSL https://pay.phala.com/deploy.sh | bash              # the latest release
-curl -fsSL https://pay.phala.com/deploy/v0.13.14.sh | bash       # a given release
+curl -fsSL https://pay.phala.com/deploy/v0.15.0.sh | bash       # a given release
 ```
 
 pay.phala.com redirects to the release's `deploy.sh` asset on GitHub, which deploys that release.
@@ -53,7 +53,7 @@ run it with `--strict`, which refuses to go on unless the GitHub CLI verifies th
 provenance (as `PHALA_PAY_REQUIRE_ATTESTATION=1` does):
 
 ```sh
-version=v0.13.14 repo=Phala-Network/phala-pay
+version=v0.15.0 repo=Phala-Network/phala-pay
 gh release download "$version" -R "$repo" -p deploy.sh
 gh attestation verify deploy.sh -R "$repo" --deny-self-hosted-runners \
   --source-digest "$(gh api "repos/$repo/commits/$version" --jq .sha)" \
@@ -222,9 +222,9 @@ comes from a release.
      actions: read
    jobs:
      deploy:
-       uses: Phala-Network/phala-pay/.github/workflows/deploy.yml@<the release's commit SHA> # v0.13.14
+       uses: Phala-Network/phala-pay/.github/workflows/deploy.yml@<the release's commit SHA> # v0.15.0
        with:
-         version: v0.13.14
+         version: v0.15.0
          environment: ${{ inputs.environment }}
          mode: ${{ inputs.mode }}
          environment_dir: ${{ inputs.environment }}/topup
@@ -528,7 +528,7 @@ into a directory and stops at the first failure:
    commit (`gh attestation verify --source-digest`).
 
 ```sh
-version=v0.13.14   # the release you adopt
+version=v0.15.0   # the release you adopt
 for tool in verify-release.sh deadline.sh github-read.sh; do
   gh api -H 'Accept: application/vnd.github.raw' \
     "repos/Phala-Network/phala-pay/contents/deploy/$tool?ref=$version" >"$tool"
@@ -570,11 +570,11 @@ merchants, deploy as this guide describes, where every one of them is attested.
 
 Allow outbound HTTPS to `sanctionslistservice.ofac.treas.gov` and
 `wc2h-sls-prod-public-published.s3.us-gov-west-1.amazonaws.com`. A host or publication contract
-change fails verification and eventually holds negative decisions. The rollback floor is v0.13.0:
-going below it requires restore and reconciliation, as declared in the
-[v0.13.0 changelog](../CHANGELOG.md#0130---2026-10-27).
+change fails verification and eventually holds negative decisions. Rollback
+below the [schema floor](../deploy/README.md#rollback-compatibility) requires restore and
+reconciliation.
 
-A supported N-1 at v0.13.0 or later uses verified SDN snapshots and supplements. Use its retained
+A supported N-1 uses verified SDN snapshots and supplements. Use its retained
 verified configuration and kit; verify snapshot freshness, supplements and re-screening before
 resuming screening-dependent processing. See the
 [sanctions runbook](../deploy/runbooks/sanctions-list.md#n-1-rollback).

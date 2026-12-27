@@ -123,7 +123,7 @@ Creation through the final read-only verification must fit one hour; it does
 not exercise merchant-service RTO through rescan and unfreeze. The bounded production example
 and evidence fields are in [production-launch.md §9](runbooks/production-launch.md#9-production-restore-drill).
 
-At v0.13.1, both `restore-check` and the read-only API run RPC preflight (#568), independently
+Both `restore-check` and the read-only API run RPC preflight, independently
 in each process on each boot. A failed read-only probe keeps affected chains unavailable for
 restore operations; a successful report from the separate check process does not establish
 that API's chain readiness. The bounded receipt/log probe accepts a missing sample in eight
@@ -170,14 +170,19 @@ no muting: the live instance keeps checking in.
 
 ### Render it and its env file
 
-Render with the live release's `images.json` (the `version` Deploy last deployed to the
+Restore with the release whose migrations match the backup. `restore-check` requires the backup's
+applied migrations to equal its own exactly, and a binary rollback does not undo migrations. So
+after a rollback, a backup taken since the upgrade restores only with the newer release: use its
+images and kit, [resume](#resume) on it, then roll the binary back if needed.
+
+Otherwise render with the live release's `images.json` (the `version` Deploy last deployed to the
 Environment) and a reviewed deploy kit containing the allowed-env restore fix described below.
 Download and verify the artifacts as in [Verify a release](../docs/self-hosting.md#verify-a-release),
 with the kit extracted to `kit/`. This does not require upgrading the live instance. The
 environment directory is the live one, at the commit Deploy rendered: for example
 `production/topup` in the operator's environment repository, and for Phala's staging
-`deploy/environments/phala-network/staging/topup`; `ENV_DIR` below is that directory. Pass a
-provisional origin: the instance's gateway host is known only after creation, and the variant
+`deploy/environments/phala-network/staging/topup-okms`; `ENV_DIR` below is that directory. Pass a
+provisional origin (with Base KMS, the known `RESTORE_URL`, and skip step 4): the instance's gateway host is known only after creation, and the variant
 needs no gateway domain.
 
 ```sh
@@ -311,9 +316,9 @@ live_isolated() {
      attestation.json)"
    curl -fsS --max-time 30 --retry 20 --retry-delay 10 --retry-max-time 600 --retry-all-errors "https://$INSTANCE_ID-8081.$(jq -er '.gateway.base_domain' restore-cvm.json)/v1/attestation/info" \
      >info.json
-   EXPECTED_OS_IMAGE_HASH="$(cat production/topup/os-image-hash)"
+   EXPECTED_OS_IMAGE_HASH="$(cat "$ENV_DIR/os-image-hash")"
    kit/deploy/verify-attestation.sh attestation.json info.json "$APP_ID" restore-check.yml \
-     restore-check "$EXPECTED_OS_IMAGE_HASH"
+     restore-check "$EXPECTED_OS_IMAGE_HASH" "$ENV_DIR"
    ```
 
 3. **Wait for the report** (at most the RTO) and require `.restore_check.status == "ok"`,

@@ -139,14 +139,6 @@ pub fn key_environment(provider_id: &str) -> String {
     format!("TOPUP_RPC_{normalized}_KEY")
 }
 
-/// The sealed key of a provider id from the process environment; unset and empty are both none.
-#[must_use]
-pub fn environment_key(provider_id: &str) -> Option<String> {
-    std::env::var(key_environment(provider_id))
-        .ok()
-        .filter(|value| !value.is_empty())
-}
-
 /// Returns a log-safe label for the provider entry at `index` in `chain.rpc_providers`.
 ///
 /// Provider ids are used as-is; an inline URL entry (tests only) is named by its position so its

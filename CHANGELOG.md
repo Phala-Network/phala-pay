@@ -14,12 +14,25 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
 
 ## [Unreleased]
 
+### Upgrading from v0.15.0
+
+- Binary rollback to v0.15.0 with its original images and configuration is supported. It keeps the
+  new schema, so a backup taken after the upgrade restores only with this release, not v0.15.0; roll
+  the binary back after the restore if needed. This holds for every release that adds a migration.
+
 ### Changed
 
 - An undelivered `webhook_endpoint.test` event stops after 8 failed attempts, about an hour, instead
   of being retried forever. Every other event is still retried until it is delivered.
 - One account's webhook deliveries use at most half of a delivery worker's 32 slots, and free slots
   go first to the account with the fewest deliveries in flight.
+
+### Removed
+
+- The `20261227000000` migration drops five database tables that no release since v0.10.0 reads or
+  writes: `rpc_config_acceptances`, `rpc_member_validations`, `rpc_watermarks`, `rpc_role_bindings`
+  and `scan_address_sweeps`. The compatibility floor rises to `20261113000000`, so going
+  below v0.13.6 requires restoring a backup taken before the upgrade to v0.13.6.
 
 ### Fixed
 

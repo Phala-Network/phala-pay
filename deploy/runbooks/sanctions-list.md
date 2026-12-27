@@ -104,8 +104,8 @@ retained. There is no clear-result cache; every decision uses local database rea
 
 ## N-1 rollback
 
-The rollback floor is v0.13.0; going below it requires
-[restore and reconciliation](../RESTORE.md), as declared in the v0.13.0 changelog.
+Rollback below the [schema floor](../README.md#rollback-compatibility) requires
+[restore and reconciliation](../RESTORE.md).
 Use the target's retained verified configuration and kit. Supported releases use verified OFAC
 SDN snapshots and manual supplements and retain the sanctions tables. A successful rollback
 drill proves binary/schema compatibility; also verify a fresh snapshot, manual supplements and

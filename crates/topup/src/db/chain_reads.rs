@@ -132,13 +132,6 @@ pub enum AddressAdmission {
     /// The permanent pilot quota would be exceeded.
     CapacityReached,
 }
-/// Current permanent usage; retirement and expiration do not free capacity.
-pub async fn issued_address_count(pool: &PgPool, chain: u64) -> Result<i64, sqlx::Error> {
-    sqlx::query_scalar("SELECT count(*) FROM addresses WHERE chain_id=$1")
-        .bind(to_i64(chain, "chain id")?)
-        .fetch_one(pool)
-        .await
-}
 /// Serialize issuance against coverage initialization and the per-chain pilot cap.
 pub async fn admit_address(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,

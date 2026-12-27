@@ -23,7 +23,6 @@ alloy.workspace = true
 alloy-consensus.workspace = true
 alloy-primitives.workspace = true
 alloy-eips.workspace = true
-alloy-network.workspace = true
 anyhow.workspace = true
 async-trait.workspace = true
 axum.workspace = true
