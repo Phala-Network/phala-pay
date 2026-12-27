@@ -112,16 +112,12 @@ the owner creates; no application table grants `TRUNCATE`. The migration narrows
 | `payment_settings_revisions` | `SELECT`, `INSERT` (append-only) |
 | `payment_settings_cutover` | `SELECT`, `UPDATE` |
 | `rpc_daily_usage` | `SELECT`, `INSERT`, `UPDATE` (monotonic epoch counters) |
-| `rpc_config_acceptances` | `SELECT`, `INSERT` (public digests) |
-| `rpc_member_validations` | `SELECT`, `INSERT`; `UPDATE` of `validated_at` only |
 | `rpc_chain_state` | `SELECT`, `INSERT`; `UPDATE` of `frozen`, `reason`, `awaiting_anchor` only |
-| `rpc_watermarks` | `SELECT`, `INSERT`, `UPDATE`; epoch lowering is owner recovery only |
 | `rpc_window_reviews` | `SELECT`, `INSERT`; `UPDATE` of `reviewed_at`, `reviewed_by`, `replayed_at` only |
-| `rpc_role_bindings` | `SELECT`, `INSERT`; accepted chain roles are immutable |
 | `rpc_reorg_ranges` | `SELECT`, `INSERT`; `UPDATE` of `replayed_through` only |
 | `rpc_recoveries` | `SELECT`; recovery audit writes require the owner |
 | `_sqlx_migrations` | `SELECT` |
-| `scan_address_sweeps`, `reconciliation_work_cursors` | `SELECT`, `INSERT`, `UPDATE`, `DELETE` |
+| `reconciliation_work_cursors` | `SELECT`, `INSERT`, `UPDATE`, `DELETE` |
 | every other table | `SELECT`, `INSERT`, `UPDATE`, `DELETE` |
 
 A migration adding a table that should not get the full operational grant must narrow it in the
@@ -459,3 +455,12 @@ budget table holds separate per-chain caps, committed in the same transaction be
 The expand-only table is included in restore counts; the down migration deliberately preserves
 history. Compatibility floor stays `20261112000000` (v0.13.5); N-1 ignores the table. Binary
 rollback uses its retained config without the new discovery keys and re-upgrade resumes counts.
+
+## Legacy RPC tables
+
+`20261227000000_drop_legacy_rpc_tables` drops `rpc_config_acceptances`, `rpc_member_validations`,
+`rpc_watermarks`, `rpc_role_bindings` and `scan_address_sweeps`, the state of the RPC group framework
+that chain reads replaced in v0.10.0. No release since references them, so N-1 (v0.15.0) runs on the
+new schema. `rpc_recoveries` stays: it is an audit record under the retention policy. The down
+migration recreates the empty tables with their constraints and grants. The compatibility floor
+rises to `20261113000000`, v0.15.0's newest migration.

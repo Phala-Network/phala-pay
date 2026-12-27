@@ -1,4 +1,4 @@
-use tracing::{Span, field};
+use tracing::Span;
 
 use crate::db::Deposit;
 
@@ -13,20 +13,6 @@ pub fn deposit_step_span(deposit: &Deposit) -> Span {
         state = ?deposit.state,
         attempt = deposit.attempt,
         route,
-    )
-}
-
-/// Creates a span for one inclusive scanner window.
-#[must_use]
-pub fn scanner_window_span(chain: u64, from_block: u64, to_block: u64) -> Span {
-    tracing::info_span!(
-        "scanner.window",
-        chain_id = chain,
-        from_block,
-        to_block,
-        deposit_id = field::Empty,
-        state = field::Empty,
-        attempt = field::Empty,
     )
 }
 

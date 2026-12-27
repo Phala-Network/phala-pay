@@ -1714,20 +1714,24 @@ async fn scale_rounds_are_bounded_and_eventually_cover_old_addresses_and_deposit
 }
 
 #[tokio::test]
-async fn post_restore_ignores_a_completed_sweeps_stale_page_cursor() -> Result<()> {
+async fn post_restore_ignores_the_legacy_deposit_cursor() -> Result<()> {
     with_database(|pool| async move {
-        let route=route()?;
-        let seed=seed_identity(&pool,&route,1).await?;
-        scanned_through(&pool,5).await?;
-        let chain=Arc::new(MockChain::at(5));
-        sqlx::query("INSERT INTO reconciliation_deposit_cursors(chain_id,next_block) VALUES($1,6)").bind(i64::try_from(CHAIN_ID)?).execute(&pool).await?;
-        // Crash after advancing the block cursor but before clearing the previous sweep.
-        sqlx::query("INSERT INTO scan_address_sweeps(chain_id,lane,epoch,anchor,from_block,through_block,last_id) VALUES($1,'missing',0,0,0,5,$2)").bind(i64::try_from(CHAIN_ID)?).bind(seed.address_id).execute(&pool).await?;
-        let reconciler=reconciler(&pool,route,chain)?;
-        let report=tokio::time::timeout(StdDuration::from_secs(5),reconciler.post_restore_once()).await??;
-        ensure!(report.succeeded() && !report.incomplete,"{report:?}");
+        let route = route()?;
+        seed_identity(&pool, &route, 1).await?;
+        scanned_through(&pool, 5).await?;
+        let chain = Arc::new(MockChain::at(5));
+        sqlx::query("INSERT INTO reconciliation_deposit_cursors(chain_id,next_block) VALUES($1,6)")
+            .bind(i64::try_from(CHAIN_ID)?)
+            .execute(&pool)
+            .await?;
+        let reconciler = reconciler(&pool, route, chain)?;
+        let report =
+            tokio::time::timeout(StdDuration::from_secs(5), reconciler.post_restore_once())
+                .await??;
+        ensure!(report.succeeded() && !report.incomplete, "{report:?}");
         Ok(())
-    }).await
+    })
+    .await
 }
 
 #[tokio::test]

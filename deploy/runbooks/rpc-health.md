@@ -69,7 +69,7 @@ Pause new issuance before that allowance is spent. An alert above it requires re
 opening jobs and RPC counters, debiting the excess/retries to the 150-call extra or monthly
 recovery reserve, and waiting for rolling usage to fit before resuming. Continue opening proof
 capture and all funded verification. These are operational allowances with alerts, not atomic
-admission limits. D is separately capped at 152 production/10 staging per UTC day, including
+admission limits. D is separately capped at 132 production/10 staging per UTC day, including
 recovery work. Check the [shared-account budget](../RPC.md#worst-case-pilot-budget).
 
 ## Confirmation provider lag
@@ -149,7 +149,7 @@ allocation. Continue verifying received funds, keep reservations, and retain eve
 Do not reset history/counters or speed polling up. Resolved entries stay in the rolling window
 until 24 hours after first entry. Resume new load only after stock and rolling entries both
 return to at most one, both endpoints recover, and existing payments resume confirmation.
-Production deposits/day is 152 and staging 10; include both in shared quota checks.
+Production deposits/day is 132 and staging 10; include both in shared quota checks.
 
 Receipt absence, disagreement, evidence changes and RPC failures instead enter S, which has
 its own stock/entry alerts and one-hour age alert. Follow the existing
@@ -226,7 +226,7 @@ Ankr's production/staging allocations are 19,950/5,050 calls; the combined accou
 The local warning boundaries are 15,960/4,040. The dashboard remains authoritative for combined
 monthly billing and surcharges. See the [budget model](../RPC.md#worst-case-pilot-budget).
 
-`TopupDepositDailyLimit` warns at D (production 152, staging 10). Count newly observed deposit
+`TopupDepositDailyLimit` warns at D (production 132, staging 10). Count newly observed deposit
 rows across all chains and modes, including rejected rows; worker retries do not increase D.
 Pause intake and reconcile the remaining RPC budget before resuming. Factory/Safe attempts and
 recovery still require manual tallies; D is an alert, not an automatic rejection gate.
@@ -260,7 +260,7 @@ the existing hint path. Do not raise F or reset/delete its `daily_budgets` rows 
 review [the shared budget](../RPC.md#worst-case-pilot-budget) first. Claims survive restarts and
 restore, and reset naturally on UTC rollover. Actual fresh attempts carry
 `workload="fresh_quote"` and still enter existing provider tallies/80% warnings. Funded production
-D=152 is the operational stop/alert threshold; H300/Q600/refunds10/10 are unchanged.
+D=132 is the operational stop/alert threshold; H300/Q600/refunds10/10 are unchanged.
 
 `discovery.quote_checks_per_day` funds the independent on-demand `/check` endpoint: production
 100/chain/day, staging 10, with three/quote/rolling day and 15-second address spacing. Its bounded

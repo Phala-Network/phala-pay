@@ -6763,7 +6763,6 @@ dependencies = [
  "alloy 2.8.0",
  "alloy-consensus 2.9.0",
  "alloy-eips 2.9.0",
- "alloy-network 2.9.0",
  "alloy-primitives",
  "alloy-signer 2.9.0",
  "alloy-signer-local 2.9.0",

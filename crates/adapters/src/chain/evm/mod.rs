@@ -12,8 +12,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use crate::chain::flush::{
-    ContractAddressGetter, FactoryEvent, balanceOfCall, decode_contract_address_getter,
-    encode_balance_of, encode_contract_address_getter, factory_event_signatures,
+    FactoryEvent, balanceOfCall, encode_balance_of, factory_event_signatures,
 };
 use crate::redaction::{Redacted, RedactedTransportError};
 use alloy::eips::{BlockId, BlockNumberOrTag};
@@ -1046,17 +1045,6 @@ impl EvmClient {
             .await
     }
 
-    /// Reads the runtime code at `address` as of block `block`.
-    pub async fn code_at_block(&self, address: Address, block: u64) -> Result<Bytes, ChainError> {
-        self.bounded(
-            "eth_getCode",
-            self.provider
-                .get_code_at(address)
-                .block_id(BlockId::number(block)),
-        )
-        .await
-    }
-
     /// Asks the contract at `account`, as of block `block`, whether `signature` is its signature
     /// of `hash` (EIP-1271): `true` only when `isValidSignature(hash, signature)` returns the
     /// magic value `0x1626ba7e`. A revert or any other return value is `false`; a transport
@@ -1105,25 +1093,6 @@ impl EvmClient {
             }
             None => self.bounded(operation, self.provider.call(tx)).await,
         }
-    }
-
-    /// Calls one immutable address getter of a forwarder contract.
-    pub async fn contract_address(
-        &self,
-        contract: Address,
-        getter: ContractAddressGetter,
-    ) -> Result<Address, ChainError> {
-        let output = self
-            .call(
-                "address getter call",
-                contract,
-                encode_contract_address_getter(getter),
-                None,
-            )
-            .await?;
-        decode_contract_address_getter(getter, &output).map_err(|error| {
-            ChainError::InvalidResponse(format!("decode {getter:?} result: {error}"))
-        })
     }
 
     /// Returns the finalized block number, or `None` when the node has none.

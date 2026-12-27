@@ -34,12 +34,11 @@ from the public endpoints, the admin API, Sentry, and the chain.
 
 ### KMS
 
-The environment directory's `kms` selects `phala` (the existing default) or `base`. The committed
-active production, staging and reference-product directories still select `phala`. The prepared
-[staging Base directory](environments/phala-network/staging/topup-okms/README.md) and
-[production Base directory](environments/phala-network/production/topup-okms/README.md) are selected
-only for an authorized migration; adding them does not migrate an existing CVM. Existing operator
-repositories without that file keep the Phala workflow.
+The environment directory's `kms` selects `phala` (the default) or `base`. Phala's active
+[staging](environments/phala-network/staging/topup-okms/README.md) and
+[production](environments/phala-network/production/topup-okms/README.md) service directories select
+`base`; the reference product selects `phala`. Selecting a Base directory does not migrate an
+existing CVM. Existing operator repositories without that file keep the Phala workflow.
 
 `phala` uses Phala Cloud's KMS, with no DstackApp or onchain compose approval. `base` releases
 keys only for compose hashes and hardware devices allowed by a Safe-owned DstackApp on Base
@@ -167,7 +166,7 @@ GitHub-hosted `ubuntu-latest` runners.
 
    Every setting of the CVM is committed instead, in the Environment's directory, for example
    `production/topup/` (Phala's:
-   [deploy/environments/phala-network/staging/topup](environments/phala-network/staging/topup)), copied
+   [deploy/environments/phala-network/staging/topup-okms](environments/phala-network/staging/topup-okms)), copied
    from the kit's [deploy/environments/example](environments/example/topup) ([Attested settings](#attested-settings)):
    the domain, the object store's endpoint and backup prefix, the admin public key (from
    `topup-sdk keygen --keyid admin/<Environment>-v1`, a separate key per Environment; the seed stays
@@ -331,7 +330,7 @@ compose serves normally, a safe ordinary state. Product upgrades use the same im
 without topup's maintenance API.
 
 For planning, assume two restart envelopes of about three minutes each: the prior compose-only
-staging upgrade took 163 seconds ([deployment study](../docs/design/zero-downtime-upgrades.md)).
+staging upgrade took 163 seconds.
 The standalone 0.6.5 reboot on staging Base KMS took about 2.5 minutes from pause to health
 recovery. Allow a separate 900-second lease for each reboot, since a lease ends on process exit.
 The upgrade monitor keeps sampling through both reboots and the healthy interval until the step's
@@ -866,7 +865,7 @@ coverage, bounded backfill and adaptive catch-up. Compare measured call counters
 provider's dashboard. Production reads with Ankr and verifies with BlockPI; staging stays on
 Ankr + Infura. Merge and preflight the production allocation and complete sealed mappings
 before launch §2; no dRPC move or staging upgrade is required by this allocation. Production
-uses the approved D=152/H=300/Q=600/factory=150/Safe=10 caps; staging uses D10/H20/Q30/refunds1/1.
+uses the approved D=132/H=300/Q=600/factory=150/Safe=10 caps; staging uses D10/H20/Q30/refunds1/1.
 Later increases require a separately reviewed budget. Production-attested comments are updated
 before provisioning
 ([launch §1.8](runbooks/production-launch.md#18-rpc-accounts-and-production-allocation)).
@@ -875,7 +874,7 @@ BlockPI RU in production; the DB enforces the configured `quote_snapshots_per_da
 (600 production, 30 staging) per price chain per UTC day.
 [RPC operations](RPC.md#worst-case-pilot-budget) includes six-hour full-vector dual custody on all seven
 chain/token routes (three production, four staging), refunds, unresolved finality stock, slow
-confirmation lane L and proof work. Parallel-mode production caps are D=152/day, H=300 hint
+confirmation lane L and proof work. Parallel-mode production caps are D=132/day, H=300 hint
 tasks/UTC day and Q=600 fresh snapshots/price chain/UTC day, with factory=150/day and
 Safe=10/day. Staging
 retains D=10/H=20/Q=30/factory=20/Safe=2. H/Q default to 80/60 when unset. Production refunds use N10/R10/per-account3; staging N1/R1.
@@ -1243,13 +1242,13 @@ Ingress uses the supported dstack-ingress TCP settings `TIMEOUT_CONNECT=5s`,
 
 ## Rollback compatibility
 
-The deployed v0.13.4 release retains **v0.13.0** as its binary rollback floor. The v0.13.0
-schema break forbids rollback to v0.12.x or older; going below it requires
-[restore and reconciliation](RESTORE.md), not a binary downgrade. Unreleased `main` has since
-raised the schema floor and declared restore-only recovery; follow its
-[`Breaking (operators)` entry](../CHANGELOG.md#unreleased) before the next upgrade. For each
-release, check that entry before choosing a target: the earlier binary floor does not authorize
-rollback across a later breaking migration.
+Binary rollback goes to the previous stable release (N-1), unless the release's
+`Breaking (operators)` entry in the [changelog](../CHANGELOG.md) declares restore-only recovery.
+`COMPATIBILITY_FLOOR` in [migrations.rs](../crates/topup/src/db/migrations.rs) is the schema floor:
+going to a release whose newest migration is older requires
+[restore and reconciliation](RESTORE.md), not a binary downgrade.
+A rollback keeps the newer schema, so a backup taken after the upgrade restores only with the newer
+release ([RESTORE.md](RESTORE.md#render-it-and-its-env-file)).
 Use each target's retained verified kit, images, configuration, and RPC alert rules.
 The [client address passthrough requirements](#custom-domain) still apply.
 
@@ -1344,9 +1343,6 @@ operator's manual external checks above.
    fenced instance if necessary.
 4. Verify WAL draining, newest archive, fresh samples, both volumes below 75%, service/worker
    progress and pending deliveries before resolving the incident.
-
-Recovery across independent domains remains a proposal in
-[recovery-domains.md](../docs/design/recovery-domains.md), pending the owner's cost decision.
 
 ## Deployment time budgets
 

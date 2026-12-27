@@ -5,10 +5,7 @@ use alloy_sol_types::{SolCall, SolEvent, sol};
 
 sol! {
     function balanceOf(address account) external view returns (uint256);
-    function addressOf(address treasury, bytes32 salt) external view returns (address);
     function flush(address treasury, bytes32[] salts, address token) external;
-    function implementation() external view returns (address);
-    function factory() external view returns (address);
     event ForwarderCreated(
         bytes32 indexed salt,
         address indexed forwarder,
@@ -125,41 +122,6 @@ pub const fn factory_event_signatures() -> [B256; 3] {
 #[must_use]
 pub fn encode_balance_of(account: Address) -> Bytes {
     balanceOfCall { account }.abi_encode().into()
-}
-
-/// Encodes `ForwarderFactory.addressOf(treasury, salt)`.
-#[must_use]
-pub fn encode_address_of(treasury: Address, salt: B256) -> Bytes {
-    addressOfCall { treasury, salt }.abi_encode().into()
-}
-
-/// Encodes a view call to `ForwarderFactory.implementation()` or `Forwarder.factory()`.
-#[must_use]
-pub fn encode_contract_address_getter(getter: ContractAddressGetter) -> Bytes {
-    match getter {
-        ContractAddressGetter::Implementation => implementationCall {}.abi_encode().into(),
-        ContractAddressGetter::Factory => factoryCall {}.abi_encode().into(),
-    }
-}
-
-/// Decodes the address returned by one of the forwarder contracts' immutable getters.
-pub fn decode_contract_address_getter(
-    getter: ContractAddressGetter,
-    output: &[u8],
-) -> Result<Address, alloy_sol_types::Error> {
-    match getter {
-        ContractAddressGetter::Implementation => implementationCall::abi_decode_returns(output),
-        ContractAddressGetter::Factory => factoryCall::abi_decode_returns(output),
-    }
-}
-
-/// Immutable address getters of the forwarder contracts.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ContractAddressGetter {
-    /// `ForwarderFactory.implementation()`.
-    Implementation,
-    /// `Forwarder.factory()`.
-    Factory,
 }
 
 /// Encodes `ForwarderFactory.flush(treasury, salts, token)`.
