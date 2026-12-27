@@ -9,7 +9,10 @@ For a merchant's backend team, connecting an account to an operator's instance.
 
 | Document | What it covers |
 |---|---|
-| [Integration guide](integration.md) | The quickstart, quotes, deposit addresses, treasuries, sweeps, webhooks and fulfillment, refunds, testing, go-live, and the API reference by topic. |
+| [Quickstart](quickstart.md) | From the operator's first key to a credited test payment, in Node or Python. |
+| [Integration guide](integration.md) | How to set up, take a payment, fulfill, sweep, refund, test, go live, and operate. |
+| [Integration reference](integration-reference.md) | Payment outcomes, timing, limits, settings, events, delivery, idempotency, and versioning. |
+| [Receipts with Stripe](receipts.md) | Optional: credited deposits as paid Stripe invoices, refunds as credit notes. |
 | [API reference](https://phala-network.github.io/phala-pay/) | Every endpoint and schema, built from [crates/topup/openapi.json](../crates/topup/openapi.json) ([how it is built](reference/README.md)). |
 | [`@phala/pay`](../sdk/js/README.md) | The framework-free browser checkout core. |
 | [`@phala/pay-react`](../sdk/js-react/README.md) | React components, hooks, icons, and styles. |
@@ -49,7 +52,7 @@ For the operator who runs an instance, onboards merchants, and handles incidents
 | [Design: per-account payment settings](design/payment-settings.md) | The decision record for payment settings (v0.6.0); current usage is in the integration guide. |
 | [Design: deployment configuration](design/deploy-config.md) | The configuration decision record (v0.3.0); its RPC schema is superseded by chain reads. |
 | [Design: chain reads](design/chain-reads.md) | Read/verify endpoints, dual coverage, checkpoints and operator compatibility; current operations are in the [RPC runbook](../deploy/RPC.md). |
-| [Design: SDK ergonomics](design/sdk-ergonomics.md) | Phases 1–2 implemented in 0.9.0; phase 3 (setup CLI) pending: server client, pins, setup, checkout handoff, ledger recipes, and the owner’s compatibility decision. |
+| [Design: SDK ergonomics](design/sdk-ergonomics.md) | Implemented: server client, pins, setup, checkout handoff, ledger recipes, and the owner’s compatibility decision. |
 | [Plan: Go SDK](design/go-sdk.md) | Proposed backend scope, security parity, generation and release decisions, and acceptance gates; not implemented. |
 | [Post-launch status](plan.md) | RedPill live, Phala Cloud integrated without a live payment yet, and gates before widening the pilot. |
 

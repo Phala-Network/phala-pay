@@ -76,7 +76,7 @@ export const competitors: Competitor[] = [
   },
 ];
 
-// Phala Pay facts: README.md; docs/overview.md; docs/architecture.md §§1, 8; docs/integration.md §§1.6, 3, 5.
+// Phala Pay facts: README.md; docs/overview.md; docs/architecture.md §§1, 8; docs/integration.md; docs/integration-reference.md.
 const repo = "https://github.com/Phala-Network/phala-pay";
 // The docs as this site renders them (/docs); the specification, which it does not, on GitHub.
 const overview = "https://pay.phala.com/docs/overview";

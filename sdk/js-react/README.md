@@ -33,7 +33,7 @@ market rate. See the [payment element guide](../js/README.md#the-payment-element
 `Checkout` and `DepositAddress` retain their last view and payer selection during temporary
 network/5xx outages, show a neutral reconnecting message, and resume polling without creating a
 new payment. Invalid secrets and mismatched addresses retain their normal failure handling.
-See [planned upgrades](../../docs/integration.md#planned-upgrades-and-reconnecting).
+See [planned upgrades](../../docs/integration.md#ride-out-a-planned-upgrade).
 
 Both components poll about every three seconds (`pollInterval`, in milliseconds), with uniform
 ±20% jitter on intervals and failure backoff, respecting `Retry-After`. Polling pauses in hidden

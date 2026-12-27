@@ -112,7 +112,7 @@ timeout allows up to five minutes of retries from the original request start, wi
 at 10 seconds. This applies only to GET and replayable POST and preserves the same body/key.
 Explicit deadlines, cancellation, and replayed-error handling still take precedence. The option
 defaults to false so interactive requests keep the existing timeout/attempt budget. See
-[planned upgrades](../../docs/integration.md#planned-upgrades-and-reconnecting).
+[planned upgrades](../../docs/integration.md#ride-out-a-planned-upgrade).
 
 Errors inherit `PhalaPayError`: `ApiError`, `TransportError`, `ConfigurationError`,
 `ResponseValidationError`, `AddressMismatchError`, `AttestationError`,
@@ -241,7 +241,7 @@ They return typed plain Stripe parameters for a credited `Deposit` (`ReceiptDepo
 without a Stripe dependency. Invoices include transaction hashes, explorer links and live/test
 metadata; credit notes cover new refund/reversal growth only (`null` for no growth). Amounts
 always use the deposit currency. Use the official `stripe` library from a queue and persist one
-invoice per deposit; see [the receipt flow and examples](../../docs/integration.md#27-receipts).
+invoice per deposit; see [the receipt flow and examples](../../docs/receipts.md).
 
 `transactionUrl(chainId, txHash)` and `addressUrl(chainId, address)` are available from both
 `@phala/pay-server` and `/helpers`, with the same explorers as `@phala/pay`; they return

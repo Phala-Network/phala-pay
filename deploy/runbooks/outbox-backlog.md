@@ -37,7 +37,7 @@ whose endpoint keeps failing.
 - Endpoint disabled (by the merchant, or after it answered `410 Gone`), or an event lost by a
   receiver that accepted it: the merchant re-enables the endpoint (`POST
   /v1/webhook_endpoints/{id} {"disabled": false}`) and resends each missed event with its own key
-  (`POST /v1/events/{id}/resend {"webhook_endpoint"}`, docs/integration.md §5.11), same id and
+  (`POST /v1/events/{id}/resend {"webhook_endpoint"}`, docs/integration.md, "Watch your deliveries"), same id and
   payload. The operator has no replay: it does not act on a merchant's webhooks (design §2).
 - A URL whose host resolves to a private, CGNAT, or metadata address is refused by the egress proxy
   ([webhook egress](../README.md#webhook-egress)) and fails like an unreachable one: the merchant

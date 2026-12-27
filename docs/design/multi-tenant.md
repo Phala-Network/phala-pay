@@ -529,7 +529,7 @@ deposit address is credited **at spot** (no quote) through the one pipeline: fas
 route's confirmation (D1), reversal, screening, events, chain-sourced sweeps (D4), refunds (D5),
 and per-forwarder reconciliation (§13). Unsupported-token and guaranteed-sub-floor transfers
 use exact internal ignored accounting without a merchant deposit or webhook, as at a quote's
-address ([integration notes](../integration.md#13-payment-outcomes)). Each chain's forwarder is an ordinary
+address ([integration notes](../integration-reference.md#payment-outcomes)). Each chain's forwarder is an ordinary
 `addresses` row owned by the deposit address (its network on that chain), so every mechanism that
 reads `addresses` covers it. Its deposit has `quote` set only if it consumes a quote, `deposit_address: "da_…"`, and the
 chain and address it arrived on (`chain_id`, `address`), and `deposit.credited` carries that

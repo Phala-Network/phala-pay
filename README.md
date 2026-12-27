@@ -40,7 +40,7 @@ webhooks, and refunds, running in an attested confidential VM.
 Pick the path that matches your role:
 
 - **Merchants** integrating with an operator's instance: the
-  [integration quickstart](docs/integration.md#quickstart).
+  [integration quickstart](docs/quickstart.md).
 - **Operators** running their own instance: the
   [one-command deploy](docs/self-hosting.md#one-command-deploy) starts a verified release on
   Phala Cloud; the [self-hosting guide](docs/self-hosting.md) covers the environment repository,
@@ -113,7 +113,7 @@ The [documentation index](docs/README.md) lists every document.
 | [`phala-pay`](sdk/python) | `pip install phala-pay` | The Python backend client, webhook verification, and address pinning |
 
 The SDKs share the service's version: pin the one equal to your operator's service version
-([compatibility](docs/integration.md#compatibility)). The Python SDK's low-level client is generated
+([compatibility](docs/integration-reference.md#compatibility)). The Python SDK's low-level client is generated
 from [crates/topup/openapi.json](crates/topup/openapi.json), the API's OpenAPI document.
 
 ## Status

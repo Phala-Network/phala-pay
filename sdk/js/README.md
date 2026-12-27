@@ -14,7 +14,7 @@ For React components, install `@phala/pay-react` alongside `react` and `react-do
 itself has no React peer dependency.
 
 `@phala/pay` shares the service's version: pin the one equal to your operator's service version
-([compatibility](../../docs/integration.md#compatibility)).
+([compatibility](../../docs/integration-reference.md#compatibility)).
 
 Browser support: Safari and iOS 15.4, Chrome and Edge 101, Firefox 97, and later.
 
@@ -504,7 +504,7 @@ the server client and API types from `@phala/pay-server`, and offline helpers fr
 The checkout session retains its last known status and quote during temporary network/5xx outages
 and exposes `reconnecting: true` with no permanent error. Polling resumes with bounded backoff and
 Retry-After; a successful refresh clears the reconnecting state. Invalid-secret and address-mismatch
-handling remains unchanged. See [planned upgrades](../../docs/integration.md#planned-upgrades-and-reconnecting).
+handling remains unchanged. See [planned upgrades](../../docs/integration.md#ride-out-a-planned-upgrade).
 
 ### Requesting a quote check
 

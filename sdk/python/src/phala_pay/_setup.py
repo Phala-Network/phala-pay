@@ -43,7 +43,7 @@ from .errors import ApiError, AttestationError, ConfigurationError
 VERIFIER = Path(__file__).with_name("dstack-verifier.sh")
 VERIFIER_TOOLS = ("docker", "jq", "curl", "tar", "sha256sum")
 SAFE_GUIDE = (
-    "https://github.com/Phala-Network/phala-pay/blob/main/docs/integration.md#16-treasuries"
+    "https://github.com/Phala-Network/phala-pay/blob/main/docs/integration.md#safe-treasuries"
 )
 REPLACES = "phala-pay setup, replaces "  # and the key's id: the name of an admin key made here
 RUNTIME_NAME = "phala-pay setup, server"

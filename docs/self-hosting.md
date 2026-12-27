@@ -356,7 +356,7 @@ hash of exactly the rendered compose, the sealed env names, and the kit's
 
 Give your merchants the app id and the compose hash
 (`jq -j '.compose_file' attestation.json | sha256sum`): they check their webhook keys' attestation
-against them ([integration.md §5.3](integration.md#53-pin-your-accounts-webhook-keys)), and each
+against them ([pins](integration.md#pin-what-you-trust)), and each
 upgrade changes the compose hash.
 
 ## 6. Onboard your first account
@@ -377,46 +377,34 @@ diligence is done offline; the service records only its reference, date, and rev
 2. **Create the account** (**HUMAN-ONLY**, admin key holder) with `charges_enabled: false`; the
    answer holds the `acct_…` id and its first secret test key, shown only there
    ([Operator onboarding](../deploy/README.md#operator-onboarding), step 2).
-3. **Hand over the key** through an encrypted channel to the recorded contact, and delete the
-   answer. The merchant rolls it at once.
+3. **Hand over the key** through an encrypted channel to the recorded contact, with your release's
+   version and this line for the merchant to complete, then delete the answer:
+
+   ```sh
+   uvx phala-pay@X.Y.Z setup --api-base https://<service origin> --app-id <app id> --compose-hash <compose hash>
+   ```
 
 Live mode (`charges_enabled: true`, which returns the first live key), the per-account exposure cap
 `max_unfinalized_credit`, pauses, and recovery keys are later admin calls in the same section.
 
 ## 7. The merchant's side
 
-Each merchant does these steps with its own secret key, against your `public_origin`; the
-[integration guide](integration.md) is its reference, and [deploy/README.md, "Merchant
-setup"](../deploy/README.md#merchant-setup) the summary.
-
-1. **Keys**: roll the first key, keep secret keys offline for administration, and run servers with
-   a restricted key ([integration.md §5.4](integration.md#54-manage-and-roll-keys)).
-2. **Webhook keys**: fetch `GET /v1/attestation?nonce=…` with a key of the mode, verify it against
-   the app id and compose hash you gave it, and pin the account's public webhook keys
-   ([§5.3](integration.md#53-pin-your-accounts-webhook-keys)).
-3. **Treasury proof**, per chain and mode: an EOA signs an EIP-4361 challenge
-   (`pay.treasuries.set_eoa(…)` in the Python SDK, or
-   [deploy/sandbox/set-treasury.sh](../deploy/sandbox/set-treasury.sh)); a Safe, deployed on the
-   chain with the `CompatibilityFallbackHandler`, signs it as a Safe message
-   ([§1.6](integration.md#16-treasuries)). A test-mode treasury applies at once; a later live change
-   waits 48 hours.
-4. **Payment settings**, per mode: the chains and assets the merchant accepts, with
-   `POST /v1/payment_settings` ([§1.9](integration.md#19-payment-settings)). A new account accepts
-   nothing, so quotes, deposit addresses, and payments are refused until it is configured;
-   `GET /v1/config` then lists what is offered.
-5. **Webhook endpoint**: `POST /v1/webhook_endpoints` with the receiver's HTTPS URL, then
-   `POST /v1/webhook_endpoints/{id}/test` ([§5.11](integration.md#511-webhook-endpoints-and-events)).
-6. **Pins**: the account id, the factory and implementation, and the treasury of each chain,
-   configured in the merchant's server; the SDKs recompute every address from them.
+The merchant follows the [quickstart](quickstart.md) with your line from step 3. `phala-pay setup`
+replaces the first key, verifies your service against the app id and compose hash, proves the
+merchant's treasuries, sets what it accepts, creates a restricted server key and writes its pins. The
+[integration guide](integration.md#set-up) describes each step by hand, and
+[deploy/README.md, "Merchant setup"](../deploy/README.md#merchant-setup) is the summary for an operator
+that is its own merchant. Until a merchant has a treasury and payment settings, its quotes, deposit
+addresses and payments are refused.
 
 ## 8. A first credited test deposit
 
 With the committed Sepolia route, the account's test key, a Sepolia treasury, test-mode payment
 settings accepting the route's asset (section 7), and a public HTTPS
 URL for the webhook receiver (a tunnel will do), the reference product, from a clone of Phala Pay at
-the release's tag, runs a merchant backend and one deposit end to end: it creates a quote, pays it from a Foundry keystore holding Sepolia ETH
-(minting the test token), and waits for the verified `deposit.credited` webhook, about 30 seconds
-after the payment. Write the configuration and run it as in
+the release's tag, runs a merchant backend and one deposit end to end: it creates a quote, pays it
+from a Foundry keystore holding Sepolia ETH (minting the test token), and waits for the verified
+`deposit.credited` webhook, about 30 seconds after the payment. Write the configuration and run it as in
 [deploy/sandbox/README.md, "Running the scenarios against a deployed service"](../deploy/sandbox/README.md#running-the-scenarios-against-a-deployed-service),
 with `service_url` set to your `public_origin`:
 
@@ -439,7 +427,7 @@ directory's scenarios play late, partial, rejected, and refunded payments.
    passed restore drill (section 10).
 3. `charges_enabled: true` for each account you enable; the merchant then proves a live
    treasury, configures its live payment settings, and follows the
-   [go-live checklist](integration.md#44-go-live-checklist).
+   [go-live checklist](integration.md#go-live-checklist).
 
 ## 10. Backups and restore
 

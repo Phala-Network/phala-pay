@@ -32,7 +32,7 @@ OS_HASH = re.findall(r"^os_hash=(\w+)$", _setup.VERIFIER.read_text(), re.MULTILI
 IDENTITY = ("--app-id", APP_ID, "--compose-hash", COMPOSE_HASH)
 UNVERIFIED = "--allow-unverified-test-keys"
 SIGNATURE = "0x" + "5a" * 65
-# The checkout server's key of docs/integration.md §5.4.
+# The checkout server's key of docs/integration.md, "Manage API keys".
 PERMISSIONS = {
     "quotes.write",
     "deposit_addresses.write",

@@ -1,6 +1,7 @@
 // The security page's copy. Facts: docs/architecture.md §§2-4; docs/design/multi-tenant.md §8, D3,
-// D10, D11; docs/integration.md §§1.6-1.8, 5.3, 5.4; crates/topup/src/{api_keys,treasuries,webhook_endpoints}.rs; docs/self-hosting.md §5; README.md, "Status"; the
-// checks are jobs of .github/workflows (ci.yml, codeql.yml, release.yml).
+// D10, D11; docs/integration.md; docs/integration-reference.md;
+// crates/topup/src/{api_keys,treasuries,webhook_endpoints}.rs; docs/self-hosting.md §5; README.md,
+// "Status"; the checks are jobs of .github/workflows (ci.yml, codeql.yml, release.yml).
 export const SECURITY = {
   title: "Where a deposit can go.",
   tail: "One treasury, fixed for good.",

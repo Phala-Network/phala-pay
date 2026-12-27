@@ -18,7 +18,10 @@ Phala Pay is pre-1.0 and has not had a third-party security audit. The live demo
 
 - [Documentation](https://pay.phala.com/docs)
 - [How it works](https://pay.phala.com/docs/overview)
-- [Integration](https://pay.phala.com/docs/integration)
+- [Quickstart](https://pay.phala.com/docs/quickstart)
+- [Integration guide](https://pay.phala.com/docs/integration)
+- [Integration reference](https://pay.phala.com/docs/integration-reference)
+- [Receipts with Stripe](https://pay.phala.com/docs/receipts)
 - [Integrator sandbox](https://pay.phala.com/docs/sandbox)
 - [Self-hosting](https://pay.phala.com/docs/self-hosting#one-command-deploy)
 - [Deployment reference](https://pay.phala.com/docs/deployment)
