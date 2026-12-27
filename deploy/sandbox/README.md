@@ -45,11 +45,11 @@ reaches the product endpoints as `http://product:8089`; this works even where a 
 traffic from containers to the host. `restart_mid_flow` runs last in its own container, the
 only one given the Docker socket, which it uses to restart the local service
 (`scenarios/docker_restart.py`). Prices and the sanctions list are fixtures of
-[`deploy/local`](../local), PHA at $2, so a run needs no exchange or OFAC; a deployed service uses the
-real ones. CI runs all of it when the sandbox, `deploy/local`, the reference product, or the Python
-SDK changes. All containers, volumes,
-and temporary files are removed on exit. Docker assigns loopback host ports to Anvil and the
-service; the script reads their mappings after startup.
+[`deploy/local`](../local), PHA at $2, so a run needs no exchange or OFAC; a deployed service uses
+the real ones. CI runs all of it when the service, the sandbox, `deploy/local`, the reference
+product, or the Python SDK changes. All containers, volumes, and temporary files are removed on
+exit. Docker assigns loopback host ports to Anvil and the service; the script reads their mappings
+after startup.
 
 ## Scenarios
 

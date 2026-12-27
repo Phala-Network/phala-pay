@@ -214,7 +214,7 @@ code comments, runbooks, and Sentry alerts link to some of them.
 | Command | What it runs |
 |---|---|
 | `make up`, `make down` | The attested compose with local settings: PostgreSQL, the dstack simulator, and backups. |
-| `make sandbox-local` | The [integrator sandbox](deploy/sandbox/README.md): the whole stack on Anvil, and every payment scenario. CI runs it when a change touches it. |
+| `make sandbox-local` | The [integrator sandbox](deploy/sandbox/README.md): the whole stack on Anvil, and every payment scenario. CI runs it when a change touches it or the service. |
 | `make restore-drill` | A backup and restore drill on a local stack ([deploy/RESTORE.md](deploy/RESTORE.md#local-and-ci-drills)). |
 | `make cvm-rehearsal` | The release artifact against Anvil and the dstack simulator, from sealing to one credited deposit. |
 | `make image`, `make verify-image` | The runtime image, and the check that two builds are identical. |
