@@ -238,21 +238,6 @@ impl SharedSource {
             sampled: Coalesced::new(source_id, company),
         }
     }
-    fn get_or_build(
-        sources: &mut BTreeMap<SourceKey, Arc<Self>>,
-        key: SourceKey,
-        reuse: Duration,
-        source_id: &'static str,
-        company: &'static str,
-        build: impl FnOnce() -> Result<Arc<dyn PriceSource>, String>,
-    ) -> Result<Arc<Self>, String> {
-        if let Some(source) = sources.get(&key) {
-            return Ok(source.clone());
-        }
-        let source = Arc::new(Self::new(build()?, reuse, source_id, company));
-        sources.insert(key, source.clone());
-        Ok(source)
-    }
     async fn sample_since(
         &self,
         arrived: tokio::time::Instant,
@@ -534,84 +519,49 @@ impl PricingRuntime {
         let mut entries = |list: &[Source]| -> Result<Vec<Entry>, String> {
             list.iter()
                 .map(|s| {
-                    let source_id = match s {
-                        Source::UniswapV2Twap { .. } => "uniswap_v2_twap",
-                        _ => s.company(),
-                    };
-                    let source = match s {
-                        Source::Kraken { symbol, .. } => SharedSource::get_or_build(
-                            sources,
+                    let (key, reuse, source_id) = match s {
+                        Source::Kraken { symbol, .. } => (
                             SourceKey::Kraken {
                                 symbol: symbol.clone(),
                             },
                             Duration::ZERO,
-                            source_id,
                             s.company(),
-                            || {
-                                Ok(Arc::new(
-                                    Kraken::new(symbol.clone()).map_err(|e| e.to_string())?,
-                                ))
-                            },
-                        )?,
-                        Source::Binance { symbol, .. } => SharedSource::get_or_build(
-                            sources,
+                        ),
+                        Source::Binance { symbol, .. } => (
                             SourceKey::Binance {
                                 symbol: symbol.clone(),
                             },
                             Duration::ZERO,
-                            source_id,
                             s.company(),
-                            || {
-                                Ok(Arc::new(
-                                    Binance::new(symbol.clone()).map_err(|e| e.to_string())?,
-                                ))
-                            },
-                        )?,
-                        Source::UniswapV2Twap { twap, .. } => SharedSource::get_or_build(
-                            sources,
+                        ),
+                        Source::UniswapV2Twap { twap, .. } => (
                             SourceKey::UniswapV2Twap {
                                 config: twap.clone(),
                             },
                             SOURCE_REUSE,
-                            source_id,
-                            s.company(),
-                            || {
-                                Ok(Arc::new(
-                                    UniswapV2::with_snapshots(
-                                        snapshots
-                                            .get(&1)
-                                            .ok_or("missing Ethereum snapshots")?
-                                            .clone(),
-                                        twap.clone(),
-                                        store.clone(),
-                                    )
-                                    .map_err(|e| e.to_string())?,
-                                ))
-                            },
-                        )?,
-                        Source::Chainlink {
-                            feed: name,
-                            chain_id: chain,
-                            ..
-                        } => SharedSource::get_or_build(
-                            sources,
+                            "uniswap_v2_twap",
+                        ),
+                        Source::Chainlink { feed, chain_id, .. } => (
                             SourceKey::Chainlink {
-                                feed: name.clone(),
-                                chain_id: *chain,
+                                feed: feed.clone(),
+                                chain_id: *chain_id,
                             },
                             SOURCE_REUSE,
-                            source_id,
                             s.company(),
-                            || {
-                                Ok(Arc::new(Chainlink::with_snapshots(
-                                    snapshots
-                                        .get(chain)
-                                        .ok_or("missing chain snapshots")?
-                                        .clone(),
-                                    feed(name, *chain).ok_or("unsupported feed")?,
-                                )))
-                            },
-                        )?,
+                        ),
+                    };
+                    let source = match sources.get(&key) {
+                        Some(source) => source.clone(),
+                        None => {
+                            let source = Arc::new(SharedSource::new(
+                                build_source(s, snapshots, &store)?,
+                                reuse,
+                                source_id,
+                                s.company(),
+                            ));
+                            sources.insert(key, source.clone());
+                            source
+                        }
                     };
                     let max_age_s = match s {
                         Source::UniswapV2Twap { twap, .. } => Some(twap.max_sample_age_s),
@@ -836,137 +786,13 @@ impl PricingRuntime {
                 }
             }
         }
-        let result = if route.pricing.mode == PricingMode::Stablecoin {
-            let sources = if self.sources.is_empty() {
-                &self.primary
-            } else {
-                &self.sources
-            };
-            let mut healthy = false;
-            let mut depeg = false;
-            let mut observed = Vec::new();
-            for entry in sources.iter().filter(|e| {
-                e.asset
-                    .as_ref()
-                    .is_none_or(|asset| asset == &route.asset.symbol)
-            }) {
-                let quote = observe(entry, route, "sources", &mut audit, reuse, deadline).await?;
-                if let Some(quote) = quote {
-                    observed.push((
-                        quote.valuation,
-                        entry.max_age_s.unwrap_or(route.pricing.max_age_s),
-                    ));
-                }
-            }
-            let now = validation_time()?;
-            for (o, bound) in observed {
-                if !fresh(bound, o.observed_at, now) {
-                    continue;
-                }
-                healthy = true;
-                let mut policy = ValuationPolicy::from(&route.pricing);
-                policy.max_age_s = bound;
-                policy.max_deviation_bps = route.pricing.peg_band_bps;
-                if stablecoin_price(&o, now, policy).is_err() {
-                    price_metrics::source_event(
-                        route,
-                        "sources",
-                        o.source.as_str(),
-                        o.source.as_str(),
-                        "depeg",
-                    );
-                    depeg = true;
-                }
-            }
-
-            if depeg {
-                Err("depeg")
-            } else if !healthy {
-                Err("source_failure")
-            } else {
-                ScaledPrice::new(100_000_000, 8).map_err(|_| "out_of_range")
-            }
+        let decision = if route.pricing.mode == PricingMode::Stablecoin {
+            self.decide_stablecoin(route, &mut audit, reuse, deadline)
+                .await?
         } else {
-            let mut pa = Audit::default();
-            let mut ca = Audit::default();
-            let mut fa = Audit::default();
-            let (primary, check, fx) = tokio::join!(
-                first(&self.primary, route, "primary", &mut pa, reuse, deadline),
-                first(&self.check, route, "check", &mut ca, reuse, deadline),
-                first(&self.fx, route, "fx", &mut fa, reuse, deadline)
-            );
-            audit.observations.extend(
-                pa.observations
-                    .into_iter()
-                    .chain(ca.observations)
-                    .chain(fa.observations),
-            );
-            if let Some(error) = [&primary, &check, &fx]
-                .iter()
-                .find_map(|r| r.as_ref().err())
-            {
-                audit.decision = Some(error.code);
-                return Err(PricingFailure::with_audit(error.code, &audit));
-            }
-            let primary = primary?;
-            let check = check?;
-            let fx = fx?;
-            match (primary, check, fx) {
-                (Some((pe, p)), Some((ce, c)), Some((fe, f)))
-                    if p.valuation.source != c.valuation.source
-                        && f.valuation.source != c.valuation.source =>
-                {
-                    // Compare current markets, then retain the primary's conservative valuation.
-                    let p_agreement = Observation {
-                        price: p.agreement_price,
-                        ..p.valuation.clone()
-                    };
-                    let c_agreement = Observation {
-                        price: c.agreement_price,
-                        ..c.valuation.clone()
-                    };
-                    let (p, c, f) = (p.valuation, c.valuation, f.valuation);
-                    let now = validation_time()?;
-                    for (o, entry) in [(&p, pe), (&c, ce), (&f, fe)] {
-                        let bound = entry.max_age_s.unwrap_or(route.pricing.max_age_s);
-                        if !fresh(bound, o.observed_at, now) {
-                            return Err(PricingFailure::with_audit("stale", &audit));
-                        }
-                    }
-                    let mut policy = ValuationPolicy::from(&route.pricing);
-                    policy.max_age_s = u64::MAX;
-                    let usdt_quoted = ce.usdt_quoted;
-                    let mut fx_policy = policy;
-                    fx_policy.max_deviation_bps = policy.max_fx_deviation_bps;
-                    stablecoin_price(&f, now, fx_policy)
-                        .map_err(|_| "fx_depeg")
-                        .and_then(|dollar| {
-                            validate_spot(
-                                &p_agreement,
-                                &c_agreement,
-                                Some(&FxObservation {
-                                    source: f.source,
-                                    rate: if usdt_quoted { f.price } else { dollar },
-                                    observed_at: f.observed_at,
-                                }),
-                                now,
-                                policy,
-                            )
-                            .map(|_| p.price)
-                            .map_err(|e| valuation_error_code(&e))
-                        })
-                }
-                (Some(_), Some(_), Some(_)) => Err("company_overlap"),
-                _ => Err(
-                    if audit.observations.iter().any(|o| o["error"] == "stale") {
-                        "stale"
-                    } else {
-                        "source_failure"
-                    },
-                ),
-            }
+            self.decide_spot(route, &mut audit, reuse, deadline).await?
         };
-        match result {
+        match decision {
             Ok(price) => {
                 audit.decision = Some("accepted");
                 Ok(ValidatedQuote {
@@ -982,7 +808,197 @@ impl PricingRuntime {
             }
         }
     }
+
+    /// A stablecoin is worth its peg while a source is healthy and no healthy source is off it.
+    async fn decide_stablecoin(
+        &self,
+        route: &RouteFile,
+        audit: &mut Audit,
+        reuse: Reuse,
+        deadline: tokio::time::Instant,
+    ) -> Result<Decision, PricingFailure> {
+        let sources = if self.sources.is_empty() {
+            &self.primary
+        } else {
+            &self.sources
+        };
+        let mut healthy = false;
+        let mut depeg = false;
+        let mut observed = Vec::new();
+        for entry in sources.iter().filter(|e| {
+            e.asset
+                .as_ref()
+                .is_none_or(|asset| asset == &route.asset.symbol)
+        }) {
+            let quote = observe(entry, route, "sources", audit, reuse, deadline).await?;
+            if let Some(quote) = quote {
+                observed.push((
+                    quote.valuation,
+                    entry.max_age_s.unwrap_or(route.pricing.max_age_s),
+                ));
+            }
+        }
+        let now = validation_time()?;
+        for (o, bound) in observed {
+            if !fresh(bound, o.observed_at, now) {
+                continue;
+            }
+            healthy = true;
+            let mut policy = ValuationPolicy::from(&route.pricing);
+            policy.max_age_s = bound;
+            policy.max_deviation_bps = route.pricing.peg_band_bps;
+            if stablecoin_price(&o, now, policy).is_err() {
+                price_metrics::source_event(
+                    route,
+                    "sources",
+                    o.source.as_str(),
+                    o.source.as_str(),
+                    "depeg",
+                );
+                depeg = true;
+            }
+        }
+        Ok(if depeg {
+            Err("depeg")
+        } else if !healthy {
+            Err("source_failure")
+        } else {
+            ScaledPrice::new(100_000_000, 8).map_err(|_| "out_of_range")
+        })
+    }
+
+    /// A volatile asset takes the primary's price when an independent check, converted at the FX
+    /// rate, agrees with it.
+    async fn decide_spot(
+        &self,
+        route: &RouteFile,
+        audit: &mut Audit,
+        reuse: Reuse,
+        deadline: tokio::time::Instant,
+    ) -> Result<Decision, PricingFailure> {
+        let mut pa = Audit::default();
+        let mut ca = Audit::default();
+        let mut fa = Audit::default();
+        let (primary, check, fx) = tokio::join!(
+            first(&self.primary, route, "primary", &mut pa, reuse, deadline),
+            first(&self.check, route, "check", &mut ca, reuse, deadline),
+            first(&self.fx, route, "fx", &mut fa, reuse, deadline)
+        );
+        audit.observations.extend(
+            pa.observations
+                .into_iter()
+                .chain(ca.observations)
+                .chain(fa.observations),
+        );
+        if let Some(error) = [&primary, &check, &fx]
+            .iter()
+            .find_map(|r| r.as_ref().err())
+        {
+            audit.decision = Some(error.code);
+            return Err(PricingFailure::with_audit(error.code, audit));
+        }
+        let primary = primary?;
+        let check = check?;
+        let fx = fx?;
+        Ok(match (primary, check, fx) {
+            (Some((pe, p)), Some((ce, c)), Some((fe, f)))
+                if p.valuation.source != c.valuation.source
+                    && f.valuation.source != c.valuation.source =>
+            {
+                // Compare current markets, then retain the primary's conservative valuation.
+                let p_agreement = Observation {
+                    price: p.agreement_price,
+                    ..p.valuation.clone()
+                };
+                let c_agreement = Observation {
+                    price: c.agreement_price,
+                    ..c.valuation.clone()
+                };
+                let (p, c, f) = (p.valuation, c.valuation, f.valuation);
+                let now = validation_time()?;
+                for (o, entry) in [(&p, pe), (&c, ce), (&f, fe)] {
+                    let bound = entry.max_age_s.unwrap_or(route.pricing.max_age_s);
+                    if !fresh(bound, o.observed_at, now) {
+                        return Err(PricingFailure::with_audit("stale", audit));
+                    }
+                }
+                let mut policy = ValuationPolicy::from(&route.pricing);
+                policy.max_age_s = u64::MAX;
+                let usdt_quoted = ce.usdt_quoted;
+                let mut fx_policy = policy;
+                fx_policy.max_deviation_bps = policy.max_fx_deviation_bps;
+                stablecoin_price(&f, now, fx_policy)
+                    .map_err(|_| "fx_depeg")
+                    .and_then(|dollar| {
+                        validate_spot(
+                            &p_agreement,
+                            &c_agreement,
+                            Some(&FxObservation {
+                                source: f.source,
+                                rate: if usdt_quoted { f.price } else { dollar },
+                                observed_at: f.observed_at,
+                            }),
+                            now,
+                            policy,
+                        )
+                        .map(|_| p.price)
+                        .map_err(|e| valuation_error_code(&e))
+                    })
+            }
+            (Some(_), Some(_), Some(_)) => Err("company_overlap"),
+            _ => Err(
+                if audit.observations.iter().any(|o| o["error"] == "stale") {
+                    "stale"
+                } else {
+                    "source_failure"
+                },
+            ),
+        })
+    }
 }
+
+/// The client of `source`, reading chain sources through the shared `snapshots`.
+fn build_source(
+    source: &Source,
+    snapshots: &BTreeMap<u64, Arc<topup_adapters::pricing::snapshot::Snapshots>>,
+    store: &Arc<dyn topup_adapters::pricing::uniswap_v2::ObservationStore>,
+) -> Result<Arc<dyn PriceSource>, String> {
+    Ok(match source {
+        Source::Kraken { symbol, .. } => {
+            Arc::new(Kraken::new(symbol.clone()).map_err(|e| e.to_string())?)
+        }
+        Source::Binance { symbol, .. } => {
+            Arc::new(Binance::new(symbol.clone()).map_err(|e| e.to_string())?)
+        }
+        Source::UniswapV2Twap { twap, .. } => Arc::new(
+            UniswapV2::with_snapshots(
+                snapshots
+                    .get(&1)
+                    .ok_or("missing Ethereum snapshots")?
+                    .clone(),
+                twap.clone(),
+                store.clone(),
+            )
+            .map_err(|e| e.to_string())?,
+        ),
+        Source::Chainlink {
+            feed: name,
+            chain_id,
+            ..
+        } => Arc::new(Chainlink::with_snapshots(
+            snapshots
+                .get(chain_id)
+                .ok_or("missing chain snapshots")?
+                .clone(),
+            feed(name, *chain_id).ok_or("unsupported feed")?,
+        )),
+    })
+}
+
+/// The price the sources agree on, or the code of the refusal. A failure to reach a decision is
+/// the surrounding [`PricingFailure`].
+type Decision = Result<ScaledPrice, &'static str>;
+
 async fn first<'a>(
     entries: &'a [Entry],
     route: &RouteFile,
