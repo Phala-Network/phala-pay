@@ -6,7 +6,6 @@ from __future__ import annotations
 import json
 import logging
 import re
-import sqlite3
 import sys
 import threading
 import time
@@ -347,8 +346,13 @@ class Service:
         if path == "/v1/refunds":
             return httpx.Response(200, json=_list(path, self.refunds))
         if path.startswith("/v1/refunds/"):
-            refund_id, action = path.removeprefix("/v1/refunds/").split("/")
-            [refund] = [each for each in self.refunds if each["id"] == refund_id]
+            refund_id, _, action = path.removeprefix("/v1/refunds/").partition("/")
+            found = [each for each in self.refunds if each["id"] == refund_id]
+            if not found:
+                return _error(404, "resource_missing")
+            [refund] = found
+            if not action:
+                return httpx.Response(200, json=refund)
             if action == "mark_paid":
                 refund.update(transaction_hash=body["transaction_hash"])
             elif refund["transaction_hash"] is None:
@@ -1014,11 +1018,13 @@ def test_refunds_of_own_deposits_show_the_transfer_to_make(
     assert status == HTTPStatus.NOT_FOUND
     status, body = _post(console, cookie, f"refunds/{unpaid}/cancel", {})
     assert (status, body["refund"]["status"]) == (HTTPStatus.OK, "canceled")
+    assert _post(console, cookie, f"refunds/re_{'9' * 32}/cancel", {}) == (
+        HTTPStatus.NOT_FOUND,
+        {"code": "not_found"},
+    )
 
 
-def test_a_retried_refund_is_reserved_once_and_recorded(
-    demo: tuple[DemoConsole, Service], monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_retried_refund_is_reserved_once(demo: tuple[DemoConsole, Service]) -> None:
     console, service = demo
     cookie = _account(console)
     service.deposits = [_deposit(_customer(cookie))]
@@ -1031,18 +1037,11 @@ def test_a_retried_refund_is_reserved_once_and_recorded(
     for invalid in (None, 42, "", "invalid"):
         status, body = _post(console, cookie, "refunds", {**request, "idempotency_key": invalid})
         assert (status, body) == (HTTPStatus.BAD_REQUEST, {"code": "idempotency_key_invalid"})
-    # The product stops after the service reserved the refund, before it is recorded here.
-    with monkeypatch.context() as patch:
-        patch.setattr(console.ledger, "transaction", Mock(side_effect=sqlite3.OperationalError))
-        patch.setattr(console, "_ensure_account", Mock())
-        with pytest.raises(sqlite3.OperationalError):
-            _post(console, cookie, "refunds", request)
+    _post(console, cookie, "refunds", request)
     [reserved] = service.refunds
     status, body = _post(console, cookie, "refunds", request)
     assert (status, body["refund"]["id"]) == (HTTPStatus.OK, reserved["id"])
     assert len(service.refunds) == 1
-    # Recorded by the retry, so the visitor can act on it.
-    assert _post(console, cookie, f"refunds/{reserved['id']}/cancel", {})[0] == HTTPStatus.OK
     # The same browser key from another workspace is another refund.
     other = _account(console)
     service.deposits = [_deposit(_customer(other))]

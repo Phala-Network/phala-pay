@@ -110,15 +110,20 @@ export function useTimeline(selection: Selection | null) {
       if (timeline?.deposit?.status === "reversed") {
         return timeline.events.some((event) => event.type === "deposit.reversed") ? false : TIMELINE_INTERVAL_MS;
       }
-      if (timeline?.deposit?.status === "credited" && timeline.deposit.swept) {
-        const { deposit, ledger, refunds, steps } = timeline;
+      if (timeline?.deposit && (timeline.deposit.status === "credited" ? timeline.deposit.swept
+        : timeline.deposit.status === "rejected" && timeline.deposit.final)) {
+        const { deposit, events, refunds, steps } = timeline;
+        const delivered = deposit.status === "rejected"
+          ? events.some((event) => event.type === "deposit.rejected")
+          : !steps.some((step) => step.key === "webhook_received" && step.state === "current");
         // As for a reversal, a refund is followed until its webhook has reached the product. The
-        // deposit is read before its refunds, so one may have succeeded in between.
-        const waiting =
-          steps.some((step) => step.key === "webhook_received" && step.state === "current") ||
-          refundsTotal(refunds, "succeeded") > BigInt(deposit.amount_refunded_atomic) ||
-          (ledger !== null && (ledger.product?.snapshot?.amount_refunded ?? 0) < ledger.amount_refunded);
-        return waiting ? TIMELINE_INTERVAL_MS : false;
+        // deposit is read before its refunds, so one may have succeeded in between. Base units: a
+        // small refund may not change the cents.
+        const refunded = deposit.amount_refunded_atomic;
+        const refundsDelivered = refundsTotal(refunds, "succeeded") <= BigInt(refunded) &&
+          (refunded === "0" || events.some((event) =>
+            event.type === "deposit.refunded" && event.data.object?.amount_refunded_atomic === refunded));
+        return delivered && refundsDelivered ? false : TIMELINE_INTERVAL_MS;
       }
       if (timeline?.deposit === null && timeline.sent === null && timeline.quote !== null) {
         if (timeline.quote.status === "canceled") {

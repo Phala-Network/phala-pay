@@ -808,14 +808,6 @@ class DemoConsole:
                 idempotency_key=str(attempt),
                 metadata={"workspace": account},
             )
-        # After the service's commit: if this fails, the browser's retry replays the refund and
-        # records it here.
-        with self.ledger.transaction() as db:
-            db.execute(
-                "INSERT OR IGNORE INTO demo_refunds (id, account, deposit, created) "
-                "VALUES (?, ?, ?, ?)",
-                (refund.id, account, deposit_id, refund.created),
-            )
         body = _refund_view(refund.to_dict(), deposit.to_dict())
         return _json(HTTPStatus.OK, {"refund": body, "api": calls})
 
@@ -842,11 +834,15 @@ class DemoConsole:
         return _json(HTTPStatus.OK, {"refund": _refund_view(refund.to_dict()), "api": calls})
 
     def _owns_refund(self, account: str, refund_id: str) -> bool:
-        with self.ledger.transaction() as db:
-            row = db.execute(
-                "SELECT 1 FROM demo_refunds WHERE id = ? AND account = ?", (refund_id, account)
-            ).fetchone()
-        return row is not None
+        """Whether the refund names the workspace: `_create_refund` sets it, on the workspace's own
+        deposits only."""
+        try:
+            refund = self._service().refunds.retrieve(refund_id)
+        except ApiError as error:
+            if error.status_code != 404:
+                raise
+            return False
+        return refund.metadata.to_dict().get("workspace") == account
 
     # Sweeps -------------------------------------------------------------------------------------
 

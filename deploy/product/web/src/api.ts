@@ -214,8 +214,6 @@ export interface LedgerView {
     /** The demo merchant's bonus on the credit, net of its claw-backs. */
     bonus: number | null;
     adjustments: { amount: number; reason: string; at: number }[];
-    /** The deposit as this server's webhooks have reported it; `null` before the first. */
-    snapshot: { status: string; amount_refunded: number; amount_reversed: number } | null;
   } | null;
 }
 

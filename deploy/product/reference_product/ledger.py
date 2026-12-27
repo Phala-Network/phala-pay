@@ -173,7 +173,7 @@ MIGRATIONS: tuple[tuple[tuple[str, ...], Callable[[sqlite3.Connection], None] | 
             """,
             """
             -- The demo console's (reference_product.demo): each visitor's quotes and their
-            -- creation request in `api` for the developer view; deposit address; and refunds.
+            -- creation request in `api` for the developer view; and deposit address.
             CREATE TABLE IF NOT EXISTS demo_quotes (
                 id TEXT PRIMARY KEY,
                 account TEXT NOT NULL REFERENCES teams (id),
@@ -195,14 +195,6 @@ MIGRATIONS: tuple[tuple[tuple[str, ...], Callable[[sqlite3.Connection], None] | 
             CREATE TABLE IF NOT EXISTS demo_deposit_addresses (
                 account TEXT PRIMARY KEY REFERENCES teams (id),
                 id TEXT NOT NULL,
-                created INTEGER NOT NULL
-            );
-            """,
-            """
-            CREATE TABLE IF NOT EXISTS demo_refunds (
-                id TEXT PRIMARY KEY,
-                account TEXT NOT NULL REFERENCES teams (id),
-                deposit TEXT NOT NULL,
                 created INTEGER NOT NULL
             );
             """,
