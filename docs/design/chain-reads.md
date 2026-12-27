@@ -251,7 +251,8 @@ coverage meet the same key (`ON CONFLICT DO NOTHING`; marked rows are skipped by
   Conservatively reserve 80 extra methods/endpoint for a rolling day crossing two epochs. Environment-wide
   concurrent/rolling attachment caps (§5.2) are joined by a per-account concurrency cap across
   modes (default one). See [RPC accounting](../../deploy/RPC.md) for the complete bound.
-- **Treasury EIP-1271** (`treasuries/proof.rs`): dual calls at the same canonical pin.
+- **Treasury EIP-1271** (`treasuries/proof.rs`): the checkpoint advances first (up to three headers
+  per endpoint), then dual calls at that canonical pin.
 - **Flush records**: only from §2.2 step 4.
 
 #### Confirmation waits and slow lane L
@@ -374,8 +375,9 @@ coverage-driven flow (§2.6) then expires or cancels it.
   route, groups by discovery start, agrees the numbered header on both endpoints below the
   checkpoint, then reads both complete vectors with EIP-1898 `requireCanonical:true`. The
   `(address, token, start_block)` proof is insert-only; failed reads retry after six hours and new
-  jobs take priority over repeatedly failing ones. Manual reconciliation retries immediately.
-  Legacy addresses and later-added tokens use the same original pin, never a current balance.
+  jobs take priority over repeatedly failing ones, and a frozen chain's jobs are not
+  claimed. Manual reconciliation retries immediately. Legacy addresses and later-added tokens use the
+  same original pin, never a current balance.
   Missing/unavailable/disagreeing evidence excludes the affected forwarder, fails the custody
   check and raises `TopupCustodyOpeningUnavailable` with chain/route tags and a count; other
   forwarders still run. Lowering discovery start requires a new proof. The target below applies

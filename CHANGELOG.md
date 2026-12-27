@@ -34,6 +34,21 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
   granting it while your caller can still run v0.16.0 or earlier.
 - The debug-only `topup attest --dev`.
 
+### Fixed
+
+- A contract's treasury proof (EIP-1271, such as a Safe's) is checked at the chain's current
+  finalized block. It was checked at the last stored one, so a signer the contract had since removed
+  could pass while finalized blocks could not be read; the request is now `503` then, and can be
+  retried.
+- Base payments are not valued while the Base sequencer is stopped. The uptime feed is read in the
+  latest block, which still says "up" after a stop, so a block more than 60 seconds old now halts
+  pricing, and the recovery grace period is measured at that block's time.
+- A price for PHA is not reused after its ETH/USD round has expired.
+- One treasury change that cannot apply, such as on a frozen chain, no longer holds back the changes
+  due after it, and treasuries that cannot be screened no longer keep others from their daily
+  screening or from a new sanctions list.
+- A frozen chain no longer stops the custody check of the other chains.
+
 ### Python SDK (`phala-pay`)
 
 - **Breaking:** `phala_pay` is the only package `phala-pay` installs. `topup_sdk` and `topup_client`

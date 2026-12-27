@@ -500,6 +500,81 @@ async fn custody_opening_disagreement_and_unavailability_fail_closed_without_bas
     .await
 }
 
+/// Openings of one chain that cannot be captured leave the other chains' openings and custody
+/// comparison alone: a frozen chain is not claimed at all, and any other failure is reported.
+#[tokio::test]
+async fn a_chain_whose_openings_fail_does_not_hide_custody_of_a_healthy_chain() -> Result<()> {
+    // Sepolia: a known test network, checked after the local chain.
+    const HEALTHY: u64 = 11_155_111;
+    with_database(async |pool| {
+        seed::initialize_dual_chain(&pool, HEALTHY).await?;
+        let (broken, mut healthy) = (route()?, route()?);
+        healthy.route = "healthy-chain".into();
+        healthy.chain.chain_id = HEALTHY;
+        for (route, number) in [(&broken, 125), (&healthy, 126)] {
+            let seed = seed_identity(&pool, route, number).await?;
+            sql::execute_for(
+                &pool,
+                "UPDATE addresses SET created_block=101 WHERE id=$1",
+                seed.address_id,
+            )
+            .await?;
+            scanned_chain_through(&pool, route.chain.chain_id, 140).await?;
+        }
+        let routes = Arc::new(
+            topup::routes::RouteSet::new(vec![broken, healthy]).map_err(anyhow::Error::msg)?,
+        );
+        let healthy_chain = Arc::new(MockChain::at(150));
+        let chains = BTreeMap::from([
+            (
+                CHAIN_ID,
+                Arc::new(MockChain::at(150)) as Arc<dyn ReconciliationChain>,
+            ),
+            (HEALTHY, healthy_chain.clone()),
+        ]);
+        let reconciler = Reconciler::with_dependencies(pool.clone(), routes, chains);
+        let captured = "SELECT count(*) FROM custody_opening_balances";
+        let claimed = "SELECT count(*) FROM custody_opening_jobs WHERE attempts>0";
+
+        db::chain_reads::freeze(&pool, CHAIN_ID, "custody_balance").await?;
+        // The frozen chain's openings are still missing, which the check reports.
+        ensure!(reconciler.check(CheckName::CustodyBalance).await.is_err());
+        ensure!(
+            count(&pool, captured).await? == 1,
+            "the healthy chain's opening"
+        );
+        ensure!(
+            count(&pool, claimed).await? == 1,
+            "the frozen chain was claimed"
+        );
+
+        // Lifted, but without a second endpoint: the capture itself fails, and is reported, after
+        // the healthy chain's unexplained balance was found.
+        sql::execute(&pool, "DELETE FROM reconciliation_blocks").await?;
+        let forwarder: String = sql::value_for(
+            &pool,
+            "SELECT address FROM addresses WHERE chain_id=$1",
+            i64::try_from(HEALTHY)?,
+        )
+        .await?;
+        healthy_chain
+            .balances
+            .lock()
+            .unwrap()
+            .insert(forwarder.parse()?, U256::from(1));
+        let reconciler = reconciler.with_verifiers(BTreeMap::from([(
+            HEALTHY,
+            healthy_chain as Arc<dyn ReconciliationChain>,
+        )]));
+        let report = reconciler.run_once().await?;
+        ensure!(report.failed_checks == [CheckName::CustodyBalance]);
+        ensure!(report.check_errors.len() == 1, "{:?}", report.check_errors);
+        ensure!(has_check(&report, CheckName::CustodyBalance), "{report:?}");
+        Ok(())
+    })
+    .await
+}
+
 /// The asynchronous worker groups addresses sharing an issuance checkpoint into one vector.
 #[tokio::test]
 async fn custody_opening_background_capture_batches_addresses_and_obeys_durable_backoff()
@@ -1597,7 +1672,11 @@ fn has_check(report: &ReconciliationReport, check: CheckName) -> bool {
 
 /// Records that the scanner has backfilled every address and committed through `block`.
 async fn scanned_through(pool: &PgPool, block: u64) -> Result<()> {
-    let ids = db::list_scan_addresses(pool, CHAIN_ID)
+    scanned_chain_through(pool, CHAIN_ID, block).await
+}
+
+async fn scanned_chain_through(pool: &PgPool, chain_id: u64, block: u64) -> Result<()> {
+    let ids = db::list_scan_addresses(pool, chain_id)
         .await?
         .into_iter()
         .map(|address| address.id)
@@ -1607,13 +1686,13 @@ async fn scanned_through(pool: &PgPool, block: u64) -> Result<()> {
         hash: B256::repeat_byte(24),
         time: Utc::now(),
     };
-    topup::db::chain_reads::advance_checkpoint(pool, CHAIN_ID, boundary).await?;
-    topup::db::chain_reads::initialize_coverage(pool, CHAIN_ID, boundary).await?;
+    topup::db::chain_reads::advance_checkpoint(pool, chain_id, boundary).await?;
+    topup::db::chain_reads::initialize_coverage(pool, chain_id, boundary).await?;
     sqlx::query(
         "UPDATE chain_coverage SET through_block=$2,through_hash=$3,through_time=$4 \
         WHERE chain_id=$1",
     )
-    .bind(i64::try_from(CHAIN_ID)?)
+    .bind(i64::try_from(chain_id)?)
     .bind(i64::try_from(block)?)
     .bind(format!("{:#x}", boundary.hash))
     .bind(boundary.time)

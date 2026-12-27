@@ -696,7 +696,9 @@ liquidity, spot divergence (default 3%), sample freshness and jump limits. PHA v
 min(TWAP, current spot) × ETH/USD; independent Kraken order-book mid agreement checks current spot
 × ETH/USD, so average lag cannot overvalue a falling market or reject ordinary agreeing spot moves.
 Base additionally gates on the sequencer uptime
-feed with recovery grace. Test tokens explicitly observe configured mainnet endpoint pairs. Licensing
+feed with recovery grace, measured at the pinned block's time, and refuses a pinned block older than
+60 seconds: when the sequencer stops, both endpoints keep answering the block before the stop, where
+the feed still says "up". Test tokens explicitly observe configured mainnet endpoint pairs. Licensing
 verdicts are compiled into the attested provider registry: production accepts Allowed sources
 and explicitly opted-in PermissionRequired sources;
 Chainlink on-chain consumption is Allowed and is the stablecoin default. Kraken is
@@ -873,7 +875,8 @@ the read endpoint's latest block (a Safe's owners collect signatures, or approve
 `finalized`). `POST /v1/treasuries {chain_id, message,
 signature}` requires the message exactly as issued and proves the address when the signature is an
 EOA's EIP-191 `personal_sign` signature recovering to it (checked with Alloy), or when a contract
-is deployed at it at the agreed checkpoint hash and `isValidSignature(eip191_hash(message),
+is deployed at it at the current finalized block, which both providers must agree on when the proof is
+submitted (`503` otherwise), and `isValidSignature(eip191_hash(message),
 signature)` returns `0x1626ba7e` there on both providers (EIP-1271). On a Safe the
 CompatibilityFallbackHandler wraps that hash in the EIP-712 `SafeMessage(bytes message)` of the
 Safe's domain and checks the owners' signatures of it, or a `SignMessageLib` approval with `0x`:
@@ -1606,7 +1609,8 @@ minus finalized flushes in the inclusive discovery range. A supervised worker ca
 outside the quote path, every minute in at most 1,000-address batches per route grouped by pin.
 Both numbered headers must agree below the checkpoint; both canonical-hash Multicall3 vectors
 must agree in full before an insert-only proof is saved. Failures back off six hours; new jobs
-precede repeated failures. Manual reconciliation retries immediately. Existing forwarders and
+precede repeated failures. Manual reconciliation retries immediately. A frozen chain's openings wait
+until it is lifted. Existing forwarders and
 later-added tokens require their original historical pin, with no current-state fallback.
 `TopupCustodyOpeningUnavailable` counts missing proofs per chain/route, leaves those forwarders
 unverified and fails the custody check; other eligible forwarders are still compared. A lowered

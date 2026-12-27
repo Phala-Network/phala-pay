@@ -365,8 +365,10 @@ impl Reconciler {
             CheckName::CreditRecomputation => self.credit_recomputation(findings).await,
             CheckName::MissingFlushLink => self.missing_flush_links(findings).await,
             CheckName::CustodyBalance => {
-                opening::capture(self, force_openings).await?;
-                self.custody_balances(heads, findings).await
+                // Openings already captured are compared whatever happened to the others.
+                let captured = opening::capture(self, force_openings).await;
+                let compared = self.custody_balances(heads, findings).await;
+                captured.and(compared)
             }
         }
     }
