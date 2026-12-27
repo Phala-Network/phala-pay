@@ -69,7 +69,7 @@ export function CodeTabs() {
               <p className="hidden px-4 pt-4 text-sm font-medium text-code-muted noscript:block sm:px-5 2xl:px-7">{label}</p>
               {/* On a phone, 12px code in a 16px margin: the snippets' 45-character lines fit 390px;
                   on a wide screen, 14px, in its wider window. */}
-              <CodeBody label={file} className="px-4 text-xs/relaxed sm:px-5 sm:text-mono 2xl:px-7 2xl:text-sm/7">
+              <CodeBody label={file} className="px-4 text-xs/relaxed sm:px-5 sm:text-mono 2xl:px-7 2xl:text-sm/6">
                 <HighlightedLines lines={lines} />
               </CodeBody>
             </div>

@@ -399,7 +399,7 @@
   /* Tables take the column's width and wrap their cells; only code blocks scroll sideways. */
   .docs-prose :where(table) { @apply w-full text-sm; }
   .docs-prose :where(th) { @apply border-b px-4 py-3 text-left align-bottom mono-label text-muted-foreground first:pl-0; }
-  .docs-prose :where(td) { @apply border-b px-4 py-3.5 align-top text-balance first:pl-0; }
+  .docs-prose :where(td) { @apply border-b px-4 py-3.5 align-top first:pl-0; }
   /* In a table, code wraps only where its identifiers divide (<wbr>, scripts/markdown.ts), and an
      index's first column (short links, package names) not at all. */
   .docs-prose :where(td code, th code) { overflow-wrap: normal; }
@@ -412,6 +412,14 @@
     .docs-prose :where(.code-whole wbr) { display: none; }
   }
   .docs-prose :where(table.index td:first-child) { white-space: nowrap; }
+  /* The indexes of one page start their second columns on one line. */
+  @media (width >= 40rem) {
+    .docs-prose :where(table.index th:first-child) { width: 12rem; }
+  }
+  /* A document's own list of contents, for GitHub: not where the page's outline is shown. */
+  @media (width >= 80rem) {
+    .docs-prose :where(.doc-contents) { display: none; }
+  }
   /* On a phone, each row is a block, each cell under its column's name (scripts/markdown.ts gives
      every cell its header as data-label): long identifiers keep their line instead of breaking
      letter by letter in a narrow column. */

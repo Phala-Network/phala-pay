@@ -16,7 +16,7 @@ export function LedgerScene() {
         <Window title="Webhooks" aside="Signed">
           <div className="divide-y px-4 sm:px-5">
             {EVENTS.map(({ type, customer }) => (
-              <div key={customer} className="flex h-13 items-center gap-2.5 font-mono text-mono whitespace-nowrap">
+              <div key={customer} className="flex h-14 items-center gap-2.5 font-mono text-mono whitespace-nowrap">
                 <span className="flex size-5 shrink-0 items-center justify-center rounded-[25%] bg-brand text-brand-foreground"><Check strokeWidth={3} className="size-3" /></span>
                 {type}
               </div>
@@ -27,7 +27,7 @@ export function LedgerScene() {
         <Window title="Your ledger">
           <div className="divide-y px-4 sm:px-5">
             {EVENTS.map(({ customer, amount }) => (
-              <div key={customer} className="flex h-13 items-center justify-between gap-3"><span className="text-muted-foreground">{customer}</span><span className="font-medium tabular-nums">{amount}</span></div>
+              <div key={customer} className="flex h-14 items-center justify-between gap-3"><span className="text-muted-foreground">{customer}</span><span className="font-medium tabular-nums">{amount}</span></div>
             ))}
           </div>
         </Window>

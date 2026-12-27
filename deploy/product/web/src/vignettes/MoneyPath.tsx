@@ -34,7 +34,7 @@ const MERGE = ["M0 44C80 44 80 148 160 148", "M0 148H160", "M0 252C80 252 80 148
  */
 export function MoneyPath() {
   return (
-    <Scene loop label={LABEL} className="pb-14 lg:pb-0">
+    <Scene loop label={LABEL} className="pb-14 lg:pb-0" toggle="right-3 bottom-3 lg:right-2 lg:bottom-1.5">
       <div className="lg:grid lg:grid-cols-[minmax(0,1fr)_4rem_minmax(0,1.1fr)_160px_minmax(0,1.15fr)] lg:gap-y-4 xl:grid-cols-[minmax(0,1fr)_7rem_minmax(0,1fr)_160px_minmax(0,1.1fr)]">
         <p className="mb-3 text-sm text-muted-foreground lg:mb-0">Your customers</p>
         <p className="col-start-3 row-start-1 hidden text-sm text-muted-foreground lg:block">Their deposit addresses</p>
@@ -70,7 +70,7 @@ export function MoneyPath() {
           <span className="mt-1 text-muted-foreground">A wallet or Safe you control</span>
           <Slots count={32} filled={21} className="mt-6 grid-cols-8 sm:grid-cols-16 lg:mt-auto lg:grid-cols-8 2xl:[&>:nth-child(n+25)]:hidden" />
         </div>
-        <div className="mt-6 flex items-start gap-3 rounded-xl border border-dashed px-4 py-3.5 text-sm text-muted-foreground lg:col-span-3 lg:col-start-1 lg:mt-2 lg:items-center">
+        <div className="mt-6 flex items-start gap-3 rounded-xl border border-dashed px-4 py-3.5 text-sm text-muted-foreground lg:col-span-full lg:mt-2 lg:items-center">
           <Eye aria-hidden="true" strokeWidth={1.75} className="mt-0.5 size-4 shrink-0 lg:mt-0" />
           <span><span className="font-medium text-foreground">Phala Pay</span> reads the chain and signs events. It holds no key to the money.</span>
         </div>

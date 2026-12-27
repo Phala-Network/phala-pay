@@ -52,7 +52,7 @@ export function CompareTeaser() {
                 <tr key={key} className="border-b last:border-b-0">
                   <th scope="row" className="px-8 py-6 align-top text-sm/7 font-medium">{label}</th>
                   {TEASER.vendors.map((vendor) => (
-                    <td key={vendor.id} className={cn("px-8 py-6 align-top text-base/7 text-balance", vendor.id === phala?.id ? PHALA_CELL : "text-body-foreground")}>
+                    <td key={vendor.id} className={cn("px-8 py-6 align-top text-base/7 text-pretty", vendor.id === phala?.id ? PHALA_CELL : "text-body-foreground")}>
                       <ComparisonCell cell={vendor[key]} linkSource={false} />
                     </td>
                   ))}

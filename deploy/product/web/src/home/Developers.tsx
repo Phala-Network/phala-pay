@@ -11,9 +11,9 @@ export function Developers({ code }: { code: ReactNode }) {
     <section aria-labelledby="developers-title" className="border-t">
       <div className={cn(CONTAINER, SECTION)}>
         <div className={cn(GRID, "gap-y-10")}>
-          <div className={ASIDE}>
-            {/* Into the gutter from 2xl, where the heading's second line is a few pixels wider than its column. */}
-            <div className="2xl:-mr-8"><Intro id="developers-title" {...DEVELOPERS} /></div>
+          <div className={cn(ASIDE, "lg:sticky lg:top-24 lg:self-start")}>
+            {/* The heading into the gutter from 2xl, where its second line is a few pixels wider than its column. */}
+            <div className="2xl:[&_h2]:-mr-8"><Intro id="developers-title" {...DEVELOPERS} /></div>
             <ul className="mt-10 divide-y border-y">
               {SDKS.map(({ name, use, href }) => (
                 <li key={name}>

@@ -94,9 +94,10 @@ export function SecurityPage() {
             </ol>
             <div data-column="right" className={RIGHT}><AttestationScene /></div>
           </div>
-          <p className="mt-12 max-w-measure text-body-foreground">
+          {/* Under the steps, to their column's width. */}
+          <div className={cn(GRID, "mt-12")}><p className={cn(LEFT, "text-body-foreground")}>
             {ATTESTATION.limit} The commands are in the <a className={TEXT_LINK} href={`${LINKS.integration}#53-pin-your-accounts-webhook-keys`}>integration guide</a> for merchants and the <a className={cn(TEXT_LINK, "whitespace-nowrap")} href={`${LINKS.selfHosting}#5-verify-the-attestation`}>self-hosting guide</a> for operators.
-          </p>
+          </p></div>
         </div>
       </section>
 

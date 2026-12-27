@@ -87,9 +87,9 @@ export function Product({
           <CardTitle id="product-title">Customer view</CardTitle>
           <CardDescription className="mt-1">Acme Cloud · Billing</CardDescription>
         </div>
-        {/* The label over the figure, both from one left edge in a box as wide as most balances, so
-            a figure that grows grows away from them and moves nothing. */}
-        <div className="min-w-28">
+        {/* The label over the figure, both to the card's right edge in a box as wide as most
+            balances, so a figure that grows moves nothing. */}
+        <div className="min-w-28 text-right">
           <p id="balance-title" className="mono-label text-muted-foreground">
             Balance
           </p>
@@ -100,7 +100,7 @@ export function Product({
             data-testid="balance"
           >
             {/* While the account loads, a new visitor's balance's size ($0.00). */}
-            {account !== null ? dollars(account.balance) : unavailable ? "—" : <Skeleton className="h-8 w-16" />}
+            {account !== null ? dollars(account.balance) : unavailable ? "—" : <Skeleton className="ml-auto h-8 w-16" />}
           </div>
         </div>
       </CardHeader>
