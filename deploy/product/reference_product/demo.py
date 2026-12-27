@@ -48,11 +48,10 @@ import secrets
 import threading
 import time
 import uuid
-from collections import OrderedDict, deque
+from collections import OrderedDict
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from http import HTTPStatus
 from http.cookies import CookieError, SimpleCookie
 from itertools import islice
@@ -62,9 +61,8 @@ from urllib.parse import urlsplit
 import httpx
 from cachetools import TLRUCache
 
-from topup_client.models import AttestationResponse, DepositAddress, Payment
+from topup_client.models import DepositAddress, Payment
 from topup_sdk import (
-    AddressMismatchError,
     ApiError,
     AttestationError,
     TopupClient,
@@ -75,21 +73,30 @@ from topup_sdk import (
 from topup_sdk.addresses import same_address
 from topup_sdk.errors import ResponseValidationError, TransportError
 
-from .cache import CachedFailureError, Failure, SingleFlightTTL
-from .config import EVM_ADDRESS, MissingProductKeyError, ProductConfig
-from .ledger import ORDER_FLOW_CODE, TERMINAL_QUOTE_STATUSES, DepositView, ProductLedger
-from .transport import OPERATION_TIMEOUT_SECONDS, DeadlineTransport, operation_deadline
-
-# Only these failures have a public demo response. Other SDK errors reach the server logger.
-MAPPED_FAILURES: tuple[type[Exception], ...] = (
-    CachedFailureError,
-    ApiError,
-    AddressMismatchError,
-    TransportError,
-    ResponseValidationError,
-    httpx.HTTPError,
-    MissingProductKeyError,
+from .cache import CachedFailureError, SingleFlightTTL
+from .config import EVM_ADDRESS, ProductConfig
+from .demo_http import (
+    MAPPED_FAILURES,
+    ApiRecorder,
+    RateLimiter,
+    Response,
+    _failure_response,
+    _failure_value,
+    _json,
+    _json_body,
 )
+from .demo_timeline import _steps
+from .demo_views import (
+    _attestation_view,
+    _deposit_address_view,
+    _ledger,
+    _ledger_lines,
+    _ledger_view,
+    _quote_view,
+    _refund_view,
+)
+from .ledger import TERMINAL_QUOTE_STATUSES, ProductLedger
+from .transport import OPERATION_TIMEOUT_SECONDS, DeadlineTransport, operation_deadline
 
 LOG = logging.getLogger(__name__)
 
@@ -127,24 +134,6 @@ VERIFY_DOCS = (
     "https://github.com/Phala-Network/phala-pay/blob/main/deploy/README.md"
     "#attestation-ingress-and-egress"
 )
-# A refund's `failure_reason`, explained to the visitor.
-REFUND_FAILURES = {
-    "sender_mismatch": "The transfer was not sent from the treasury the deposit's address pays.",
-    "destination_mismatch": "The transfer did not pay the refund's destination address.",
-    "amount_mismatch": "The transfer's amount is not the refund's amount.",
-    "transfer_not_found": "The transaction has no transfer of the deposit's token.",
-    "transaction_failed": "The transaction reverted.",
-    "transfer_already_used": "Another refund already used that transfer.",
-    "transaction_dropped": "The transaction left the chain and its sender's nonce was reused.",
-    "transaction_not_found": "No provider returned the transaction within 24 hours.",
-}
-
-
-@dataclass(frozen=True)
-class Response:
-    status: HTTPStatus
-    body: bytes = b""
-    headers: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -159,61 +148,6 @@ class _LastGoodSweepGroup:
 QUOTE_REPLAY_SECONDS = 86_400
 # The most quote keys remembered as sent, oldest forgotten first.
 QUOTE_ATTEMPTS_KEPT = 10_000
-
-
-class RateLimiter:
-    """At most `limit` events per key in any `window` seconds."""
-
-    def __init__(self, limit: int, window: float, clock: Callable[[], float]) -> None:
-        self.limit = limit
-        self.window = window
-        self._clock = clock
-        self._hits: dict[str, deque[float]] = {}
-        self._lock = threading.Lock()
-
-    def allow(self, key: str) -> bool:
-        now = self._clock()
-        with self._lock:
-            hits = self._hits.setdefault(key, deque())
-            while hits and hits[0] <= now - self.window:
-                hits.popleft()
-            if len(hits) >= self.limit:
-                return False
-            hits.append(now)
-            if len(self._hits) > 10_000:
-                self._hits = {
-                    k: v for k, v in self._hits.items() if v and v[-1] > now - self.window
-                }
-            return True
-
-
-class ApiRecorder(httpx.BaseTransport):
-    """The product's transport to the service; records the exchanges of the current request for
-    the developer view, with the API key redacted to its prefix and client secrets masked."""
-
-    def __init__(self, inner: httpx.BaseTransport | None = None) -> None:
-        self._inner = inner or DeadlineTransport()
-        self._local = threading.local()
-
-    @contextmanager
-    def capture(self) -> Iterator[list[dict[str, Any]]]:
-        calls: list[dict[str, Any]] = []
-        self._local.calls = calls
-        try:
-            yield calls
-        finally:
-            self._local.calls = None
-
-    def handle_request(self, request: httpx.Request) -> httpx.Response:
-        response = self._inner.handle_request(request)
-        calls: list[dict[str, Any]] | None = getattr(self._local, "calls", None)
-        if calls is not None:
-            response.read()
-            calls.append(_exchange(request, response))
-        return response
-
-    def close(self) -> None:
-        self._inner.close()
 
 
 class DemoConsole:
@@ -244,9 +178,7 @@ class DemoConsole:
         )
         self._clock = clock
         self._monotonic = monotonic
-        self._client: TopupClient | None = None
-        self._quotes_client: TopupClient | None = None
-        self._sweeps_client: TopupClient | None = None
+        self._clients: dict[str, TopupClient] = {}
         self._lock = threading.Lock()
         self._new_accounts = RateLimiter(30, 60, clock)
         self._quotes_per_account = RateLimiter(3, 60, clock)
@@ -1192,55 +1124,25 @@ class DemoConsole:
 
     # Service ------------------------------------------------------------------------------------
 
-    def _service(self) -> TopupClient:
+    def _open(self, name: str, **options: Any) -> TopupClient:
         with self._lock:
-            if self._client is None:
-                self._client = TopupClient(
-                    self.config.service_url,
-                    self.config.api_key(),
-                    account=self.config.account,
-                    forwarder=(self.config.factory, self.config.implementation),
-                    treasuries=self.config.treasuries(),
-                    transport=self.recorder,
-                    timeout=5,
-                    max_attempts=1,
-                )
-            return self._client
+            if name not in self._clients:
+                self._clients[name] = self.config.client(transport=self.recorder, **options)
+            return self._clients[name]
+
+    def _service(self) -> TopupClient:
+        return self._open("service")
 
     def _quotes_service(self) -> TopupClient:
-        with self._lock:
-            if self._quotes_client is None:
-                self._quotes_client = TopupClient(
-                    self.config.service_url,
-                    self.config.api_key(),
-                    account=self.config.account,
-                    forwarder=(self.config.factory, self.config.implementation),
-                    treasuries=self.config.treasuries(),
-                    transport=self.recorder,
-                    # Creating a quote waits for its price, up to 15 seconds in the service. An
-                    # attempt abandoned while it runs holds its idempotency key for a minute, so
-                    # one attempt may take the whole deadline; retries follow only a quick failure.
-                    # With an uncached network list (5 s) this fits OPERATION_TIMEOUT_SECONDS, and
-                    # the page waits longer than that (web/src/api.ts, `createQuote`).
-                    timeout=20,
-                    request_deadline=20,
-                )
-            return self._quotes_client
+        # Creating a quote waits for its price, up to 15 seconds in the service. An attempt
+        # abandoned while it runs holds its idempotency key for a minute, so one attempt may take
+        # the whole deadline; retries follow only a quick failure. With an uncached network list
+        # (5 s) this fits OPERATION_TIMEOUT_SECONDS, and the page waits longer than that
+        # (web/src/api.ts, `createQuote`).
+        return self._open("quotes", timeout=20, max_attempts=4, request_deadline=20)
 
     def _sweeps_service(self) -> TopupClient:
-        with self._lock:
-            if self._sweeps_client is None:
-                self._sweeps_client = TopupClient(
-                    self.config.service_url,
-                    self.config.api_key(),
-                    account=self.config.account,
-                    forwarder=(self.config.factory, self.config.implementation),
-                    treasuries=self.config.treasuries(),
-                    transport=self.recorder,
-                    timeout=20,
-                    max_attempts=1,
-                )
-            return self._sweeps_client
+        return self._open("sweeps", timeout=20)
 
     def drain(self) -> None:
         """Wait for the currently submitted sweeps refresh to finish."""
@@ -1250,12 +1152,8 @@ class DemoConsole:
         self._refresh_workers.shutdown(wait=True)
         with self._lock:
             try:
-                if self._client is not None:
-                    self._client.close()
-                if self._quotes_client is not None:
-                    self._quotes_client.close()
-                if self._sweeps_client is not None:
-                    self._sweeps_client.close()
+                for client in self._clients.values():
+                    client.close()
             finally:
                 try:
                     if self._owns_recorder:
@@ -1264,510 +1162,12 @@ class DemoConsole:
                     self._http.close()
 
 
-# Views ------------------------------------------------------------------------------------------
-
-
-def _steps(
-    quote: dict[str, Any] | None,
-    *,
-    deposit: dict[str, Any] | None,
-    payment: dict[str, Any] | None,
-    events: list[dict[str, Any]],
-    ledger: dict[str, Any] | None,
-    sent: dict[str, Any] | None,
-    sweep: dict[str, Any] | None,
-    now: float,
-) -> list[dict[str, Any]]:
-    """The payment's timeline; every value and time comes from the service, the chain, or this
-    product's ledger. `at` is Unix seconds, or `None` where no source reports a time."""
-    status = None if deposit is None else deposit["status"]
-    credited = (
-        deposit is not None
-        and status in ("credited", "reversed")
-        and isinstance(deposit.get("valued_at"), int)
-    )
-    delivered = next((e for e in events if e["type"] == "deposit.credited"), None)
-    reversal = next((e for e in events if e["type"] == "deposit.reversed"), None)
-    expired = quote is not None and (
-        quote["status"] in ("expired", "canceled")
-        or (quote["status"] == "open" and now >= quote["expires_at"])
-    )
-    steps: list[dict[str, Any]] = []
-
-    def step(key: str, state: str, at: float | None, details: list[dict[str, Any]]) -> None:
-        steps.append({"key": key, "state": state, "at": at, "details": details})
-
-    if quote is not None:
-        step(
-            "quote_created",
-            "complete",
-            quote["created"],
-            [
-                {"label": "Quote", "value": quote["id"], "kind": "id"},
-                {
-                    "label": "Locked price",
-                    "value": quote["exchange_rate"],
-                    "kind": "rate",
-                    "unit": quote["asset"].upper(),
-                },
-                {"label": "Exact amount", "value": quote["amount_atomic"], "kind": "atomic"},
-                {
-                    "label": "Address (recomputed by the SDK)",
-                    "value": quote["address"],
-                    "kind": "address",
-                },
-                {"label": "Expires", "value": quote["expires_at"], "kind": "time"},
-                {"label": "Metadata", "value": _metadata(quote.get("metadata")), "kind": "json"},
-            ],
-        )
-
-    # Sent: the transaction's block on chain.
-    if sent is not None:
-        step(
-            "sent",
-            "complete",
-            sent["at"],
-            [
-                {"label": "Transaction", "value": sent["tx_hash"], "kind": "tx"},
-                {"label": "Block", "value": sent["block_number"], "kind": "text"},
-            ],
-        )
-    else:
-        step("sent", "failed" if expired else "current", None, [])
-
-    # Received: the service saw the transfer (a `seen` payment), then recorded it.
-    if deposit is not None:
-        step(
-            "received",
-            "complete",
-            deposit["created"],
-            [
-                {"label": "Deposit", "value": deposit["id"], "kind": "id"},
-                {"label": "From", "value": deposit["from_address"], "kind": "address"},
-                {"label": "Amount", "value": deposit["amount_atomic"], "kind": "atomic"},
-            ],
-        )
-    elif payment is not None:
-        details: list[dict[str, Any]] = [
-            {"label": "Amount", "value": payment["amount_atomic"], "kind": "atomic"},
-        ]
-        if isinstance(payment.get("confirmations"), int):
-            details.append(
-                {"label": "Confirmations", "value": payment["confirmations"], "kind": "text"}
-            )
-        if isinstance(payment.get("matches_quote"), bool):
-            details.append(
-                {
-                    "label": "Matches the quote",
-                    "value": "yes" if payment["matches_quote"] else "no",
-                    "kind": "text",
-                }
-            )
-        step("received", "complete", None, details)
-    else:
-        step("received", "upcoming", None, [])
-
-    # Credited: valued and screened at the route's confirmation.
-    if status == "rejected" and deposit is not None:
-        reason = deposit.get("rejection_reason") or ""
-        step("credited", "failed", None, [{"label": "Reason", "value": reason, "kind": "text"}])
-    elif credited and deposit is not None:
-        step(
-            "credited",
-            "complete",
-            deposit["valued_at"],
-            [
-                {"label": "Credit", "value": deposit.get("amount"), "kind": "usd"},
-                {
-                    "label": "Priced at",
-                    "value": "the quote's locked price"
-                    if deposit.get("price_source") == "quote"
-                    else "spot (market rate on arrival)",
-                    "kind": "text",
-                },
-                {
-                    "label": "Rate",
-                    "value": deposit.get("exchange_rate"),
-                    "kind": "rate",
-                    "unit": (deposit.get("asset") or "").upper(),
-                },
-            ],
-        )
-    else:
-        step("credited", "current" if payment or deposit else "upcoming", None, [])
-
-    # The signed webhook, as this product's handler received and applied it.
-    if delivered is not None:
-        obj = delivered["data"].get("object") or {}
-        details = [
-            {"label": "Event", "value": delivered["id"], "kind": "id"},
-            {
-                "label": "Signature",
-                "value": "verified (Standard Webhooks v1a, pinned key)",
-                "kind": "text",
-            },
-            {
-                "label": "data.object.metadata",
-                "value": _metadata(obj.get("metadata")),
-                "kind": "json",
-            },
-        ]
-        if ledger is not None and ledger["credit"] is not None:
-            details += [
-                {"label": "Ledger order", "value": ledger["status"], "kind": "text"},
-                {"label": "Order key", "value": ledger["order_key"], "kind": "id"},
-                {"label": "Credit", "value": ledger["credit"], "kind": "usd_delta"},
-            ]
-            if ledger["bonus"]:
-                details.append(
-                    {
-                        "label": "Bonus (this product's)",
-                        "value": ledger["bonus"],
-                        "kind": "usd_delta",
-                    }
-                )
-        step("webhook_received", "complete", delivered["received_at"], details)
-    else:
-        step("webhook_received", "current" if credited else "upcoming", None, [])
-
-    # Final: the deposit's block is final on both providers; it can no longer be reversed.
-    if deposit is not None and deposit["final"]:
-        step(
-            "final",
-            "complete",
-            deposit.get("final_at"),
-            [{"label": "Block", "value": deposit["block_number"], "kind": "text"}],
-        )
-    elif status != "reversed":
-        step("final", "current" if deposit is not None else "upcoming", None, [])
-
-    if status == "reversed" and deposit is not None:
-        step(
-            "reversed",
-            "failed",
-            None if reversal is None else reversal["received_at"],
-            [
-                {"label": "Taken back", "value": deposit["amount_reversed"], "kind": "usd"},
-                {
-                    "label": "Event",
-                    "value": "deposit.reversed" if reversal else "not received",
-                    "kind": "text",
-                },
-            ],
-        )
-
-    # Swept: the merchant's own flush, indexed by the service once finalized.
-    if deposit is not None and deposit["swept"]:
-        details = []
-        if sweep is not None:
-            details = [
-                {"label": "Flush transaction", "value": sweep["tx_hash"], "kind": "tx"},
-                {"label": "Treasury", "value": sweep["treasury"], "kind": "address"},
-                {"label": "Moved", "value": sweep["amount_atomic"], "kind": "atomic"},
-            ]
-        step("swept", "complete", None if sweep is None else sweep["created"], details)
-    elif status != "reversed":
-        waiting = deposit is not None and deposit["final"]
-        step("swept", "current" if waiting else "upcoming", None, [])
-    return steps
-
-
-def _quote_view(quote: dict[str, Any]) -> dict[str, Any]:
-    return {
-        key: quote.get(key)
-        for key in (
-            "id",
-            "status",
-            "amount",
-            "asset",
-            "chain_id",
-            "amount_atomic",
-            "exchange_rate",
-            "address",
-            "expires_at",
-            "created",
-            "metadata",
-        )
-    }
-
-
-def _deposit_address_view(address: DepositAddress) -> dict[str, Any]:
-    body = address.to_dict()
-    return {
-        "id": address.id,
-        "client_reference_id": address.client_reference_id,
-        "address": body.get("address"),
-        "version": address.version,
-        "status": address.status,
-        "metadata": body.get("metadata", {}),
-        "networks": body["networks"],
-        "payments": body["payments"],
-        "created": address.created,
-    }
-
-
-def _refund_view(refund: dict[str, Any], deposit: dict[str, Any] | None = None) -> dict[str, Any]:
-    """The refund, with the exact transfer that pays it while it awaits one."""
-    view = dict(refund)
-    reason = refund.get("failure_reason")
-    view["failure_explanation"] = None if reason is None else REFUND_FAILURES.get(reason, reason)
-    token = None
-    if deposit is not None:
-        token = deposit["asset_contract"]
-    elif isinstance(refund.get("deposit"), dict):
-        token = refund["deposit"]["asset_contract"]
-    view["transfer"] = None
-    if refund["status"] == "pending" and refund.get("transaction_hash") is None and token:
-        destination = refund["destination_address"]
-        amount = int(refund["amount_atomic"])
-        view["transfer"] = {
-            "from": refund["treasury"],
-            "token": token,
-            "to": destination,
-            "amount_atomic": refund["amount_atomic"],
-            # ERC-20 transfer(to, amount), sent from the treasury to the token contract.
-            "data": "0xa9059cbb"
-            + destination.lower().removeprefix("0x").rjust(64, "0")
-            + format(amount, "x").rjust(64, "0"),
-        }
-    return view
-
-
-def _ledger(db: Any, deposit_id: str) -> dict[str, Any]:
-    """The ledger's order for a deposit (its order key is the deposit id), its credit, and what it
-    nets to after refunds and reversals."""
-    row = db.execute(
-        "SELECT o.id, o.provider_order_id, o.status, o.reason, c.id, c.amount_minor "
-        "FROM orders o LEFT JOIN credit_transactions c ON c.order_id = o.id "
-        "WHERE o.order_flow_code = ? AND o.provider_order_id = ?",
-        (ORDER_FLOW_CODE, deposit_id),
-    ).fetchone()
-    snapshot = db.execute(
-        "SELECT status, amount_refunded_minor, amount_reversed_minor FROM deposit_snapshots "
-        "WHERE provider_order_id = ?",
-        (deposit_id,),
-    ).fetchone()
-    view: dict[str, Any] = {
-        "order_key": deposit_id,
-        "status": None,
-        "reason": None,
-        "credit_transaction": None,
-        "credit": None,
-        "net": None,
-        "bonus": None,
-        "adjustments": [],
-        "snapshot": None
-        if snapshot is None
-        else dict(zip(("status", "amount_refunded", "amount_reversed"), snapshot, strict=True)),
-    }
-    if row is None:
-        return view
-    order_id = row[0]
-    view.update(status=row[2], reason=row[3], credit_transaction=row[4], credit=row[5])
-    if row[5] is not None:
-        view["net"] = ProductLedger.order_amounts(db, order_id)[1]
-        view["bonus"] = ProductLedger.order_bonus(db, order_id)
-    view["adjustments"] = [
-        {"amount": amount, "reason": reason, "at": at}
-        for amount, reason, at in db.execute(
-            "SELECT amount_minor, reason, created_at FROM credit_adjustments WHERE order_id = ? "
-            "ORDER BY created_at",
-            (order_id,),
-        ).fetchall()
-    ]
-    return view
-
-
-def _ledger_view(deposit: dict[str, Any], ledger: dict[str, Any] | None) -> dict[str, Any]:
-    """The snapshot rule on the service's deposit, beside what this product's ledger applied."""
-    amount = deposit.get("amount") or 0
-    rule = DepositView(
-        deposit["status"], deposit["amount_refunded"], deposit["amount_reversed"]
-    ).contribution(amount)
-    return {
-        "status": deposit["status"],
-        "amount": deposit.get("amount"),
-        "amount_refunded": deposit["amount_refunded"],
-        "amount_reversed": deposit["amount_reversed"],
-        "nets_to": rule,
-        "product": ledger,
-    }
-
-
-def _ledger_lines(db: Any, account: str) -> list[dict[str, Any]]:
-    """The workspace's balance, line by line, newest first: credits and their claw-backs, and
-    the product's bonus lines (`kind` `bonus`: the grant, `PHA bonus +10%`, and its claw-backs,
-    named by the event that took them back)."""
-    rows = db.execute(
-        "SELECT o.provider_order_id, c.amount_minor, 'deposit.credited', c.created_at, 'credit' "
-        "FROM credit_transactions c JOIN orders o ON o.id = c.order_id WHERE c.team_id = ? "
-        "UNION ALL SELECT o.provider_order_id, a.amount_minor, a.reason, a.created_at, 'credit' "
-        "FROM credit_adjustments a JOIN orders o ON o.id = a.order_id WHERE a.team_id = ? "
-        "UNION ALL SELECT o.provider_order_id, b.amount_minor, b.reason, b.created_at, 'bonus' "
-        "FROM bonus_credits b JOIN orders o ON o.id = b.order_id WHERE b.team_id = ? "
-        "ORDER BY 4 DESC, 5 DESC LIMIT 50",
-        (account, account, account),
-    ).fetchall()
-    return [
-        {"deposit": key, "amount": amount, "reason": reason, "at": at, "kind": kind}
-        for key, amount, reason, at, kind in rows
-    ]
-
-
-def _metadata(metadata: Any) -> dict[str, Any]:
-    """Metadata as a JSON object for the page to show, its keys sorted; `{}` when there is none."""
-    if not isinstance(metadata, dict):
-        return {}
-    return dict(sorted(metadata.items()))
-
-
-def _attestation_view(evidence: AttestationResponse) -> dict[str, Any]:
-    return {
-        # TopupClient.attestation raises unless report_data binds the fresh nonce, the account,
-        # the mode, and the account's webhook keys.
-        "binding_verified": True,
-        "account": evidence.account,
-        "livemode": evidence.livemode,
-        "webhook_public_key": evidence.webhook_keys[0].public_key,
-        "report_data": evidence.report_data,
-        "quote_bytes": len(evidence.tdx_quote) // 2,
-    }
-
-
-def _exchange(request: httpx.Request, response: httpx.Response) -> dict[str, Any]:
-    # An allowlist: the API key never leaves the server, only its mode's prefix is shown.
-    headers = {
-        name: _redact_key(value) if name == "authorization" else value
-        for name, value in request.headers.items()
-        if name in ("authorization", "content-type", "idempotency-key")
-    }
-    return {
-        "method": request.method,
-        "url": str(request.url),
-        "request": {"headers": headers, "body": _body(request.content)},
-        "status": response.status_code,
-        "response": _mask(_body(response.content)),
-    }
-
-
-def _body(content: bytes) -> Any:
-    if not content:
-        return None
-    try:
-        return json.loads(content)
-    except ValueError:
-        return "<non-JSON body>"
-
-
-def _mask(value: Any) -> Any:
-    if isinstance(value, dict):
-        return {
-            key: "…_secret_… (handed to this browser's page)"
-            if key == "client_secret" and isinstance(item, str)
-            else _mask(item)
-            for key, item in value.items()
-        }
-    if isinstance(value, list):
-        return [_mask(item) for item in value]
-    return value
-
-
-def _redact_key(authorization: str) -> str:
-    """`Bearer ppay_rk_test_…`: the scheme and the key's prefix, never the key."""
-    _, _, key = authorization.partition(" ")
-    for prefix in ("ppay_sk_test_", "ppay_sk_live_", "ppay_rk_test_", "ppay_rk_live_"):
-        if key.startswith(prefix):
-            return f"Bearer {prefix}…"
-    return "Bearer …"
-
-
 def _take[T](items: Iterator[T], limit: int) -> Iterator[T]:
     return islice(items, limit)
 
 
 def _block_time_expiry(key: tuple[int, str], value: tuple[int, int] | None, now: float) -> float:
     return float("inf") if value is not None else now + 30
-
-
-def _failure_value(error: Exception) -> Failure:
-    """Map failures once, preserving the demo's HTTP contract without SDK exceptions."""
-    if isinstance(error, CachedFailureError):
-        return error.failure
-    source_type = type(error).__name__
-    if isinstance(error, ApiError):
-        if error.status_code == 429:
-            status = HTTPStatus.TOO_MANY_REQUESTS
-        elif error.status_code == 409:
-            # Only `idempotency_key_in_use`: the first request with the key still runs, and the
-            # same request retried with the same key gets its response.
-            status = HTTPStatus.CONFLICT
-        elif 400 <= error.status_code < 500:
-            status = HTTPStatus.BAD_REQUEST
-        else:
-            status = HTTPStatus.BAD_GATEWAY
-        return Failure(
-            status,
-            error.code,
-            None,
-            f"demo: service answered {error.status_code} {error.code}",
-            source_type=source_type,
-            source_message=str(error),
-        )
-    if isinstance(error, AddressMismatchError):
-        return Failure(
-            HTTPStatus.BAD_GATEWAY,
-            "address_not_derivable",
-            None,
-            "demo: the service returned an address the pins do not derive",
-            logging.ERROR,
-            source_type=source_type,
-            source_message=str(error),
-        )
-    if isinstance(error, TransportError):
-        return Failure(
-            HTTPStatus.SERVICE_UNAVAILABLE,
-            "unavailable",
-            "2",
-            "demo: service transport unavailable",
-            source_type=source_type,
-            source_message=str(error),
-        )
-    if isinstance(error, ResponseValidationError):
-        return Failure(
-            HTTPStatus.BAD_GATEWAY,
-            "bad_gateway",
-            None,
-            "demo: service response validation failed",
-            source_type=source_type,
-            source_message=str(error),
-        )
-    if isinstance(error, (httpx.HTTPError, MissingProductKeyError)):
-        return Failure(
-            HTTPStatus.SERVICE_UNAVAILABLE,
-            "unavailable",
-            None,
-            "demo: service unavailable",
-            log_exc_info=True,
-            source_type=source_type,
-            source_message=str(error),
-        )
-    raise error
-
-
-def _failure_response(failure: Failure) -> Response:
-    LOG.log(failure.log_level, failure.message, exc_info=failure.log_exc_info)
-    response = _json(failure.status, {"code": failure.code})
-    if failure.retry_after is not None:
-        response.headers["retry-after"] = failure.retry_after
-    return response
-
-
-def _json_body(body: bytes) -> dict[str, Any] | None:
-    try:
-        value = json.loads(body or b"{}")
-    except ValueError:
-        return None
-    return value if isinstance(value, dict) else None
 
 
 def _cookie_account(header: str) -> str | None:
@@ -1779,11 +1179,3 @@ def _cookie_account(header: str) -> str | None:
     if morsel is None or not ACCOUNT_ID.fullmatch(morsel.value):
         return None
     return morsel.value
-
-
-def _json(status: HTTPStatus, body: dict[str, Any]) -> Response:
-    return Response(
-        status,
-        json.dumps(body).encode(),
-        {"content-type": "application/json", "cache-control": "no-store"},
-    )
