@@ -278,38 +278,16 @@ unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY
 ```
 
 **Bucket lock.** Add an R2 [bucket lock rule](https://developers.cloudflare.com/r2/buckets/bucket-locks/)
-on the prefix `production-okms1/` with an age of **5 days 12 hours**, so that no token can delete or
-overwrite a younger backup object through S3. The age is in seconds, so set it with the Cloudflare
-API or `wrangler r2 bucket lock set --file`. Either replaces every rule of the bucket: include the
-existing ones.
+on the prefix `production-okms1/` with an **Age of 6 days**, so that nobody, whatever token they hold,
+can delete or overwrite a backup object younger than that. Apply it only while the running release's
+rendered compose sets `WALG_PREVENT_WAL_OVERWRITE`: an older one uploads a WAL segment again when a
+push timed out after reaching storage, the lock refuses that, and archiving stops at that segment.
 
-```json
-{
-  "rules": [
-    {
-      "id": "backups-production-okms1",
-      "enabled": true,
-      "prefix": "production-okms1/",
-      "condition": { "type": "Age", "maxAgeSeconds": 475200 }
-    }
-  ]
-}
-```
-
-Apply it only while the running release's rendered compose sets `WALG_PREVENT_WAL_OVERWRITE`: an older
-one uploads a WAL segment again when a push timed out after reaching storage, the lock refuses that,
-and archiving stops at that segment.
-
-`walg-cron` keeps the newest seven full backups, so each daily run deletes one that is 7 days old, or 6
-days old after one extra backup (a restore starts a new timeline). The half day keeps the lock's
-boundary away from those whole-day ages, where a backup could be deleted only in part and still be
-listed. The lock can still refuse objects, for example WAL younger than the deleted backup; a later
-daily run tries again. A refused delete is not reliably logged: R2 answers a bulk delete with HTTP 200
-and WAL-G ignores the errors listed in the response.
-
-Never rely on a backup older than the newest seven, even if it is listed: restore from a retained one.
-The sealed read-write token can still delete objects older than the lock, and an administrator of the
-bucket can remove the rule.
+Six days fits the retention: `walg-cron` keeps 7 daily full backups, so when the eighth completes it
+deletes the oldest, about 7 days old, and the WAL before the next one, 6 to 7 days old. An extra backup
+(after a restore, on a new timeline) makes it reach younger objects; the lock refuses those, and
+each following day's run tries again. The sealed read-write token can still delete objects older
+than the lock, and an administrator of the bucket can remove the rule.
 
 **Checks:** the bucket exists and the prefix lists nothing. PostgreSQL initializes only on an empty
 prefix ([RESTORE.md](../RESTORE.md#bootstrap-from-backup)). Neither token can reach staging's
