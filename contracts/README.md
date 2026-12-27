@@ -95,7 +95,7 @@ forge script script/GenerateCreate2Vectors.s.sol:GenerateCreate2Vectors
 ### Safe v1.4.1 (test-only)
 
 `lib/safe-smart-account` is `safe-global/safe-smart-account` at tag `v1.4.1` (commit `bf943f8`),
-LGPL-3.0, used only by the service's integration tests (`crates/topup/tests/treasuries.rs`): none
+LGPL-3.0, used only by the service's integration tests (`crates/topup/tests/it/treasuries.rs`): none
 of it is compiled into the service or into the contracts deployed here. The `safe` profile of
 `foundry.toml` builds it as Safe released it (solc 0.7.6, optimizer off, per its CHANGELOG); the
 tests deploy the singleton, `SafeProxyFactory`, `CompatibilityFallbackHandler`, and

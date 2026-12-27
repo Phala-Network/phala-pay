@@ -433,54 +433,60 @@ Never upgrade a drill instance to the service compose or seal read-write credent
 
 ## Local and CI drills
 
-`make restore-drill` ([local/restore-drill.sh](local/restore-drill.sh)) runs two modes against
-local object storage: `controlled` forces a WAL switch and requires the last marker and LSN,
-then pauses the archiver on the disposable source so its later business changes are
-definitely lost; `crash` retains the natural 30-second archive timer, kills PostgreSQL after an
-upload and reports the observed loss. Both require that a
-wrong key fails the restore command (`126`). Then they boot the whole restore-check variant on an
-empty volume, with its own read-only values selected into `AWS_*` instead of the live read-write
-token. They require:
+`make restore-drill` ([local/restore_drill](local/restore_drill/__main__.py)) backs up a disposable
+stack, loses it, and restores it, in two modes. The
+[Restore drill](../.github/workflows/restore-drill.yml) workflow runs it every Monday at 03:17 UTC
+and on demand; CI's `deployment` job runs the bounded WAL-G and bootstrap tests on every pull
+request and queued merge.
 
-- PostgreSQL using only the read-only credentials;
-- promotion with archiving off;
-- no heartbeat, backup, egress, or ingress running;
+- `controlled` forces a WAL switch and requires the last marker and LSN back. It then pauses the
+  archiver on the disposable source, so its later business changes are definitely lost.
+- `crash` keeps the natural 30-second archive timer, kills PostgreSQL after an upload and at least
+  five background writes, and reports the observed loss.
+
+Both boot the whole restore-check variant on an empty volume, with its own read-only values in
+`AWS_*` instead of the live read-write token, and require:
+
+- a wrong key fails the restore command (`126`);
+- PostgreSQL uses only the read-only credentials: they read the backups, and storage denies a write;
+- promotion with archiving off, and no heartbeat, backup, egress, or ingress running;
 - an `ok` report with a complete reconciliation;
 - `503` on writes;
+- an unchanged object listing;
 - RPO ≤ 60 seconds from the recorded failure instant to the newest replayed committed marker;
-- RTO ≤ 3600 seconds through service boot, real rescan, unfreeze, and a successful merchant API read;
-- an unchanged object listing. `controlled` also runs the business-consistency scenario, with the
-reference product ([Staging reference product](phala.md#staging-reference-product)) as the
-account's merchant. Before the backup, the account's treasury is in force and a change to a second
-treasury, T2, is pending with its time-lock over. After the last archived WAL, and before
-PostgreSQL is killed (a clean shutdown would archive them), the source revokes an API key, rotates
-a customer's deposit address, records a `deposit.credited`, applies T2, and rotates the address
-again over T2; those writes are lost with the source. The merchant is also told of three more
-deposits to the rotated address: a rejected one reversed without ever being valued, and a credited
-one (D0) reversed by a reorganization and recorded again as D1. Each event's delivery (signed with
-the account's webhook key as the service signs it: no service runs on the source, since it needs
-a chain) reaches the product's webhook receiver, which verifies it and keeps it in its inbox; the
-product's ledger also records both addresses and a quote created after the backup as the service
-returns them, with their client secrets. After the restore the operator uses only what the
-product's `fetch-restore-records --since` the restore point returns (the same as
-`export-restore-records` from its ledger, read-only). The drill requires that the replacement is frozen
-(merchant writes and reads `503 service_restoring`, `GET /v1/admin/restore` `frozen`), that
-[Restore](#restore) step 5's admin attestation answers where the merchant's does not, with the
-account's webhook key, that the lost key is refused like every key while frozen and is revoked
-again by prefix, that the lost address is re-issued with the same address, `da_` id, and client
-secret, that the merchant's latest treasury objects verify as T2 `application_lost` and the
-treasury it replaced `replacement_lost`, and the address over T2 is refused until
-`treasuries/apply` restores T2 from its signed `treasury.updated` (a body changed after signing,
-or the replaced treasury's delivery, is refused; a repeat applies nothing), at the event's time,
-after which both verify as `matches` and the address is re-issued, that the
-lost quote remains absent and its fixed address is recovered from the merchant's records,
-that the deliveries the product kept are exported byte
-for byte and imported exactly as delivered with no delivery and the credit kept for the deposit,
-the unvalued reversal and D0 restored `reversed` and D0's successor recorded as D1, while a body
-changed after signing is refused and changes nothing, and that the unfreeze is refused while no
-chain is rescanned. The [Restore drill](../.github/workflows/restore-drill.yml) workflow runs
-it every Monday at 03:17 UTC and on demand; the CI `deployment` job runs the bounded WAL-G and
-bootstrap tests on pull requests and pushes to `main`.
+- RTO ≤ 3600 seconds through service boot, real rescan of every payment chain, unfreeze, and a
+  successful merchant API read.
+
+`controlled` also reconciles a merchant's lost changes
+([local/restore_drill/merchant.py](local/restore_drill/merchant.py)). The merchant is the reference
+product ([Staging reference product](phala.md#staging-reference-product)), whose webhook receiver
+and ledger outlive the loss. Before the backup, a treasury is in force and a change to a second one,
+T2, is pending with its time-lock over. After the last archived WAL the source, before it is killed:
+
+- revokes an API key;
+- rotates a customer's deposit address, applies T2, and rotates the address again over T2;
+- records a `deposit.credited`, and delivers events of three more deposits to the rotated address: a
+  rejected one reversed without ever being valued, and a credited one (D0) reversed by a
+  reorganization and recorded again as D1.
+
+After the restore the operator uses only what the product's `fetch-restore-records --since` the
+restore point returns, which must equal `export-restore-records` from its ledger, byte for byte as
+delivered. The drill requires:
+
+- **Freeze:** merchant reads and writes answer `503 service_restoring`, `GET /v1/admin/restore`
+  says `frozen`, the admin attestation of [Restore](#restore) step 5 answers with the account's
+  webhook key where the merchant's does not, and the unfreeze is refused while no chain is rescanned.
+- **API key:** the lost key is refused like every key while frozen, and is revoked again by prefix.
+- **Addresses:** each lost address is re-issued with the same address, `da_` id, and client secret;
+  the one over T2 only after T2 is restored. The lost quote stays absent, and its fixed address is
+  recovered from the merchant's records.
+- **Treasury:** the merchant's latest objects verify as T2 `application_lost` and the treasury it
+  replaced `replacement_lost`. `treasuries/apply` restores T2 from its signed `treasury.updated`, at
+  the event's time, after which both verify as `matches`; a repeat applies nothing, and a body
+  changed after signing, or the replaced treasury's delivery, is refused.
+- **Deposits:** the kept deliveries are imported exactly as delivered, with no new delivery and the
+  credit kept; the unvalued reversal and D0 are restored `reversed`, and D1 as D0's successor. A
+  body changed after signing is refused and changes nothing.
 
 ## Failure handling
 

@@ -17,6 +17,7 @@ export interface PageRoute { path: string | null; template: string; file: string
 export const PAGES = {
   home: { path: "/", template: "index.html", file: "index.html", lastmod: SITE_UPDATED },
   compare: { path: "/compare", template: "compare.html", file: "compare.html", lastmod: COMPARE_ACCESSED },
+  security: { path: "/security", template: "security.html", file: "security.html", lastmod: SITE_UPDATED },
   notFound: { path: null, template: "404.html", file: "404.html", lastmod: null },
   reference: { path: "/reference", template: "reference.html", file: "reference.html", lastmod: null },
 } as const satisfies Record<string, PageRoute>;

@@ -2,6 +2,7 @@
 
 **Trigger:** `price-outage` Sentry events, zero healthy price sources, repeated failover,
 `valuation_stuck_seconds` beyond the route's `alerts.stuck_after_s.detected`, TWAP safety refusals, or sequencer down/grace.
+[price-alerts.yaml](../price-alerts.yaml) has the optional Prometheus equivalents.
 
 **Impact:** affected quotes and spot credit halt. Funds remain on chain. Never credit by hand.
 

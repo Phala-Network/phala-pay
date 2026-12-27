@@ -20,11 +20,14 @@
   Strict-Transport-Security: max-age=31536000
   Permissions-Policy: camera=(), microphone=(), geolocation=()
 
-# The page may change; its assets are named by content hash and never do.
+# The page may change.
 /
   Cache-Control: no-cache
 
 /compare
+  Cache-Control: no-cache
+
+/security
   Cache-Control: no-cache
 
 /docs
@@ -36,8 +39,9 @@
 /reference
   Cache-Control: no-cache
 
-/assets/*
-  Cache-Control: public, max-age=31536000, immutable
+# No rule for /assets/*: a rule applies to a missing file's 404 too, which a browser would then keep.
+# scripts/prerender.ts appends a rule for each built asset, whose name carries its content hash; any
+# other path there keeps Cloudflare's default, "public, max-age=0, must-revalidate".
 
 # The icons, the manifest, the link preview image, and the crawlers' files keep fixed names that
 # index.html, the manifest, and other sites link to: cached for a day.

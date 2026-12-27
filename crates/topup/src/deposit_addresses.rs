@@ -436,6 +436,31 @@ pub struct ReissueTarget {
     pub address: Option<EvmAddress>,
 }
 
+/// A deposit address to re-issue after a restore, for [`reissue`].
+#[derive(Clone, Copy, Debug)]
+pub struct Reissue<'a> {
+    /// The mode of the customer.
+    pub livemode: bool,
+    /// The merchant's reference for the customer, who is created if the restore lost them.
+    pub client_reference_id: &'a str,
+    /// The contracts of every chain the address gets a network on.
+    pub chains: &'a [ChainContracts],
+    /// The version to bring back.
+    pub target: ReissueTarget,
+    /// The `da_` id the merchant holds.
+    pub id: Option<Uuid>,
+    /// The SHA-256 of a client secret of the address that the caller checked.
+    pub client_secret_hash: Option<&'a [u8; 32]>,
+    /// The instant the database was restored to.
+    pub restore_point: Option<DateTime<Utc>>,
+    /// The restored cursor of each chain, from which new networks are backfilled.
+    pub backfill_from: &'a BTreeMap<u64, u64>,
+    /// Who re-issues it.
+    pub actor: &'a Actor,
+    /// Why, for the audit log.
+    pub reason: &'a str,
+}
+
 /// Re-issues after a restore the deposit address of the customer `client_reference_id` that was given out after the restore
 /// point and lost with it (docs/design/multi-tenant.md §13). The salt is derived from the account,
 /// mode, customer, and version, so the address is the one the merchant holds over the treasury its
@@ -456,21 +481,23 @@ pub struct ReissueTarget {
 /// A version the customer already has is returned as it is, with `false`, and takes the secret
 /// too. The account's cap, pauses, and the rotation limit do not apply: nothing new is given
 /// out.
-#[allow(clippy::too_many_arguments)]
 pub async fn reissue(
     pool: &PgPool,
     account: &Account,
-    livemode: bool,
-    client_reference_id: &str,
-    chains: &[ChainContracts],
-    target: ReissueTarget,
-    id: Option<Uuid>,
-    client_secret_hash: Option<&[u8; 32]>,
-    restore_point: Option<DateTime<Utc>>,
-    backfill_from: &BTreeMap<u64, u64>,
-    actor: &Actor,
-    reason: &str,
+    request: Reissue<'_>,
 ) -> Result<(DepositAddress, bool), DepositAddressError> {
+    let Reissue {
+        livemode,
+        client_reference_id,
+        chains: issuable,
+        target,
+        id,
+        client_secret_hash,
+        restore_point,
+        backfill_from,
+        actor,
+        reason,
+    } = request;
     let restore_point = restore_point.ok_or(DepositAddressError::InvalidInput(
         "the restore has no restore point (the restored database has no heartbeat): escalate",
     ))?;
@@ -480,7 +507,6 @@ pub async fn reissue(
     let customer =
         &crate::db::ensure_customer_in(&mut transaction, account.id, livemode, client_reference_id)
             .await?;
-    let issuable = chains;
     let chains = with_treasuries(&mut transaction, scope, issuable).await?;
     require_chains(issuable, &chains)?;
     let in_force: Vec<Chain> = crate::treasuries::in_force(

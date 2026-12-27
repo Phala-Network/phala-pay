@@ -161,6 +161,8 @@ jobs:
         run: make -C sdk/python sync
       - name: Lint, type-check, test, and check that client regeneration is a no-op
         run: make -C sdk/python check
+      - name: Lint and type-check the local drills' Python
+        run: make local-tools-check
 
   sdk-js:
     needs: sdk-js-react18
@@ -253,22 +255,14 @@ jobs:
             sdk/js/test-results
           retention-days: 7
 
-  # The Phala Pay website (deploy/product/web), served from its own origin as Cloudflare serves it,
-  # and its demo calling the reference product's API cross-origin, end to end on Anvil against a
-  # stand-in service (deploy/product/web/e2e/fake_service.py).
-  demo:
+  # The Phala Pay website (deploy/product/web): its diagrams, types, lint, unit tests, and build.
+  demo-check:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # The e2e deploys the real ForwarderFactory, which needs only OpenZeppelin to build.
-      - name: Fetch the contracts' OpenZeppelin dependency
-        run: git submodule update --init --depth 1 contracts/lib/openzeppelin-contracts
       - uses: ./.github/actions/sdk-js
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: "0.12.18"
-      - name: Install the locked Python environment
-        run: make -C sdk/python sync
+          e2e: "false"
       # The page shows integration snippets that its typecheck compiles against @phala/pay-server.
       - name: Build the SDK packages the page depends on
         working-directory: sdk/js
@@ -297,19 +291,62 @@ jobs:
         env:
           CF_SEND_TELEMETRY: "false"
         run: pnpm exec cf deploy --prebuilt --dry-run
+
+  # The website, served from its own origin as Cloudflare serves it, and its demo calling the
+  # reference product's API cross-origin, end to end on Anvil against a stand-in service
+  # (deploy/product/web/e2e/fake_service.py). Each shard runs its part of the tests against its own
+  # Anvils, services, and page.
+  demo-e2e:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The e2e deploys the real ForwarderFactory, which needs only OpenZeppelin to build.
+      - name: Fetch the contracts' OpenZeppelin dependency
+        run: git submodule update --init --depth 1 contracts/lib/openzeppelin-contracts
+      - uses: ./.github/actions/sdk-js
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.12.18"
+      - name: Install the locked Python environment
+        run: make -C sdk/python sync
+      # The page shows integration snippets that its typecheck compiles against @phala/pay-server.
+      - name: Build the SDK packages the page depends on
+        working-directory: sdk/js
+        run: pnpm --filter @phala/pay build && pnpm --filter @phala/pay-react build && pnpm --filter @phala/pay-server build
+      - name: Install the page's locked dependencies
+        working-directory: deploy/product/web
+        run: pnpm install --frozen-lockfile
       # Chromium runs in Playwright's image: the runner lacks its system libraries.
       - name: End-to-end tests on Anvil
         working-directory: deploy/product/web
-        run: pnpm run e2e:docker
+        run: pnpm run e2e:docker --shard=${{ matrix.shard }}/${{ strategy.job-total }}
       - name: Keep the Playwright report and service logs of a failed run
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: demo-playwright-report
+          name: demo-playwright-report-${{ matrix.shard }}
           path: |
             deploy/product/web/playwright-report
             deploy/product/web/test-results
           retention-days: 7
+
+  # The check branch protection requires: every part of the demo's CI succeeded. It always runs, as
+  # a skipped required check would count as passed.
+  demo:
+    if: always()
+    needs: [demo-check, demo-e2e]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every part succeeded (none failed, was cancelled, or was skipped)
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "demo-check, demo-e2e: $RESULTS"
+          [ "$RESULTS" = "success success" ]
 
   dependencies:
     runs-on: ubuntu-latest
@@ -500,9 +537,6 @@ jobs:
           deploy/tests/verification-diagnostics.sh
           deploy/tests/product-preflight.sh
           PYTHONDONTWRITEBYTECODE=1 python3 -m py_compile deploy/local/mock-product.py
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "24"
       # The env file convention against the locked Phala Cloud CLI's own parser.
       - name: Check the env file round trip
         run: deploy/tests/env-file.sh

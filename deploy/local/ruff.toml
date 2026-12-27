@@ -1,0 +1,6 @@
+# The Python tools here follow the SDK's rules (sdk/python/pyproject.toml).
+extend = "../../sdk/python/pyproject.toml"
+
+[lint]
+# Local tools: they run commands from PATH, call local URLs, and build SQL from their own constants.
+extend-ignore = ["S310", "S603", "S607", "S608"]

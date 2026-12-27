@@ -1010,7 +1010,7 @@ mod tests {
     async fn manual_notification_wakes_worker_and_failed_rescreen_retries() -> anyhow::Result<()> {
         use crate::test_support::seed::{self, NewAccount};
         use tracing::Instrument;
-        with_database(|db| Box::pin(async move {
+        with_database(async |db| {
             let route: topup_core::route::RouteFile = serde_saphyr::from_str(include_str!("../tests/fixtures/phala-cloud-pha.yaml"))?;
             let account = seed::create_account(&db.app_pool, &NewAccount::named("notification fixture")).await?;
             let address = Address::repeat_byte(0x11);
@@ -1056,12 +1056,12 @@ mod tests {
             cancellation.cancel();
             tokio::time::timeout(Duration::from_secs(5), task).await??;
             result
-        })).await
+        }).await
     }
 
     #[tokio::test]
     async fn fixture_refresh_is_atomic_and_failure_preserves_verification() -> anyhow::Result<()> {
-        with_database(|db|Box::pin(async move {
+        with_database(async |db| {
             let fixture=Fixture::new(XML).await?;
             let refresh=Refresher::fixture(db.app_pool.clone(),&fixture.origin)?;
             let source=ListScreener::new(db.app_pool.clone(),Duration::from_secs(86400));
@@ -1124,6 +1124,6 @@ mod tests {
             assert_eq!(source.check(Address::repeat_byte(0x11),"deposit").await.verdict,SanctionsVerdict::Sanctioned);
             assert_eq!(source.check(Address::repeat_byte(0x22),"deposit").await.verdict,SanctionsVerdict::Uncertain);
             Ok(())
-        })).await
+        }).await
     }
 }

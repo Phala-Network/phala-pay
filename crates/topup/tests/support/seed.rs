@@ -1,11 +1,21 @@
 //! Direct row writes and reads that set up and inspect test databases. Production writes these
 //! rows through the API repository and the scanner.
 
-use alloy_primitives::{Address as EvmAddress, B256, address};
+use alloy_primitives::{Address as EvmAddress, B256, U256, address};
+use anyhow::Context as _;
+use chrono::{DateTime, Utc};
 use sqlx::PgPool;
+use std::panic::Location;
 use topup::api_keys::{self, KeyKind};
-use topup::db::{self, Account, Address, Customer};
+use topup::db::chain_reads::Boundary;
+use topup::db::{self, Account, Address, Customer, NewDeposit};
+use topup_adapters::chain::evm::TransferLog;
+use topup_core::deposit::DepositState;
+use topup_core::money::AtomicAmount;
+use topup_core::route::RouteFile;
 use uuid::Uuid;
+
+use super::routes;
 
 /// The treasury tests set for their accounts ([`set_treasury`]), which seeded addresses pay.
 pub const FIXTURE_TREASURY: EvmAddress = address!("0x0000000000000000000000000000000000007EA5");
@@ -32,6 +42,18 @@ impl NewAccount {
             paused_scopes: Vec::new(),
         }
     }
+
+    /// The account in test mode.
+    pub fn in_test_mode(mut self) -> Self {
+        self.livemode = false;
+        self
+    }
+
+    /// The account with a webhook endpoint at `url`.
+    pub fn with_webhook(mut self, url: &str) -> Self {
+        url.clone_into(&mut self.webhook_url);
+        self
+    }
 }
 
 /// Values used to create an account's customer.
@@ -54,6 +76,81 @@ pub struct NewAddress {
     pub route: String,
     pub salt: B256,
     pub address: EvmAddress,
+}
+
+impl NewAddress {
+    /// An address on Ethereum for the fixture's route, whose salt and address repeat `byte`.
+    pub fn of(customer_id: Uuid, byte: u8) -> Self {
+        Self {
+            id: Uuid::new_v4(),
+            customer_id,
+            chain_id: 1,
+            route: routes::pha().route,
+            salt: B256::repeat_byte(byte),
+            address: EvmAddress::repeat_byte(byte),
+        }
+    }
+}
+
+/// A detected and final deposit of 1,000 units of the fixture's token, paid just now to the
+/// address `address_id` in block 100 by the transaction whose hash repeats `byte`.
+pub fn new_deposit(address_id: Uuid, byte: u8) -> NewDeposit {
+    let route = routes::pha();
+    let payer = EvmAddress::repeat_byte(0x74);
+    NewDeposit {
+        chain_id: route.chain.chain_id,
+        tx_hash: B256::repeat_byte(byte),
+        receipt_log_index: 0,
+        log_index: 0,
+        block_number: 100,
+        block_hash: B256::repeat_byte(byte.wrapping_add(1)),
+        block_time: chrono::Utc::now(),
+        address_id,
+        route: Some(route.route),
+        route_version: Some(route.version),
+        asset_contract: route.asset.contract,
+        from_address: payer,
+        amount_atomic: AtomicAmount::new(U256::from(1_000)),
+        state: DepositState::Detected,
+        reason: None,
+        next_attempt_at: chrono::Utc::now(),
+        tx_from: payer,
+        tx_nonce: 0,
+        is_final: true,
+    }
+}
+
+/// The deposit a scanner records for `log`: detected, on the fixture's route and not yet final.
+pub fn scanned_deposit(address_id: Uuid, log: &TransferLog) -> NewDeposit {
+    NewDeposit {
+        tx_hash: log.tx_hash,
+        receipt_log_index: log.receipt_log_index,
+        log_index: log.log_index,
+        block_number: log.block_number,
+        block_hash: log.block_hash,
+        block_time: log.block_time,
+        asset_contract: log.token,
+        from_address: log.from,
+        amount_atomic: log.amount,
+        tx_from: log.tx_from,
+        tx_nonce: log.tx_nonce,
+        is_final: false,
+        ..new_deposit(address_id, 0)
+    }
+}
+
+/// Inserts a deposit the database does not have yet, and returns its id.
+pub async fn insert_deposit(pool: &PgPool, deposit: &NewDeposit) -> anyhow::Result<Uuid> {
+    let id = topup_core::identity::deposit_id(
+        deposit.chain_id,
+        deposit.tx_hash,
+        deposit.receipt_log_index,
+    );
+    anyhow::ensure!(
+        db::insert_deposit(pool, deposit).await?,
+        "deposit {id} was already recorded"
+    );
+    Ok(id)
 }
 
 /// Writes `document` as the account's payment settings in `livemode`, as `POST
@@ -213,6 +310,26 @@ pub async fn create_customer(
         .ok_or(sqlx::Error::RowNotFound)
 }
 
+/// Creates the account's customer `client_reference_id`.
+pub async fn customer(
+    pool: &PgPool,
+    account_id: Uuid,
+    livemode: bool,
+    client_reference_id: &str,
+) -> Result<Customer, sqlx::Error> {
+    create_customer(
+        pool,
+        &NewCustomer {
+            id: Uuid::new_v4(),
+            account_id,
+            livemode,
+            client_reference_id: client_reference_id.to_owned(),
+            paused_scopes: Vec::new(),
+        },
+    )
+    .await
+}
+
 /// Creates an account and one customer of it in the account's mode.
 pub async fn create_account_and_customer(
     pool: &PgPool,
@@ -220,27 +337,35 @@ pub async fn create_account_and_customer(
     client_reference_id: &str,
 ) -> Result<(Account, Customer), sqlx::Error> {
     let account_row = create_account(pool, account).await?;
-    let customer = create_customer(
+    let customer = customer(pool, account.id, account.livemode, client_reference_id).await?;
+    Ok((account_row, customer))
+}
+
+/// A merchant that can take payments on `route`: `account`, paid to [`FIXTURE_TREASURY`] on the
+/// route's chain and accepting the route's token, and its secret key.
+pub async fn merchant(
+    pool: &PgPool,
+    account: &NewAccount,
+    route: &RouteFile,
+) -> anyhow::Result<(Account, String)> {
+    let account_row = create_account(pool, account).await?;
+    set_treasury(
         pool,
-        &NewCustomer {
-            id: Uuid::new_v4(),
-            account_id: account.id,
-            livemode: account.livemode,
-            client_reference_id: client_reference_id.to_owned(),
-            paused_scopes: Vec::new(),
-        },
+        account.id,
+        account.livemode,
+        route.chain.chain_id,
+        FIXTURE_TREASURY,
     )
     .await?;
-    Ok((account_row, customer))
+    accept_routes(pool, account.id, account.livemode, &[route]).await?;
+    let key = create_api_key(pool, account.id, account.livemode).await?;
+    Ok((account_row, key))
 }
 
 /// The terms a seeded quote is stored with: the fixture route's defaults. Seeded quotes are
 /// canceled, so their terms are only shown.
 pub fn fixture_terms() -> topup::payment_config::Terms {
-    let route: topup_core::route::RouteFile =
-        serde_saphyr::from_str(include_str!("../fixtures/phala-cloud-pha.yaml"))
-            .expect("route fixture");
-    topup::payment_config::Terms::defaults(&route)
+    topup::payment_config::Terms::defaults(&routes::pha())
 }
 
 pub async fn insert_address(pool: &PgPool, address: &NewAddress) -> Result<Address, sqlx::Error> {
@@ -320,6 +445,38 @@ pub async fn set_account_paused_scopes(
 
 fn encode_error(error: &std::num::TryFromIntError) -> sqlx::Error {
     sqlx::Error::Encode(format!("value is outside PostgreSQL bigint: {error}").into())
+}
+
+/// Activates a sanctions list just verified, naming `addresses`, and returns its snapshot's id.
+pub async fn sanctions_list(pool: &PgPool, addresses: &[EvmAddress]) -> sqlx::Result<Uuid> {
+    let id = Uuid::new_v4();
+    sqlx::query(
+        r#"
+        INSERT INTO sanctions_list_snapshots (id, source, publish_date, sha256, record_count,
+                                              address_count, fetched_at, activated_at, verified_at)
+        VALUES ($1, 'ofac_sdn', '2026-10-06', $2, 1, $3, now(), now(), now())
+        "#,
+    )
+    .bind(id)
+    .bind(id.as_bytes().repeat(2))
+    .bind(i64::try_from(addresses.len()).expect("a short list"))
+    .execute(pool)
+    .await?;
+    for address in addresses {
+        sqlx::query(
+            r#"
+            INSERT INTO sanctions_list_addresses (snapshot_id, sdn_uid, id_type, raw_value,
+                                                  evm_address)
+            VALUES ($1, 1, 'Digital Currency Address - ETH', $2, $3)
+            "#,
+        )
+        .bind(id)
+        .bind(format!("{address:#x}"))
+        .bind(address.as_slice())
+        .execute(pool)
+        .await?;
+    }
+    Ok(id)
 }
 
 /// Makes `treasury` the account's current treasury of `chain_id` in `livemode`, as a proven and
@@ -435,4 +592,28 @@ pub async fn clone_addresses(
     sqlx::query("INSERT INTO addresses SELECT copy.* FROM addresses a CROSS JOIN generate_series(1,$1::bigint) g CROSS JOIN LATERAL jsonb_populate_record(NULL::addresses,to_jsonb(a)||jsonb_build_object('id',lpad(to_hex(g),32,'0')::uuid,'quote_id',lpad(to_hex(g),32,'0')::uuid,'address','0x'||lpad(to_hex(g),40,'0'),'salt','0x'||lpad(to_hex(g),64,'0'))) copy WHERE a.id=$2")
         .bind(copies).bind(template).execute(&mut *tx).await?;
     tx.commit().await
+}
+
+/// Records that both endpoints finalized block `number` of the chain, whose hash is its number.
+pub async fn checkpoint(
+    pool: &PgPool,
+    chain_id: u64,
+    number: u64,
+    time: DateTime<Utc>,
+) -> Result<(), sqlx::Error> {
+    let hash = B256::from(U256::from(number));
+    db::chain_reads::advance_checkpoint(pool, chain_id, Boundary { number, hash, time }).await
+}
+
+/// The recorded deposit `id`.
+#[track_caller]
+pub fn deposit(
+    pool: &PgPool,
+    id: Uuid,
+) -> impl Future<Output = anyhow::Result<db::Deposit>> + use<'_> {
+    let at = Location::caller();
+    async move {
+        let deposit = db::get_deposit(pool, id).await?;
+        deposit.with_context(|| format!("{at}: there is no deposit {id}"))
+    }
 }

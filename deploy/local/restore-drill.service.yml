@@ -1,0 +1,7 @@
+# The restore drill's service variant, the source and the resumed service: requests come from the
+# compose network, and heartbeats are frequent enough to measure recovery with.
+services:
+  heartbeat:
+    command: [topup, heartbeat, --interval-s, "15"]
+  topup:
+    command: [topup, run, --config, /etc/topup/topup.yaml, --public-origin, "http://topup:8080"]

@@ -5,13 +5,16 @@ import { hydrateRoot } from "react-dom/client";
 import { mountChrome } from "./chrome.js";
 import { DemoIsland } from "./DemoIsland.js";
 import { ISLAND_PREFIXES } from "./islands.js";
-import { DeployCommand } from "./Site.js";
-import { HeroCode } from "./Hero.js";
+import { CodeTabs } from "./home/CodeTabs.js";
+import { DeployCommand } from "./home/Closing.js";
+import { reloadOnce } from "./reload-once.js";
+import { playScenes } from "./vignettes/play.js";
 import "./index.css";
 
 mountChrome();
-const heroCode = document.getElementById("hero-code");
-if (heroCode !== null) hydrateRoot(heroCode, <StrictMode><HeroCode /></StrictMode>, { identifierPrefix: ISLAND_PREFIXES.heroCode });
+playScenes();
+const codeTabs = document.getElementById("code-tabs");
+if (codeTabs !== null) hydrateRoot(codeTabs, <StrictMode><CodeTabs /></StrictMode>, { identifierPrefix: ISLAND_PREFIXES.code });
 const deployCommand = document.getElementById("deploy-command");
 if (deployCommand !== null) hydrateRoot(deployCommand, <StrictMode><DeployCommand /></StrictMode>, { identifierPrefix: ISLAND_PREFIXES.deployCommand });
 // Keep the server-rendered panels until a visitor approaches them. After activation
@@ -26,7 +29,7 @@ if (demo !== null) {
     if (intent.signal.aborted) return;
     intent.abort();
     observer.disconnect();
-    const Demo = lazy(() => import("./Demo.js"));
+    const Demo = lazy(() => reloadOnce(import("./Demo.js")));
     hydrateRoot(demo, <StrictMode><DemoIsland demo={Demo} /></StrictMode>, { identifierPrefix: ISLAND_PREFIXES.demo });
   };
   const onHash = () => {

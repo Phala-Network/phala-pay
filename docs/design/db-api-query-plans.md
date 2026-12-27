@@ -67,7 +67,7 @@ reviewed correction to the unexpected schema, outside automatic queue-index reco
 Use the isolated PostgreSQL setup in [CONTRIBUTING.md](../../CONTRIBUTING.md#rust-service), then run:
 
 ```sh
-CARGO_BUILD_JOBS=2 SQLX_OFFLINE=true CI=true cargo test --locked -p topup --test database
+CARGO_BUILD_JOBS=2 SQLX_OFFLINE=true CI=true cargo test --locked -p topup --test it database::
 ```
 
 The harness removes its own database and login role on completion.

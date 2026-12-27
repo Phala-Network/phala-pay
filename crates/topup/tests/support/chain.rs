@@ -143,20 +143,6 @@ impl Anvil {
         Ok(())
     }
 
-    pub fn block_number(&self) -> Result<u64> {
-        let output = run_checked("cast", &["block-number", "--rpc-url", &self.rpc_url], None)?;
-        Ok(String::from_utf8(output.stdout)?.trim().parse()?)
-    }
-
-    pub fn reset(&self) -> Result<()> {
-        run_checked(
-            "cast",
-            &["rpc", "--rpc-url", &self.rpc_url, "anvil_reset"],
-            None,
-        )?;
-        self.install_multicall3()
-    }
-
     /// Installs the canonical Multicall3, which every real chain carries and Anvil lacks; the
     /// service aggregates its balance and `addressOf` reads through it.
     pub fn install_multicall3(&self) -> Result<()> {

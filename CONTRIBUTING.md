@@ -82,6 +82,23 @@ against that database at compile time, and the build fails before the `topup_ci`
 With `CI=true`, as in GitHub Actions, a missing database or `anvil` fails the tests instead of
 skipping them.
 
+The service's integration tests are one program, [crates/topup/tests/it](crates/topup/tests/it): a
+module per area, run by name, for example `cargo test -p topup --test it refunds::`. To add one,
+put it in the module of its area and state only what is special about it; the rest comes from
+[crates/topup/tests/support](crates/topup/tests/support):
+
+- `with_database` gives each test its own migrated database.
+- `seed` writes accounts, addresses, deposits and quotes, `sql` reads single rows, values and
+  counts.
+- `api` signs and sends requests; `ok()`, `expect(status)` and `refused(status, code)` check the
+  answer.
+- `server` answers HTTP and JSON-RPC calls, `fakes` holds fixed prices and screenings, and `chain`
+  runs Anvil.
+
+A helper that checks something is `#[track_caller]`, so a failure names the test's line. The tests
+share one process: never set an environment variable, and compare a process-wide counter only by its
+own label.
+
 SQL queries are checked at compile time against the committed [.sqlx](.sqlx) metadata
 (`SQLX_OFFLINE=true`). To change a query, regenerate the metadata with
 [sqlx-cli](https://github.com/launchbadge/sqlx/tree/main/sqlx-cli) 0.9.0 against a migrated
@@ -112,6 +129,7 @@ CI also runs ShellCheck on every shell script and the tests in [deploy/tests](de
 
 ```sh
 make sdk-check                                  # Python: ruff, mypy --strict, pytest, and the codegen no-op check
+make local-tools-check                          # the local drills' Python (deploy/local): ruff and mypy --strict
 make sdk-generate                               # Python client and JS OpenAPI types after an openapi.json change
 (cd sdk/js && pnpm install && pnpm --filter @phala/pay check && pnpm --filter @phala/pay-react check && pnpm --filter @phala/pay-server check) # JavaScript packages
 (cd sdk/js && pnpm run e2e:docker)              # TypeScript: the browser end-to-end tests on Anvil
@@ -337,7 +355,7 @@ Release rollback rules:
 
 1. Open a release pull request, `chore(release): v<version>`, that runs
    `scripts/version.sh <version>`, regenerates the OpenAPI snapshots, whose `info.version` is the
-   crate version (`UPDATE_OPENAPI=1 cargo test -p topup --test api openapi_snapshot`), renames
+   crate version (`UPDATE_OPENAPI=1 cargo test -p topup --test it openapi_snapshot`), renames
    `## [Unreleased]` in `CHANGELOG.md` to `## [<version>] - <YYYY-MM-DD>` above a new empty
    `## [Unreleased]`, and updates the link references at its end:
 

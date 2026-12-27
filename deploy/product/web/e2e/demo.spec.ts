@@ -622,6 +622,79 @@ test("a cold phone visit defers the demo until navigation and trust until its ta
   await expect(chip).toHaveAccessibleName("Attestation verified");
 });
 
+test("a built asset is cached for a year, a missing one is revalidated", async ({ page }) => {
+  const [asset] = (await (await page.request.get(env("SITE_URL"))).text()).match(/\/assets\/[^"]+\.js/) ?? [];
+  expect(asset).toBeDefined();
+  const built = await page.request.get(new URL(asset ?? "", env("SITE_URL")).href);
+  expect(built.status()).toBe(200);
+  expect(built.headers()["cache-control"]).toBe("public, max-age=31536000, immutable");
+  const missing = await page.request.get(new URL("/assets/missing-00000000.js", env("SITE_URL")).href);
+  expect(missing.status()).toBe(404);
+  expect(missing.headers()["cache-control"]).toBe("public, max-age=0, must-revalidate");
+});
+
+for (const chunk of ["Demo", "sdk"]) {
+  test(`a missing ${chunk} chunk reloads the page once: it recovers, or says so without a loop`, async ({ page }) => {
+    // Documents requested: the test's own navigation, then the page's reload of itself.
+    let documents = 0;
+    page.on("request", (request) => { if (request.isNavigationRequest()) documents += 1; });
+    let missing = 1;
+    let requests = 0;
+    await page.route(`**/assets/${chunk}-*.js`, async (route) => {
+      requests += 1;
+      if (requests > missing) await route.continue();
+      else await route.fulfill({ status: 404, contentType: "text/html", body: "" });
+    });
+    const demo = new URL("#demo", env("SITE_URL")).href;
+    // Missing once, as while a deployment spreads: the page reloads itself, and the demo works.
+    await page.goto(demo);
+    await expect.poll(() => documents).toBe(2);
+    await expect(page.getByTestId("balance")).toHaveText("$0.00");
+    await expect(page.getByRole("button", { name: PAY })).toBeVisible();
+    expect(requests).toBe(2);
+    // Missing for good, for a new visitor: one reload, then the message stays.
+    await page.evaluate(() => { sessionStorage.clear(); });
+    await page.goto("about:blank");
+    [missing, requests, documents] = [Infinity, 0, 0];
+    await page.goto(demo);
+    await expect.poll(() => documents).toBe(2);
+    await expect(page.getByRole("alert").filter({ hasText: "The demo could not load" })).toBeVisible();
+    await page.waitForTimeout(1_000);
+    expect({ documents, requests }).toEqual({ documents: 2, requests: 2 });
+  });
+}
+
+test("a missing wallet chunk keeps the deposit address on the page, and sending again loads it", async ({ page }) => {
+  await installWallet(page);
+  let documents = 0;
+  page.on("request", (request) => { if (request.isNavigationRequest()) documents += 1; });
+  let requests = 0;
+  await page.route("**/assets/testTokens-*.js", async (route) => {
+    requests += 1;
+    if (requests > 1) await route.continue();
+    else await route.fulfill({ status: 404, contentType: "text/html", body: "" });
+  });
+  await page.goto(new URL("#demo", env("SITE_URL")).href);
+  const product = page.getByRole("region", { name: "Customer view" });
+  await page.getByRole("tab", { name: "Deposit address" }).click();
+  await product.getByRole("button", { name: "Show my deposit address" }).click();
+  const form = product.getByRole("form", { name: "Pay to the deposit address from a browser wallet" });
+  const address = page.getByTestId("deposit-address-verified");
+  await expect(address).toContainText("Verified");
+  await form.getByRole("button", { name: "Send" }).click();
+  await expect(form).toContainText("The wallet code could not load. Try again, or reload the page.");
+  await page.waitForTimeout(1_000);
+  await expect(address).toBeVisible();
+  await expect(form).toBeVisible();
+  expect({ documents, requests }).toEqual({ documents: 1, requests: 1 });
+  // The chunk is back: this browser fetches a failed import again, so sending again works.
+  await form.getByRole("button", { name: "Send" }).click();
+  await expect(form).not.toContainText("could not load");
+  await expect.poll(() => requests).toBe(2);
+  await expect(form).toContainText(/Sent: 0x|Your wallet holds/);
+  expect(documents).toBe(1);
+});
+
 test("custom USD rejects invalid input and retries a lost quote response", async ({ page }) => {
   const attempts: { amount: number; idempotency_key: string }[] = [];
   const quotes: CreatedQuote[] = [];
@@ -1644,12 +1717,17 @@ test("prerendered marketing works without JavaScript; comparison chrome stays in
     const staticPage = await staticContext.newPage();
     const home = await staticPage.goto(env("SITE_URL"));
     expect(home?.status()).toBe(200);
-    await expect(staticPage.getByRole("heading", { level: 1 })).toHaveText("Crypto payments, without a custodian");
-    // The demo, where the money goes, what it is for, the comparison, the questions, and the close.
-    await expect(staticPage.getByRole("heading", { level: 2 })).toHaveCount(6);
+    await expect(staticPage.getByRole("heading", { level: 1 })).toBeVisible();
+    // The hero's scene shows its finished state, and no button that could not work.
+    await expect(staticPage.getByRole("img", { name: /^Example payment/ }).getByText("Payment credited")).toBeVisible();
+    await expect(staticPage.getByRole("button", { name: "Pause animations" })).toHaveCount(0);
+    // Every piece of the integration's code shows: its tabs, which need script, do not.
+    await expect(staticPage.locator("#code-tabs [role=tablist]")).toBeHidden();
+    for (const code of await staticPage.locator("#code-tabs pre").all()) await expect(code).toBeVisible();
     // The answers fold natively, without script.
-    const question = staticPage.locator("summary", { hasText: "Which chains and tokens are supported?" });
-    const answer = staticPage.getByText("The live demo uses test PHA, USDC and USDT on Sepolia, and only test USDC on Base Sepolia.", { exact: false });
+    const faq = staticPage.locator("details", { has: staticPage.locator("summary") }).filter({ hasText: "How fast is a payment credited?" });
+    const question = faq.locator("summary");
+    const answer = faq.locator("p");
     await expect(answer).toBeHidden();
     await question.click();
     await expect(answer).toBeVisible();
@@ -1669,6 +1747,11 @@ test("prerendered marketing works without JavaScript; comparison chrome stays in
     const homeHtml = await home?.text();
     expect(homeHtml).toContain('aria-label="Your backend"');
     expect(homeHtml).toContain('aria-labelledby="product-title"');
+    // The security page's status and its answers need no script either.
+    await staticPage.goto(new URL("security", env("SITE_URL")).href);
+    await expect(staticPage.getByRole("heading", { level: 1 })).toBeVisible();
+    await expect(staticPage.getByRole("heading", { name: /not yet audited/ })).toBeVisible();
+    await expect(staticPage.getByRole("table", { name: "What each party can do." })).toBeVisible();
     const compare = await staticPage.goto(new URL("compare", env("SITE_URL")).href);
     expect(compare?.status()).toBe(200);
     await expect(staticPage.getByRole("heading", { level: 1 })).toHaveText("How Phala Pay compares");
@@ -1916,26 +1999,25 @@ test("sweeps from the last good data show their balances and age, without sweep 
   expect(problems).toEqual([]);
 });
 
-test("every page fits every width in either theme, with no accessibility violations", async ({ browser }) => {
-  // Each page is checked for sideways scrolling at every width, and with axe at the widths its
-  // layout changes the content: every width for the marketing pages, a desktop and a phone for the
-  // long docs, and phone, tablet and desktop layouts for the API reference.
-  test.setTimeout(900_000);
-  const all = [2560, 1920, 1440, 1280, 1024, 768, 390, 375];
-  const pages: [string, number[]][] = [
-    ["", all], ["compare", all], ["no-such-page/deeper", all], ["docs", all], ["docs/sdk/react", all],
-    ["docs/overview", [375, 768, 1280]], ["docs/integration", [1920, 1440, 1280, 768, 390, 375]], ["reference", [1440, 1280, 768, 375]],
-  ];
-  for (const colorScheme of ["light", "dark"] as const) {
-    const context = await browser.newContext({ colorScheme });
-    try {
-      const page = await context.newPage();
-      for (const [path, axeWidths] of pages) {
+// Each page is checked for sideways scrolling at every width, and with axe at the widths its layout
+// changes the content: every width for the marketing pages, a desktop and a phone for the long docs,
+// and phone, tablet and desktop layouts for the API reference. A test each, so CI's shards share them.
+const WIDTHS = [2560, 1920, 1440, 1280, 1024, 768, 390, 375];
+const PAGE_AXE_WIDTHS: [string, number[]][] = [
+  ["", WIDTHS], ["security", WIDTHS], ["compare", WIDTHS], ["no-such-page/deeper", WIDTHS], ["docs", WIDTHS], ["docs/sdk/react", WIDTHS],
+  ["docs/overview", [375, 768, 1280]], ["docs/integration", [1920, 1440, 1280, 768, 390, 375]], ["reference", [1440, 1280, 768, 375]],
+];
+for (const colorScheme of ["light", "dark"] as const) {
+  for (const [path, axeWidths] of PAGE_AXE_WIDTHS) {
+    test(`/${path} fits every width in the ${colorScheme} theme, with no accessibility violations`, async ({ browser }) => {
+      const context = await browser.newContext({ colorScheme });
+      try {
+        const page = await context.newPage();
         const response = await page.goto(new URL(path, env("SITE_URL")).href);
         expect(response?.status(), path).toBe(path.startsWith("no-such-page") ? 404 : 200);
         await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
         if (path === "") await activateDemo(page);
-        for (const width of all) {
+        for (const width of WIDTHS) {
           await page.setViewportSize({ width, height: 900 });
           const [scrollWidth, clientWidth] = await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]);
           expect(scrollWidth, `/${path} at ${width}px, ${colorScheme}`).toBe(clientWidth);
@@ -1944,12 +2026,12 @@ test("every page fits every width in either theme, with no accessibility violati
           const issues = violations.map((violation) => `${violation.id}: ${violation.nodes.map((node) => node.target.join(" ")).join(", ")}`);
           expect(issues, `/${path} at ${width}px, ${colorScheme}`).toEqual([]);
         }
+      } finally {
+        await context.close();
       }
-    } finally {
-      await context.close();
-    }
+    });
   }
-});
+}
 
 /**
  * Nothing in the demo is cut off sideways: no tab panel, and nothing that hides its overflow,
@@ -1993,37 +2075,30 @@ async function expectNothingClipped(page: Page, state: string): Promise<void> {
   await openTab(scenes, "Credits");
 }
 
-test("the demo is a section like the others: their padding, label, heading, and introduction; a link to it opens at its heading", async ({ page }) => {
+test("the demo is a section like the others: their padding and heading; a link to it opens at its heading", async ({ page }) => {
   await page.goto(env("SITE_URL"));
   for (const [width, height] of [[1920, 1080], [1440, 900], [1280, 800], [1024, 768], [390, 844]] as const) {
     await page.setViewportSize({ width, height });
     const [demo, features] = await page.evaluate(() => ["demo-title", "features-title"].map((id) => {
-      const section = document.querySelector(`section[aria-labelledby="${id}"]`);
-      const container = section?.firstElementChild;
+      const container = document.querySelector(`section[aria-labelledby="${id}"]`)?.firstElementChild;
       const heading = document.getElementById(id);
-      const eyebrow = heading?.previousElementSibling;
-      const lead = heading?.nextElementSibling;
-      if (container == null || heading === null || eyebrow == null || lead == null) return null;
+      if (container == null || heading === null) return null;
       const style = getComputedStyle(container);
       return {
         padding: [style.paddingTop, style.paddingBottom],
-        label: getComputedStyle(eyebrow).fontSize,
         heading: getComputedStyle(heading).fontSize,
-        lead: getComputedStyle(lead).fontSize,
-        gaps: [heading.getBoundingClientRect().top - eyebrow.getBoundingClientRect().bottom, lead.getBoundingClientRect().top - heading.getBoundingClientRect().bottom],
-        eyebrow: eyebrow.textContent,
+        top: Math.round(heading.getBoundingClientRect().top - container.getBoundingClientRect().top),
       };
     }));
     expect(demo, `the demo's introduction at ${width}px`).not.toBeNull();
-    expect({ ...demo, eyebrow: undefined }, `at ${width}px`).toEqual({ ...features, eyebrow: undefined });
-    expect(demo?.eyebrow).toBe("Live demo");
+    expect(demo, `at ${width}px`).toEqual(features);
   }
-  // The header's Demo link lands on the demo's label and heading, under the header.
+  // The header's Demo link lands on the demo's heading, under the header.
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.getByRole("navigation", { name: "Site" }).getByRole("link", { name: "Demo" }).click();
   await expect(page).toHaveURL(/#demo$/);
   await expect.poll(() => page.locator("#demo").evaluate((intro) => intro.getBoundingClientRect().top)).toBeCloseTo(96, 0);
-  await expect(page.getByRole("heading", { level: 2, name: "Try it on testnet" })).toBeInViewport();
+  await expect(page.getByRole("heading", { level: 2, name: /^Try it now/ })).toBeInViewport();
 });
 
 test("a credit whose bonus the ledger has not applied yet shows the bonus pending, never as $0.00", async ({ page }) => {
@@ -2274,12 +2349,12 @@ test("the demo arrives without shifting what is in view, from the top and at /#d
   }
 });
 
-test("the hero's code fits its window at every width, a phone's too: no line is cut", async ({ page }) => {
+test("the integration's code fits its window at every width, a phone's too: no line is cut", async ({ page }) => {
   await page.goto(env("SITE_URL"));
   for (const width of [1440, 1280, 1024, 768, 390]) {
     await page.setViewportSize({ width, height: 900 });
-    // Both snippets, the shown and the other (laid out in the same cell).
-    const wide = await page.locator("#hero-code pre").evaluateAll((blocks) =>
+    // Every snippet, the shown and the others (laid out in the same cell).
+    const wide = await page.locator("#code-tabs pre").evaluateAll((blocks) =>
       blocks.filter((block) => block.scrollWidth > block.clientWidth).map((block) => block.getAttribute("aria-label")));
     expect(wide, `${width}px`).toEqual([]);
   }
@@ -2290,7 +2365,7 @@ test("the hero's code fits its window at every width, a phone's too: no line is 
  * Every two-column part of the page (src/layout.ts marks its columns), measured by what it shows:
  * each right column's left edge, and in each part where the left and right columns' first lines of
  * text sit (their baselines), or, where the part centres its columns on each other
- * (`data-align="center"`: the hero, the close), the columns' middles.
+ * (`data-align="center"`: the close, the security page's), the columns' middles.
  */
 async function columnLayout(page: Page) {
   return page.evaluate(() => {
@@ -2329,8 +2404,9 @@ async function columnLayout(page: Page) {
 }
 
 test("one layout grid: every right column starts on one line, and each part's columns line up", async ({ page }) => {
-  // On the home page: the hero, the demo's header and its two cards (the split), and the questions
-  // and the footer (the aside); on /compare, its header and its sources (the split) and the footer;
+  // On the home page: the demo's two cards and the close (the split), and the questions and the
+  // footer (the aside); on /security, its header and its attestation (the split), and its close and
+  // the footer (the aside); on /compare, its header and its sources (the split) and the footer;
   // on the docs and the reference, the navigation beside the page, each operation's and object's
   // fields beside their example, and the footer. Within a page, every right column of one layout
   // (the 6/6 split, the 4/8 aside, the docs' sidebar layout, the reference's parts) starts on one
@@ -2338,7 +2414,8 @@ test("one layout grid: every right column starts on one line, and each part's co
   // is named by its section's heading, else by its landmark.
   const docs = ["main", "footer"];
   const pages: [string, string[] | number][] = [
-    ["", ["hero-title", "demo-title", "faq-title", "closing-title", "footer"]],
+    ["", ["demo-title", "faq-title", "closing-title", "footer"]],
+    ["security", ["security-title", "attestation-title", "report-title", "footer"]],
     ["compare", ["main", "sources-title", "footer"]],
     ["docs", docs], ["docs/integration", docs], ["docs/configuration", docs], ["docs/sdk/react", docs],
     ["reference", 40],
@@ -2374,14 +2451,15 @@ test("the page's content is the viewport less its gutters, up to 1600px and cent
   // gutters (32px at 1280, 40px at 1440), and on a wider screen 1600px, centred. Measured by that
   // box (each container's content box), and by what it holds: the header's mark and footer's brand
   // at its left edge, the header's last action, the footer's links, and the rightmost content (the
-  // hero's code window, the full comparison, the docs' outline, the reference's examples) at its
+  // hero's scene, the full comparison, the docs' outline, the reference's examples) at its
   // right, and every section of the home page and the comparison from one edge to the other. The
   // sections' backgrounds and rules still span the viewport. Only running text (leads, answers, the
   // docs' paragraphs) stops at its measure, 36em.
   // Each page's rightmost content, its containers between the header's and the footer's, and the
   // parts with a background or a rule besides the header and the footer.
   const pages: Record<string, { rightmost: string; containers: string; bleeds?: string }> = {
-    "": { rightmost: "#hero-code", containers: "main > section > div:first-child", bleeds: "main > section" },
+    "": { rightmost: "#top figure", containers: "main > section > div:first-child", bleeds: "main > section" },
+    security: { rightmost: "main table", containers: "main > section > div:first-child", bleeds: "main > section" },
     compare: { rightmost: "main table", containers: "main" },
     "docs/integration": { rightmost: 'aside nav[aria-label="On this page"]', containers: '[data-layout="sidebar"]' },
     reference: { rightmost: 'main [data-layout="operation"] [data-column="right"]', containers: '[data-layout="sidebar"]' },
@@ -2390,7 +2468,7 @@ test("the page's content is the viewport less its gutters, up to 1600px and cent
   const insets: [number, number][] = [[1280, 32], [1440, 40], [1920, 160], [2560, 480]];
   // A page's height at 1920: the same at 2560, where its content is as wide.
   const heights = new Map<string, number>();
-  // Still: the custody rail's moving segment would otherwise be measured mid-run.
+  // Still: the scenes' moving money would otherwise be measured mid-run.
   await page.emulateMedia({ reducedMotion: "reduce" });
   for (const [width, inset] of insets) {
     for (const [path, { rightmost: content, containers, bleeds }] of Object.entries(pages)) {
@@ -2441,10 +2519,10 @@ test("the page's content is the viewport less its gutters, up to 1600px and cent
       for (const [name, edge] of Object.entries(measured.edges)) expect(Math.abs(edge - inset), `${where}: ${name}`).toBeLessThanOrEqual(1);
       if (width === 1920) heights.set(path, measured.height);
       if (width === 2560) expect(measured.height, `${where}: the page's height, as at 1920`).toBe(heights.get(path));
-      // Every section of the home page and the comparison fills its content box: its content
+      // Every section of the marketing pages fills its content box: its content
       // (anything shown, short of a container or a full-bleed box) starts at one edge and ends at
       // the other.
-      if (path === "" || path === "compare") {
+      if (path !== "docs/integration" && path !== "reference") {
         const sections = await page.locator("main").evaluate((main, inset) => {
           const viewport = document.documentElement.clientWidth;
           return [...main.querySelectorAll<HTMLElement>(":scope > section, :scope section[id]")].map((section) => {
@@ -2482,6 +2560,7 @@ test("the page's content is the viewport less its gutters, up to 1600px and cent
  * it has, and the home page's demo shows the balance once its data is in.
  */
 const JOURNEY: { path: string; link: (page: Page) => Locator }[] = [
+  { path: "/security", link: (page) => page.getByRole("navigation", { name: "Site" }).getByRole("link", { name: "Security" }) },
   { path: "/compare", link: (page) => page.getByRole("navigation", { name: "Site" }).getByRole("link", { name: "Compare" }) },
   { path: "/docs", link: (page) => page.getByRole("navigation", { name: "Site" }).getByRole("link", { name: "Docs" }) },
   { path: "/docs/integration", link: (page) => page.getByRole("navigation", { name: "Documentation" }).getByRole("link", { name: "Integration guide" }) },
@@ -2510,7 +2589,7 @@ test("moving between pages keeps their server HTML: no hydration error, and noth
           // Each island's first element as the server rendered it, before any script of the page's ran.
           document.addEventListener("readystatechange", () => {
             if (document.readyState !== "interactive") return;
-            const islands = [...document.querySelectorAll("#site-header, #site-footer, #hero-code, #deploy-command, #demo-root")];
+            const islands = [...document.querySelectorAll("#site-header, #site-footer, #code-tabs, #deploy-command, #demo-root")];
             Object.assign(window, { serverIslands: islands.map((island) => island.firstElementChild) });
           });
         });
@@ -2604,7 +2683,7 @@ test("the head's theme bootstrap alone sets the visitor's theme, with every modu
       await context.route("**/assets/*.js", (route) => route.abort());
       if (stored !== null) await context.addInitScript((theme) => localStorage.setItem("demo-theme", theme), stored);
       const page = await context.newPage();
-      for (const path of ["", "compare", "docs/integration", "reference"]) {
+      for (const path of ["", "security", "compare", "docs/integration", "reference"]) {
         await page.goto(new URL(path, env("SITE_URL")).href);
         const painted = await page.evaluate(() => ({
           dark: document.documentElement.classList.contains("dark"),
@@ -2615,22 +2694,6 @@ test("the head's theme bootstrap alone sets the visitor's theme, with every modu
     } finally {
       await context.close();
     }
-  }
-});
-
-test("the hero's facts wrap alike", async ({ page }) => {
-  // The owner's regression: one fact's meaning on two lines beside its siblings' one. At every
-  // width the three sit side by side, their meanings take as many lines each.
-  await page.goto(env("SITE_URL"));
-  for (const width of [1440, 1280, 1024, 768]) {
-    await page.setViewportSize({ width, height: 900 });
-    const lines = await page.locator("[data-facts] dt").evaluateAll((terms) => terms.map((term) => {
-      const range = document.createRange();
-      range.selectNodeContents(term);
-      return new Set([...range.getClientRects()].map((rect) => Math.round(rect.top))).size;
-    }));
-    expect(lines, `${width}px`).toHaveLength(3);
-    expect(new Set(lines).size, `${width}px: lines per fact ${lines.join(", ")}`).toBe(1);
   }
 });
 
@@ -2772,15 +2835,15 @@ async function outsideTheirBox(page: Page, scope: string): Promise<string[]> {
 
 /** Units and short labels: each on one line (a step's title, in a column, up to four words). */
 const ONE_LINE = [
-  "header nav a", "header [data-slot=button]", "main [data-slot=button]", "[data-facts] dd", "footer nav a",
+  "header nav a", "header [data-slot=button]", "main [data-slot=button]", "footer nav a",
   `${DEMO_SECTION} [role=tab]`, "[data-slot=segmented-control-item]", "[data-testid=token-price]", "[data-testid=token-bonus]",
   "[data-slot=status-badge]", "[data-step] button > span:nth-child(2) > span:first-child", "[data-testid=payment-credited] dt",
   ".docs-prose .unbroken", ".docs-prose th",
 ];
 /** Headings and the like: never a lone short word on a last line that its neighbour would have fitted. */
-const HEADINGS = "h1, h2, h3, h4, summary > span, [data-feature] p, figure ol p, main p[class*=text-lead]";
+const HEADINGS = "h1, h2, h3, h4, summary > span, [data-feature] p, main p[class*=text-lead]";
 /** Rows of siblings that wrap alike: in each row (one top), as many lines each. */
-const ROWS = ["header nav a", "[data-facts] dt", "[data-feature] h3", "footer nav > p", "figure ol p.text-heading", "#fit h3", `${DEMO_SECTION} [role=tab]`];
+const ROWS = ["header nav a", "[data-feature] h3", "footer nav > p", "#fit h3", `${DEMO_SECTION} [role=tab]`];
 /** All the text there is to set, in `scope`. */
 const TEXT = (scope: string) => `${scope} :is(p, li, dt, dd, td, th, h1, h2, h3, h4, h5, figcaption, summary, code, label, button, a)`;
 /** The widths measured: a phone's (the narrowest included), a tablet's, the desktops'. */
@@ -2827,7 +2890,7 @@ test("type sets well: units and labels on one line, no word split, no heading en
   // too), a tablet's, and the desktops', on the marketing pages and the docs (their identifiers and
   // tables), none scrolling sideways; the API reference, too large to set word by word, for that alone.
   test.setTimeout(600_000);
-  for (const path of ["", "compare", "no-such-page/deeper", "docs/integration", "docs/sdk/server", "reference"]) {
+  for (const path of ["", "security", "compare", "no-such-page/deeper", "docs/integration", "docs/sdk/server", "reference"]) {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(new URL(path, env("SITE_URL")).href);
     if (path === "") await activateDemo(page);
@@ -2896,38 +2959,52 @@ test("the demo sets its text well while it loads, while paying, once credited, a
   await pass("final, awaiting the sweep");
 });
 
-test("the feature cards side by side share their rules and their titles' lines", async ({ page }) => {
-  // Each card's figure over a rule, its title under it: in a row of cards, every rule and every
-  // title on one line, whatever each figure's height (the cards are subgrids of the row).
+test("the feature cards side by side end on one line, with their scenes", async ({ page }) => {
   await page.goto(env("SITE_URL"));
   for (const width of [1440, 1280, 1024]) {
     await page.setViewportSize({ width, height: 900 });
-    const cards = await page.locator("[data-feature]").evaluateAll((elements) => elements.map((card) => ({
-      top: Math.round(card.getBoundingClientRect().top),
-      rule: card.querySelector("[data-feature-well]")?.getBoundingClientRect().bottom ?? 0,
-      title: card.querySelector("h3")?.getBoundingClientRect().top ?? 0,
-    })));
-    expect(cards, `${width}px`).toHaveLength(4);
-    const tops = [...new Set(cards.map(({ top }) => top))];
-    expect(tops, `${width}px: rows of cards`).toHaveLength(2);
-    for (const row of tops.map((top) => cards.filter((card) => card.top === top))) {
-      expect(row, `${width}px: cards in a row`).toHaveLength(2);
-      const [first, second] = row;
-      expect(Math.abs((first?.rule ?? 0) - (second?.rule ?? 0)), `${width}px: rules`).toBeLessThanOrEqual(1);
-      expect(Math.abs((first?.title ?? 0) - (second?.title ?? 0)), `${width}px: titles`).toBeLessThanOrEqual(1);
+    const cards = await page.locator("[data-feature]").evaluateAll((elements) => elements.map((card) => {
+      const { top, bottom } = card.getBoundingClientRect();
+      return { row: Math.round(top), bottom: Math.round(bottom), scene: Math.round(card.querySelector("figure")?.getBoundingClientRect().bottom ?? 0) };
+    }));
+    const rows = [...new Set(cards.map(({ row }) => row))].map((top) => cards.filter(({ row }) => row === top));
+    expect(rows.map((row) => row.length), `${width}px`).toEqual([1, 2, 2]);
+    for (const row of rows) {
+      expect(new Set(row.map(({ bottom }) => bottom)).size, `${width}px: the cards' ends`).toBe(1);
+      expect(new Set(row.map(({ scene }) => scene)).size, `${width}px: the scenes' ends`).toBe(1);
     }
   }
 });
 
-test("the custody rail moves only where motion is welcome", async ({ browser }) => {
+test("the scenes move only in view, where motion is welcome, and until paused", async ({ browser }) => {
   for (const reducedMotion of ["no-preference", "reduce"] as const) {
     const context = await browser.newContext({ reducedMotion, viewport: { width: 1440, height: 900 } });
     try {
       const page = await context.newPage();
       await page.goto(env("SITE_URL"));
-      const running = await page.locator("[data-rail-segment]").evaluateAll((segments) =>
-        segments.map((segment) => segment.getAnimations().length));
-      expect(running, reducedMotion).toEqual(reducedMotion === "reduce" ? [0, 0] : [1, 1]);
+      await activateDemo(page);
+      await page.evaluate(() => window.scrollTo(0, 0));
+      const hero = page.locator("figure", { has: page.getByRole("img", { name: /^Example payment/ }) });
+      const path = page.locator("figure", { has: page.getByRole("img", { name: /^Three customers/ }) });
+      const moving = (scene: Locator) => scene.evaluate((element) => element.getAnimations({ subtree: true }).length > 0);
+      const pause = hero.getByRole("button", { name: "Pause animations" });
+      if (reducedMotion === "reduce") {
+        await expect(pause).toBeHidden();
+        expect(await moving(hero)).toBe(false);
+        continue;
+      }
+      await expect.poll(() => moving(hero)).toBe(true);
+      expect(await moving(path), "off screen").toBe(false);
+      await path.scrollIntoViewIfNeeded();
+      await expect.poll(() => moving(path)).toBe(true);
+      // One button stops them all: each rests on its finished state.
+      await path.getByRole("button", { name: "Pause animations" }).click();
+      await expect.poll(() => moving(path)).toBe(false);
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await expect(pause).toHaveAttribute("aria-pressed", "true");
+      expect(await moving(hero), "paused").toBe(false);
+      await pause.click();
+      await expect.poll(() => moving(hero)).toBe(true);
     } finally {
       await context.close();
     }
@@ -2957,7 +3034,7 @@ async function smallText(page: Page, scope = "body"): Promise<string[]> {
 
 test("body text is at least 14px; only uppercase, tracked labels are smaller", async ({ page }) => {
   test.setTimeout(240_000);
-  for (const path of ["", "compare", "docs", "docs/integration", "docs/configuration", "docs/sdk/react", "reference"]) {
+  for (const path of ["", "security", "compare", "docs", "docs/integration", "docs/configuration", "docs/sdk/react", "reference"]) {
     for (const width of [1440, 390]) {
       await page.setViewportSize({ width, height: 900 });
       await page.goto(new URL(path, env("SITE_URL")).href);
@@ -3230,7 +3307,7 @@ test("every link in the site resolves: its pages, their anchors, and the reposit
   const origin = new URL(env("SITE_URL")).origin;
   const repo = "https://github.com/Phala-Network/phala-pay/";
   const root = new URL("../../../../", import.meta.url);
-  const pages = ["/", "/compare", "/reference", ...DOCS.map(({ slug }) => docPath(slug))];
+  const pages = ["/", "/security", "/compare", "/reference", ...DOCS.map(({ slug }) => docPath(slug))];
   // Every page's links, as written (the prerendered page: the docs and the reference need no script).
   const links = new Map<string, string>();
   for (const path of pages) {

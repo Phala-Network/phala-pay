@@ -160,10 +160,7 @@ impl ContextLookup for MockContext {
         &self,
         _deposit: &Deposit,
         _claim: crate::db::confirmation::ReadClaim,
-        _policy: Confirmations,
-        _anchor: DateTime<Utc>,
-        _ready: bool,
-        _now: DateTime<Utc>,
+        _probe: crate::db::confirmation::Probe,
     ) -> Result<bool, sqlx::Error> {
         Ok(true)
     }

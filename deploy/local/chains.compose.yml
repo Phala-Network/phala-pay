@@ -1,0 +1,59 @@
+# The local chains of the CVM rehearsal and the restore drill, passed with `-f` before their own
+# overlays: an Anvil for each chain the committed routes use, and exchange answers for the PHA
+# price check. No public RPC or exchange is contacted. Only the Anvils publish a port, on loopback
+# and assigned by Docker, so the contract scripts can deploy to them.
+x-anvil: &anvil
+  image: ghcr.io/foundry-rs/foundry:v1.8.3@sha256:2e4287278639262de76db72477301d5d3212fa1b1cce710d7d148750a46ce9e7
+  entrypoint: ["anvil", "--host", "0.0.0.0", "--port", "8545"]
+  ports:
+    - "127.0.0.1::8545"
+  healthcheck:
+    test: ["CMD", "cast", "chain-id", "--rpc-url", "http://127.0.0.1:8545"]
+    interval: 2s
+    timeout: 2s
+    retries: 30
+  restart: "no"
+
+services:
+  # One-second blocks with `finalized` eight blocks behind the head, as in the sandbox
+  # (deploy/sandbox/docker-compose.local.yml).
+  anvil:
+    <<: *anvil
+    command: ["--chain-id", "11155111", "--block-time", "1", "--slots-in-an-epoch", "4"]
+
+  # An OP-stack chain id: its routes credit at depth 21 on Anvil's head, 20 s of these blocks.
+  anvil-base-sepolia:
+    <<: *anvil
+    command: ["--chain-id", "84532", "--block-time", "1", "--slots-in-an-epoch", "4"]
+
+  # The price chains have production chain ids, and price_fixtures.py puts fixture contracts at the
+  # reviewed feed and pair addresses. They start in the past, so a thirty-minute price window can
+  # be mined up to now, and mine on demand until their driver sets an interval.
+  anvil-mainnet-price:
+    <<: *anvil
+    command: ["--chain-id", "1", "--slots-in-an-epoch", "4", "--timestamp", "${LOCAL_PRICE_CHAIN_TIMESTAMP:-1}"]
+
+  anvil-base-mainnet-price:
+    <<: *anvil
+    command: ["--chain-id", "8453", "--slots-in-an-epoch", "4", "--timestamp", "${LOCAL_PRICE_CHAIN_TIMESTAMP:-1}"]
+
+  price-stub:
+    image: python:3.14-slim-trixie@sha256:caaf356f40667c496d405780745b9ac25771c189a51dfcc42430d531ea09f8a2
+    command: ["python3", "/etc/price-stub/server.py", "8080"]
+    networks:
+      default:
+        aliases: [api.kraken.com, data-api.binance.vision]
+    configs:
+      - source: price_stub_server
+        target: /etc/price-stub/server.py
+    restart: "no"
+
+  # Test-only endpoint overrides, which keep the exchange check on this network.
+  topup:
+    environment:
+      TOPUP_TEST_KRAKEN_ENDPOINT: http://price-stub:8080/0/public/Ticker
+      TOPUP_TEST_BINANCE_ENDPOINT: http://price-stub:8080/api/v3/ticker/price
+
+configs:
+  price_stub_server:
+    content: ${TOPUP_PRICE_STUB_SERVER:-# the drivers pass price_stub.py}
