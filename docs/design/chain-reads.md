@@ -189,7 +189,7 @@ Caps: quotes allow at most 3 submissions per rolling 24 hours; reusable deposit 
 3/min and 10/day (`api/rate_limit.rs`). Tracking is bounded to 4,096 objects and at most three
 instants per quote. Hint processing has no per-IP task limit; merchant-key authentication uses
 the transient failed-auth bucket and PROXY v2 client source. The shared API concurrency gate
-admits at most 256 requests; hint workers run at most 4 tasks in flight. The configurable daily
+admits at most 256 requests, and reads at most 64 hint bodies at once; hint workers run at most 4 tasks in flight. The configurable daily
 task cap (default 80, production 300) is enforced by an atomic
 `daily_budgets` row (`UPDATE … SET used = used + 1 WHERE day = $today AND name = 'hints' AND
 used < $limit`), because the governor buckets refill. Endpoint not ready → park in a bounded

@@ -75,7 +75,8 @@ the map is full until expired entries can be pruned. Further controls are the co
 `hints_per_day` cap per environment per UTC day
 (300 production, 20 staging; default 80), and at most
 four tasks in flight. Request bodies are read only after the shared 256-request concurrency gate
-admits the hint; overload returns `503 unavailable` with `Retry-After: 1`. Admitted hints retain
+admits the hint, at most 64 at once so that slow senders leave the rest of the gate to other
+requests; overload of either limit returns `503 unavailable` with `Retry-After: 1`. Admitted hints retain
 quiet `202 received` responses. Merchant-key hints share the failed-auth bucket and database authentication gate above.
 dstack-ingress uses HAProxy in TCP mode and forwards to `topup:8082` with PROXY protocol;
 client-supplied forwarding headers are not trusted.

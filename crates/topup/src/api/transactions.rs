@@ -1,5 +1,7 @@
 //! Object-scoped transaction submissions. Admitted responses disclose no validation or chain result.
 
+use std::sync::Arc;
+
 use alloy_primitives::{Address, B256};
 use axum::{
     Json,
@@ -11,6 +13,7 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use tokio::sync::Semaphore;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -99,20 +102,34 @@ struct SubmissionHash(String);
 #[derive(Clone)]
 struct UnreadSubmission;
 
-/// Read a bounded hint body only after the global concurrency gate has admitted it.
-pub(super) async fn read_body(mut request: Request, next: Next) -> Response {
+/// Hint bodies read at once, before authentication: a quarter of the global concurrency gate, so
+/// slow senders leave the rest to merchant and admin requests.
+pub(super) const MAX_BODY_READS: usize = 64;
+
+/// Read a bounded hint body only after the global concurrency gate has admitted it. Past
+/// [`MAX_BODY_READS`] the hint is shed like any request over that gate.
+pub(super) async fn read_body(
+    State(reads): State<Arc<Semaphore>>,
+    mut request: Request,
+    next: Next,
+) -> Response {
     if !is_submission(&request) || request.method() != Method::POST {
         return next.run(request).await;
     }
+    let Ok(reading) = reads.try_acquire() else {
+        return ApiError::database_busy().into_response();
+    };
     let body = std::mem::replace(request.body_mut(), Body::empty());
     let bytes =
         match tokio::time::timeout(super::client_limit::READ_TIMEOUT, to_bytes(body, 4096)).await {
             Ok(Ok(bytes)) => bytes,
             _ => {
+                drop(reading);
                 request.extensions_mut().insert(UnreadSubmission);
                 return next.run(request).await;
             }
         };
+    drop(reading);
     let hash = serde_json::from_slice::<serde_json::Value>(&bytes)
         .ok()
         .and_then(|value| {

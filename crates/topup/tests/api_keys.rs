@@ -1587,19 +1587,27 @@ async fn restricted_keys_hold_only_their_grants() -> Result<()> {
 }
 
 #[tokio::test]
-async fn anonymous_slow_bodies_do_not_shed_database_health_checks() -> Result<()> {
+async fn slow_bodies_do_not_shed_database_health_checks() -> Result<()> {
     support::with_database(|database| {
         Box::pin(async move {
             use std::future::Future as _;
             use std::task::Poll;
             let harness = Harness::new(&database.app_pool, RateLimits::default())?;
             let stalled = || {
-                axum::http::Request::post("/v1/admin/accounts")
-                    .body(axum::body::Body::from_stream(
-                        futures_util::stream::pending::<Result<axum::body::Bytes, std::io::Error>>(
-                        ),
-                    ))
-                    .unwrap()
+                // Only a signed request waits for its body.
+                let mut request = signed_request(
+                    Method::POST,
+                    "/v1/admin/accounts",
+                    Vec::new(),
+                    ADMIN_KID,
+                    &harness.admin_key,
+                    Utc::now().timestamp(),
+                );
+                *request.body_mut() =
+                    axum::body::Body::from_stream(futures_util::stream::pending::<
+                        Result<axum::body::Bytes, std::io::Error>,
+                    >());
+                request
             };
             let mut requests = (0..256)
                 .map(|_| Box::pin(harness.app.clone().oneshot(stalled())))
@@ -1619,11 +1627,12 @@ async fn anonymous_slow_bodies_do_not_shed_database_health_checks() -> Result<()
             let started = std::time::Instant::now();
             let health = harness
                 .app
+                .clone()
                 .oneshot(axum::http::Request::get("/healthz").body(axum::body::Body::empty())?)
                 .await?;
             ensure!(
                 health.status() == StatusCode::OK,
-                "health was shed by anonymous work"
+                "health was shed by slow requests"
             );
             println!(
                 "SLOW BODY admitted=256 health_status=200 health_elapsed={:?}",

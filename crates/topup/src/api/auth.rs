@@ -353,11 +353,14 @@ pub(crate) struct VerifiedSignature {
     pub(crate) created: DateTime<Utc>,
 }
 
+/// Verifies the signature from the headers before it reads the body the signed `Content-Digest`
+/// names, so a request without a valid signature never waits for its body.
 async fn verify_request<'a>(
     request: &mut Request,
     public_origin: &PublicOrigin,
     keys: impl IntoIterator<Item = &'a VerificationKey>,
 ) -> Result<VerifiedSignature, ()> {
+    let verified = verify_signature(request, public_origin, keys)?;
     let body = std::mem::replace(request.body_mut(), Body::empty());
     let bytes = tokio::time::timeout(
         super::deadlines::BODY_READ_TIMEOUT,
@@ -366,8 +369,17 @@ async fn verify_request<'a>(
     .await
     .map_err(|_| ())?
     .map_err(|_| ())?;
-    *request.body_mut() = Body::from(bytes.clone());
+    let content_digest = header_value(request.headers(), "content-digest")?;
+    http_signature::verify_content_digest(content_digest, &bytes).map_err(|_| ())?;
+    *request.body_mut() = Body::from(bytes);
+    Ok(verified)
+}
 
+fn verify_signature<'a>(
+    request: &Request,
+    public_origin: &PublicOrigin,
+    keys: impl IntoIterator<Item = &'a VerificationKey>,
+) -> Result<VerifiedSignature, ()> {
     // `Host` and `X-Forwarded-*` describe the gateway hop, so the configured origin is used.
     let target_uri = public_origin.target_uri(
         request
@@ -387,7 +399,6 @@ async fn verify_request<'a>(
         idempotency_key,
         signature_input: header_value(headers, "signature-input")?,
         signature: header_value(headers, "signature")?,
-        body: &bytes,
     };
     let now = Utc::now().timestamp();
     for key in keys {
@@ -419,11 +430,7 @@ mod tests {
 
     use super::*;
 
-    fn signed_message<'a>(
-        vector: &'a serde_json::Value,
-        target_uri: &'a str,
-        body: &'a [u8],
-    ) -> SignedMessage<'a> {
+    fn signed_message<'a>(vector: &'a serde_json::Value, target_uri: &'a str) -> SignedMessage<'a> {
         let header = |name: &str| vector["headers"][name].as_str();
         SignedMessage {
             method: vector["method"].as_str().unwrap_or_default(),
@@ -432,7 +439,6 @@ mod tests {
             idempotency_key: header("idempotency-key"),
             signature_input: header("signature-input").unwrap_or_default(),
             signature: header("signature").unwrap_or_default(),
-            body,
         }
     }
 
@@ -471,24 +477,25 @@ mod tests {
                 "{name}"
             );
             let body = vector["body"].as_str().ok_or("body")?.as_bytes();
-            let message = |body| signed_message(vector, &target_uri, body);
+            let message = signed_message(vector, &target_uri);
 
-            let verified =
-                http_signature::verify(&message(body), &key.kid, &key.key, created + 300)
-                    .map_err(|_| format!("{name}: Python signature must verify"))?;
+            let verified = http_signature::verify(&message, &key.kid, &key.key, created + 300)
+                .map_err(|_| format!("{name}: Python signature must verify"))?;
             assert_eq!(verified.keyid, "sdk-vector/v1", "{name}");
             assert_eq!(verified.created, created, "{name}");
 
             assert!(
-                http_signature::verify(&message(body), &key.kid, &key.key, created + 301).is_err(),
+                http_signature::verify(&message, &key.kid, &key.key, created + 301).is_err(),
                 "{name}: stale signature must fail"
             );
+            http_signature::verify_content_digest(message.content_digest, body)
+                .map_err(|_| format!("{name}: the signed digest must match the body"))?;
             assert!(
-                http_signature::verify(&message(b"altered"), &key.kid, &key.key, created).is_err(),
+                http_signature::verify_content_digest(message.content_digest, b"altered").is_err(),
                 "{name}: altered body must fail"
             );
             assert!(
-                http_signature::verify(&message(body), &key.kid, &other_key, created).is_err(),
+                http_signature::verify(&message, &key.kid, &other_key, created).is_err(),
                 "{name}: wrong key must fail"
             );
         }

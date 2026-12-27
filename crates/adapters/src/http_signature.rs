@@ -75,7 +75,8 @@ impl std::fmt::Display for PublicOrigin {
     }
 }
 
-/// The signed parts of one inbound HTTP request.
+/// The signed parts of one inbound HTTP request. `Content-Digest` stands for the body, which
+/// [`verify_content_digest`] checks.
 #[derive(Clone, Copy, Debug)]
 pub struct SignedMessage<'a> {
     /// HTTP method, for example `POST`.
@@ -90,8 +91,6 @@ pub struct SignedMessage<'a> {
     pub signature_input: &'a str,
     /// Raw `Signature` header value.
     pub signature: &'a str,
-    /// Exact request body bytes.
-    pub body: &'a [u8],
 }
 
 /// A signature which verified under the configured key.
@@ -141,7 +140,9 @@ pub fn content_digest(body: &[u8]) -> String {
     format!("sha-256=:{}:", STANDARD.encode(Sha256::digest(body)))
 }
 
-/// Verifies one request against a pinned `(keyid, public key)` pair at Unix time `now`.
+/// Verifies one request's signature against a pinned `(keyid, public key)` pair at Unix time `now`,
+/// from its headers alone, so that a verifier need not read the body of an unsigned request. The
+/// request is authentic only once [`verify_content_digest`] accepts its body too.
 ///
 /// Every dictionary member of `Signature-Input` is tried; the first entry which covers exactly
 /// the profile components, names `keyid`, is fresh, and verifies returns success. When the
@@ -152,7 +153,6 @@ pub fn verify(
     key: &VerifyingKey,
     now: i64,
 ) -> Result<VerifiedSignature, VerificationFailed> {
-    verify_content_digest(message.content_digest, message.body)?;
     let signature_inputs = parse_dictionary(message.signature_input)?;
     let signatures = parse_dictionary(message.signature)?;
     let idempotency_key = message.idempotency_key.map(str::trim);
@@ -207,7 +207,8 @@ pub fn signature_keyids(signature_input: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-fn verify_content_digest(value: &str, body: &[u8]) -> Result<(), VerificationFailed> {
+/// Checks the exact request body bytes against the raw `Content-Digest` header value.
+pub fn verify_content_digest(value: &str, body: &[u8]) -> Result<(), VerificationFailed> {
     let encoded = value
         .trim()
         .strip_prefix("sha-256=:")
@@ -399,7 +400,6 @@ mod tests {
                 idempotency_key: idempotency.then_some(KEY),
                 signature_input: &signed.input,
                 signature: &signed.signature,
-                body: BODY,
             },
             "settlement/v1",
             &SigningKey::from_bytes(&[5; 32]).verifying_key(),
@@ -543,29 +543,20 @@ mod tests {
     }
 
     #[test]
-    fn rejects_a_tampered_body() {
-        let signed = sign(
-            "sig1",
-            SETTLEMENT_COMPONENTS,
-            &format!(";created={NOW};keyid=\"settlement/v1\""),
-            true,
-        );
-        let digest = digest();
-        let result = verify(
-            &SignedMessage {
-                method: "POST",
-                target_uri: URI,
-                content_digest: &digest,
-                idempotency_key: Some(KEY),
-                signature_input: &signed.input,
-                signature: &signed.signature,
-                body: b"{\"version\":2}",
-            },
-            "settlement/v1",
-            &SigningKey::from_bytes(&[5; 32]).verifying_key(),
-            NOW,
-        );
-        assert_eq!(result, Err(VerificationFailed));
+    fn content_digest_rejects_a_tampered_body_and_a_malformed_value() {
+        assert_eq!(verify_content_digest(&digest(), BODY), Ok(()));
+        for (value, body) in [
+            (digest(), b"{\"version\":2}".as_slice()),
+            (digest().replace("sha-256", "sha-512"), BODY),
+            ("sha-256=:not base64:".to_owned(), BODY),
+            (String::new(), BODY),
+        ] {
+            assert_eq!(
+                verify_content_digest(&value, body),
+                Err(VerificationFailed),
+                "{value}"
+            );
+        }
     }
 
     #[test]

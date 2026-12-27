@@ -616,7 +616,10 @@ fn router_from_routes(
                 }))
                 .layer(LoadShedLayer::new())
                 .layer(GlobalConcurrencyLimitLayer::new(256))
-                .layer(middleware::from_fn(transactions::read_body))
+                .layer(middleware::from_fn_with_state(
+                    Arc::new(tokio::sync::Semaphore::new(transactions::MAX_BODY_READS)),
+                    transactions::read_body,
+                ))
                 .layer(middleware::from_fn(transactions::received))
                 .layer(middleware::from_fn(deadlines::request_deadline)),
         )
@@ -763,7 +766,7 @@ mod tests {
     use axum::http::{Request, StatusCode};
     use base64::Engine as _;
     use base64::engine::general_purpose::STANDARD;
-    use ed25519_dalek::SigningKey;
+    use ed25519_dalek::{Signer as _, SigningKey};
     use tower::ServiceExt as _;
 
     use super::{AppState, VerificationKey};
@@ -853,20 +856,86 @@ mod tests {
         assert_eq!(response.headers()["cache-control"], "no-store");
     }
 
-    /// Occupying every unauthenticated permit cannot shed health checks, and trickled bodies
+    /// An admin request over `body`, signed by the key of [`offline_state`] for an empty body.
+    fn signed_admin(method: &str, path: &str, body: Body) -> Request<Body> {
+        let digest = topup_adapters::http_signature::content_digest(b"");
+        let parameters = format!(
+            "(\"@method\" \"@target-uri\" \"content-digest\");created={};keyid=\"admin/v1\"",
+            chrono::Utc::now().timestamp()
+        );
+        let base = format!(
+            "\"@method\": {method}\n\"@target-uri\": http://api.test{path}\n\
+             \"content-digest\": {digest}\n\"@signature-params\": {parameters}"
+        );
+        let signature = SigningKey::from_bytes(&[1; 32]).sign(base.as_bytes());
+        Request::builder()
+            .method(method)
+            .uri(path)
+            .header("content-digest", digest)
+            .header("signature-input", format!("sig1={parameters}"))
+            .header(
+                "signature",
+                format!("sig1=:{}:", STANDARD.encode(signature.to_bytes())),
+            )
+            .body(body)
+            .unwrap()
+    }
+
+    /// A body whose sender stalls: `reads` counts how often the service waits for it.
+    fn stalled_body(reads: &Arc<std::sync::atomic::AtomicUsize>) -> Body {
+        let reads = Arc::clone(reads);
+        Body::from_stream(futures_util::stream::poll_fn(move |_| {
+            reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            std::task::Poll::Pending::<Option<Result<axum::body::Bytes, std::io::Error>>>
+        }))
+    }
+
+    /// An admin request without a valid signature is refused from its headers alone, so a stalled
+    /// body cannot hold its concurrency permit.
+    #[tokio::test(start_paused = true)]
+    async fn unverifiable_admin_requests_are_refused_without_reading_their_body() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let app = super::router(offline_state()).0;
+        let reads = Arc::new(AtomicUsize::new(0));
+        let path = "/v1/admin/accounts";
+        let altered = |name: &'static str, value: Option<&'static str>| {
+            let mut request = signed_admin("POST", path, stalled_body(&reads));
+            request.headers_mut().remove(name);
+            if let Some(value) = value {
+                request.headers_mut().insert(name, value.parse().unwrap());
+            }
+            request
+        };
+        let started = tokio::time::Instant::now();
+        for request in [
+            altered("signature", None),
+            altered("signature-input", None),
+            altered("content-digest", None),
+            altered("signature", Some("sig1=:not base64")),
+            altered("signature-input", Some("sig1=()")),
+            altered("content-digest", Some("sha-256=:AAAA:")),
+            altered("idempotency-key", Some("uncovered")),
+        ] {
+            let response = app.clone().oneshot(request).await.unwrap();
+            assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        }
+        assert_eq!(reads.load(Ordering::SeqCst), 0);
+        assert_eq!(started.elapsed(), std::time::Duration::ZERO);
+
+        // A valid signature admits the body read, and the body must match the signed digest.
+        let mismatched = signed_admin("POST", path, Body::from("altered"));
+        let response = app.oneshot(mismatched).await.unwrap();
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    /// Occupying every permit cannot shed health checks, and trickled bodies of signed requests
     /// expire even though the sender never signals EOF.
     #[tokio::test(start_paused = true)]
     async fn slow_admin_bodies_expire_and_health_bypasses_capacity() {
         use std::future::Future as _;
         use std::task::Poll;
         let app = super::router(offline_state()).0;
-        let stalled = || {
-            Request::post("/v1/admin/accounts")
-                .body(Body::from_stream(futures_util::stream::pending::<
-                    Result<axum::body::Bytes, std::io::Error>,
-                >()))
-                .unwrap()
-        };
+        let stalled = || signed_admin("POST", "/v1/admin/accounts", stalled_body(&Arc::default()));
         let mut requests = (0..256)
             .map(|_| Box::pin(app.clone().oneshot(stalled())))
             .collect::<Vec<_>>();
@@ -1104,15 +1173,14 @@ mod tests {
                 super::router(state).0
             };
             let mut admitted = Vec::new();
-            // Poll slow admin reads into the real concurrency gate before signature verification.
+            // Poll slow signed admin reads into the real concurrency gate.
             // No reactor turn occurs before saturation, so failures cannot free permits.
             for _ in 0..256 {
-                let request = Request::builder()
-                    .uri("/v1/admin/reports/daily")
-                    .body(Body::from_stream(futures_util::stream::pending::<
-                        Result<axum::body::Bytes, std::io::Error>,
-                    >()))
-                    .unwrap();
+                let request = signed_admin(
+                    "GET",
+                    "/v1/admin/reports/daily",
+                    stalled_body(&Arc::default()),
+                );
                 let mut response = Box::pin(router.clone().oneshot(request));
                 assert!(futures_util::poll!(&mut response).is_pending());
                 admitted.push(response);
@@ -1147,7 +1215,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn slow_hint_bodies_are_bounded_by_global_admission() {
+    async fn slow_hint_bodies_are_bounded_and_leave_capacity_to_other_requests() {
+        use super::transactions::MAX_BODY_READS;
         for read_only in [false, true] {
             for path in [
                 "/v1/quotes/qt_test/transactions",
@@ -1162,37 +1231,41 @@ mod tests {
                     super::router(state).0
                 };
                 let reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-                let request = || {
-                    let reads = Arc::clone(&reads);
-                    Request::post(path)
-                        .body(Body::from_stream(futures_util::stream::poll_fn(
-                            move |_| {
-                                reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                                std::task::Poll::Pending::<
-                                    Option<Result<axum::body::Bytes, std::io::Error>>,
-                                >
-                            },
-                        )))
-                        .unwrap()
-                };
+                let request = || Request::post(path).body(stalled_body(&reads)).unwrap();
                 let mut admitted = Vec::new();
-                for _ in 0..256 {
+                for _ in 0..MAX_BODY_READS {
                     let mut response = Box::pin(router.clone().oneshot(request()));
                     assert!(futures_util::poll!(&mut response).is_pending());
                     admitted.push(response);
                 }
-                assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 256);
+                assert_eq!(
+                    reads.load(std::sync::atomic::Ordering::SeqCst),
+                    MAX_BODY_READS
+                );
                 let mut rejected = Box::pin(router.clone().oneshot(request()));
                 let response = match futures_util::poll!(&mut rejected) {
                     std::task::Poll::Ready(Ok(response)) => response,
                     _ => panic!("overloaded hint must be rejected before reading its body"),
                 };
-                assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 256);
+                assert_eq!(
+                    reads.load(std::sync::atomic::Ordering::SeqCst),
+                    MAX_BODY_READS
+                );
                 assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
                 assert_eq!(response.headers()["retry-after"], "1");
                 let body = to_bytes(response.into_body(), 4096).await.unwrap();
                 let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
                 assert_eq!(body["error"]["code"], "unavailable");
+                // More stalled hints than the global gate admits leave it to other requests.
+                for _ in 0..256 {
+                    let mut shed = Box::pin(router.clone().oneshot(request()));
+                    assert!(futures_util::poll!(&mut shed).is_ready());
+                }
+                let other = Request::get("/v1/admin/accounts/acct_test")
+                    .body(Body::empty())
+                    .unwrap();
+                let other = router.clone().oneshot(other).await.unwrap();
+                assert_eq!(other.status(), StatusCode::UNAUTHORIZED);
                 drop(admitted);
                 let response = router
                     .oneshot(
