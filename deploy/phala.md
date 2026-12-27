@@ -1,7 +1,6 @@
 # Phala's instance
 
-Phala's instance serves its own products: RedPill (live) and Phala Cloud (planned), with no
-third-party merchants. Its
+Phala's instance serves its own products, RedPill and Phala Cloud, with no third-party merchants. Its
 `staging` Environment (`https://pay-api-staging.phala.com`, on Sepolia and Base Sepolia) also runs
 a reference product whose API serves the live demo on Phala's website,
 [pay.phala.com](https://pay.phala.com/). This page records that setup and Phala's own policies.
@@ -28,9 +27,8 @@ floor and restore-only declarations, before selecting a prior deployment.
 ## Onboarding policy
 
 Phala's instance onboards only Phala's own accounts, as in
-[Operator onboarding](README.md#operator-onboarding): RedPill's live account, the planned Phala
-Cloud account, and the staging reference product's. Live mode (`charges_enabled`) is enabled per
-account after its gates pass. Phala, as the operator of this
+[Operator onboarding](README.md#operator-onboarding): RedPill's, Phala Cloud's, and the staging
+reference product's. Live mode (`charges_enabled`) is enabled per account after its gates pass. Phala, as the operator of this
 instance, is responsible for its compliance, as every operator is for its own (architecture §15,
 "Compliance").
 
@@ -39,15 +37,32 @@ instance, is responsible for its compliance, as every operator is for its own (a
 The active production and staging services run on Base onchain KMS (`kms` says `base`) from
 [production/topup-okms](environments/phala-network/production/topup-okms/README.md) and
 [staging/topup-okms](environments/phala-network/staging/topup-okms/README.md); dispatch Deploy with
-that `environment_dir`. The `topup` directories keep the former Phala KMS configuration. The staging
-reference product stays on Phala KMS. Both environments use the 1/1 code-approval Safe
+that `environment_dir`. The staging reference product stays on Phala KMS. Both environments use the 1/1 code-approval Safe
 `0x604384C9053437ebcf8A74EAD80774D5c6653097` as DstackApp owner, with a separate app per
 environment. Follow the [upgrade runbook](runbooks/onchain-kms-upgrade.md) for prepare/sign/commit.
 
+### Backups from before the Base migration
+
+Until the November 2026 migration both services were Phala KMS apps. Backups from then are encrypted
+with a key derived from the old app, so only an instance of that app can restore them, from the old
+prefix; a Base app cannot read them. Deleting the old app's last CVM ends that.
+
+| | Staging | Production |
+|---|---|---|
+| Old app id | `95174fcad739ae76c7510dc1b2bc00a32e25c644` | `2ed68f31bdcc5a914afaefbfb33e8fbbf7c4dcc1` |
+| Old CVM | `1b4460dd-8f32-4851-a1f9-2852c213e4b0` | `58cd45f5-da5c-42c9-80ca-6e825b5e8a94` |
+| Backup prefix | `s3://crypto-topup-test/staging-v030` | `s3://phala-pay-production/production-v1` |
+
+Follow [RESTORE.md](RESTORE.md#restore) with the old CVM as the source and, as `ENV_DIR`, the old
+configuration from the last commit that has it:
+`git archive 55347515 deploy/environments/phala-network/production/topup` (or `staging/topup`). Never let
+a service write to either prefix again.
+
 ## Production
 
-Production has been live since October 23, 2026 PDT. `https://pay-api.phala.com` runs v0.15.0
-for RedPill; Phala Cloud onboarding is pending. Its
+Production has been live since October 23, 2026 PDT. The release that
+[deploy-phala.yml](../.github/workflows/deploy-phala.yml) pins is the one to deploy; its latest
+successful run shows what `https://pay-api.phala.com` runs. Its
 [configuration](environments/phala-network/production/topup-okms/topup.yaml) contains live-mode
 routes only; the PHA route's live acceptance is pending:
 
@@ -96,10 +111,9 @@ quotes and retiring addresses free no capacity. The
 
 ### Launch evidence
 
-The v0.15.0 upgrades of
-[staging](https://github.com/Phala-Network/phala-pay/actions/runs/51669942615) and
-[production](https://github.com/Phala-Network/phala-pay/actions/runs/51682920871) completed
-December 24, 2026 PST. The last recorded production-backup restore drill passed on v0.13.2 on
+Each deployment's evidence is its
+[Deploy run](https://github.com/Phala-Network/phala-pay/actions/workflows/deploy-phala.yml) and the
+record it uploads. The last recorded production-backup restore drill passed on v0.13.2 on
 October 29: read-only RTO 340 seconds, valid attestation, restore CVM deleted, and production health
 200 afterward. That read-only result does not establish full merchant-service RTO or failure-time
 RPO. The weekly [restore drill](../.github/workflows/restore-drill.yml) uses a disposable stack, not
@@ -179,16 +193,18 @@ owner, except the workflow runs, which the owner dispatches; agents and CI run n
 exported and the release's verified kit in `kit/`:
 
 ```sh
-version=v0.15.0   # the release deploy-phala.yml pins
+version=$(sed -n 's/^      version: \(v[^[:space:]]*\)$/\1/p' .github/workflows/deploy-phala.yml)
 bash deploy/verify-release.sh "$version" release
 mkdir kit && tar -xzf "release/phala-pay-deploy-$version.tar.gz" -C kit --strip-components=1
 npm ci --prefix kit/deploy/tools --ignore-scripts
 ```
 
-Before the reset, a pull request points staging's
-[compose.yaml](environments/phala-network/staging/topup/compose.yaml) at a new, empty prefix
-(v0.3.0's: `s3://crypto-topup-test/staging-v030`); from then until the reset, never upgrade the old
-staging CVM from `main`. The factory
+Staging's service runs on Base KMS, so a reset creates a new DstackApp, with
+[Initial provisioning](runbooks/onchain-kms-upgrade.md#initial-provisioning) and its review of the
+factory's current implementation. Before the reset, a pull request prepares that request in
+[staging/topup-okms](environments/phala-network/staging/topup-okms/README.md) and points its
+[compose.yaml](environments/phala-network/staging/topup-okms/compose.yaml) at a new, empty prefix; from
+then until the reset, never deploy the old staging CVM from `main`. The factory
 `0x45466D37587E6E46DC35eB96b74ba3D3b1E5b747` and its implementation
 `0x49F2F1F1a25269Ea0C6FF2AB1C7B09dCBE9c5bA9` are deployed and verified on Sepolia and Base Sepolia
 ([Contracts](README.md#contracts)), and the staging Safe `0x26430107887d4a691B340BdB887096B83E7a5844`
@@ -219,13 +235,13 @@ use `0x936c…4504` on Base Sepolia: a copy exists there whose owner key is dest
      --endpoint-url https://1d694c298092ffa09c793cbca4587812.r2.cloudflarestorage.com
    ```
 
-3. **Provision the service**, then record its CVM id from the run summary. The new CVM is unsealed
-   and shows `error` in Phala Cloud until step 4: PostgreSQL refuses to start without the storage
-   credentials, so app-compose fails, by design. If a run fails after its summary lists a CVM id,
-   continue with that CVM as [Deploy](README.md#deploy) step 2 says; never provision twice:
+3. **Provision the service** by [Initial provisioning](runbooks/onchain-kms-upgrade.md#initial-provisioning):
+   `prepare`, the Safe batch, the new address in `dstack-app`, then `commit`. Record the CVM id from the
+   commit run's summary. The new CVM is unsealed and shows `error` in Phala Cloud until step 4:
+   PostgreSQL refuses to start without the storage credentials, so app-compose fails, by design. If a
+   run fails after its summary lists a CVM id, continue with that CVM; never provision twice:
 
    ```sh
-   gh workflow run deploy-phala.yml "${repo[@]}" --ref main -f environment=staging -f target=topup -f mode=provision
    gh variable set TOPUP_CVM_ID --env staging --body "<the summary's CVM id>" "${repo[@]}"
    ```
 
@@ -237,9 +253,10 @@ use `0x936c…4504` on Base Sepolia: a copy exists there whose owner key is dest
 5. **Switch DNS** for `pay-api-staging.phala.com` to the records the summary lists: the CNAME to
    the new node's gateway and the `_dstack-app-address` TXT to the new instance, DNS only
    ([Custom domain](README.md#custom-domain)).
-6. **Upgrade once and verify**, the acceptance step (the provision proved nothing about health).
-   Dispatch the same run with `-f mode=upgrade`: it requires the CVM running, waits for `/healthz`,
-   and verifies the attestation and the certificate evidence. Then verify the
+6. **Deploy once more and verify**, the acceptance step (the provision proved nothing about health):
+   [prepare and commit](runbooks/onchain-kms-upgrade.md#upgrades-and-rollback) the same release. Commit
+   requires the CVM running, waits for `/healthz`, and verifies the attestation and the certificate
+   evidence. Then verify the
    attestation from your machine ([Attestation](README.md#attestation-ingress-and-egress)), and
    check that `GET /v1/config` with any test key lists the Sepolia and Base Sepolia assets.
 7. **Re-onboard the accounts** ([Operator onboarding](README.md#operator-onboarding), steps 1–3,
@@ -252,7 +269,7 @@ use `0x936c…4504` on Base Sepolia: a copy exists there whose owner key is dest
    configures its payment settings (setup step 3), since a new account accepts nothing.
    A pull request sets that new `acct_…` as `account` in
    [product/config.json](environments/phala-network/staging/product/config.json); merge it.
-8. **Provision, reseal, and switch the reference product** (setup step 4): dispatch with
+8. **Provision, reseal, and switch the reference product**, which stays on Phala KMS (setup step 4): dispatch with
    `-f target=product -f mode=provision` (the new CVM's volume starts the product's ledger empty),
    `gh variable set STAGING_PRODUCT_CVM_ID --env staging`, seal `.env.product` with the new
    account's restricted key as `PRODUCT_API_KEY`, as the summary prints, switch the DNS records of

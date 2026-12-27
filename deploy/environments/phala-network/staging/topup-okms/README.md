@@ -1,8 +1,8 @@
 # Staging Base KMS environment
 
 This directory is the active configuration of the **staging Base app** and records its
-November 12, 2026 migration rehearsal. It is selected explicitly with Deploy's `environment_dir`. The original
-[`../topup`](../topup/compose.yaml) directory retains the old Phala KMS configuration.
+November 12, 2026 migration rehearsal. It is selected explicitly with Deploy's `environment_dir`. The old
+Phala KMS app is recorded in [Phala's instance](../../../../phala.md#backups-from-before-the-base-migration).
 Follow the [migration runbook](../../../../runbooks/onchain-kms-migration.md) for all live steps;
 these records do not authorize another deployment. The staging reference product keeps Phala KMS.
 Staging and production have separate DstackApps owned by the 1/1 code-approval Safe
