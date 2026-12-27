@@ -32,7 +32,7 @@ use super::models::{
     MarkRefundPaidRequest, Refund, RefundList, UpdateMetadataRequest,
 };
 use super::pagination::{Page, PageParams, created_bound};
-use super::repository::refunds::{self, NewRefund};
+use super::repository::refunds::{self, NewRefund, RefundPayment};
 
 type ApiResult<T> = Result<T, ApiError>;
 
@@ -600,17 +600,16 @@ pub(crate) async fn mark_refund_paid(
     let mut transaction = idempotent.begin(&state.pool).await?;
     refunds::mark_refund_paid(
         &mut *transaction,
-        &state.routes,
-        state.max_attached_pending_refunds,
-        state.max_attached_pending_refunds_per_account,
-        state.max_refund_attachments_per_day,
-        merchant.scope,
-        id,
-        tx_hash,
-        request.receipt_log_index,
-        replacement,
-        original_origin,
-        &merchant.actor(),
+        &state,
+        &RefundPayment {
+            scope: merchant.scope,
+            refund_id: id,
+            tx_hash,
+            receipt_log_index: request.receipt_log_index,
+            replacement,
+            original_origin,
+            actor: &merchant.actor(),
+        },
     )
     .await?;
     let refund = find_refund(&mut *transaction, merchant.scope, id)

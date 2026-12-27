@@ -12,6 +12,7 @@ use topup_core::route::RouteFile;
 use uuid::Uuid;
 
 use super::{insert_audit_tx, insert_audit_tx_with_reason};
+use crate::api::AppState;
 use crate::api::error::ApiError;
 use crate::audit::Actor;
 use crate::routes::RouteSet;
@@ -178,61 +179,51 @@ fn refund_subject(refund_id: Uuid) -> String {
     )
 }
 
+/// The merchant's payment of a pending refund.
+pub struct RefundPayment<'a> {
+    /// The request's scope.
+    pub scope: Scope,
+    /// The refund it pays.
+    pub refund_id: Uuid,
+    /// The transaction that pays it.
+    pub tx_hash: B256,
+    /// The log of the paying transfer, when the merchant names it.
+    pub receipt_log_index: Option<u64>,
+    /// A candidate that may have replaced `tx_hash`.
+    pub replacement: Option<B256>,
+    /// The sender and nonce recovered from the signed original.
+    pub original_origin: Option<(EvmAddress, u64)>,
+    /// Audit actor.
+    pub actor: &'a Actor,
+}
+
 /// Attaches the merchant's refund transaction to a pending refund; the verification worker checks
 /// it at finality. Repeating the same transaction is a no-op; another one is
 /// `refund_unexpected_state`, since only the verification outcome ends a refund with a
 /// transaction attached. An optional replacement candidate does not change the attachment or
 /// consume quota; only the worker's positive finalized proof can release it. Audited, and
 /// announced as `refund.updated`.
-#[allow(clippy::too_many_arguments)]
 pub async fn mark_refund_paid<'c>(
     db: impl Acquire<'c, Database = Postgres>,
-    routes: &RouteSet,
-    max_attached_pending_refunds: std::num::NonZeroU32,
-    max_attached_pending_refunds_per_account: std::num::NonZeroU32,
-    max_refund_attachments_per_day: u32,
-    scope: Scope,
-    refund_id: Uuid,
-    tx_hash: B256,
-    receipt_log_index: Option<u64>,
-    replacement_hash: Option<B256>,
-    original_origin: Option<(EvmAddress, u64)>,
-    actor: &Actor,
+    state: &AppState,
+    payment: &RefundPayment<'_>,
 ) -> Result<(), ApiError> {
     let mut transaction = db.begin().await?;
-    let result = mark_refund_paid_in(
-        &mut transaction,
-        routes,
-        max_attached_pending_refunds,
-        max_attached_pending_refunds_per_account,
-        max_refund_attachments_per_day,
-        scope,
-        refund_id,
-        tx_hash,
-        receipt_log_index,
-        replacement_hash,
-        original_origin,
-        actor,
-    )
-    .await;
+    let result = mark_refund_paid_in(&mut transaction, state, payment).await;
     crate::db::settle(transaction, result).await
 }
 
-#[allow(clippy::too_many_arguments)]
 async fn mark_refund_paid_in(
     transaction: &mut sqlx::Transaction<'_, Postgres>,
-    routes: &RouteSet,
-    max_attached_pending_refunds: std::num::NonZeroU32,
-    max_attached_pending_refunds_per_account: std::num::NonZeroU32,
-    max_refund_attachments_per_day: u32,
-    scope: Scope,
-    refund_id: Uuid,
-    tx_hash: B256,
-    receipt_log_index: Option<u64>,
-    replacement_hash: Option<B256>,
-    original_origin: Option<(EvmAddress, u64)>,
-    actor: &Actor,
+    state: &AppState,
+    payment: &RefundPayment<'_>,
 ) -> Result<(), ApiError> {
+    let &RefundPayment {
+        scope,
+        refund_id,
+        actor,
+        ..
+    } = payment;
     let clear = crate::refunds::lock_refund_deposit(transaction, scope, refund_id)
         .await?
         .ok_or_else(ApiError::not_found)?;
@@ -242,8 +233,9 @@ async fn mark_refund_paid_in(
     let (status, current_hash, current_log) = locked_refund(transaction, scope, refund_id)
         .await?
         .ok_or_else(ApiError::not_found)?;
-    let tx_hash = format!("{tx_hash:#x}");
-    let receipt_log_index = receipt_log_index
+    let tx_hash = format!("{:#x}", payment.tx_hash);
+    let receipt_log_index = payment
+        .receipt_log_index
         .map(|index| {
             i64::try_from(index).map_err(|_| {
                 ApiError::invalid_param("receipt_log_index", "receipt_log_index is too large")
@@ -254,17 +246,14 @@ async fn mark_refund_paid_in(
         let same =
             current == tx_hash && receipt_log_index.is_none_or(|index| current_log == Some(index));
         if same && status != "canceled" {
-            if let Some(replacement) = replacement_hash {
+            if let Some(replacement) = payment.replacement {
                 return attach_replacement(
                     transaction,
-                    routes,
-                    scope,
-                    refund_id,
+                    &state.routes,
+                    payment,
                     &tx_hash,
                     &status,
                     replacement,
-                    original_origin,
-                    actor,
                 )
                 .await;
             }
@@ -279,7 +268,7 @@ async fn mark_refund_paid_in(
     if status != "pending" {
         return Err(ApiError::refund_unexpected_state(status));
     }
-    if replacement_hash.is_some() {
+    if payment.replacement.is_some() {
         return Err(ApiError::invalid_param(
             "replacement_transaction_hash",
             "attach the original transaction first",
@@ -298,23 +287,23 @@ async fn mark_refund_paid_in(
     .bind(scope.account_id())
     .fetch_one(&mut **transaction)
     .await?;
-    if account_pending >= i64::from(max_attached_pending_refunds_per_account.get()) {
+    if account_pending >= i64::from(state.max_attached_pending_refunds_per_account.get()) {
         return Err(ApiError::refund_attachment_limit_exceeded(
             "the account's attached-pending refund limit is reached; contact the operator",
         ));
     }
-    if pending >= i64::from(max_attached_pending_refunds.get()) {
+    if pending >= i64::from(state.max_attached_pending_refunds.get()) {
         return Err(ApiError::refund_attachment_limit_exceeded(
             "the environment's attached-pending refund limit is reached; contact the operator",
         ));
     }
-    if recent >= i64::from(max_refund_attachments_per_day) {
+    if recent >= i64::from(state.max_refund_attachments_per_day) {
         return Err(ApiError::refund_attachment_limit_exceeded(
             "the environment's rolling 24-hour refund attachment limit is reached; contact the operator",
         ));
     }
     let object = crate::db::EventObject::Refund(refund_id);
-    let before = crate::db::render(transaction, routes, scope, object).await?;
+    let before = crate::db::render(transaction, &state.routes, scope, object).await?;
     let updated = sqlx::query(
         r#"
         UPDATE refunds
@@ -347,23 +336,25 @@ async fn mark_refund_paid_in(
     )
     .await?;
     let event = crate::db::NewOutboxEvent::new("refund.updated", scope, object, actor);
-    crate::db::enqueue_in(transaction, routes, &event, Some(&before)).await?;
+    crate::db::enqueue_in(transaction, &state.routes, &event, Some(&before)).await?;
     Ok(())
 }
 
 /// Stores one candidate without changing the attachment, reservation, or quota accounting.
-#[allow(clippy::too_many_arguments)]
 async fn attach_replacement(
     transaction: &mut sqlx::Transaction<'_, Postgres>,
     routes: &RouteSet,
-    scope: Scope,
-    refund_id: Uuid,
+    payment: &RefundPayment<'_>,
     original: &str,
     status: &str,
     replacement: B256,
-    original_origin: Option<(EvmAddress, u64)>,
-    actor: &Actor,
 ) -> Result<(), ApiError> {
+    let &RefundPayment {
+        scope,
+        refund_id,
+        actor,
+        ..
+    } = payment;
     let replacement = format!("{replacement:#x}");
     if replacement == original {
         return Err(ApiError::invalid_param(
@@ -380,7 +371,7 @@ async fn attach_replacement(
     .fetch_one(&mut **transaction)
     .await?;
     if status == "pending"
-        && let Some((sender, nonce)) = original_origin
+        && let Some((sender, nonce)) = payment.original_origin
     {
         let updated = sqlx::query("UPDATE refunds SET tx_from=$2,tx_nonce=$3::text::numeric,updated_at=now() WHERE id=$1 AND tx_from IS NULL")
             .bind(refund_id).bind(format!("{sender:#x}")).bind(nonce.to_string())
