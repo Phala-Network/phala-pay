@@ -163,10 +163,11 @@ comes from a release.
 
 3. **Environments.** In your repository's Settings > Environments: `production` and, for a
    pre-production instance with test routes only, `staging` (the only names Deploy accepts).
-   Deployment branches: `main` only. The only secret is `PHALA_CLOUD_API_KEY`, the workspace's
-   API key: the Environment's secret, or a repository secret if your repository is in another
-   organisation than Phala Pay's (step 5). Workflows run on `ubuntu-latest` unless the repository variable `CI_RUNNER` names a
-   runner label.
+   Deployment branches: `main` only. Deploy's secrets are `PHALA_CLOUD_API_KEY`, the
+   workspace's API key; `TOPUP_MAINTENANCE_PRIVATE_KEY_PEM`, which pauses the service for an
+   upgrade ([Planned upgrade admission](../deploy/README.md#planned-upgrade-admission-and-downtime));
+   and, for the production preflight, `SENTRY_DSN`. They are the Environment's secrets, or repository
+   secrets if your repository is in another organisation than Phala Pay's (step 5).
 4. **The environment directory**, per Environment and target: copy the kit's
    `deploy/environments/example/topup` to `<Environment>/topup/` in your repository, fill it in,
    and commit it by pull request. Preflight refuses the example's placeholders.
@@ -189,8 +190,8 @@ comes from a release.
    "Deploy"](../deploy/README.md#deploy)). Pin it by the release's commit SHA, as GitHub
    recommends for third-party workflows (`gh api "repos/Phala-Network/phala-pay/commits/$version"
    --jq .sha`); Deploy refuses to run at any commit but `version`'s (called at the `version` tag,
-   it peels the tag to that commit). The only secret it reads is `PHALA_CLOUD_API_KEY`, which it
-   declares:
+   it peels the tag to that commit). How it gets step 3's
+   secrets depends on your organisation:
 
    - **In Phala Pay's organisation** (Phala-Network, or an organisation of its enterprise): pass
      `secrets: inherit`, with the key as the Environment's secret. A called workflow's Environment
@@ -240,14 +241,9 @@ comes from a release.
 
    The Environment's variables are deployment state and placement: `PHALA_WORKSPACE` (the display
    name of the API key's workspace), `TOPUP_CVM_ID` (empty until the first provisioning), and
-   optional `PHALA_NODE` (the physical node name, for example `prod5`, from
-   `kit/deploy/phala nodes list` with that workspace's API key). Names start with a letter and
-   contain only letters, digits and hyphens. Empty or unset lets Phala Cloud select the node.
-   Remove any legacy `PHALA_NODE_ID` variable; a nonempty value fails validation with migration
-   instructions. The called job reads `PHALA_NODE` from its Environment; the caller example
-   needs no extra input. Only `provision` passes `--node`; `upgrade` keeps the CVM's node. The run
-   summary records the requested and actual node, whose id, name and region are in `cvm.json`. Why every
-   other setting is committed and attested is in
+   optional `PHALA_NODE`, which pins a new CVM to a node
+   ([deploy/README.md, "Deploy"](../deploy/README.md#deploy)). Why every other setting is committed
+   and attested is in
    [deploy/README.md, "Attested settings"](../deploy/README.md#attested-settings). Another CI
    system, or none, can run the same steps: they are the kit's commands, in the order Deploy runs
    them.
@@ -328,20 +324,9 @@ prefix, requiring merchant webhook re-pinning. Never change KMS on an existing a
 3. **Seal the secrets** (**HUMAN-ONLY**). The CVM waits for them: PostgreSQL initializes only after
    it can list the empty backup prefix, so Phala Cloud shows the CVM as `error` until then. Write
    `.env.production` (mode 0600) with exactly the rendered compose's sealed names, which the
-   provision summary lists: `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `SENTRY_DSN` (may be
-   empty), and each `TOPUP_RPC_<ID>_KEY` your directory declares. With the release's kit, your
-   repository at the deployed commit, the rendered compose from the run's artifact, and
-   `PHALA_CLOUD_API_KEY` exported:
-
-   ```sh
-   docker pull "<the compose's phala-pay image>"   # preflight --offline checks the configuration in it
-   kit/deploy/preflight.sh --env .env.production --compose docker-compose.production.yml \
-     --environment-dir production/topup --offline
-   kit/deploy/phala envs update "$TOPUP_CVM_ID" -e .env.production
-   ```
-
-   [Sealing the secrets](../deploy/README.md#sealing-the-secrets) has the rules; never change a
-   setting this way.
+   provision summary lists, and run the preflight and `envs update` commands it prints.
+   [Sealing the secrets](../deploy/README.md#sealing-the-secrets) has the names, the commands, and
+   the rules; never change a setting this way.
 4. **Create the DNS records** (**HUMAN-ONLY**) the summary lists: a CNAME from your domain to
    the node's gateway and a TXT `_dstack-app-address.<domain>` naming the instance, not
    proxied. dstack-ingress in the CVM then obtains a Let's Encrypt certificate itself, through
@@ -350,44 +335,29 @@ prefix, requiring merchant webhook re-pinning. Never change KMS on an existing a
 5. **Upgrade once with the same release**, the acceptance step. Run Deploy with `mode: upgrade`:
    it requires the CVM running, waits for `<public_origin>/healthz`, and verifies the attestation
    and the certificate evidence, retrying it for up to 10 minutes after the DNS change.
-   Backups have started once a WAL segment younger than two minutes is listed:
-
-   ```sh
-   aws s3 ls "${WALG_S3_PREFIX%/}/wal_005/" --endpoint-url "$AWS_ENDPOINT" | tail -1
-   ```
+   Then check that backups have started
+   ([Sealing the secrets](../deploy/README.md#sealing-the-secrets), after the commands).
 
 6. **Sentry and egress** (**HUMAN-ONLY**), if you use them: the scrubbing settings, an alert, and
    Crons monitors and your chosen external `/healthz` checks
    ([One-time setup](../deploy/README.md#one-time-setup-human-only-repository-owner), step 5).
-   Phala's pilot disables Sentry Uptime per the owner's decision and uses manual `pilot_watch`.
-   Restrict outbound traffic to the RPC hosts, price sources, object store, Sentry,
-   DNS, the Phala Cloud platform, and public addresses on 443 and 80 for webhooks
-   ([Attestation, ingress, and egress](../deploy/README.md#attestation-ingress-and-egress)).
+   Restrict outbound traffic to the hosts in
+   [Attestation, ingress, and egress](../deploy/README.md#attestation-ingress-and-egress).
 
 ## 5. Verify the attestation
 
-**HUMAN-ONLY, verifier**, before creating any account, with the deployed release's verified kit,
-the run's rendered compose, and `PHALA_CLOUD_API_KEY` exported. Deploy already did this; doing it
-yourself is what makes it evidence:
+**HUMAN-ONLY, verifier**, before creating any account. Deploy already did this; doing it yourself
+is what makes it evidence. Run the commands in
+[Attestation, ingress, and egress](../deploy/README.md#attestation-ingress-and-egress) with the
+deployed release's verified kit and the run's rendered compose: the official dstack verifier checks
+the TDX quote, TCB, event log, and OS image, and the script then requires your app id, the compose
+hash of exactly the rendered compose, the sealed env names, and the kit's
+[policy](../deploy/compose-policy.jq).
 
-```sh
-export CVM_ID=$TOPUP_CVM_ID
-kit/deploy/phala cvms get "$CVM_ID" --json > cvm.json
-kit/deploy/phala cvms attestation "$CVM_ID" --json > attestation.json
-APP_ID=$(jq -er '.app_id' cvm.json) && GATEWAY_DOMAIN=$(jq -er '.gateway.base_domain' cvm.json)
-curl -fsS "https://${APP_ID#0x}-8090.$GATEWAY_DOMAIN/prpc/Info" > info.json
-EXPECTED_OS_IMAGE_HASH="$(cat production/topup/os-image-hash)"
-kit/deploy/verify-attestation.sh attestation.json info.json "$APP_ID" docker-compose.production.yml service "$EXPECTED_OS_IMAGE_HASH"
-kit/deploy/verify-ingress-evidence.sh "<your domain>" "$APP_ID"
-```
-
-The official dstack verifier checks the TDX quote, TCB, event log, and OS image; the script then
-requires the app id, the compose hash of exactly the rendered compose, the sealed env names, and
-the policy of [compose-policy.jq](../deploy/compose-policy.jq), under which `dstack-ingress` on 443
-is the only published port ([deploy/README.md](../deploy/README.md#attestation-ingress-and-egress)). Give your merchants the
-app id and the compose hash (`jq -j '.compose_file' attestation.json | sha256sum`): they check
-their webhook keys' attestation against them ([integration.md §5.3](integration.md#53-pin-your-accounts-webhook-keys)),
-and each upgrade changes the compose hash.
+Give your merchants the app id and the compose hash
+(`jq -j '.compose_file' attestation.json | sha256sum`): they check their webhook keys' attestation
+against them ([integration.md §5.3](integration.md#53-pin-your-accounts-webhook-keys)), and each
+upgrade changes the compose hash.
 
 ## 6. Onboard your first account
 
@@ -528,7 +498,8 @@ into a directory and stops at the first failure:
 3. every asset (`images.json`, the kit, `phala-cloud-template.yml`, `deploy.sh`) and every image `images.json`
    names must have a GitHub build provenance attestation signed by
    [release.yml](../.github/workflows/release.yml) at the tag, on a GitHub-hosted runner, for that
-   commit (`gh attestation verify --source-digest`).
+   commit (`gh attestation verify --source-digest`); each image also an SPDX SBOM attestation under
+   the same constraints.
 
 ```sh
 version=v0.15.0   # the release you adopt
@@ -542,12 +513,10 @@ bash verify-release.sh "$version" release     # prints the release's commit
 **Rebuild instead of trusting the build.** From a clone at the tag (`git clone --branch "$version"
 --recurse-submodules https://github.com/Phala-Network/phala-pay.git`), with Buildx v0.37.1:
 
-- `phala-pay` and `phala-pay-reference-product` are reproducible: `make verify-image` builds
-  `phala-pay` twice on the release's pinned BuildKit, with the tag's commit time, and prints its
-  manifest digest, which equals `images.json`'s
-  (`DOCKERFILE=deploy/Dockerfile.reference-product deploy/verify-image.sh` for the other).
-- `postgres-walg` is not reproducible (apt and dpkg timestamps): it has provenance only. Review
-  its [Dockerfile](../deploy/Dockerfile.postgres-walg) at the tag.
+- All three images are reproducible: `make verify-image` builds `phala-pay` twice on the release's
+  pinned BuildKit, with the tag's commit time, and prints its manifest digest, which equals
+  `images.json`'s. `DOCKERFILE=deploy/Dockerfile.reference-product deploy/verify-image.sh` and
+  `DOCKERFILE=deploy/Dockerfile.postgres-walg deploy/verify-image.sh` check the others.
 - The kit's tar is `git archive` of the tag's `LICENSE`, `deploy/`, and `docs/`:
   `gzip -dc "phala-pay-deploy-$version.tar.gz"` equals
   `git archive --prefix="phala-pay-deploy-$version/" "$version" -- LICENSE deploy docs`.
@@ -560,24 +529,7 @@ start**: the release's `phala-cloud-template.yml`, rendered by
 [deploy/environments/phala-cloud-template](../deploy/environments/phala-cloud-template/topup)
 ([deploy/README.md, "The Phala Cloud template variant"](../deploy/README.md#the-phala-cloud-template-variant)).
 It serves Phala's staging routes at the app's own gateway domain, with no custom domain or
-dstack-ingress. Its deploy form cannot put values in the attested compose, so five values come
-from the CVM's env and are outside the attestation: the admin public key
-(`TOPUP_ADMIN_PUBLIC_KEY`), the public origin's host (`DSTACK_APP_DOMAIN`, from Phala Cloud's
-reviewed pre-launch script), and the backup location (`WALG_S3_PREFIX`, `AWS_ENDPOINT`,
-`AWS_REGION`). Whoever controls the workspace can change them without changing the compose hash.
-topup and postgres-walg parse each strictly at startup and refuse to start otherwise, and the
-policy allows a runtime value in no other place. A template instance also has no restore-check
-path: its restore guarantees would rest on those unattested values
-([deploy/README.md](../deploy/README.md#the-phala-cloud-template-variant)). For an instance with
-merchants, deploy as this guide describes, where every one of them is attested.
-
-Allow outbound HTTPS to `sanctionslistservice.ofac.treas.gov` and
-`wc2h-sls-prod-public-published.s3.us-gov-west-1.amazonaws.com`. A host or publication contract
-change fails verification and eventually holds negative decisions. Rollback
-below the [schema floor](../deploy/README.md#rollback-compatibility) requires restore and
-reconciliation.
-
-A supported N-1 uses verified SDN snapshots and supplements. Use its retained
-verified configuration and kit; verify snapshot freshness, supplements and re-screening before
-resuming screening-dependent processing. See the
-[sanctions runbook](../deploy/runbooks/sanctions-list.md#n-1-rollback).
+dstack-ingress. Its deploy form cannot put values in the attested compose, so the admin public key,
+the public origin's host, and the backup location come from the CVM's env, outside the attestation,
+and it has no restore-check path; the reference has each value, its check, and the reasons. For an
+instance with merchants, deploy as this guide describes, where every one of them is attested.
