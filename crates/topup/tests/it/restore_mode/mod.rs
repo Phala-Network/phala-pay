@@ -574,10 +574,6 @@ impl ChainReader for FinalChain {
             transfer: Some(Box::new(self.0.clone())),
         })
     }
-
-    async fn nonce_at(&self, _account: Address, _block: u64) -> Result<u64, ChainError> {
-        Ok(1)
-    }
 }
 
 /// The steps after confirmation hold a confirmed deposit, so only the confirm step runs.
@@ -724,10 +720,6 @@ impl ChainReader for ScriptedChain {
             },
             _ => ReceiptLookup::Missing,
         }))
-    }
-
-    async fn nonce_at(&self, _account: Address, _block: u64) -> Result<u64, ChainError> {
-        panic!("finality never searches sender nonces")
     }
 }
 

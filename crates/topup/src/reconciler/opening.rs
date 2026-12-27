@@ -49,6 +49,10 @@ pub(super) async fn capture(
     let _capture = reconciler.opening_capture.lock().await;
     for route in reconciler.latest_asset_routes() {
         let chain_id = route.chain.chain_id;
+        // Nothing can be recorded on a frozen chain; claiming would only spend the jobs' backoff.
+        if super::chain_is_blocked(&reconciler.pool, chain_id).await? {
+            continue;
+        }
         let token = format!("{:#x}", route.asset.contract);
         let chain_key = super::store::db_i64(chain_id)?;
         let Some(checkpoint) =

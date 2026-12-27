@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use alloy_primitives::{Address, U256};
+use alloy_primitives::{Address, U256, U512};
 
 use crate::deposit::{DepositState, RejectReason};
 use crate::money::AtomicAmount;
@@ -106,8 +106,8 @@ pub enum RefundFailure {
     AmountMismatch,
     /// The matching transfer already pays another refund.
     TransferAlreadyUsed,
-    /// A distinct finalized transaction with the same sender and nonce is proven on both
-    /// providers. Nonce changes alone do not prove replacement.
+    /// A distinct finalized transaction with the same sender and nonce, which does not pay the
+    /// refund, is proven on both providers. Nonce changes alone do not prove replacement.
     TransactionDropped,
     /// Legacy absence-timeout failure code. Current workers alert and keep the reservation.
     TransactionNotFound,
@@ -194,10 +194,10 @@ pub fn refunded_credit(credit: u64, amount_atomic: U256, refunded_atomic: U256) 
     if amount_atomic.is_zero() || refunded_atomic >= amount_atomic {
         return if refunded_atomic.is_zero() { 0 } else { credit };
     }
-    // credit < 2^64 and refunded < amount, so the quotient is below credit and fits.
-    let share = U256::from(credit)
-        .saturating_mul(refunded_atomic)
-        .checked_div(amount_atomic)
+    // The 512-bit product cannot overflow, and refunded < amount, so the quotient is below credit.
+    let share = U512::from(credit)
+        .saturating_mul(U512::from(refunded_atomic))
+        .checked_div(U512::from(amount_atomic))
         .unwrap_or_default();
     u64::try_from(share).unwrap_or(credit)
 }
@@ -516,5 +516,15 @@ mod tests {
             previous = taken;
         }
         assert_eq!(previous, credit);
+    }
+
+    #[test]
+    fn refunded_credit_is_exact_for_the_largest_amounts() {
+        let half = U256::from(1_u8) << 254;
+        assert_eq!(refunded_credit(100, half << 1, half), 50);
+        assert_eq!(
+            refunded_credit(u64::MAX, U256::MAX, U256::MAX - U256::from(1_u8)),
+            u64::MAX - 1
+        );
     }
 }
