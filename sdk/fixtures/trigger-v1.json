@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "group": "trigger",
+  "pins": "ppay_pins_v1.eyJhY2NvdW50IjoiYWNjdF8wYzBjMGMwYzBjMGMwYzBjMGMwYzBjMGMwYzBjMGMwYyIsImFwaV9iYXNlIjoiaHR0cHM6Ly9zZXJ2aWNlLnRlc3QiLCJmYWN0b3J5IjoiMHhlOGE5YWIxYWJjNzY1MWE1YjdjMmVkNWI2NjJmMmY4MGJmNWM0NDZkIiwiaW1wbGVtZW50YXRpb24iOiIweGZlYjE4NzFjOTg5NzI1MWM3NGIzOWRmYzc0ZTU3Nzg4ODI5MGZhZTYiLCJsaXZlbW9kZSI6ZmFsc2UsInRyZWFzdXJpZXMiOnsiMTExNTUxMTEiOiIweDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDdlYTUiLCI4NDUzMiI6IjB4MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwN2VhNSJ9LCJ3ZWJob29rX2tleXMiOlt7InB1YmxpY19rZXkiOiJ3aHBrXy9SY2tPRnFneDF0ayszak5ZQytoMlpIOTYvZHJFOFdPMXdMcXlEWHA5aGc9IiwidmVyc2lvbiI6MX0seyJwdWJsaWNfa2V5Ijoid2hwa19ibm9jM1Ntd3Q0L1JPdlRGV1kvdjlPOHFseFp1UEtieTVQdjh6WUJRVy9FPSIsInZlcnNpb24iOjQyOTQ5NjcyOTV9XX0",
+  "now": 1790000000,
+  "deliveries": [
+    {
+      "headers": {
+        "webhook-id": "evt_5aba29aff81050c58dbb2c63e34a6bb0",
+        "webhook-timestamp": "1790000000",
+        "webhook-signature": "v1a,pJv5OsP2cAQKA0vtzHvHzohWbQYxyT1q8h0po5o2jMFNCqTIF1ROKhAmqQO4qc8v9NwIvGENWCPvOkiwzRSSAQ=="
+      },
+      "body": "{\"id\":\"evt_5aba29aff81050c58dbb2c63e34a6bb0\",\"object\":\"event\",\"account\":\"acct_0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c\",\"livemode\":false,\"type\":\"deposit.credited\",\"created\":1790000000,\"actor\":\"system\",\"request\":null,\"data\":{\"object\":{\"id\":\"dep_6d678532637e57edb649fafef816f516\",\"object\":\"deposit\",\"livemode\":false,\"client_reference_id\":\"team-42\",\"quote\":\"qt_0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c\",\"deposit_address\":\"da_0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d\",\"status\":\"credited\",\"final\":false,\"final_at\":null,\"swept\":false,\"rejection_reason\":null,\"chain_id\":11155111,\"asset\":\"pha\",\"asset_contract\":\"0x2222222222222222222222222222222222222222\",\"amount_atomic\":\"100\",\"amount\":2500,\"currency\":\"usd\",\"exchange_rate\":\"25.00000000\",\"price_source\":\"quote\",\"valued_at\":1790000000,\"address\":\"0x40818737f469C7c6e10f16902ef37f53118708E5\",\"from_address\":\"0x0000000000000000000000000000000000000000\",\"tx_hash\":\"0x29641fea02aa4c10c90d3be9af701fcadcabcb4694569e9be20e548a95ac1664\",\"receipt_log_index\":0,\"revision\":0,\"log_index\":0,\"block_number\":1,\"block_hash\":\"0x0000000000000000000000000000000000000000000000000000000000000000\",\"block_time\":1790000000,\"amount_refunded_atomic\":\"0\",\"refunded\":false,\"amount_refunded\":0,\"amount_reversed\":0,\"replaces\":null,\"replaced_by\":null,\"created\":1790000000,\"metadata\":{}}}}"
+    },
+    {
+      "headers": {
+        "webhook-id": "evt_44ed5a34c8435693bcbf7e3d28a7e27f",
+        "webhook-timestamp": "1790000000",
+        "webhook-signature": "v1a,tjpow7h/vFPA9ZdIjenKAa6DT1LT371SBYA4oY2ecVV/qszUU1iy7Qc4wdG+TvEcv2CZwmKxBHy9hzXAn1aSDg=="
+      },
+      "body": "{\"id\":\"evt_44ed5a34c8435693bcbf7e3d28a7e27f\",\"object\":\"event\",\"account\":\"acct_0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c\",\"livemode\":false,\"type\":\"deposit.refunded\",\"created\":1790000000,\"actor\":\"system\",\"request\":null,\"data\":{\"object\":{\"id\":\"dep_6d678532637e57edb649fafef816f516\",\"object\":\"deposit\",\"livemode\":false,\"client_reference_id\":\"team-42\",\"quote\":\"qt_0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c\",\"deposit_address\":\"da_0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d\",\"status\":\"credited\",\"final\":true,\"final_at\":1790000000,\"swept\":false,\"rejection_reason\":null,\"chain_id\":11155111,\"asset\":\"pha\",\"asset_contract\":\"0x2222222222222222222222222222222222222222\",\"amount_atomic\":\"100\",\"amount\":2500,\"currency\":\"usd\",\"exchange_rate\":\"25.00000000\",\"price_source\":\"quote\",\"valued_at\":1790000000,\"address\":\"0x40818737f469C7c6e10f16902ef37f53118708E5\",\"from_address\":\"0x0000000000000000000000000000000000000000\",\"tx_hash\":\"0x29641fea02aa4c10c90d3be9af701fcadcabcb4694569e9be20e548a95ac1664\",\"receipt_log_index\":0,\"revision\":0,\"log_index\":0,\"block_number\":1,\"block_hash\":\"0x0000000000000000000000000000000000000000000000000000000000000000\",\"block_time\":1790000000,\"amount_refunded_atomic\":\"50\",\"refunded\":false,\"amount_refunded\":1250,\"amount_reversed\":0,\"replaces\":null,\"replaced_by\":null,\"created\":1790000000,\"metadata\":{}}}}"
+    },
+    {
+      "headers": {
+        "webhook-id": "evt_ffba943c123056bdb267f6da0f567844",
+        "webhook-timestamp": "1790000000",
+        "webhook-signature": "v1a,rvt6n0j0pHFfvgLR98QKofbbh77Z2aS+9FXRRTE6ugs6vb+rI0l3ID/D7XZ4HN/vY4e4sEd/AZEPRyr+YmGMCA=="
+      },
+      "body": "{\"id\":\"evt_ffba943c123056bdb267f6da0f567844\",\"object\":\"event\",\"account\":\"acct_0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c\",\"livemode\":false,\"type\":\"deposit.reversed\",\"created\":1790000000,\"actor\":\"system\",\"request\":null,\"data\":{\"object\":{\"id\":\"dep_6d678532637e57edb649fafef816f516\",\"object\":\"deposit\",\"livemode\":false,\"client_reference_id\":\"team-42\",\"quote\":\"qt_0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c\",\"deposit_address\":\"da_0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d\",\"status\":\"reversed\",\"final\":false,\"final_at\":null,\"swept\":false,\"rejection_reason\":null,\"chain_id\":11155111,\"asset\":\"pha\",\"asset_contract\":\"0x2222222222222222222222222222222222222222\",\"amount_atomic\":\"100\",\"amount\":2500,\"currency\":\"usd\",\"exchange_rate\":\"25.00000000\",\"price_source\":\"quote\",\"valued_at\":1790000000,\"address\":\"0x40818737f469C7c6e10f16902ef37f53118708E5\",\"from_address\":\"0x0000000000000000000000000000000000000000\",\"tx_hash\":\"0x29641fea02aa4c10c90d3be9af701fcadcabcb4694569e9be20e548a95ac1664\",\"receipt_log_index\":0,\"revision\":0,\"log_index\":0,\"block_number\":1,\"block_hash\":\"0x0000000000000000000000000000000000000000000000000000000000000000\",\"block_time\":1790000000,\"amount_refunded_atomic\":\"0\",\"refunded\":false,\"amount_refunded\":0,\"amount_reversed\":2500,\"replaces\":null,\"replaced_by\":null,\"created\":1790000000,\"metadata\":{}}}}"
+    }
+  ]
+}

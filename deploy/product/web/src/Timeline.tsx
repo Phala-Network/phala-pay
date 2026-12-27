@@ -111,20 +111,10 @@ export function EventStream({ timeline: timelineView, loading }: { timeline: Que
     // The confirmation is per chain, so before there is a token any of the chain's assets has it.
     creditSeconds: (assetOf(network, asset) ?? network?.assets[0])?.typical_credit_seconds ?? null,
   };
-  if (loading !== null && timeline === null) {
-    if (timelineView.error !== null) {
-      return <QueryState view={timelineView} />;
-    }
-    return (
-      <ol className={STEPPER} aria-label={`Loading ${loading}`} aria-busy="true">
-        {PREVIEW.map((key) => (
-          <li key={key} className="flex h-11 items-center gap-3 px-2 @md:h-auto @md:flex-col @md:gap-2 @md:py-2">
-            <span className="size-3 rounded-full bg-muted motion-safe:animate-pulse" />
-            <span className="h-2.5 w-24 rounded-full bg-muted motion-safe:animate-pulse @md:w-12" />
-          </li>
-        ))}
-      </ol>
-    );
+  // While a payment's timeline loads, the steps before there is one, so the row keeps its height.
+  const busy = loading !== null && timeline === null;
+  if (busy && timelineView.error !== null) {
+    return <QueryState view={timelineView} />;
   }
   const steps: Step[] = timeline?.steps ?? PREVIEW.map((key) => ({ key, state: "upcoming", at: null, details: [] }));
   const sent = timeline?.sent?.at ?? null;
@@ -132,7 +122,11 @@ export function EventStream({ timeline: timelineView, loading }: { timeline: Que
   const failed = steps.find((step) => step.state === "failed" && STEP_COPY[step.key].failed !== undefined);
   return (
     <div className="flex flex-col gap-2">
-      <ol className={STEPPER} aria-label={timeline === null ? "The steps of a payment" : "Payment timeline"}>
+      <ol
+        className={cn(STEPPER, busy && "motion-safe:animate-pulse")}
+        aria-label={busy ? `Loading ${loading}` : timeline === null ? "The steps of a payment" : "Payment timeline"}
+        aria-busy={busy}
+      >
         {steps.map((step, index) => (
           <StreamStep
             key={step.key}

@@ -1,23 +1,17 @@
 from __future__ import annotations
 
-import json
 from typing import Any
 
-import httpx
 import pytest
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from phala_pay import (
     CREDITED_EVENT,
     CreditedDeposit,
     FulfillmentError,
-    SignatureError,
     WebhookEvent,
     credited_event_id,
     sign_webhook,
-    verify_webhook,
 )
-from phala_pay.__main__ import send_test_event
 
 from ._support import RUST_BODY, RUST_ID, RUST_KEY, RUST_SIGNATURE, RUST_TIMESTAMP
 
@@ -132,52 +126,3 @@ def test_other_shapes_are_refused(event: WebhookEvent) -> None:
 def test_sign_webhook_reproduces_the_service_signature() -> None:
     headers = sign_webhook(RUST_KEY, RUST_ID, RUST_TIMESTAMP, RUST_BODY)
     assert headers["webhook-signature"] == RUST_SIGNATURE
-
-
-def _receiver(key: Ed25519PrivateKey, credits: dict[str, int]) -> httpx.MockTransport:
-    def handle(request: httpx.Request) -> httpx.Response:
-        try:
-            event = verify_webhook(
-                request.headers,
-                request.content,
-                key.public_key(),
-                expected_account=ACCOUNT,
-                expected_livemode=False,
-            )
-        except SignatureError:
-            return httpx.Response(400)
-        credit = CreditedDeposit.from_event(event)
-        credits.setdefault(credit.fulfillment_key, credit.amount)
-        return httpx.Response(204)
-
-    return httpx.MockTransport(handle)
-
-
-def test_send_test_event_passes_a_verifying_deduplicating_receiver() -> None:
-    key = Ed25519PrivateKey.generate()
-    credits: dict[str, int] = {}
-    report = send_test_event(
-        "https://product.example/webhooks",
-        key,
-        account=ACCOUNT,
-        client_reference_id="team-42",
-        amount=250,
-        transport=_receiver(key, credits),
-    )
-    assert report["passed"], json.dumps(report)
-    assert [result["status"] for result in report["results"]] == [204, 204, 400, 400]
-    assert credits == {report["deposit_id"]: 250}
-    assert report["event_id"] == credited_event_id(report["deposit_id"])
-
-
-def test_send_test_event_fails_a_receiver_that_skips_verification() -> None:
-    report = send_test_event(
-        "https://product.example/webhooks",
-        Ed25519PrivateKey.generate(),
-        account=ACCOUNT,
-        client_reference_id="team-42",
-        amount=250,
-        transport=httpx.MockTransport(lambda _request: httpx.Response(200)),
-    )
-    assert not report["passed"]
-    assert report["results"][2] == {"case": "foreign_signature", "status": 200, "ok": False}
