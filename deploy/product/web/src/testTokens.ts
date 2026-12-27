@@ -145,7 +145,7 @@ export async function mintTestTokens(
  */
 export async function transferTokens(
   chainId: number,
-  token: { contract: string; symbol: string; decimals: number },
+  token: { contract: string; symbol: string; decimals: number | undefined },
   to: string,
   amountAtomic: bigint,
 ): Promise<Hash> {

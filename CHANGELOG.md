@@ -72,6 +72,10 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
 - A refund is no longer `failed` with `transfer_already_used` because another pending refund names
   its transfer's log. It waits until that refund ends, and fails only if that refund succeeds.
 - A deposit's `amount_refunded` is exact for token amounts near the 256-bit limit. It was too low.
+- The demo shows and takes a refund in atomic units when it does not know the token's decimals. It
+  assumed 18, so a USDC amount could be wrong. Its timeline names the first sweep after the deposit on
+  the chain, and none when the service lists more sweeps than it reads.
+- The crash restore drill fails when no archived WAL was replayed after the base backup.
 - `@phala/pay-server` reads payment settings again: the highest `min_amount` of an asset whose route
   sets none is 9007199254740991 (2^53 - 1), the largest integer JavaScript reads exactly. It was
   18446744073709551615, so `payment_settings.updated` webhooks and the answers of
@@ -126,6 +130,8 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
   your machine, without a webhook endpoint or a tunnel. `phala-pay trigger` sends it a signed test
   `deposit.credited`, `deposit.refunded` or `deposit.reversed` for a quote, without coins. Both work
   in test mode only.
+- The README says what `request_deadline` guarantees: no attempt or wait starts past it, but a network
+  call already blocking may end after it. Behavior is unchanged.
 - Errors name the cause: the missing variable and `phala-pay setup` (`from_env`), the invalid field
   of the pins, and a chain with no pinned treasury, which used to look like an address mismatch.
 - Live pins that hold webhook key version 4294967295, the local test key of `listen` and `trigger`,

@@ -210,7 +210,9 @@ also accepts `idempotency_key`. `list()` returns an iterator, except the existin
 starting_after=None, request_deadline=None)` returning `{"data": [...], "has_more": bool}`.
 Empty continuing pages and repeated cursors raise `ResponseValidationError`.
 
-Timeouts include response bodies; the logical deadline includes attempts and sleeps. Retries use
+The logical deadline covers attempts, body reads, and sleeps. It is checked between them, never during
+a blocking network call: connecting, sending, and each read may take up to the attempt's timeout, so a
+request can end after its deadline, but starts no attempt or sleep past it. Retries use
 one frozen POST body/key, half-to-full exponential jitter (0.5, 1, 2 seconds, capped at 5), and
 Retry-After as a minimum. Redirects and DELETE requests are never retried or followed. Raw httpx
 failures are wrapped in `TransportError` with `network` or `timeout`; Python interrupts propagate.
@@ -237,12 +239,12 @@ quote = pay.quotes.retrieve(quote.id, upgrade_tolerance=False)  # Interactive ov
 The default is `False`: 15 seconds per attempt, four attempts, and 60 seconds total. For GETs and
 replayable idempotent POSTs, `upgrade_tolerance=True` lets maintenance (`503 service_maintenance`),
 network failures/attempt timeouts, and gateway 502/503/504 retry beyond four attempts for at most
-300 seconds from the original request start, including attempts, body reads, and sleeps. Upgrade
+300 seconds from the original request start, by the same deadline check. Upgrade
 backoff uses half-to-full exponential jitter from 0.5 seconds with a 10-second cap; Retry-After
 seconds or HTTP-date is a minimum. HTML, empty, and malformed gateway errors become `TransportError`
 without exposing raw bodies. Other responses keep the ordinary attempt cap and validation.
 
-An explicit constructor or per-call `request_deadline` remains a hard limit, even an explicitly
+An explicit constructor or per-call `request_deadline` is never extended, even an explicitly
 supplied 60 seconds; omission keeps the interactive 60-second default eligible for extension.
 Per-call `upgrade_tolerance=True` or `False` overrides the client. POST body and key stay fixed;
 DELETE, interrupts (`KeyboardInterrupt`), replayed errors, redirects, and permanent failures end

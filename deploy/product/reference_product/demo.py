@@ -741,7 +741,8 @@ class DemoConsole:
 
     def _sweep_of(self, deposit: dict[str, Any]) -> dict[str, Any] | None:
         """The finalized sweep (`GET /v1/sweeps`) that moved the deposit: the first of its
-        forwarder after its block."""
+        forwarder after it on the chain. `None` when one page does not hold every sweep: they are
+        listed by when the service indexed them, so an earlier one may be on a later page."""
         service = self._service()
         deposit_address = deposit.get("deposit_address")
         quote = deposit.get("quote")
@@ -764,23 +765,27 @@ class DemoConsole:
             ]
             if len(matches) == 1:
                 forwarder = matches[0]
-        sweeps = service.sweeps.list(
+        page = service.sweeps.list_page(
             chain_id=deposit["chain_id"],
             forwarder=forwarder,
             token=deposit["asset_contract"],
             limit=100,
         )
-        candidate = None
-        seen = 0
-        for sweep in _take(sweeps, 100):
-            if sweep.block_number < deposit["block_number"]:
-                return candidate
-            seen += 1
-            if same_address(sweep.address, deposit["address"]):
-                candidate = sweep.to_dict()
-        if forwarder is None and seen == 100:
+        if page["has_more"]:
             return None
-        return candidate
+        position = (deposit["block_number"], deposit["log_index"])
+        after = [
+            sweep
+            for sweep in page["data"]
+            if same_address(sweep.address, deposit["address"])
+            and (sweep.block_number, sweep.log_index) > position
+        ]
+        if not after:
+            return None
+        first: dict[str, Any] = min(
+            after, key=lambda sweep: (sweep.block_number, sweep.log_index)
+        ).to_dict()
+        return first
 
     # Refunds ------------------------------------------------------------------------------------
 

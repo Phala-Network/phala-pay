@@ -442,7 +442,8 @@ request and queued merge.
 - `controlled` forces a WAL switch and requires the last marker and LSN back. It then pauses the
   archiver on the disposable source, so its later business changes are definitely lost.
 - `crash` keeps the natural 30-second archive timer, kills PostgreSQL after an upload and at least
-  five background writes, and reports the observed loss.
+  five background writes, requires the first write after the base backup back, and reports the
+  observed loss.
 
 Both boot the whole restore-check variant on an empty volume, with its own read-only values in
 `AWS_*` instead of the live read-write token, and require:
