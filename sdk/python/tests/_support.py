@@ -214,8 +214,8 @@ def _delivery(
     return body, sign_webhook(key, webhook_id, stamp, body)
 
 
-def valid_key(*, live: bool = False, restricted: bool = False) -> str:
-    body = f"ppay_{'rk' if restricted else 'sk'}_{'live' if live else 'test'}_" + "A" * 43
+def valid_key(*, live: bool = False, restricted: bool = False, fill: str = "A") -> str:
+    body = f"ppay_{'rk' if restricted else 'sk'}_{'live' if live else 'test'}_" + fill * 43
     crc = zlib.crc32(body.encode())
     alphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
     checksum = ""

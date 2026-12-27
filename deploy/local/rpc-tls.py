@@ -12,6 +12,7 @@ def main() -> None:
     parser.add_argument("overlay", type=Path)
     parser.add_argument("--certificate", type=Path, required=True)
     parser.add_argument("--key", type=Path, required=True)
+    parser.add_argument("--trust", type=Path, help="what the service trusts; default --certificate")
     parser.add_argument("--image", required=True)
     parser.add_argument("--restore-check-overlay", type=Path)
     parser.add_argument("--chain", action="append", required=True, help="chain_id=http://upstream:port")
@@ -51,7 +52,7 @@ def main() -> None:
                 for role in ("read", "verify")
             },
         },
-        "configs": [{"source": "rpc_tls_certificate", "target": "/etc/rpc-tls/cert.pem"}],
+        "configs": [{"source": "rpc_tls_trust", "target": "/etc/rpc-tls/cert.pem"}],
         "depends_on": relays,
     }
     services["topup"] = application
@@ -60,6 +61,7 @@ def main() -> None:
         "configs": {
             "rpc_tls_proxy": {"content": Path(__file__).with_name("tls_proxy.py").read_text()},
             "rpc_tls_certificate": {"content": args.certificate.read_text()},
+            "rpc_tls_trust": {"content": (args.trust or args.certificate).read_text()},
             "rpc_tls_key": {"content": args.key.read_text()},
         },
     }

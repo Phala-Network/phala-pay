@@ -21,7 +21,7 @@ SEEN_TIMEOUT_S = 60.0
 def run(ctx: Context) -> None:
     team = ctx.team("happy")
     lock_ref, lock = ctx.lock(team, amount_minor=2500)
-    tx_hash = ctx.pay(lock.address, int(lock.amount_atomic))
+    tx_hash = ctx.pay(lock, int(lock.amount_atomic))
     payment = seen_lock_payment(ctx, team, lock_ref)
     check(payment.tx_hash == tx_hash, "seen payment is not the sent transaction")
     check(payment.matches_quote is True, "the exact, in-time payment does not match its quote")
@@ -36,10 +36,10 @@ def run(ctx: Context) -> None:
     check(deposit.quote == lock_ref, "deposit does not reference its quote")
     check(ctx.client.quotes.retrieve(lock_ref).status == "complete", "lock not completed")
 
-    tx_hash = ctx.pay(lock.address, 1000 * TOKEN_UNIT)
+    tx_hash = ctx.pay(lock, 1000 * TOKEN_UNIT)
     second, credited = ctx.credited(team, lock.address, tx_hash=tx_hash)
     check(credited["price_source"] == "spot", "a second payment was not valued at spot")
-    check(second.quote == lock_ref, "the second deposit does not name its quote")
+    check(second.quote is None, "the second deposit names the quote it did not complete")
 
 
 def seen_lock_payment(ctx: Context, team: str, lock_ref: str) -> Payment:

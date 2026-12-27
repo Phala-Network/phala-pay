@@ -23,9 +23,10 @@ whole deposit with cumulative, service-computed claw-backs (`amount_refunded`, t
 of the credit; `amount_reversed`, all of it once reversed), and events may arrive in any order, so
 the balance follows the snapshots, not the event types: per deposit, in one transaction, the stored
 view and the snapshot merge (the later status and the larger claw-backs win), and a credited order
-is adjusted to what its credit nets to, `credit - amount_refunded - amount_reversed`. A
-`deposit.reversed` that arrives before `deposit.credited` leaves nothing to credit. Every other
-event type is stored for notifications and history; none moves a balance.
+is adjusted to what its credit nets to, `credit - amount_refunded - amount_reversed`, or nothing
+once the deposit is reversed. A `deposit.reversed` that arrives before `deposit.credited` leaves
+nothing to credit. Every other event type is stored for notifications and history; none moves a
+balance.
 
 A promotion is the product's own logic, not Phala Pay's: with `bonus_bps` set for the deposit's
 asset (`{"pha": 1000}`), an accepted credit also earns a bonus line of `credit * bps / 10_000`

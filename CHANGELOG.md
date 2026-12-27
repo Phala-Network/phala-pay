@@ -52,9 +52,14 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
 
 ### JS SDK (`@phala/pay`, `@phala/pay-react`, `@phala/pay-server`)
 
-#### Fixed
-
-- `@phala/pay-server`: `flushTransactions` refuses a `maxSalts` that is not a positive safe integer.
+- **Fixed:** `@phala/pay-react`'s `<Checkout>` and `<PaymentElement>` keep the wallet's button
+  disabled, with "Confirm the payment in …", until the wallet answers, also when the payer looks at
+  another payment method meanwhile. Coming back enabled it again, so a second transfer could be
+  approved too.
+- **Added:** `<DepositAddress>` takes `value` and `onOptionChange`, as `<PaymentElement>` does, so
+  that your page and the component share one choice of token and network. Without them it works as
+  before.
+- **Fixed:** `@phala/pay-server`'s `flushTransactions` refuses a `maxSalts` that is not a positive safe integer.
   A fractional one could put more forwarders in a call than it allows, and zero, a negative one or
   `NaN` failed with an unrelated error.
 
@@ -84,6 +89,11 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
 
 - **Breaking:** `phala-pay send-test-event` is now `phala-pay trigger deposit.credited --quote qt_…
   --forward-to URL --check`, and `phala-pay public-key` is gone: `keygen` prints the same.
+- **New:** `phala-pay setup` takes a merchant from the operator's first key to an env file with
+  `PHALA_PAY_API_KEY` and `PHALA_PAY_PINS`. It replaces that key, verifies the service's attestation
+  with the dstack verifier the package now holds, sets what the account accepts, proves its
+  treasuries, and creates a restricted key. Run it again to finish a run that stopped. Live mode
+  never skips verification.
 - **New:** `phala-pay listen --forward-to URL` forwards your account's test events to a server on
   your machine, without a webhook endpoint or a tunnel. `phala-pay trigger` sends it a signed test
   `deposit.credited`, `deposit.refunded` or `deposit.reversed` for a quote, without coins. Both work

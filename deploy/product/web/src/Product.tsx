@@ -60,6 +60,8 @@ export function Product({
   const options = networks === undefined ? [] : paymentOptions(networks);
   const [choice, setChoice] = useState<PaymentOption | null>(null);
   const option = options.find((each) => samePaymentOption(each, choice)) ?? options[0];
+  // For the deposit address, exactly what they chose: never another network or token in its place.
+  const sendWith = choice === null ? option : options.find((each) => samePaymentOption(each, choice));
   const network = option?.network;
   const asset = option?.token;
   // The amount to send to the deposit address from the wallet, in the chosen token.
@@ -148,8 +150,10 @@ export function Product({
                   <DepositAddressPanel
                     account={account}
                     picker={picker}
-                    network={network}
-                    asset={asset}
+                    choice={choice ?? option ?? null}
+                    onChoiceChange={choose}
+                    network={sendWith?.network}
+                    asset={sendWith?.token}
                     appearance={appearance}
                     created={address}
                     onCreated={onAddress}

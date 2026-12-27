@@ -322,6 +322,11 @@ import { DepositAddress } from "@phala/pay-react";
 />;
 ```
 
+`chainId` and `asset` set the first choice. To keep your page on the payer's choice, for example a
+"send from your wallet" form beside it, control it as the payment element: `value`
+(`{ chain_id, asset }`) and `onOptionChange(option)`. While `value` matches none of `networks`, no
+address is shown, only the choice of another. `onOptionChange` alone reports each choice.
+
 With `clientSecret` and `apiBase` it reads the address's public view about every three seconds and
 lists its payments of the last 24 hours: "1.5 PHA received on Sepolia, 1 confirmation" once the
 service sees the transfer, then "credited" (or rejected or reversed). Display only.

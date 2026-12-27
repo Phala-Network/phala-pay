@@ -54,7 +54,6 @@ NOW = 1_790_000_000
 ACCOUNT = "acct_" + "ac" * 16
 QUOTE = "qt_" + "0c" * 16
 DEPOSIT = "dep_" + "0d" * 16
-REFUND = "re_" + "0e" * 16
 ADDRESS_ID = "da_" + "0a" * 16
 TOKEN = "0x" + "44" * 20
 BASE_USDC = "0x" + "77" * 20
@@ -267,6 +266,8 @@ class Service:
         # request with the key is still running (`409 idempotency_key_in_use`).
         self.quote_keys: dict[str, bytes] = {}
         self.quote_in_use = False
+        # The refund each idempotency key created.
+        self.refund_keys: dict[str, dict[str, Any]] = {}
         # Test PHA and a second token on the product's chain, and a token on a chain the
         # product's pins do not cover.
         self.assets = [
@@ -321,8 +322,11 @@ class Service:
                 return _error(404, "resource_missing")
             return httpx.Response(200, json=found[0])
         if path == "/v1/refunds" and request.method == "POST":
+            key = request.headers["idempotency-key"]
+            if key in self.refund_keys:
+                return httpx.Response(200, json=self.refund_keys[key])
             refund = {
-                "id": REFUND,
+                "id": f"re_{len(self.refunds) + 1:032x}",
                 "object": "refund",
                 "livemode": False,
                 "deposit": body["deposit"],
@@ -337,15 +341,26 @@ class Service:
                 "metadata": body.get("metadata", {}),
             }
             self.refunds.append(refund)
+            self.refund_keys[key] = refund
             return httpx.Response(200, json=refund)
         if path == "/v1/refunds":
             return httpx.Response(200, json=_list(path, self.refunds))
-        if path.endswith("/mark_paid"):
-            self.refunds[0].update(transaction_hash=body["transaction_hash"])
-            return httpx.Response(200, json=self.refunds[0])
-        if path.endswith("/cancel"):
-            self.refunds[0].update(status="canceled")
-            return httpx.Response(200, json=self.refunds[0])
+        if path.startswith("/v1/refunds/"):
+            refund_id, _, action = path.removeprefix("/v1/refunds/").partition("/")
+            found = [each for each in self.refunds if each["id"] == refund_id]
+            if not found:
+                return _error(404, "resource_missing")
+            [refund] = found
+            if not action:
+                return httpx.Response(200, json=refund)
+            if action == "mark_paid":
+                refund.update(transaction_hash=body["transaction_hash"])
+            elif refund["transaction_hash"] is None:
+                refund.update(status="canceled")
+            else:
+                # Only its verification ends a refund with a transaction attached.
+                return _error(400, "refund_unexpected_state")
+            return httpx.Response(200, json=refund)
         if path == "/v1/balance":
             if self.sweeps_block:
                 self.sweeps_started.set()
@@ -971,6 +986,7 @@ def test_refunds_of_own_deposits_show_the_transfer_to_make(
     service.deposits = [_deposit(_customer(cookie))]
     status, body = _post(console, cookie, "refunds", refund)
     assert status == HTTPStatus.OK
+    paid = body["refund"]["id"]
     transfer = body["refund"]["transfer"]
     assert transfer["from"] == TREASURY
     assert transfer["token"] == "0x" + "44" * 20
@@ -979,23 +995,58 @@ def test_refunds_of_own_deposits_show_the_transfer_to_make(
         {"transaction_hash": "0x12"},
         {"transaction_hash": "0x" + "ab" * 32, "receipt_log_index": -1},
     ):
-        status, body = _post(console, cookie, f"refunds/{REFUND}/mark_paid", bad)
+        status, body = _post(console, cookie, f"refunds/{paid}/mark_paid", bad)
         assert status == HTTPStatus.BAD_REQUEST
     status, body = _post(
         console,
         cookie,
-        f"refunds/{REFUND}/mark_paid",
+        f"refunds/{paid}/mark_paid",
         {"transaction_hash": "0x" + "AB" * 32},
     )
     assert status == HTTPStatus.OK
     assert body["refund"]["transaction_hash"] == "0x" + "ab" * 32
     assert body["refund"]["transfer"] is None
+    # With its transaction attached, only the verification ends it.
+    assert _post(console, cookie, f"refunds/{paid}/cancel", {}) == (
+        HTTPStatus.BAD_REQUEST,
+        {"code": "refund_unexpected_state"},
+    )
+    unpaid = _post(console, cookie, "refunds", refund)[1]["refund"]["id"]
     # Another browser can neither mark nor cancel it.
     other = _account(console)
-    status, _ = _post(console, other, f"refunds/{REFUND}/cancel", {})
+    status, _ = _post(console, other, f"refunds/{unpaid}/cancel", {})
     assert status == HTTPStatus.NOT_FOUND
-    status, body = _post(console, cookie, f"refunds/{REFUND}/cancel", {})
+    status, body = _post(console, cookie, f"refunds/{unpaid}/cancel", {})
     assert (status, body["refund"]["status"]) == (HTTPStatus.OK, "canceled")
+    assert _post(console, cookie, f"refunds/re_{'9' * 32}/cancel", {}) == (
+        HTTPStatus.NOT_FOUND,
+        {"code": "not_found"},
+    )
+
+
+def test_a_retried_refund_is_reserved_once(demo: tuple[DemoConsole, Service]) -> None:
+    console, service = demo
+    cookie = _account(console)
+    service.deposits = [_deposit(_customer(cookie))]
+    request = {
+        "deposit": DEPOSIT,
+        "amount_atomic": "40",
+        "destination_address": "0x" + "33" * 20,
+        "idempotency_key": str(uuid.uuid4()),
+    }
+    for invalid in (None, 42, "", "invalid"):
+        status, body = _post(console, cookie, "refunds", {**request, "idempotency_key": invalid})
+        assert (status, body) == (HTTPStatus.BAD_REQUEST, {"code": "idempotency_key_invalid"})
+    _post(console, cookie, "refunds", request)
+    [reserved] = service.refunds
+    status, body = _post(console, cookie, "refunds", request)
+    assert (status, body["refund"]["id"]) == (HTTPStatus.OK, reserved["id"])
+    assert len(service.refunds) == 1
+    # The same browser key from another workspace is another refund.
+    other = _account(console)
+    service.deposits = [_deposit(_customer(other))]
+    assert _post(console, other, "refunds", request)[0] == HTTPStatus.OK
+    assert len(service.refunds) == 2
 
 
 def test_the_sweep_is_built_only_from_forwarders_the_pins_derive(
