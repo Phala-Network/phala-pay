@@ -187,7 +187,7 @@ struct RunArgs {
     #[arg(long, value_name = "URL")]
     webhook_proxy: Option<reqwest::Url>,
     /// Serve only the read API of a database restored from backup (deploy/RESTORE.md): no loop,
-    /// no lease-owner lock, and every write refused.
+    /// no lease-owner lock, and every write refused but the operator's restore requests.
     #[arg(long)]
     read_only: bool,
     /// An origin replacing the configured one: the restore instance's own (deploy/RESTORE.md), or a

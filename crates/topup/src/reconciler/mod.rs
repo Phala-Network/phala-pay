@@ -106,7 +106,7 @@ impl From<ApplyTransitionError> for ReconciliationError {
     }
 }
 
-/// Finalized heads read once per chain and shared by every check in a round.
+/// Each chain's published finalized head, which tells whether a round has anything new to check.
 type RoundHeads = BTreeMap<u64, u64>;
 
 /// A stored address locally derived identically: `(chain, row, salt, treasury, address)`.
@@ -284,21 +284,19 @@ impl Reconciler {
             .await
             .map_err(ReconciliationError::Chain)?;
         let mut findings = Vec::new();
-        self.run_check(check, &mut RoundHeads::new(), &mut findings, true)
-            .await?;
+        self.run_check(check, &mut findings, true).await?;
         Ok(findings)
     }
 
     async fn run_checks(&self, post_restore: bool) -> ReconciliationReport {
-        self.run_checks_at(post_restore, RoundHeads::new(), true, true)
-            .await
+        self.run_checks_at(post_restore, true, true).await
     }
 
-    /// Runs a round with finalized heads already known for some chains; the others are read.
+    /// Runs a round, with the full custody sweep only when `custody_due`, and retrying failed
+    /// opening captures before their backoff when `force_openings`.
     async fn run_checks_at(
         &self,
         post_restore: bool,
-        mut heads: RoundHeads,
         custody_due: bool,
         force_openings: bool,
     ) -> ReconciliationReport {
@@ -313,8 +311,7 @@ impl Reconciler {
                     self.reset_check_cursor(check).await?;
                 }
                 loop {
-                    self.run_check(check, &mut heads, &mut findings, force_openings)
-                        .await?;
+                    self.run_check(check, &mut findings, force_openings).await?;
                     if !post_restore || !self.check_pending(check).await? {
                         break;
                     }
@@ -356,7 +353,6 @@ impl Reconciler {
     async fn run_check(
         &self,
         check: CheckName,
-        heads: &mut RoundHeads,
         findings: &mut Vec<Finding>,
         force_openings: bool,
     ) -> Result<(), ReconciliationError> {
@@ -367,7 +363,7 @@ impl Reconciler {
             CheckName::CustodyBalance => {
                 // Openings already captured are compared whatever happened to the others.
                 let captured = opening::capture(self, force_openings).await;
-                let compared = self.custody_balances(heads, findings).await;
+                let compared = self.custody_balances(findings).await;
                 captured.and(compared)
             }
         }
@@ -473,7 +469,7 @@ impl Reconciler {
             }
             tokio::select! {
                 () = cancellation.cancelled() => return,
-                report = self.run_checks_at(false, published.clone(), custody_due, false) => {
+                report = self.run_checks_at(false, custody_due, false) => {
                     monitor.check_in(report.succeeded());
                     if report.succeeded() {
                         reconciled = Some(published);
@@ -779,12 +775,11 @@ impl Reconciler {
     /// freezes the chain on any mismatch (design §13).
     async fn custody_balances(
         &self,
-        heads: &mut RoundHeads,
         findings: &mut Vec<Finding>,
     ) -> Result<(), ReconciliationError> {
         let mut failure = None;
         for route in self.latest_asset_routes() {
-            if let Err(error) = self.custody_for_route(route, heads, findings).await {
+            if let Err(error) = self.custody_for_route(route, findings).await {
                 tracing::error!(
                     chain_id = route.chain.chain_id,
                     route = %route.route,
@@ -808,7 +803,6 @@ impl Reconciler {
     async fn custody_for_route(
         &self,
         route: &RouteFile,
-        _heads: &mut RoundHeads,
         findings: &mut Vec<Finding>,
     ) -> Result<(), ReconciliationError> {
         let chain_id = route.chain.chain_id;
