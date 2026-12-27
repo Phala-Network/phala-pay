@@ -300,6 +300,28 @@ def test_a_triggered_refund_is_what_the_service_would_send(world: World) -> None
     assert len(world.received) == 1
 
 
+@pytest.mark.parametrize("event_type", TRIGGERS)
+@pytest.mark.parametrize(
+    "malformed",
+    [
+        *({"amount_atomic": value} for value in ("0", "", "-7", "7.5", "0x7f", "٣", "7" * 5000)),
+        {"amount_atomic": 77},
+        {"amount": None},
+    ],
+    ids=lambda fields: ascii(fields)[:30],
+)
+def test_a_quote_with_a_malformed_amount_forwards_nothing(
+    world: World,
+    capsys: pytest.CaptureFixture[str],
+    event_type: str,
+    malformed: dict[str, object],
+) -> None:
+    world.quote = {"status": "expired", **malformed}
+    assert world.run("trigger", event_type, "--quote", QUOTE_ID) == 1
+    assert world.received == []
+    assert capsys.readouterr().err == "phala-pay: the quote has a malformed amount\n"
+
+
 def test_output_hides_the_urls_secrets_and_escapes_control_characters(
     world: World, capsys: pytest.CaptureFixture[str]
 ) -> None:
