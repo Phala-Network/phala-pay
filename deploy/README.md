@@ -580,7 +580,7 @@ finite and are passed to both `postgres` and `backup`; an environment may overri
 
 | Variable | Default |
 |---|---:|
-| `WALG_WAL_TIMEOUT_SECONDS` / `WALG_WAL_ATTEMPTS` | `30` / `1` |
+| `WALG_WAL_TIMEOUT_SECONDS` / `WALG_WAL_ATTEMPTS` | `10` / `1` |
 | `WALG_BASE_TIMEOUT_SECONDS` / `WALG_BASE_ATTEMPTS` | `1800` / `2` |
 | `WALG_RESTORE_TIMEOUT_SECONDS` / `WALG_RESTORE_ATTEMPTS` | `120` / `3` |
 | `WALG_OBSERVABILITY_DIR` | `/run/topup-observability` |

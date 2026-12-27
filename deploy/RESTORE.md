@@ -507,7 +507,7 @@ Retries wait one second. Configure the PostgreSQL and backup container environme
 
 | Operation | Deadline per attempt | Total attempts |
 | --- | --- | --- |
-| WAL push | `WALG_WAL_TIMEOUT_SECONDS=30` | `WALG_WAL_ATTEMPTS=1` (PostgreSQL retries the segment) |
+| WAL push | `WALG_WAL_TIMEOUT_SECONDS=10` | `WALG_WAL_ATTEMPTS=1` (PostgreSQL retries the segment) |
 | Base backup/list/retention | `WALG_BASE_TIMEOUT_SECONDS=1800` | `WALG_BASE_ATTEMPTS=2` |
 | Restore list/base-fetch/WAL-fetch | `WALG_RESTORE_TIMEOUT_SECONDS=120` | `WALG_RESTORE_ATTEMPTS=3` |
 
@@ -532,9 +532,8 @@ existence is revalidated every five minutes, and a failed revalidation clears th
 
 To guarantee the one-minute target on an otherwise idle database, run the heartbeat with
 `topup heartbeat --interval-s 15` or faster: 15 seconds sampling + 30 seconds segment switching +
-10 seconds upload leaves five seconds of margin. The compose sets this interval. The 30-second push
-deadline is not part of that budget: a slower upload may use it, so that archiving continues, but
-from about 15 seconds on it can miss the one-minute target. A boot-time unanchored report does not prove RPO; compare its
+10 seconds upload leaves five seconds of margin. The compose sets this interval. Overrides that
+increase upload retry budgets must also budget their latency. A boot-time unanchored report does not prove RPO; compare its
 newest restored commit with the externally recorded failure instant, never merely with the last
 source heartbeat. `--failure-at` takes that failure instant; the report records it as `failure_at`.
 

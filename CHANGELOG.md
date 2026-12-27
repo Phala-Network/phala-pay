@@ -18,9 +18,7 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
 
 - PostgreSQL's WAL archiving sets WAL-G's `WALG_PREVENT_WAL_OVERWRITE`: pushing an archived segment
   again succeeds without writing it, and different content under an archived name fails. The backup
-  prefix can therefore be protected with an object lock. The push deadline
-  (`WALG_WAL_TIMEOUT_SECONDS`) rises from 10 to 30 seconds, because a repeated push downloads the
-  segment to compare it.
+  prefix can therefore be protected with an object lock.
 
 ## [0.16.0] - 2026-12-26
 
