@@ -14,6 +14,8 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-27
+
 ### Changed
 
 - The local restore drill is now a Python package: run `make restore-drill` instead of
@@ -3294,7 +3296,8 @@ happens only from two-provider finalized data.
   events were held for up to an hour at a time. A notice's outcome now neither cools nor clears
   the endpoint.
 
-[unreleased]: https://github.com/Phala-Network/phala-pay/compare/v0.16.0...HEAD
+[unreleased]: https://github.com/Phala-Network/phala-pay/compare/v0.17.0...HEAD
+[0.17.0]: https://github.com/Phala-Network/phala-pay/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/Phala-Network/phala-pay/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/Phala-Network/phala-pay/releases/tag/v0.15.0
 [0.14.0]: https://github.com/Phala-Network/phala-pay/releases/tag/v0.14.0
