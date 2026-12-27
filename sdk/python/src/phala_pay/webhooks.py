@@ -184,7 +184,7 @@ def verify_webhook_signature(
     content = f"{webhook_id}.{timestamp}.".encode() + body
     entries = signatures.split()
     if not any(_matches(entry, content, key) for entry in entries for key in keys):
-        raise SignatureError("no valid webhook signature")
+        raise SignatureError("no valid webhook signature: no pinned key signed this exact body")
     return webhook_id
 
 

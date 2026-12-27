@@ -58,6 +58,18 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
   | `topup_client.api.*`, `topup_client.Client` | gone: use `PhalaPay` |
   | `topup-sdk`, `python -m topup_sdk` | `phala-pay`, `python -m phala_pay` |
 
+- **Breaking:** `phala-pay send-test-event` is now `phala-pay trigger deposit.credited --quote qt_…
+  --forward-to URL --check`, and `phala-pay public-key` is gone: `keygen` prints the same.
+- **New:** `phala-pay listen --forward-to URL` forwards your account's test events to a server on
+  your machine, without a webhook endpoint or a tunnel. `phala-pay trigger` sends it a signed test
+  `deposit.credited`, `deposit.refunded` or `deposit.reversed` for a quote, without coins. Both work
+  in test mode only.
+- Errors name the cause: the missing variable and `phala-pay setup` (`from_env`), the invalid field
+  of the pins, and a chain with no pinned treasury, which used to look like an address mismatch.
+- Live pins that hold webhook key version 4294967295, the local test key of `listen` and `trigger`,
+  are refused.
+- **Fixed:** a field of the wrong type on an open quote or active deposit address raises
+  `ResponseValidationError` instead of a `TypeError` or `ValueError`.
 - **Breaking:** no client works without pins any more. `TopupClient` in test mode could trust the
   service's treasury with a warning, or skip the address check without a forwarder. The API key's
   checksum is always checked too.
@@ -71,6 +83,16 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
   attest them. Such a client refuses every webhook.
 - `pay.attestation.retrieve(nonce)` fetches attestation evidence and checks that it binds the nonce,
   account, mode, and webhook keys.
+
+### JS SDK (`@phala/pay-server`)
+
+- `pay.webhooks.constructEvent` says why it refused a delivery: missing headers, a body already
+  parsed, the timestamp, no pinned key signed this exact body, or another account or mode. It used to
+  say only "Webhook verification failed". The error is still `SignatureVerificationError` and never
+  holds the body, a key or a signature.
+- `PhalaPay.fromEnv` names the missing variable, `Invalid pins` the field, and a chain with no pinned
+  treasury is told from an address that pays another one.
+- Live pins that hold webhook key version 4294967295, the local test key of `phala-pay`, are refused.
 
 ## [0.16.0] - 2026-12-26
 
