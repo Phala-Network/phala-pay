@@ -18,6 +18,19 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
 
 - The local restore drill is now a Python package: run `make restore-drill` instead of
   `deploy/local/restore-drill.sh`, which is gone. It is a repository test tool, not part of the kit.
+- After a second restore check on the same volume, `/healthz` no longer shows the earlier check's
+  report while the new check runs, or if it dies: `restore_check` is `null` until it finishes.
+- Deploy's health check requires `200` from `/healthz`; it accepted a redirect.
+- `verify-ingress-evidence.sh` requires the ACME account and the certificate once each in the
+  evidence manifest. The certificate listed twice, without the account, passed.
+- The daily base backup is no longer skipped when its scheduled time passes while the backup job
+  checks the existing backups, or when that check fails then: it runs once the check succeeds.
+
+### Security
+
+- The deploy kit's pre-launch script no longer sets a root password or SSH keys in the CVM, from
+  `DSTACK_ROOT_PASSWORD`, `DSTACK_ROOT_PUBLIC_KEY`, `DSTACK_AUTHORIZED_KEYS` or the Phala Cloud
+  account's saved keys. The script is part of the attested app-compose, so its hash changes.
 
 ### Removed
 
@@ -34,22 +47,6 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
   granting it while your caller can still run v0.16.0 or earlier.
 - The debug-only `topup attest --dev`.
 
-### Fixed
-
-- After a second restore check on the same volume, `/healthz` no longer shows the earlier check's
-  report while the new check runs, or if it dies: `restore_check` is `null` until it finishes.
-- Deploy's health check requires `200` from `/healthz`; it accepted a redirect.
-- `verify-ingress-evidence.sh` requires the ACME account and the certificate once each in the
-  evidence manifest. The certificate listed twice, without the account, passed.
-- The daily base backup is no longer skipped when its scheduled time passes while the backup job
-  checks the existing backups, or when that check fails then: it runs once the check succeeds.
-
-### Security
-
-- The deploy kit's pre-launch script no longer sets a root password or SSH keys in the CVM, from
-  `DSTACK_ROOT_PASSWORD`, `DSTACK_ROOT_PUBLIC_KEY`, `DSTACK_AUTHORIZED_KEYS` or the Phala Cloud
-  account's saved keys. The script is part of the attested app-compose, so its hash changes.
-
 ### JS SDK (`@phala/pay`, `@phala/pay-react`, `@phala/pay-server`)
 
 - **Fixed:** `@phala/pay-react`'s `<Checkout>` and `<PaymentElement>` keep the wallet's button
@@ -59,9 +56,9 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
 - **Added:** `<DepositAddress>` takes `value` and `onOptionChange`, as `<PaymentElement>` does, so
   that your page and the component share one choice of token and network. Without them it works as
   before.
-- **Fixed:** `@phala/pay-server`'s `flushTransactions` refuses a `maxSalts` that is not a positive safe integer.
-  A fractional one could put more forwarders in a call than it allows, and zero, a negative one or
-  `NaN` failed with an unrelated error.
+- **Fixed:** `@phala/pay-server`'s `flushTransactions` refuses a `maxSalts` that is not a positive
+  safe integer. A fractional one could put more forwarders in a call than it allows, and zero, a
+  negative one or `NaN` failed with an unrelated error.
 
 ### Python SDK (`phala-pay`)
 
