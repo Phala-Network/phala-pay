@@ -55,6 +55,11 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
 
 - **Breaking:** `phala-pay send-test-event` is now `phala-pay trigger deposit.credited --quote qt_…
   --forward-to URL --check`, and `phala-pay public-key` is gone: `keygen` prints the same.
+- **New:** `phala-pay setup` takes a merchant from the operator's first key to an env file with
+  `PHALA_PAY_API_KEY` and `PHALA_PAY_PINS`. It replaces that key, verifies the service's attestation
+  with the dstack verifier the package now holds, sets what the account accepts, proves its
+  treasuries, and creates a restricted key. Run it again to finish a run that stopped. Live mode
+  never skips verification.
 - **New:** `phala-pay listen --forward-to URL` forwards your account's test events to a server on
   your machine, without a webhook endpoint or a tunnel. `phala-pay trigger` sends it a signed test
   `deposit.credited`, `deposit.refunded` or `deposit.reversed` for a quote, without coins. Both work

@@ -37,8 +37,8 @@ Sepolia's chain id (one-second blocks, `finalized` eight blocks behind), deploys
 factory and the sandbox test contracts, creates a throwaway admin key, renders and validates the
 route with a 45-second rate-lock window, and starts the service. It then plays operator and
 merchant: creates the sandbox account through `POST /v1/admin/accounts` (test mode only; the answer
-carries its first test key), proves the Anvil owner as its test-mode treasury (`set-treasury.sh`),
-and registers the reference product's webhook endpoint with that key. Last it runs the smoke check
+carries its first test key), sets it up with [`phala-pay setup`](../../sdk/python/README.md), whose
+treasury is the Anvil owner, and registers the reference product's webhook endpoint with the new key. Last it runs the smoke check
 `deploy/sandbox/smoke.py`, the reference product with one deposit driven through it, and then
 `scenarios/run.py`. They run in a pinned uv/Python 3.14 container on the compose network, where the service
 reaches the product endpoints as `http://product:8089`; this works even where a host firewall drops
