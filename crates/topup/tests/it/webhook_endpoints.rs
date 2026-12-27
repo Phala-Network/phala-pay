@@ -2,6 +2,7 @@
 //! against PostgreSQL. Delivery itself is tested in `outbox.rs`.
 
 use crate::support;
+use crate::support::sql;
 use std::sync::Arc;
 
 use anyhow::{Result, ensure};
@@ -13,8 +14,8 @@ use topup::api::{AppState, PublicOrigin, VerificationKey};
 use topup_adapters::attestation::DstackAttestor;
 use tower::ServiceExt;
 
+use crate::support::merchant_request;
 use crate::support::seed::{self, NewAccount};
-use crate::support::{TestDatabase, merchant_request};
 
 struct Harness {
     app: axum::Router,
@@ -456,9 +457,11 @@ async fn events_are_resent_and_endpoints_tested_through_the_api() -> Result<()> 
         );
         ensure!(tested.body["data"]["object"]["id"] == endpoint.as_str());
 
-        sqlx::query("UPDATE webhook_deliveries SET delivered_at = now()")
-            .execute(&context.app_pool)
-            .await?;
+        sql::execute(
+            &context.app_pool,
+            "UPDATE webhook_deliveries SET delivered_at = now()",
+        )
+        .await?;
         let resent = harness
             .post(
                 &format!("/v1/events/{event}/resend"),

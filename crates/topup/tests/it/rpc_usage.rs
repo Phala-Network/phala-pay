@@ -1,6 +1,7 @@
 //! Durable UTC-day RPC accounting and deposit observation-day regressions.
 
 use crate::support;
+use crate::support::sql;
 use anyhow::{Result, ensure};
 use chrono::NaiveDate;
 use topup::db::rpc_usage::{Recorder, snapshot};
@@ -62,9 +63,11 @@ async fn durable_packet_usage_counts_batch_members_retries_and_utc_days() -> Res
             "call path must not write DB"
         );
         // Failed background persistence retains every buffered call.
-        sqlx::query("REVOKE INSERT ON rpc_daily_usage FROM topup_app")
-            .execute(&context.owner_pool)
-            .await?;
+        sql::execute(
+            &context.owner_pool,
+            "REVOKE INSERT ON rpc_daily_usage FROM topup_app",
+        )
+        .await?;
         let failures = topup_adapters::chain::evm::metrics::rpc_accounting_failures();
         let cancellation = tokio_util::sync::CancellationToken::new();
         let worker = tokio::spawn({
@@ -79,9 +82,11 @@ async fn durable_packet_usage_counts_batch_members_retries_and_utc_days() -> Res
             }
         })
         .await;
-        sqlx::query("GRANT INSERT ON rpc_daily_usage TO topup_app")
-            .execute(&context.owner_pool)
-            .await?;
+        sql::execute(
+            &context.owner_pool,
+            "GRANT INSERT ON rpc_daily_usage TO topup_app",
+        )
+        .await?;
         cancellation.cancel();
         worker.await?; // The shutdown flush retries the failed snapshot.
         failed?;

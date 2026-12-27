@@ -1,5 +1,6 @@
 //! Merchant refunds (design D5): request, attach the merchant's transaction, verify at finality.
 
+use crate::support::sql;
 use std::collections::{BTreeMap, VecDeque};
 use std::str::FromStr;
 use std::sync::{Arc, Mutex};
@@ -39,9 +40,7 @@ use uuid::Uuid;
 
 use crate::support;
 use crate::support::seed::{self, FIXTURE_TREASURY, NewAccount, NewAddress, NewCustomer};
-use crate::support::{
-    TEST_ORIGIN, TestDatabase, merchant_request, public_key_base64, signed_request,
-};
+use crate::support::{TEST_ORIGIN, merchant_request, public_key_base64, signed_request};
 
 const ADMIN_KID: &str = "admin/v1";
 const REFUND_DESTINATION: &str = "0x4444444444444444444444444444444444444444";
@@ -657,10 +656,7 @@ async fn a_missing_bound_route_version_never_uses_the_current_refund_floor() -> 
         ensure!(status == StatusCode::INTERNAL_SERVER_ERROR, "{error}");
         ensure!(error["error"]["code"] == "internal_error", "{error}");
         ensure!(!error.to_string().contains("version 1"));
-        let refunds: i64 = sqlx::query_scalar("SELECT count(*) FROM refunds")
-            .fetch_one(pool)
-            .await?;
-        ensure!(refunds == 0);
+        ensure!(sql::count(pool, "SELECT count(*) FROM refunds").await? == 0);
         Ok(())
     })
     .await
@@ -1664,12 +1660,7 @@ async fn only_a_refundable_deposit_to_a_screened_destination_is_refunded() -> Re
             )
             .await?;
         ensure!(status == StatusCode::SERVICE_UNAVAILABLE);
-        ensure!(
-            sqlx::query_scalar::<_, i64>("SELECT count(*) FROM refunds")
-                .fetch_one(pool)
-                .await?
-                == 0
-        );
+        ensure!(sql::count(pool, "SELECT count(*) FROM refunds").await? == 0);
 
         // Not refundable: a deposit still in the pipeline, and sanctioned funds.
         let detected = seed_deposit(
@@ -1840,10 +1831,7 @@ async fn refund_idempotency_keys_replay_and_refuse_other_parameters() -> Result<
             .await?;
         ensure!(other.status() == StatusCode::BAD_REQUEST);
         ensure!(response_json(other).await?["error"]["type"] == "idempotency_error");
-        let count: i64 = sqlx::query_scalar("SELECT count(*) FROM refunds")
-            .fetch_one(&database.app_pool)
-            .await?;
-        ensure!(count == 1);
+        ensure!(sql::count(&database.app_pool, "SELECT count(*) FROM refunds").await? == 1);
         Ok(())
     })
     .await
@@ -2204,9 +2192,11 @@ async fn admin_nudge_reschedules_only_a_deposit_the_pump_claims() -> Result<()> 
         let detected = seed("nudge-detected", DepositState::Detected).await?;
         let credited = seed("nudge-credited", DepositState::Credited).await?;
         let rejected = seed_rejected_deposit(pool, product.id, "nudge-rejected", 100).await?;
-        sqlx::query("UPDATE deposits SET next_attempt_at = now() + interval '1 day'")
-            .execute(pool)
-            .await?;
+        sql::execute(
+            pool,
+            "UPDATE deposits SET next_attempt_at = now() + interval '1 day'",
+        )
+        .await?;
         let app = test_router(pool, &admin_key);
         let now = Utc::now().timestamp();
         let nudge = |path: String, created: i64| {

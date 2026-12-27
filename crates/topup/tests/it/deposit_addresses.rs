@@ -4,6 +4,7 @@
 //! own address; the address is the one the merchant recomputes; caps, the rotation limit, and
 //! tenancy hold; a deposit to one names it.
 
+use crate::support::sql;
 use std::sync::Arc;
 
 use alloy_primitives::{Address, B256, U256};
@@ -47,7 +48,7 @@ async fn one_address_for_every_asset_and_chain_is_idempotent_per_customer_and_mo
                 "SELECT created_block,dual_covered_through,backfilled,backfilled_through FROM addresses ORDER BY chain_id",
             ).fetch_all(pool).await?;
             ensure!(boundaries == [(101, Some(100), true, Some(100)), (101, Some(100), true, Some(100))], "{boundaries:?}");
-            ensure!(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM custody_opening_balances").fetch_one(pool).await? == 0,
+            ensure!(sql::count(pool, "SELECT count(*) FROM custody_opening_balances").await? == 0,
                 "quote path must not perform synchronous opening reads");
             ensure!(first["object"] == "deposit_address" && first["status"] == "active");
             ensure!(first["livemode"] == true && first["client_reference_id"] == "team-42");
@@ -116,9 +117,7 @@ async fn one_address_for_every_asset_and_chain_is_idempotent_per_customer_and_mo
             ensure!(status == StatusCode::BAD_REQUEST, "{body}");
             ensure!(body["error"]["param"] == "client_reference_id");
 
-            let count: i64 = sqlx::query_scalar("SELECT count(*) FROM deposit_addresses")
-                .fetch_one(pool)
-                .await?;
+            let count = sql::count(pool, "SELECT count(*) FROM deposit_addresses").await?;
             ensure!(count == 3);
             // One forwarder row per address and chain, in that chain's issued-address set.
             let owners: i64 = sqlx::query_scalar(

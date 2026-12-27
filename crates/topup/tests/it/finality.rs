@@ -1,6 +1,7 @@
 //! The finality watch on PostgreSQL with scripted providers: a backlog of deposits it keeps
 //! waiting on never starves a later one.
 
+use crate::support::sql;
 use std::collections::BTreeSet;
 use std::io::{self, Write};
 use std::sync::{Arc, Mutex};
@@ -253,9 +254,11 @@ async fn deposits_the_watch_keeps_waiting_on_do_not_starve_later_ones() -> Resul
         // The deposits it keeps waiting on have their own recheck time: an immediate pass
         // reads nothing, and a pass after it reads them all again.
         ensure!(watch.watch_once(CHAIN_ID).await?.watched == 0);
-        sqlx::query("UPDATE deposits SET finality_check_at = now() - interval '1 second'")
-            .execute(pool)
-            .await?;
+        sql::execute(
+            pool,
+            "UPDATE deposits SET finality_check_at = now() - interval '1 second'",
+        )
+        .await?;
         ensure!(watch.watch_once(CHAIN_ID).await?.watched == stuck + 1);
         Ok(())
     })

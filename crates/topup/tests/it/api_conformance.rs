@@ -25,7 +25,7 @@ use uuid::Uuid;
 use crate::support;
 use crate::support::seed::{self, NewAccount, NewAddress, NewCustomer};
 use crate::support::{
-    ManualClock, TEST_ORIGIN, TestDatabase, merchant_request, public_key_base64, signed_request,
+    ManualClock, TEST_ORIGIN, merchant_request, public_key_base64, signed_request,
 };
 
 const ADMIN_KID: &str = "admin/v1";

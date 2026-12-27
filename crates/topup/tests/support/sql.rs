@@ -1,40 +1,19 @@
-//! One-line statements for the rows a test arranges or inspects itself. A failing statement names
-//! the test's line. Statements with several parameters use `sqlx` directly.
+//! Statements without parameters, for the rows a test arranges or inspects itself. A failing one
+//! names the test's line. Statements with parameters use `sqlx`.
 
 use std::panic::Location;
 
 use anyhow::{Context as _, Result};
-use sqlx::postgres::Postgres;
-use sqlx::{Decode, Encode, PgPool, Type};
+use sqlx::{Decode, PgPool, Postgres, Type};
 
-/// Runs `statement`; returns the number of rows it changed.
+/// Runs `statement`.
 #[track_caller]
-pub fn execute(pool: &PgPool, statement: &'static str) -> impl Future<Output = Result<u64>> {
+pub fn execute(pool: &PgPool, statement: &'static str) -> impl Future<Output = Result<()>> {
     let at = Location::caller();
     async move {
         let done = sqlx::query(statement).execute(pool).await;
-        Ok(done
-            .with_context(|| format!("statement at {at}"))?
-            .rows_affected())
-    }
-}
-
-/// Runs `statement`, whose `$1` is `parameter`; returns the number of rows it changed.
-#[track_caller]
-pub fn execute_with<'q, P>(
-    pool: &'q PgPool,
-    statement: &'static str,
-    parameter: P,
-) -> impl Future<Output = Result<u64>>
-where
-    P: Encode<'q, Postgres> + Type<Postgres> + 'q,
-{
-    let at = Location::caller();
-    async move {
-        let done = sqlx::query(statement).bind(parameter).execute(pool).await;
-        Ok(done
-            .with_context(|| format!("statement at {at}"))?
-            .rows_affected())
+        done.with_context(|| format!("statement at {at}"))?;
+        Ok(())
     }
 }
 
@@ -51,20 +30,11 @@ where
     }
 }
 
-/// The one value `query`, whose `$1` is `parameter`, selects.
+/// The number `query` counts.
 #[track_caller]
-pub fn value_with<'q, T, P>(
+pub fn count<'q>(
     pool: &'q PgPool,
     query: &'static str,
-    parameter: P,
-) -> impl Future<Output = Result<T>>
-where
-    T: for<'r> Decode<'r, Postgres> + Type<Postgres> + Send + Unpin + 'q,
-    P: Encode<'q, Postgres> + Type<Postgres> + 'q,
-{
-    let at = Location::caller();
-    async move {
-        let value = sqlx::query_scalar(query).bind(parameter).fetch_one(pool);
-        value.await.with_context(|| format!("query at {at}"))
-    }
+) -> impl Future<Output = Result<i64>> + use<'q> {
+    value(pool, query)
 }

@@ -3,6 +3,7 @@
 //! known `(address, treasury)` pairs, and reconciliation per forwarder freezes a chain whose
 //! ledger disagrees with it.
 
+use crate::support::sql;
 use std::collections::BTreeMap;
 use std::str::FromStr;
 use std::sync::Arc;
@@ -308,9 +309,7 @@ async fn a_forwarder_mismatch_freezes_crediting_on_the_chain() -> Result<()> {
         chain.scan().await?;
         let first_deposit = chain.deposit_of(&first).await?;
         let second_deposit = chain.deposit_of(&second).await?;
-        sqlx::query("UPDATE deposits SET final_at = now()")
-            .execute(chain.pool())
-            .await?;
+        sql::execute(chain.pool(), "UPDATE deposits SET final_at = now()").await?;
         ensure!(
             chain
                 .reconciler()
@@ -332,9 +331,7 @@ async fn a_forwarder_mismatch_freezes_crediting_on_the_chain() -> Result<()> {
         ensure!(chain_is_blocked(chain.pool(), CHAIN_ID).await?);
 
         // Crediting stops: the pump runs no step for the chain's deposits...
-        sqlx::query("UPDATE deposits SET state='confirmed'")
-            .execute(chain.pool())
-            .await?;
+        sql::execute(chain.pool(), "UPDATE deposits SET state='confirmed'").await?;
         let calls = Arc::new(AtomicUsize::new(0));
         let step = || Box::new(CountingStep(Arc::clone(&calls))) as Box<dyn Step>;
         let pump = Pump::new(

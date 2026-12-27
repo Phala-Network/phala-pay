@@ -1,5 +1,6 @@
 //! Stripe-style `metadata` on quotes, deposits, and refunds, through the API and PostgreSQL.
 
+use crate::support::sql;
 use std::sync::Arc;
 
 use alloy_primitives::{Address, B256, U256};
@@ -24,9 +25,7 @@ use uuid::Uuid;
 
 use crate::support;
 use crate::support::seed::{self, NewAccount};
-use crate::support::{
-    TEST_ORIGIN, TestDatabase, merchant_request, merchant_request_with_key, public_key_base64,
-};
+use crate::support::{TEST_ORIGIN, merchant_request, merchant_request_with_key, public_key_base64};
 
 struct FixedQuote;
 
@@ -160,9 +159,7 @@ async fn metadata_is_set_merged_unset_and_copied_from_deposit_address() -> Resul
                 .await?;
             ensure_invalid(status, &answer, &param)?;
         }
-        let quotes: i64 = sqlx::query_scalar("SELECT count(*) FROM quotes")
-            .fetch_one(pool)
-            .await?;
+        let quotes = sql::count(pool, "SELECT count(*) FROM quotes").await?;
         ensure!(quotes == 0);
 
         // Set on create; a key whose value is empty is not stored.

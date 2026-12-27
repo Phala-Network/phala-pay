@@ -1,5 +1,6 @@
 //! PostgreSQL integration coverage for the C5 screen step.
 
+use crate::support::sql;
 use std::sync::Arc;
 use std::time::Duration as StdDuration;
 
@@ -174,9 +175,7 @@ async fn credit_past_the_unfinalized_cap_waits_for_finality() -> Result<()> {
             .await?;
         let first = insert_confirmed(pool, seed, 1, Address::repeat_byte(0x11), 123).await?;
         let second = insert_confirmed(pool, seed, 2, Address::repeat_byte(0x12), 123).await?;
-        sqlx::query("UPDATE deposits SET final_at = NULL")
-            .execute(pool)
-            .await?;
+        sql::execute(pool, "UPDATE deposits SET final_at = NULL").await?;
         let step = mock_screen_step(pool, Address::repeat_byte(0x22))?;
         let state = |id| async move {
             Ok::<_, anyhow::Error>(db::get_deposit(pool, id).await?.context("deposit")?.state)
@@ -206,9 +205,11 @@ async fn credit_past_the_unfinalized_cap_waits_for_finality() -> Result<()> {
             .bind(paused)
             .execute(pool)
             .await?;
-            sqlx::query("UPDATE deposits SET next_attempt_at = now() - interval '1 hour'")
-                .execute(pool)
-                .await?;
+            sql::execute(
+                pool,
+                "UPDATE deposits SET next_attempt_at = now() - interval '1 hour'",
+            )
+            .await?;
             anyhow::Ok(())
         };
         set_paused("{merchant}").await?;

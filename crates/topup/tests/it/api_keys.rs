@@ -1,6 +1,7 @@
 //! Operator onboarding, API keys, idempotent POSTs, and rate limits (design D7, D8, D12, §12,
 //! §13), in process against PostgreSQL.
 
+use crate::support::sql;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::Duration;
@@ -22,7 +23,7 @@ use uuid::Uuid;
 use crate::support;
 use crate::support::seed::{self, NewAccount};
 use crate::support::{
-    ManualClock, TEST_ORIGIN, TestDatabase, merchant_request, public_key_base64, signed_request,
+    ManualClock, TEST_ORIGIN, merchant_request, public_key_base64, signed_request,
 };
 
 const ADMIN_KID: &str = "admin/v1";
@@ -1085,9 +1086,7 @@ async fn a_saved_result_commits_with_the_changes_it_reports() -> Result<()> {
             count().await? == before,
             "nothing commits without its saved response"
         );
-        sqlx::query("DROP FUNCTION fail_save() CASCADE")
-            .execute(&database.owner_pool)
-            .await?;
+        sql::execute(&database.owner_pool, "DROP FUNCTION fail_save() CASCADE").await?;
         let in_use = create().await?;
         ensure!(in_use.status == StatusCode::CONFLICT, "{}", in_use.body);
         ensure!(count().await? == before);
@@ -1147,7 +1146,7 @@ async fn cancelled_idempotent_handler_rolls_back_and_can_be_retried() -> Result<
             loop {
                 let locked:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_locks WHERE locktype='advisory' AND objid=987654321 AND database=(SELECT oid FROM pg_database WHERE datname=current_database()))").fetch_one(&database.owner_pool).await?;
                 if !locked {break;}
-                sqlx::query("SELECT 1").execute(pool).await?;
+                sql::execute(pool, "SELECT 1").await?;
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
             anyhow::Ok(())
@@ -1156,7 +1155,7 @@ async fn cancelled_idempotent_handler_rolls_back_and_can_be_retried() -> Result<
         ensure!(after==before,"cancelled business write committed");
         let response:Option<Value>=sqlx::query_scalar("SELECT response FROM idempotency_keys WHERE account_id=$1 AND key='cancelled'").bind(account).fetch_one(pool).await?;
         ensure!(response.is_none(),"cancelled response committed");
-        sqlx::query("DROP FUNCTION pause_save() CASCADE").execute(&database.owner_pool).await?;
+        sql::execute(&database.owner_pool, "DROP FUNCTION pause_save() CASCADE").await?;
         sqlx::query("UPDATE idempotency_keys SET created_at=now()-interval '2 minutes' WHERE account_id=$1 AND key='cancelled'").bind(account).execute(pool).await?;
         let retried=harness.merchant(Method::POST,"/v1/api_keys",Some(&body),&key,Some("cancelled")).await?;
         ensure!(retried.status==StatusCode::OK,"{}",retried.body);

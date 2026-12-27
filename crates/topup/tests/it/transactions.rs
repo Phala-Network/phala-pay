@@ -1,10 +1,8 @@
 //! Hint endpoints and worker against independent typed RPC fixtures and isolated Postgres.
 
 use crate::support;
-use crate::support::{
-    TestDatabase,
-    seed::{self, NewAccount, NewAddress, NewCustomer},
-};
+use crate::support::seed::{self, NewAccount, NewAddress, NewCustomer};
+use crate::support::sql;
 use alloy_primitives::{Address, B256};
 use anyhow::{Context, Result, ensure};
 use axum::{
@@ -367,9 +365,7 @@ async fn wait_until(mut condition: impl AsyncFnMut() -> Result<bool>) -> Result<
     Ok(())
 }
 async fn deposits(pool: &sqlx::PgPool) -> Result<i64> {
-    Ok(sqlx::query_scalar("SELECT count(*) FROM deposits")
-        .fetch_one(pool)
-        .await?)
+    Ok(sql::value(pool, "SELECT count(*) FROM deposits").await?)
 }
 
 #[tokio::test]
@@ -420,10 +416,7 @@ async fn quote_check_is_object_authenticated_quiet_cors_bounded_and_read_only_sa
             "concurrent same-address checks were not coalesced"
         );
         ensure!(
-            sqlx::query_scalar::<_, i64>("SELECT count(*) FROM quote_checks")
-                .fetch_one(&db.app_pool)
-                .await?
-                == 0,
+            sql::count(&db.app_pool, "SELECT count(*) FROM quote_checks").await? == 0,
             "admission queue performed RPC work inline"
         );
         let response = h
@@ -522,9 +515,8 @@ async fn browser_hints_share_client_read_slots_and_touch_no_database_when_satura
 {
     support::with_database(async |db| {
         let h = harness(&db.app_pool, Rpc::new(), Rpc::new()).await?;
-        let account: Uuid = sqlx::query_scalar("SELECT account_id FROM quotes LIMIT 1")
-            .fetch_one(&db.app_pool)
-            .await?;
+        let account: Uuid =
+            sql::value(&db.app_pool, "SELECT account_id FROM quotes LIMIT 1").await?;
         seed::set_treasury(&db.app_pool, account, false, CHAIN, Address::repeat_byte(9)).await?;
         let response = h
             .app
@@ -692,8 +684,7 @@ async fn reversal_history_written_during_hint_rpc_never_reenters_as_fresh_eviden
             ensure!(history == after, "hint rewrote reversal history in {case}");
             ensure!(topup::db::claim_deposit(&db.app_pool, Uuid::new_v4()).await?.is_none());
             ensure!(disagreements(&h) == 0);
-            ensure!(sqlx::query_scalar::<_, bool>("SELECT through_block=0 FROM chain_coverage")
-                .fetch_one(&db.app_pool).await?);
+            ensure!(sql::value::<bool>(&db.app_pool, "SELECT through_block=0 FROM chain_coverage").await?);
             Ok(())
         }).await?;
     }
@@ -871,8 +862,7 @@ async fn pump_reuses_durable_hint_confirmation_but_falls_back_on_reorg_or_identi
             if change == "reorg" {
                 verify.block.lock().unwrap()["hash"] = json!(B256::repeat_byte(0xe9));
             } else if change == "identity" {
-                sqlx::query("UPDATE deposits SET amount_atomic=amount_atomic+1")
-                    .execute(&db.app_pool).await?;
+                sql::execute(&db.app_pool, "UPDATE deposits SET amount_atomic=amount_atomic+1").await?;
                 ensure!(sqlx::query_scalar::<_, bool>("SELECT hint_confirmation_evidence IS NULL FROM deposits")
                     .fetch_one(&db.app_pool).await?, "identity update retained stale hint evidence");
             }
@@ -980,9 +970,7 @@ async fn finalized_policy_hints_leave_finality_to_the_pumps_full_dual_path() -> 
             );
         }
         ensure!(
-            sqlx::query_scalar::<_, bool>("SELECT final_at IS NOT NULL FROM deposits")
-                .fetch_one(&db.app_pool)
-                .await?,
+            sql::value::<bool>(&db.app_pool, "SELECT final_at IS NOT NULL FROM deposits").await?,
             "normal dual Finalized confirmation did not persist finality"
         );
         Ok(())
@@ -1056,9 +1044,7 @@ async fn hints_ignore_transfers_before_created_block_and_include_the_boundary() 
             cancel.cancel();
             (&mut worker.0).await?;
             ensure!(disagreements(&h) == 0);
-            ensure!(sqlx::query_scalar::<_, bool>("SELECT through_block=0 FROM chain_coverage")
-                .fetch_one(&db.app_pool)
-                .await?);
+            ensure!(sql::value::<bool>(&db.app_pool, "SELECT through_block=0 FROM chain_coverage").await?);
             ensure!(markers == sqlx::query_as::<_, (Option<i64>, Option<i64>, bool)>(
                 "SELECT dual_covered_through,backfilled_through,backfilled FROM addresses",
             )
@@ -1114,7 +1100,7 @@ async fn unrelated_reverted_unsupported_and_disagreed_receipts_never_record_or_c
             tokio::time::sleep(Duration::from_millis(100)).await;
             cancel.cancel();
             ensure!(deposits(&db.app_pool).await? == 0, "case {case}");
-            ensure!(sqlx::query_scalar::<_, bool>("SELECT through_block=0 FROM chain_coverage").fetch_one(&db.app_pool).await?);
+            ensure!(sql::value::<bool>(&db.app_pool, "SELECT through_block=0 FROM chain_coverage").await?);
             ensure!(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM events WHERE type IN ('quote.canceled','quote.expired','deposit.rejected')").fetch_one(&db.app_pool).await? == 0);
             Ok(())
         }).await?;
@@ -1139,9 +1125,11 @@ async fn not_ready_parks_without_spending_daily_budget_then_resumes() -> Result<
         tokio::time::sleep(Duration::from_millis(100)).await;
         ensure!(h.queue.pending() == 1);
         ensure!(
-            sqlx::query_scalar::<_, i64>("SELECT count(*) FROM daily_budgets WHERE name='hints'")
-                .fetch_one(&db.app_pool)
-                .await?
+            sql::count(
+                &db.app_pool,
+                "SELECT count(*) FROM daily_budgets WHERE name='hints'"
+            )
+            .await?
                 == 0
         );
         ensure!(deposits(&db.app_pool).await? == 0);
@@ -1260,9 +1248,11 @@ async fn daily_budget_is_atomic_hard_counter_and_81st_task_per_utc_day_is_ignore
         tokio::time::sleep(Duration::from_millis(100)).await;
         ensure!(deposits(&db.app_pool).await? == 0);
         ensure!(
-            sqlx::query_scalar::<_, i32>("SELECT used FROM daily_budgets WHERE name='hints'")
-                .fetch_one(&db.app_pool)
-                .await?
+            sql::value::<i32>(
+                &db.app_pool,
+                "SELECT used FROM daily_budgets WHERE name='hints'"
+            )
+            .await?
                 == 80
         );
         cancel.cancel();
@@ -1309,9 +1299,8 @@ async fn deposit_address_requires_an_issued_chain_and_its_secret_or_write_permis
 {
     support::with_database(async |db| {
         let h = harness(&db.app_pool, Rpc::new(), Rpc::new()).await?;
-        let account: Uuid = sqlx::query_scalar("SELECT account_id FROM quotes LIMIT 1")
-            .fetch_one(&db.app_pool)
-            .await?;
+        let account: Uuid =
+            sql::value(&db.app_pool, "SELECT account_id FROM quotes LIMIT 1").await?;
         seed::set_treasury(&db.app_pool, account, false, CHAIN, Address::repeat_byte(9)).await?;
         let response = h
             .app
@@ -1386,8 +1375,8 @@ async fn one_transaction_can_pay_two_objects_and_each_task_gets_its_own_dedup_ke
             receipt["logs"].as_array_mut().unwrap().push(second);
         }
         let h = harness(&db.app_pool, read, verify).await?;
-        let customer_id: Uuid = sqlx::query_scalar("SELECT customer_id FROM quotes LIMIT 1").fetch_one(&db.app_pool).await?;
-        let route: String = sqlx::query_scalar("SELECT route FROM quotes LIMIT 1").fetch_one(&db.app_pool).await?;
+        let customer_id: Uuid = sql::value(&db.app_pool, "SELECT customer_id FROM quotes LIMIT 1").await?;
+        let route: String = sql::value(&db.app_pool, "SELECT route FROM quotes LIMIT 1").await?;
         let address = seed::insert_address(&db.app_pool, &NewAddress { id:Uuid::new_v4(), customer_id, chain_id:CHAIN, route, salt:B256::repeat_byte(8), address:recipient }).await?;
         let other = topup::ids::format(topup::ids::QUOTE, address.quote_id.unwrap());
         h.submit(&format!("/v1/quotes/{}/transactions", h.quote_id), Some(&h.key), json!({"transaction_hash":TX})).await?;
@@ -1682,9 +1671,7 @@ async fn independent_evidence_disagreement_at_depth_alerts_without_recording() -
         cancel.cancel();
         ensure!(deposits(&db.app_pool).await? == 0);
         ensure!(
-            sqlx::query_scalar::<_, bool>("SELECT through_block=0 FROM chain_coverage")
-                .fetch_one(&db.app_pool)
-                .await?
+            sql::value::<bool>(&db.app_pool, "SELECT through_block=0 FROM chain_coverage").await?
         );
         Ok(())
     })
@@ -1713,9 +1700,11 @@ async fn readiness_loss_after_dequeue_parks_then_resumes_without_spending_budget
         held.rollback().await?;
         wait_until(async || Ok(h.queue.pending() == 1)).await?;
         ensure!(
-            sqlx::query_scalar::<_, i64>("SELECT count(*) FROM daily_budgets WHERE name='hints'")
-                .fetch_one(&db.app_pool)
-                .await?
+            sql::count(
+                &db.app_pool,
+                "SELECT count(*) FROM daily_budgets WHERE name='hints'"
+            )
+            .await?
                 == 0
         );
         verify.failure.store(false, Ordering::SeqCst);
@@ -1747,9 +1736,11 @@ async fn frozen_chain_defers_before_claiming_budget_or_reading_rpc() -> Result<(
         cancel.cancel();
         ensure!(read.calls.load(Ordering::SeqCst) == 1 && verify.calls.load(Ordering::SeqCst) == 1);
         ensure!(
-            sqlx::query_scalar::<_, i64>("SELECT count(*) FROM daily_budgets WHERE name='hints'")
-                .fetch_one(&db.app_pool)
-                .await?
+            sql::count(
+                &db.app_pool,
+                "SELECT count(*) FROM daily_budgets WHERE name='hints'"
+            )
+            .await?
                 == 0
         );
         ensure!(deposits(&db.app_pool).await? == 0);
@@ -1853,7 +1844,7 @@ async fn late_payment_hint_records_a_positive_fact_without_reopening_or_preventi
             ensure!(topup::locks::expire_once(&db.app_pool, &h.routes).await? == 0, "hint cannot supply negative coverage");
             cover_past_now(&db.app_pool).await?;
             ensure!(topup::locks::expire_once(&db.app_pool, &h.routes).await? == u64::from(!already_expired));
-            ensure!(sqlx::query_scalar::<_, bool>("SELECT status='expired' FROM quotes").fetch_one(&db.app_pool).await?);
+            ensure!(sql::value::<bool>(&db.app_pool, "SELECT status='expired' FROM quotes").await?);
             Ok(())
         }).await?;
     }

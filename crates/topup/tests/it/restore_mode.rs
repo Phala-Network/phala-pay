@@ -4,6 +4,7 @@
 //! deliveries of events so none is sent again with another body and each delivered credit stands,
 //! and unfreezes once the chains are rescanned, audited.
 
+use crate::support::sql;
 use std::str::FromStr as _;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
@@ -166,9 +167,7 @@ impl Harness {
         .execute(&database.owner_pool)
         .await?;
         // The service's heartbeat: the restore point of the backups the tests restore.
-        sqlx::query("INSERT INTO heartbeat DEFAULT VALUES")
-            .execute(&pool)
-            .await?;
+        sql::execute(&pool, "INSERT INTO heartbeat DEFAULT VALUES").await?;
         Ok(Self {
             app: topup::api::router(state.clone()).0,
             read_only: topup::api::read_only_router(state, None),
@@ -277,9 +276,7 @@ impl Harness {
     async fn unfreeze(&self, restore: &restore_mode::Restore) -> Result<()> {
         self.scan_to(1_000, restore.detected_at + TimeDelta::seconds(1))
             .await?;
-        sqlx::query("UPDATE addresses SET backfilled = true")
-            .execute(&self.pool)
-            .await?;
+        sql::execute(&self.pool, "UPDATE addresses SET backfilled = true").await?;
         let unfrozen = self
             .admin(
                 Method::POST,
@@ -825,9 +822,7 @@ async fn a_new_timeline_freezes_the_service_once() -> Result<()> {
         ensure!(restore_mode::detect(&harness.pool).await?.is_none());
         ensure!(!restore_mode::is_frozen(&harness.pool).await?);
         harness.scan_to(40, Utc::now()).await?;
-        sqlx::query("INSERT INTO heartbeat DEFAULT VALUES")
-            .execute(&harness.pool)
-            .await?;
+        sql::execute(&harness.pool, "INSERT INTO heartbeat DEFAULT VALUES").await?;
 
         // A promotion out of archive recovery starts a newer timeline than the acknowledged
         // one; emulate it by acknowledging an older one.
@@ -836,9 +831,11 @@ async fn a_new_timeline_freezes_the_service_once() -> Result<()> {
         )
         .execute(&harness.owner)
         .await?;
-        sqlx::query("UPDATE restore_timeline SET timeline_id = 0")
-            .execute(&harness.owner)
-            .await?;
+        sql::execute(
+            &harness.owner,
+            "UPDATE restore_timeline SET timeline_id = 0",
+        )
+        .await?;
         let restore = restore_mode::detect(&harness.pool)
             .await?
             .context("a newer timeline freezes the service")?;
@@ -850,10 +847,7 @@ async fn a_new_timeline_freezes_the_service_once() -> Result<()> {
         ensure!(restore_mode::detect(&harness.pool).await? == Some(restore.clone()));
         // restore-check's marker keeps the one freeze too.
         ensure!(harness.restore().await?.id == restore.id);
-        let restores: i64 = sqlx::query_scalar("SELECT count(*) FROM restores")
-            .fetch_one(&harness.pool)
-            .await?;
-        ensure!(restores == 1);
+        ensure!(sql::count(&harness.pool, "SELECT count(*) FROM restores").await? == 1);
         Ok(())
     })
     .await
@@ -923,10 +917,7 @@ async fn frozen_merchant_requests_answer_service_restoring_and_admin_and_health_
             .await?;
         ensure!(malformed.status == StatusCode::UNAUTHORIZED);
         ensure!(malformed.body["error"]["code"] == "api_key_invalid");
-        let stored: i64 = sqlx::query_scalar("SELECT count(*) FROM idempotency_keys")
-            .fetch_one(&harness.pool)
-            .await?;
-        ensure!(stored == 0);
+        ensure!(sql::count(&harness.pool, "SELECT count(*) FROM idempotency_keys").await? == 0);
 
         // Reads too: the restored database may hold a key revoked after the restore point as
         // valid, so no key authenticates until the operator has revoked such keys again and
@@ -1373,9 +1364,8 @@ async fn a_deposit_address_given_out_after_the_restore_point_is_reissued_identic
             "{}",
             refused.body
         );
-        let versions: i64 = sqlx::query_scalar("SELECT max(version) FROM deposit_addresses")
-            .fetch_one(&harness.pool)
-            .await?;
+        let versions: i64 =
+            sql::value(&harness.pool, "SELECT max(version) FROM deposit_addresses").await?;
         ensure!(versions == 1);
         // A client secret the service did not issue for the id, or issued for it to another
         // account (another merchant's record of the id), is refused.
@@ -1654,9 +1644,8 @@ async fn a_version_far_past_the_latest_is_refused_and_reissued_in_steps() -> Res
                 "{}",
                 refused.body
             );
-            let versions: i64 = sqlx::query_scalar("SELECT count(*) FROM deposit_addresses")
-                .fetch_one(&harness.pool)
-                .await?;
+            let versions =
+                sql::count(&harness.pool, "SELECT count(*) FROM deposit_addresses").await?;
             ensure!(versions == 1, "{versions} versions");
         }
         // In steps of at most that many versions, the restore reaches it.
@@ -2980,9 +2969,7 @@ async fn a_restored_unverified_reversed_record_preserves_its_canonical_successor
             (restored.2.as_str(), restored.3.as_str()) == ("25000000", "2250"),
             "{restored:?}"
         );
-        let queued: i64 = sqlx::query_scalar("SELECT count(*) FROM webhook_deliveries")
-            .fetch_one(&harness.pool)
-            .await?;
+        let queued = sql::count(&harness.pool, "SELECT count(*) FROM webhook_deliveries").await?;
         ensure!(queued == 0, "{queued} deliveries queued");
         let status = harness
             .admin(Method::GET, "/v1/admin/restore", &Value::Null)
@@ -3705,9 +3692,7 @@ async fn a_reversed_deposit_is_restored_only_on_its_own_account_and_untaken_posi
             }
         };
         let deposits = |pool: PgPool| async move {
-            let count: i64 = sqlx::query_scalar("SELECT count(*) FROM deposits")
-                .fetch_one(&pool)
-                .await?;
+            let count = sql::count(&pool, "SELECT count(*) FROM deposits").await?;
             anyhow::Ok(count)
         };
 
@@ -4724,9 +4709,7 @@ async fn failed_critical_checks_block_unfreeze_and_override_is_explicit_and_audi
         harness
             .scan_to(1000, restore.detected_at + TimeDelta::seconds(1))
             .await?;
-        sqlx::query("UPDATE addresses SET backfilled = true")
-            .execute(&harness.pool)
-            .await?;
+        sql::execute(&harness.pool, "UPDATE addresses SET backfilled = true").await?;
         restore_mode::record_validation(
             &harness.owner,
             &restore,
@@ -4787,7 +4770,7 @@ async fn restore_clamps_open_quote_windows_to_the_last_heartbeat() -> Result<()>
             .bind(address.id).fetch_one(&harness.pool).await?;
         ensure!(Some(end)==restore.restore_point);
         sqlx::query("UPDATE restores SET unfrozen_at=now(),unfrozen_by='test',unfreeze_reason='test'").execute(&database.owner_pool).await?;
-        sqlx::query("DELETE FROM heartbeat").execute(&database.owner_pool).await?;
+        sql::execute(&database.owner_pool, "DELETE FROM heartbeat").await?;
         sqlx::query("UPDATE quotes SET expires_at=now()+interval '1 hour' WHERE address_id=$1")
             .bind(address.id).execute(&harness.pool).await?;
         restore_mode::freeze_after_restore(&database.owner_pool).await?;

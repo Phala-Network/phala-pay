@@ -1,5 +1,6 @@
 //! PostgreSQL integration tests for the C1 database boundary.
 
+use crate::support::sql;
 use std::collections::BTreeMap;
 use std::env;
 use std::process::Command;
@@ -119,9 +120,11 @@ async fn migrate_refuses_an_unfinished_cutover_before_applying_later_migrations(
     with_database(async |context| {
         let pool = &context.owner_pool;
         db::MIGRATOR.undo(pool, 20261024000000).await?;
-        sqlx::query("UPDATE payment_settings_cutover SET recording_resumed_at = NULL")
-            .execute(pool)
-            .await?;
+        sql::execute(
+            pool,
+            "UPDATE payment_settings_cutover SET recording_resumed_at = NULL",
+        )
+        .await?;
         let before: Value = sqlx::query_scalar(
             "SELECT jsonb_agg(to_jsonb(m) ORDER BY version) FROM _sqlx_migrations m",
         )

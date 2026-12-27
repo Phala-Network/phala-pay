@@ -2,6 +2,7 @@
 //! on Anvil, by a deployed EIP-1271 contract; refused proofs; the 48-hour time-lock of a live
 //! change, its cancellation, and the deposit address networks it moves; tenancy.
 
+use crate::support::sql;
 use std::collections::BTreeMap;
 use std::str::FromStr;
 use std::sync::Arc;
@@ -46,7 +47,7 @@ use crate::support::chain::{
 };
 use crate::support::seed::{self, NewAccount};
 use crate::support::{
-    TEST_ORIGIN, TestDatabase, merchant_request, public_key_base64, signed_request, with_database,
+    TEST_ORIGIN, merchant_request, public_key_base64, signed_request, with_database,
 };
 
 /// A second live chain (OP Mainnet) beside Ethereum's chain 1.
@@ -233,10 +234,7 @@ async fn a_sanctioned_treasury_is_refused() -> Result<()> {
         let (status, body) = fixture.prove(&fixture.live_key, 1, &signer).await?;
         ensure!(status == StatusCode::BAD_REQUEST, "{body}");
         ensure!(body["error"]["code"] == "treasury_sanctioned");
-        let count: i64 = sqlx::query_scalar("SELECT count(*) FROM treasuries")
-            .fetch_one(&fixture.pool)
-            .await?;
-        ensure!(count == 0);
+        ensure!(sql::count(&fixture.pool, "SELECT count(*) FROM treasuries").await? == 0);
         Ok(())
     })
     .await

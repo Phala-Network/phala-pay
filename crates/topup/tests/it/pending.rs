@@ -2,6 +2,7 @@
 //! head scan, reorg removal, the finalized hand-off, and the quote `payment` object. The head scan
 //! writes no events.
 
+use crate::support::sql;
 use std::str::FromStr;
 use std::sync::Arc;
 
@@ -441,12 +442,8 @@ struct Ledger {
 impl Ledger {
     async fn read(pool: &sqlx::PgPool) -> Result<Self> {
         Ok(Self {
-            deposits: sqlx::query_scalar("SELECT count(*) FROM deposits")
-                .fetch_one(pool)
-                .await?,
-            transitions: sqlx::query_scalar("SELECT count(*) FROM transitions")
-                .fetch_one(pool)
-                .await?,
+            deposits: sql::value(pool, "SELECT count(*) FROM deposits").await?,
+            transitions: sql::value(pool, "SELECT count(*) FROM transitions").await?,
             locks: sqlx::query_as(
                 "SELECT status, consumed_by, exposure_reserved FROM quotes ORDER BY id",
             )
@@ -572,15 +569,11 @@ impl Api {
 }
 
 async fn pending_rows(pool: &sqlx::PgPool) -> Result<i64> {
-    Ok(sqlx::query_scalar("SELECT count(*) FROM pending_transfers")
-        .fetch_one(pool)
-        .await?)
+    Ok(sql::value(pool, "SELECT count(*) FROM pending_transfers").await?)
 }
 
 async fn outbox_rows(pool: &sqlx::PgPool) -> Result<i64> {
-    Ok(sqlx::query_scalar("SELECT count(*) FROM events")
-        .fetch_one(pool)
-        .await?)
+    Ok(sql::value(pool, "SELECT count(*) FROM events").await?)
 }
 
 async fn pending_block_time(pool: &sqlx::PgPool, tx_hash: &str) -> Result<DateTime<Utc>> {

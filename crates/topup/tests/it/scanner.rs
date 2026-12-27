@@ -1,6 +1,7 @@
 //! R1–R5 and F1–F3: complete dual evidence and atomic per-address coverage.
 
 use crate::support;
+use crate::support::sql;
 use crate::support::{
     TestDatabase,
     seed::{self, NewAccount, NewAddress},
@@ -400,8 +401,7 @@ async fn custody_new_token_route_includes_transfers_recorded_before_route_activa
             ).bind(address.id).fetch_one(&d.app_pool).await?;
             ensure!(recorded == ("1000".into(),1));
             ensure!(*read.receipt_reads.lock().unwrap() == 0 && *verify.receipt_reads.lock().unwrap() == 0);
-            let deposits: i64 = sqlx::query_scalar("SELECT count(*) FROM deposits").fetch_one(&d.app_pool).await?;
-            ensure!(deposits == 0);
+            ensure!(sql::count(&d.app_pool, "SELECT count(*) FROM deposits").await? == 0);
             let mut later = route();
             later.route = "later-token".into();
             later.asset.contract = log.token;
@@ -566,16 +566,12 @@ async fn fast_ticks_spend_half_the_budget_and_leave_the_rest_to_minute_ticks() -
             round(FreshPace::Minute).await?,
             FreshQuoteRound::BudgetExhausted
         ));
-        let used: i32 = sqlx::query_scalar("SELECT used FROM daily_budgets")
-            .fetch_one(&d.app_pool)
-            .await?;
+        let used: i32 = sql::value(&d.app_pool, "SELECT used FROM daily_budgets").await?;
         ensure!(used == 5, "{used} claims for {}", fresh.id);
 
         // Half spent again. The regular round at 0 s serves that minute; the round started at
         // 15 s returns at 65 s, so its overdue tick runs the minute scan of 60 s.
-        sqlx::query("UPDATE daily_budgets SET used=2")
-            .execute(&d.app_pool)
-            .await?;
+        sql::execute(&d.app_pool, "UPDATE daily_budgets SET used=2").await?;
         let start = tokio::time::Instant::now();
         let mut next_minute = start;
         scanner::fresh_pace(&mut next_minute, start);
@@ -774,9 +770,11 @@ async fn hot_discovery_pages_are_bounded_and_a_failed_page_does_not_advance_the_
 -> Result<()> {
     with_database(async |d| {
         let cold = address(d, 100).await?;
-        sqlx::query("UPDATE quotes SET created_at=now()-interval '2 days'")
-            .execute(&d.app_pool)
-            .await?;
+        sql::execute(
+            &d.app_pool,
+            "UPDATE quotes SET created_at=now()-interval '2 days'",
+        )
+        .await?;
         let customer_id = sqlx::query_scalar("SELECT customer_id FROM quotes WHERE address_id=$1")
             .bind(cold.id)
             .fetch_one(&d.app_pool)
@@ -841,9 +839,7 @@ async fn hot_discovery_pages_are_bounded_and_a_failed_page_does_not_advance_the_
                 .is_err()
         );
         ensure!(db::get_confirmed_cursor(&d.app_pool, 1).await?.is_none());
-        let count: i64 = sqlx::query_scalar("SELECT count(*) FROM deposits")
-            .fetch_one(&d.app_pool)
-            .await?;
+        let count = sql::count(&d.app_pool, "SELECT count(*) FROM deposits").await?;
         ensure!(
             count == 1,
             "the completed page did not record its candidate"
@@ -870,10 +866,10 @@ async fn hot_discovery_pages_are_bounded_and_a_failed_page_does_not_advance_the_
             pending == 1,
             "hot discovery removed an unqueried cold pending view"
         );
-        let count: i64 = sqlx::query_scalar("SELECT count(*) FROM deposits")
-            .fetch_one(&d.app_pool)
-            .await?;
-        ensure!(count == 1, "retry duplicated the committed page candidate");
+        ensure!(
+            sql::count(&d.app_pool, "SELECT count(*) FROM deposits").await? == 1,
+            "retry duplicated the committed page candidate"
+        );
         Ok(())
     })
     .await
@@ -906,7 +902,7 @@ async fn forward_migration_repairs_existing_dual_cursors_and_n_minus_one_reissue
             .execute(&d.app_pool).await?;
         let read=Reader::new(4000);
         scanner::initialize_chain(&d.app_pool,1,&read,&read).await?;
-        sqlx::query("UPDATE chain_coverage SET through_block=4000 WHERE chain_id=1").execute(&d.app_pool).await?;
+        sql::execute(&d.app_pool, "UPDATE chain_coverage SET through_block=4000 WHERE chain_id=1").await?;
         sqlx::query("UPDATE addresses SET dual_covered_through=3009 WHERE id=$1").bind(address_id).execute(&d.app_pool).await?;
         sqlx::query("UPDATE cursors SET scanned_block=9999,scanned_block_time=to_timestamp(9999) WHERE chain_id=1").execute(&d.app_pool).await?;
         sqlx::query("INSERT INTO chain_coverage(chain_id,through_block,through_hash,through_time) VALUES(2,222,$1,$2)").bind(format!("{:#x}",hash(222))).bind(time(222)).execute(&d.app_pool).await?;
@@ -1274,7 +1270,7 @@ async fn coverage_requeries_fast_inserts_after_taking_the_chain_lock() -> Result
             tokio::time::timeout(std::time::Duration::from_secs(10),async {
                 loop {
                     let waiting:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_locks WHERE locktype='advisory' AND NOT granted AND database=(SELECT oid FROM pg_database WHERE datname=current_database()))").fetch_one(&d.owner_pool).await?;
-                    if waiting {break Ok::<_,sqlx::Error>(());}
+                    if waiting {break Ok::<_,anyhow::Error>(());}
                     tokio::task::yield_now().await;
                 }
             }).await??;
@@ -1361,9 +1357,7 @@ async fn reversal_during_coverage_rpc_discards_the_snapshot_without_reinserting(
             matches!(outcome, Err(scanner::ScannerError::SnapshotChanged)),
             "a reversal during RPC did not discard cached evidence"
         );
-        let records: i64 = sqlx::query_scalar("SELECT count(*) FROM deposits")
-            .fetch_one(&d.app_pool)
-            .await?;
+        let records = sql::count(&d.app_pool, "SELECT count(*) FROM deposits").await?;
         ensure!(
             records == 1,
             "cached evidence reinserted a reversed payment"
@@ -1396,10 +1390,10 @@ async fn reversal_during_coverage_rpc_discards_the_snapshot_without_reinserting(
             *read.receipt_reads.lock().unwrap() == 2 && *verify.receipt_reads.lock().unwrap() == 2,
             "the next round reused invalidated receipt evidence"
         );
-        let records: i64 = sqlx::query_scalar("SELECT count(*) FROM deposits")
-            .fetch_one(&d.app_pool)
-            .await?;
-        ensure!(records == 1, "fresh absence reinserted a reversed payment");
+        ensure!(
+            sql::count(&d.app_pool, "SELECT count(*) FROM deposits").await? == 1,
+            "fresh absence reinserted a reversed payment"
+        );
         ensure!(marker(d, address.id).await? == Some(200));
         Ok(())
     })
@@ -2089,10 +2083,7 @@ async fn request_error_or_evidence_disagreement_never_commits_coverage() -> Resu
                     == 99
             );
             ensure!(marker(d, address.id).await?.is_none());
-            let count: i64 = sqlx::query_scalar("SELECT count(*) FROM deposits")
-                .fetch_one(&d.app_pool)
-                .await?;
-            ensure!(count == 0);
+            ensure!(sql::count(&d.app_pool, "SELECT count(*) FROM deposits").await? == 0);
         }
         Ok(())
     })
@@ -2804,12 +2795,7 @@ async fn identical_dual_factory_logs_skip_receipts_and_disagreement_falls_back()
         scanner::coverage_once(&d.app_pool, &read, &verify, &chain()).await?;
         ensure!(*read.factory_reads.lock().unwrap() == 0);
         ensure!(*verify.factory_reads.lock().unwrap() == 0);
-        ensure!(
-            sqlx::query_scalar::<_, i64>("SELECT count(*) FROM flushed")
-                .fetch_one(&d.app_pool)
-                .await?
-                == 1
-        );
+        ensure!(sql::count(&d.app_pool, "SELECT count(*) FROM flushed").await? == 1);
         // A changed dual response must be reconciled by independent full receipts.
         sqlx::query("UPDATE addresses SET created_block=99 WHERE id=$1")
             .bind(address.id)
@@ -2909,9 +2895,7 @@ async fn with_database_counted(count: usize) -> Result<Option<(usize, std::time:
         let read = Reader::new(200);
         let verify = Reader::new(200);
         scanner::initialize_chain(&d.app_pool, 1, &read, &verify).await?;
-        sqlx::query("UPDATE addresses SET dual_covered_through=99")
-            .execute(&d.app_pool)
-            .await?;
+        sql::execute(&d.app_pool, "UPDATE addresses SET dual_covered_through=99").await?;
         let queries = support::queries::Queries::default();
         let start = std::time::Instant::now();
         let result = tokio::time::timeout(
@@ -2971,7 +2955,7 @@ async fn ignored_spam_is_aggregated_sampled_and_atomic_without_receipt_or_price_
         let mut later = route(); later.route="later-token".into();later.asset.contract=Address::repeat_byte(0x82);
         let later_chain=scanner::chain_routes(&RouteSet::new(vec![route(),later]).map_err(anyhow::Error::msg)?).remove(0);
         // Fast replay and a stale hint cannot promote finalized ignored amounts after a route/floor change.
-        sqlx::query("UPDATE cursors SET confirmed_block=100 WHERE chain_id=1").execute(&d.app_pool).await?;
+        sql::execute(&d.app_pool, "UPDATE cursors SET confirmed_block=100 WHERE chain_id=1").await?;
         ensure!(scanner::fast_once(&d.app_pool,&read,&later_chain,Default::default()).await?.inserted==0);
         let owner=db::list_scan_addresses(&d.app_pool,1).await?.remove(0);
         let mut candidate=read.logs[0].clone();
@@ -3008,7 +2992,7 @@ async fn ignored_spam_is_aggregated_sampled_and_atomic_without_receipt_or_price_
         sqlx::query("UPDATE ignored_transfer_samples SET created_at=now()-interval '31 days'")
             .execute(&d.owner_pool).await?;
         scanner::coverage_once(&d.app_pool,&read,&verify,&later_chain).await?;
-        let samples:i64=sqlx::query_scalar("SELECT count(*) FROM ignored_transfer_samples").fetch_one(&d.app_pool).await?;
+        let samples:i64=sql::value(&d.app_pool, "SELECT count(*) FROM ignored_transfer_samples").await?;
         ensure!(samples==0);
         ensure!(reconciler.check(topup::reconciler::CheckName::CustodyBalance).await?.is_empty());
         Ok(())
@@ -3028,10 +3012,9 @@ async fn ignored_logs_disagreement_commits_no_accounting_or_coverage() -> Result
             scanner::coverage_once(&d.app_pool, &read, &verify, &chain()).await,
             Err(scanner::ScannerError::Disagreement)
         ));
-        let count: i64 = sqlx::query_scalar("SELECT count(*) FROM ignored_transfer_totals")
-            .fetch_one(&d.app_pool)
-            .await?;
-        ensure!(count == 0);
+        ensure!(
+            sql::count(&d.app_pool, "SELECT count(*) FROM ignored_transfer_totals").await? == 0
+        );
         let through: Option<i64> =
             sqlx::query_scalar("SELECT dual_covered_through FROM addresses WHERE id=$1")
                 .bind(address.id)

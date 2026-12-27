@@ -1,5 +1,6 @@
 //! PostgreSQL-backed C10 rate-lock API and lifecycle tests.
 
+use crate::support::sql;
 use std::convert::Infallible;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -188,16 +189,20 @@ async fn a_failure_before_the_response_is_saved_creates_no_quote_and_is_replayed
             ))
         };
         // Rendering the response fails after the quote is inserted.
-        sqlx::query("REVOKE SELECT ON pending_transfers FROM topup_app")
-            .execute(&database.owner_pool)
-            .await?;
+        sql::execute(
+            &database.owner_pool,
+            "REVOKE SELECT ON pending_transfers FROM topup_app",
+        )
+        .await?;
         let failed = app.clone().oneshot(create()?).await?;
         ensure!(failed.status() == StatusCode::INTERNAL_SERVER_ERROR);
         ensure!(failed.headers().get("idempotent-replayed").is_none());
         ensure!(response_json(failed).await?["error"]["code"] == "internal_error");
-        sqlx::query("GRANT SELECT ON pending_transfers TO topup_app")
-            .execute(&database.owner_pool)
-            .await?;
+        sql::execute(
+            &database.owner_pool,
+            "GRANT SELECT ON pending_transfers TO topup_app",
+        )
+        .await?;
         let retried = app.clone().oneshot(create()?).await?;
         ensure!(retried.status() == StatusCode::INTERNAL_SERVER_ERROR);
         ensure!(retried.headers()["idempotent-replayed"] == "true");
@@ -509,9 +514,11 @@ async fn a_transaction_rolled_back_by_a_conflict_is_an_unsaved_503() -> Result<(
             );
             ensure!(refused.headers().contains_key("retry-after"), "{code}");
             ensure!(response_json(refused).await?["error"]["code"] == "unavailable");
-            sqlx::query("DROP TRIGGER conflict_quote_insert ON quotes")
-                .execute(&database.owner_pool)
-                .await?;
+            sql::execute(
+                &database.owner_pool,
+                "DROP TRIGGER conflict_quote_insert ON quotes",
+            )
+            .await?;
             let saved: i64 =
                 sqlx::query_scalar("SELECT count(*) FROM idempotency_keys WHERE key = 'slow'")
                     .fetch_one(&database.app_pool)
@@ -746,10 +753,7 @@ async fn quotes_api_is_idempotent_rate_limited_paused_tenant_safe_and_emits_eip6
             )
             .await?;
         ensure!(unsigned.status() == StatusCode::UNAUTHORIZED);
-        let lock_count: i64 = sqlx::query_scalar("SELECT count(*) FROM quotes")
-            .fetch_one(&database.app_pool)
-            .await?;
-        ensure!(lock_count == 1);
+        ensure!(sql::count(&database.app_pool, "SELECT count(*) FROM quotes").await? == 1);
 
         let mismatched = app
             .clone()

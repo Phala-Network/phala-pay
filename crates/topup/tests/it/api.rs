@@ -1,5 +1,6 @@
 //! In-process C9 API tests backed by PostgreSQL.
 
+use crate::support::sql;
 use std::str::FromStr;
 use std::sync::Arc;
 
@@ -28,8 +29,8 @@ use uuid::Uuid;
 use crate::support;
 use crate::support::seed::{self, NewAccount, NewAddress, NewCustomer};
 use crate::support::{
-    SignatureOptions, SignatureParameter, TEST_ORIGIN, TestDatabase, merchant_request,
-    public_key_base64, signed_request, signed_request_with_options,
+    SignatureOptions, SignatureParameter, TEST_ORIGIN, merchant_request, public_key_base64,
+    signed_request, signed_request_with_options,
 };
 
 const ADMIN_KID: &str = "admin/v1";
@@ -524,9 +525,7 @@ async fn a_signature_that_expires_while_its_body_arrives_is_refused() -> Result<
             ensure!(response.status() == StatusCode::UNAUTHORIZED);
             ensure!(response_json(response).await?["error"]["code"] != "signature_replayed");
         }
-        let seen: i64 = sqlx::query_scalar("SELECT count(*) FROM seen_signatures")
-            .fetch_one(&database.app_pool)
-            .await?;
+        let seen = sql::count(&database.app_pool, "SELECT count(*) FROM seen_signatures").await?;
         ensure!(seen == 1, "{seen}");
         Ok(())
     })
@@ -975,13 +974,7 @@ async fn every_merchant_endpoint_is_404_across_accounts_and_modes() -> Result<()
             );
         }
         // Nothing was written for the other tenants: the owner's objects are untouched.
-        let refunds: i64 = sqlx::query_scalar("SELECT count(*) FROM refunds")
-            .fetch_one(pool)
-            .await?;
-        ensure!(
-            refunds == 3,
-            "only the owner's own request created a refund"
-        );
+        ensure!(sql::count(pool, "SELECT count(*) FROM refunds").await? == 3, "only the owner's own request created a refund");
         Ok(())
     }).await
 }
@@ -1040,10 +1033,7 @@ async fn read_only_router_refuses_writes_and_reports_the_restore_check() -> Resu
         ensure!(response.headers().contains_key("retry-after"));
         let body: Value = serde_json::from_slice(&to_bytes(response.into_body(), 4096).await?)?;
         ensure!(body["error"]["code"] == "service_restoring", "{body}");
-        let accounts: i64 = sqlx::query_scalar("SELECT count(*) FROM accounts")
-            .fetch_one(&database.app_pool)
-            .await?;
-        ensure!(accounts == 0);
+        ensure!(sql::count(&database.app_pool, "SELECT count(*) FROM accounts").await? == 0);
         Ok(())
     })
     .await;

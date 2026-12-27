@@ -1,6 +1,7 @@
 //! PostgreSQL and reference-receiver tests for Standard Webhooks delivery.
 
 use crate::support;
+use crate::support::sql;
 use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -34,7 +35,6 @@ use topup_core::{
 };
 use uuid::Uuid;
 
-use crate::support::TestDatabase;
 use crate::support::seed::{self, NewAccount, NewAddress, NewCustomer};
 
 const TIMESTAMP_TOLERANCE_SECONDS: i64 = 5 * 60;
@@ -1082,9 +1082,7 @@ async fn a_rolled_key_signs_beside_the_new_one_until_its_overlap_ends() -> Resul
                 == [2, 1]
         );
         // The roll's own `account.updated` is not about this test.
-        sqlx::query("DELETE FROM webhook_deliveries")
-            .execute(&context.app_pool)
-            .await?;
+        sql::execute(&context.app_pool, "DELETE FROM webhook_deliveries").await?;
         let during = Uuid::new_v4();
         seed_account_event(&context.app_pool, account, during).await?;
 

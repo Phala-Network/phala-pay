@@ -1,5 +1,6 @@
 //! PostgreSQL-backed reconciliation checks, repairs, freezes, and cancellation behavior.
 
+use crate::support::sql;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -27,7 +28,6 @@ use topup_core::route::RouteFile;
 use uuid::Uuid;
 
 use crate::support;
-use crate::support::TestDatabase;
 use crate::support::seed::{self, NewAccount, NewAddress, NewCustomer};
 
 const CHAIN_ID: u64 = 31_337;
@@ -1033,9 +1033,7 @@ async fn only_chain_checks_freeze_and_findings_are_idempotent() -> Result<()> {
 
         // Lifting is manual: a lifted block whose mismatch still reproduces is written again by
         // the next round.
-        sqlx::query("DELETE FROM reconciliation_blocks")
-            .execute(&pool)
-            .await?;
+        sql::execute(&pool, "DELETE FROM reconciliation_blocks").await?;
         let _ = reconciler.run_once().await?;
         let scopes: Vec<String> =
             sqlx::query_scalar("SELECT scope FROM reconciliation_blocks ORDER BY scope")
@@ -1657,8 +1655,8 @@ async fn scale_rounds_are_bounded_and_eventually_cover_old_addresses_and_deposit
                 .bind(start).bind(end).bind(original).execute(&pool).await?;
         }
         sqlx::query("UPDATE addresses SET backfilled=true WHERE id=$1").bind(seed.address_id).execute(&pool).await?;
-        sqlx::query("ANALYZE addresses").execute(&database.owner_pool).await?;
-        sqlx::query("ANALYZE deposits").execute(&database.owner_pool).await?;
+        sql::execute(&database.owner_pool, "ANALYZE addresses").await?;
+        sql::execute(&database.owner_pool, "ANALYZE deposits").await?;
         let before=std::time::Instant::now();
         let all=db::list_scan_addresses(&pool,CHAIN_ID).await?;
         let old_time=before.elapsed();

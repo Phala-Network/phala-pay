@@ -1,5 +1,6 @@
 //! PostgreSQL integration tests for concurrent deposit pumps.
 
+use crate::support::sql;
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicU64, Ordering},
@@ -994,8 +995,7 @@ async fn pump_and_coverage_take_chain_lock_before_deposit_rows() -> Result<()> {
         let id = insert_deposit(&d.app_pool, seed, 80).await?;
         let pump_pool = sqlx::postgres::PgPoolOptions::new().max_connections(1)
             .connect(&d.app_url).await?;
-        let pump_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
-            .fetch_one(&pump_pool).await?;
+        let pump_pid: i32 = sql::value(&pump_pool, "SELECT pg_backend_pid()").await?;
         let control = Arc::new(StepControl::default());
         let pump = Pump::new(pump_pool.clone(), Arc::new(RouteSet::default()),
             Arc::new(StepSet::new(Box::new(BlockingStep {
