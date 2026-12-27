@@ -18,7 +18,7 @@ import {
   type Hash,
 } from "viem";
 import { baseSepolia, sepolia } from "viem/chains";
-import type { CreatedQuote, Timeline } from "../src/api.js";
+import type { CreatedQuote, DepositAddressResponse, Timeline } from "../src/api.js";
 import { DOCS, docPath } from "../src/content/docs.js";
 import { tokens } from "../src/format.js";
 import { EXPIRED_QUOTE_INTERVAL_MS, QUERY_RETRY_LIMIT, TIMELINE_ACTIVE_INTERVAL_MS, TIMELINE_INTERVAL_MS } from "../src/polling.js";
@@ -925,7 +925,7 @@ function depositTimeline(status: "reversed" | "rejected", events: Timeline["even
   return {
     kind: "quote", quote: null, sent: null, refunds: [], ledger: null, events, api: [],
     deposit: {
-      id: `dep_${"1".repeat(32)}`, status, final: false, swept: false,
+      id: `dep_${"1".repeat(32)}`, status, final: !reversed, swept: false,
       amount: reversed ? 2000 : null, amount_atomic: (80n * 10n ** 18n).toString(),
       chain_id: sepolia.id, asset: "pha", exchange_rate: reversed ? "0.25" : null,
       price_source: reversed ? "quote" : null,
@@ -937,15 +937,17 @@ function depositTimeline(status: "reversed" | "rejected", events: Timeline["even
   };
 }
 
-const REVERSED_EVENT = { id: `evt_${"1".repeat(32)}`, type: "deposit.reversed", received_at: 1, verified: true, data: {} };
+function depositEvent(status: "reversed" | "rejected" | "refunded", object: Record<string, unknown> = {}): Timeline["events"][number] {
+  return { id: `evt_${"1".repeat(32)}`, type: `deposit.${status}`, received_at: 1, verified: true, data: { object } };
+}
 
 for (const status of ["reversed", "rejected"] as const) {
-  test(`a ${status} deposit ${status === "reversed" ? "stops" : "continues"} timeline polling`, async ({ page }) => {
+  test(`a ${status} deposit ${status === "reversed" ? "stops timeline polling" : "keeps polling until its webhook arrives"}`, async ({ page }) => {
+    let delivered = status === "reversed";
     await page.clock.install();
     await page.route("**/api/quotes/*", async (route) => {
       await route.fulfill({
-        // The reversal's webhook has reached the product: nothing is left to follow.
-        json: depositTimeline(status, status === "reversed" ? [REVERSED_EVENT] : []),
+        json: depositTimeline(status, delivered ? [depositEvent(status)] : []),
         headers: { "access-control-allow-origin": new URL(env("SITE_URL")).origin, "access-control-allow-credentials": "true" },
       });
     });
@@ -955,13 +957,17 @@ for (const status of ["reversed", "rejected"] as const) {
     await expect(page.getByRole("list", { name: "Payment timeline" })).toBeVisible();
     await expect(product.getByRole("tab", { name: "QR code", exact: true })).toBeVisible();
     expect(await refetchTimeline(page)).toBe(200);
-    if (status === "reversed") {
-      await expectNoTimelineRequests(page, 3 * TIMELINE_INTERVAL_MS);
-    } else {
+    if (!delivered) {
+      const waiting = waitForTimelineStatus(page);
+      await page.clock.runFor(TIMELINE_INTERVAL_MS);
+      expect(await waiting).toBe(200);
+      delivered = true;
       const update = waitForTimelineStatus(page);
       await page.clock.runFor(TIMELINE_INTERVAL_MS);
       expect(await update).toBe(200);
     }
+    // The webhook has reached the product: nothing is left to follow.
+    await expectNoTimelineRequests(page, 3 * TIMELINE_INTERVAL_MS);
   });
 }
 
@@ -970,7 +976,7 @@ test("a reversed deposit keeps polling while the reversal's webhook has not arri
   await page.clock.install();
   await page.route("**/api/quotes/*", async (route) => {
     await route.fulfill({
-      json: depositTimeline("reversed", delivered ? [REVERSED_EVENT] : []),
+      json: depositTimeline("reversed", delivered ? [depositEvent("reversed")] : []),
       headers: { "access-control-allow-origin": new URL(env("SITE_URL")).origin, "access-control-allow-credentials": "true" },
     });
   });
@@ -989,6 +995,121 @@ test("a reversed deposit keeps polling while the reversal's webhook has not arri
   await page.clock.runFor(TIMELINE_INTERVAL_MS);
   expect(await status).toBe(200);
   await expectNoTimelineRequests(page, 3 * TIMELINE_INTERVAL_MS);
+});
+
+/** PHA at $0.25, rounded down to whole cents as the service does. */
+const cents = (pha: string) => Math.floor(Number(pha) * 25);
+
+/** A swept 80 PHA deposit credited $20.00, with these refunds; the service has refunded `refunded` PHA of it. */
+function refundedTimeline(refunds: Timeline["refunds"], refunded: string, ledger: Timeline["ledger"] = null, events: Timeline["events"] = []): Timeline {
+  const { deposit, ...timeline } = depositTimeline("reversed", events);
+  if (deposit === null) throw new Error("the timeline has no deposit");
+  const share = { amount_refunded_atomic: parseEther(refunded).toString(), amount_refunded: cents(refunded) };
+  return {
+    ...timeline, refunds, ledger,
+    deposit: { ...deposit, ...share, status: "credited", final: true, swept: true, amount_reversed: 0 },
+    steps: [{ key: "webhook_received", state: "complete", at: 1, details: [] }],
+  };
+}
+
+function refundOf(index: number, status: Timeline["refunds"][number]["status"], amount: string): Timeline["refunds"][number] {
+  return {
+    id: `re_${String(index).padStart(32, "0")}`, status, amount_atomic: parseEther(amount).toString(),
+    destination_address: env("PAYER_ADDRESS"), treasury: env("TREASURY"), transaction_hash: null, receipt_log_index: null,
+    failure_reason: null, failure_explanation: null, created: 1, transfer: null,
+  };
+}
+
+// The second refund is less than a cent.
+for (const [amount, net] of [["20", "$15.00"], ["0.01", "$20.00"]] as const) {
+  test(`a swept payment keeps polling until the webhook of its ${amount} PHA refund arrives`, async ({ page }) => {
+    let refunded = "0";
+    let applied = "0";
+    await page.clock.install();
+    await page.route("**/api/quotes/*", async (route) => {
+      await route.fulfill({
+        json: refundedTimeline([refundOf(1, "succeeded", amount)], refunded, {
+          status: "credited", amount: 2000, amount_refunded: cents(refunded), amount_reversed: 0,
+          nets_to: 2000 - cents(refunded),
+          product: {
+            status: "accepted", reason: null, credit: 2000, net: 2000 - cents(applied), bonus: 0, adjustments: [],
+          },
+        }, applied === "0" ? [] : [depositEvent("refunded", { amount_refunded_atomic: parseEther(applied).toString() })]),
+        headers: { "access-control-allow-origin": new URL(env("SITE_URL")).origin, "access-control-allow-credentials": "true" },
+      });
+    });
+    await page.goto(new URL("#demo", env("SITE_URL")).href);
+    const product = page.getByRole("region", { name: "Customer view" });
+    await product.getByRole("button", { name: PAY }).click();
+    const scenes = page.getByRole("complementary", { name: "Your backend" });
+    await openTab(scenes, "Refunds");
+    await expect(scenes.getByTestId("console-net")).toContainText("$20.00");
+    await expect(product.getByRole("tab", { name: "QR code", exact: true })).toBeVisible();
+    expect(await refetchTimeline(page)).toBe(200);
+    const poll = async () => {
+      const status = waitForTimelineStatus(page);
+      await page.clock.runFor(TIMELINE_INTERVAL_MS);
+      expect(await status).toBe(200);
+    };
+    // The deposit was read just before its refund succeeded; then the product has not heard of it.
+    await poll();
+    refunded = amount;
+    await poll();
+    await expect(scenes.getByTestId("nets-to")).toHaveText(net);
+    applied = amount;
+    await poll();
+    await expect(scenes.getByTestId("console-net")).toContainText(net);
+    await expectNoTimelineRequests(page, 3 * TIMELINE_INTERVAL_MS);
+  });
+}
+
+test("a refund: at most what is not reserved, and a retry of a lost or refused answer", async ({ page }) => {
+  let refunds = [refundOf(1, "pending", "30"), refundOf(2, "succeeded", "20"), refundOf(3, "failed", "10"), refundOf(4, "canceled", "10")];
+  const headers = { "access-control-allow-origin": new URL(env("SITE_URL")).origin, "access-control-allow-credentials": "true" };
+  await page.route("**/api/quotes/*", (route) => route.fulfill({ json: refundedTimeline(refunds, "20"), headers }));
+  const keys: string[] = [];
+  await page.route("**/api/refunds", async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    keys.push((route.request().postDataJSON() as { idempotency_key: string }).idempotency_key);
+    // Lost, still running, refused, then declared.
+    if (keys.length === 1) return route.abort();
+    if (keys.length === 2) return route.fulfill({ status: 409, json: { code: "idempotency_key_in_use" }, headers });
+    if (keys.length === 3) return route.fulfill({ status: 400, json: { code: "amount_too_large" }, headers });
+    return route.fulfill({ json: { refund: refundOf(5, "pending", "25") }, headers });
+  });
+  await page.goto(new URL("#demo", env("SITE_URL")).href);
+  await page.getByRole("region", { name: "Customer view" }).getByRole("button", { name: PAY }).click();
+  const scenes = page.getByRole("complementary", { name: "Your backend" });
+  await openTab(scenes, "Refunds");
+  const form = scenes.getByRole("form", { name: "Declare a refund" });
+  const amount = form.getByLabel(/^Amount/);
+  const declare = form.getByRole("button", { name: "Declare refund" });
+  // 80 PHA less the 20 refunded and the 30 a pending refund reserves.
+  await expect(amount).toHaveAccessibleDescription(/^At most 30 PHA, to the payer's address/);
+  await amount.fill("31");
+  await declare.click();
+  await expect(form).toContainText("Enter at most 30 PHA.");
+  expect(keys).toHaveLength(0);
+  await amount.fill("25");
+  for (const answer of ["network error", "idempotency_key_in_use", "amount_too_large"]) {
+    await declare.click();
+    await expect(form).toContainText(`Could not declare the refund: ${answer}.`);
+  }
+  await declare.click();
+  await expect(amount).toHaveValue("");
+  await amount.fill("25");
+  await declare.click();
+  await expect(amount).toHaveValue("");
+  // One request until its outcome is known; a refused or declared refund ends it.
+  expect(keys).toHaveLength(5);
+  expect(keys[1]).toBe(keys[0]);
+  expect(keys[2]).toBe(keys[0]);
+  expect(new Set(keys).size).toBe(3);
+
+  // The timeline lists the newest 20 refunds: older ones may reserve more, so no maximum is named.
+  refunds = Array.from({ length: 20 }, (_, index) => refundOf(index + 1, "canceled", "20"));
+  expect(await refetchTimeline(page)).toBe(200);
+  await expect(amount).toHaveAccessibleDescription(/^To the payer's address/);
 });
 
 test("a quote: locked price, metadata, the merchant's sweep, and refunds that succeed, fail, or are canceled", async ({
@@ -1280,6 +1401,56 @@ test("fixed-address quotes credit once at lock, then spot, and a new quote close
   expect(previous.replaced_by).toBe(replacement.quote);
   expect(previous.expires_at).toBe(current.window_start);
 });
+
+for (const width of [390, 1440]) {
+  test(`the deposit address and the wallet form send the same token on the same network, at ${width}px`, async ({ page }) => {
+    // Sepolia's address takes USDT no more: the product still offers it.
+    await page.route("**/api/deposit_address", async (route) => {
+      const response = await route.fetch();
+      const body = await response.json() as DepositAddressResponse;
+      for (const network of body.deposit_address.networks) {
+        network.assets = network.assets.filter((each) => each.asset !== "usdt");
+      }
+      await route.fulfill({ response, json: body });
+    });
+    await mintUsdc(env("PAYER_ADDRESS"), parseUnits("25", 6), true);
+    await installWallet(page);
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(new URL("#demo", env("SITE_URL")).href);
+    const product = page.getByRole("region", { name: "Customer view" });
+    await page.getByRole("tab", { name: "Deposit address" }).click();
+    await expectChosen(product, "PHA · Sepolia");
+    await product.getByRole("button", { name: "Show my deposit address" }).click();
+    const form = product.getByRole("form", { name: "Pay to the deposit address from a browser wallet" });
+    const send = form.getByRole("button", { name: "Send" });
+    await expect(form).toContainText("(Test PHA)");
+    const qr = product.getByRole("img", { name: /^Deposit address for / });
+    await expect(qr).toHaveAccessibleName("Deposit address for PHA on Sepolia");
+
+    // Chosen in the address's own fields, the wallet form follows, and sends just that.
+    await chooseOption(product, "USDC · Base Sepolia");
+    await expect(qr).toHaveAccessibleName("Deposit address for USDC on Base Sepolia");
+    await expect(form).toContainText("(Test USDC)");
+    const onBase = { rpc: env("BASE_ANVIL_URL"), token: env("BASE_USDC_ADDRESS") };
+    const before = await tokenBalance(env("PAYER_ADDRESS"), onBase);
+    await form.getByLabel(/^Send from your browser wallet/).fill("25");
+    await send.click();
+    await expect(form.getByRole("link")).toHaveAttribute("href", /^https:\/\/sepolia\.basescan\.org\/tx\/0x/);
+    expect(before - await tokenBalance(env("PAYER_ADDRESS"), onBase)).toBe(parseUnits("25", 6));
+
+    // A token the address does not take, chosen for the other method: no address, nothing to send.
+    await product.getByRole("tab", { name: "Exact amount", exact: true }).click();
+    await chooseOption(product, "USDT · Sepolia");
+    await product.getByRole("tab", { name: "Deposit address", exact: true }).click();
+    await expect(form).toContainText("(Test USDT)");
+    await expect(send).toBeDisabled();
+    await expect(qr).toHaveCount(0);
+    await product.getByRole("combobox", { name: "Token", exact: true }).click();
+    await product.getByRole("listbox", { name: "Token", exact: true }).getByRole("option", { name: "PHA", exact: true }).click();
+    await expect(qr).toHaveAccessibleName("Deposit address for PHA on Sepolia");
+    await expect(send).toBeEnabled();
+  });
+}
 
 test("a deposit address: one verified address, any amount credited at spot, then reversed", async ({
   page,
