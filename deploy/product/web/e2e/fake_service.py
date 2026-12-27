@@ -55,8 +55,8 @@ import httpx
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
-from topup_sdk import attestation_report_data, credited_event_id, sign_webhook
-from topup_sdk.addresses import (
+from phala_pay import attestation_report_data, credited_event_id, sign_webhook
+from phala_pay.addresses import (
     deposit_address_salt,
     deposit_id,
     forwarder_address,

@@ -105,9 +105,9 @@ case "$1" in info | pull) ;; *) exit 1 ;; esac
 STUB
 cat >"$bin/uvx" <<'STUB'
 #!/usr/bin/env bash
-# uvx --from phala-pay==VERSION topup-sdk keygen --keyid ID --seed-out FILE: the release's own SDK.
+# uvx --from phala-pay==VERSION phala-pay keygen --keyid ID --seed-out FILE: the release's own SDK.
 echo "uvx $*" >>"$STUB_LOG"
-[[ "$*" == "--from $STUB_SDK topup-sdk keygen --keyid admin/v1 --seed-out "* ]] || exit 1
+[[ "$*" == "--from $STUB_SDK phala-pay keygen --keyid admin/v1 --seed-out "* ]] || exit 1
 (umask 077 && echo "seed-never-printed" >"${@: -1}")
 echo '{"keyid": "admin/v1", "public_key": "23Y9wEJMOTySGV3UXmcTFnQsbigA9/cYTvmqdQxzmdo="}'
 STUB

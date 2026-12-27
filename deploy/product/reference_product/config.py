@@ -11,8 +11,8 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from topup_sdk import TopupClient
-from topup_sdk.addresses import to_checksum_address
+from phala_pay import AddressPins, PhalaPay
+from phala_pay.addresses import to_checksum_address
 
 from .transport import DeadlineTransport
 
@@ -212,7 +212,7 @@ class ProductConfig:
         raise ValueError(f"chain {chain_id} is not configured")
 
     def treasuries(self) -> dict[int, str]:
-        """The treasury pin of every configured chain, as `TopupClient` takes them."""
+        """The treasury pin of every configured chain, as `AddressPins` takes them."""
         return {chain.chain_id: chain.treasury for chain in self.chains}
 
     def api_key(self) -> str:
@@ -234,15 +234,20 @@ class ProductConfig:
         timeout: float = 5,
         max_attempts: int = 1,
         request_deadline: float | None = None,
-    ) -> TopupClient:
+    ) -> PhalaPay:
         # Every open quote's and active deposit address's address is recomputed from the pins
-        # before it is used; a mismatch raises, as does a chain without a treasury pin.
-        return TopupClient(
-            self.service_url,
+        # before it is used; a mismatch raises, as does a chain without a treasury pin. The
+        # webhook keys are pinned apart from them (`webhook_keys`).
+        return PhalaPay(
             self.api_key(),
-            account=self.account,
-            forwarder=(self.factory, self.implementation),
-            treasuries=self.treasuries(),
+            pins=AddressPins(
+                self.service_url,
+                self.account,
+                self.livemode(),
+                self.factory,
+                self.implementation,
+                self.treasuries(),
+            ),
             timeout=timeout,
             max_attempts=max_attempts,
             request_deadline=request_deadline,

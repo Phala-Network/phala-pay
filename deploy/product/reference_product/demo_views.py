@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from topup_client.models import AttestationResponse, DepositAddress
+from phala_pay.models import AttestationResponse, DepositAddress
 
 from .ledger import ORDER_FLOW_CODE, DepositView, ProductLedger
 
@@ -166,7 +166,7 @@ def _ledger_lines(db: Any, account: str) -> list[dict[str, Any]]:
 
 def _attestation_view(evidence: AttestationResponse) -> dict[str, Any]:
     return {
-        # TopupClient.attestation raises unless report_data binds the fresh nonce, the account,
+        # `attestation.retrieve` raises unless report_data binds the fresh nonce, the account,
         # the mode, and the account's webhook keys.
         "binding_verified": True,
         "account": evidence.account,

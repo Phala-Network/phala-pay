@@ -646,8 +646,8 @@ echo "ok: POST /v1/payment_settings accepts the rehearsal route"
 nonce=$(python3 -c 'import secrets; print(secrets.token_hex(32))')
 attestation=$(product_python - "$nonce" "$account" <<'PY'
 import json, sys, httpx
-from topup_client.models import AttestationResponse
-from topup_sdk import verify_attestation_binding
+from phala_pay import verify_attestation_binding
+from phala_pay.models import AttestationResponse
 nonce, account = bytes.fromhex(sys.argv[1]), sys.argv[2]
 url = "http://topup:8080/v1/attestation"
 anonymous = httpx.get(url, params={"nonce": nonce.hex()}, timeout=30)
@@ -672,7 +672,7 @@ cli_attestation=$(dc exec -T topup topup attest --nonce "$nonce" --account "$acc
 echo "ok: topup attest reports the same webhook key and report_data"
 
 echo "== the reference-product CVM: rendered compose, unsealed env, public URL, then the sealed key"
-driver_key=$(product_python -m topup_sdk keygen --keyid driver/v1 --seed-out /opt/driver.seed)
+driver_key=$(product_python -m phala_pay keygen --keyid driver/v1 --seed-out /opt/driver.seed)
 # The product's staging environment, rendered as Deploy renders it (its public_url is the host of
 # its domain, as the policy requires). The CVM would read that config; here the rehearsal mounts
 # its own, the staging config with this network's chain, account, and compose-network URLs, named

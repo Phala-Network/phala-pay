@@ -22,7 +22,7 @@ import sys
 import tempfile
 from dataclasses import replace
 
-from topup_sdk import RequestSigner
+from phala_pay import RequestSigner
 
 from .config import DRIVER_KEYID, EVM_ADDRESS, ProductConfig
 from .driver import ProductApi, run_deposit

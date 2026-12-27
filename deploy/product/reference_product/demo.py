@@ -61,17 +61,17 @@ from urllib.parse import urlsplit
 import httpx
 from cachetools import TLRUCache
 
-from topup_client.models import DepositAddress, Payment
-from topup_sdk import (
+from phala_pay import (
     ApiError,
     AttestationError,
-    TopupClient,
+    PhalaPay,
     flush_transactions,
     forwarder_address,
     safe_batch,
 )
-from topup_sdk.addresses import same_address
-from topup_sdk.errors import ResponseValidationError, TransportError
+from phala_pay.addresses import same_address
+from phala_pay.errors import ResponseValidationError, TransportError
+from phala_pay.models import DepositAddress, Payment
 
 from .cache import CachedFailureError, SingleFlightTTL
 from .config import EVM_ADDRESS, ProductConfig
@@ -110,7 +110,7 @@ ATOMIC = re.compile(r"[1-9][0-9]{0,77}")
 PRESETS = [500, 2000, 5000]
 MIN_AMOUNT = 100
 MAX_AMOUNT = 100_000
-# The forwarders one flush call may name (topup_sdk.sweeps.MAX_SALTS_PER_FLUSH).
+# The forwarders one flush call may name (phala_pay.sweeps.MAX_SALTS_PER_FLUSH).
 MAX_SWEEP_FORWARDERS = 200
 SWEEPS_WAIT_SECONDS = 8
 SWEEP_GROUP_MAX_STALE_SECONDS = 600
@@ -178,7 +178,7 @@ class DemoConsole:
         )
         self._clock = clock
         self._monotonic = monotonic
-        self._clients: dict[str, TopupClient] = {}
+        self._clients: dict[str, PhalaPay] = {}
         self._lock = threading.Lock()
         self._new_accounts = RateLimiter(30, 60, clock)
         self._quotes_per_account = RateLimiter(3, 60, clock)
@@ -348,7 +348,7 @@ class DemoConsole:
         deposits = [
             deposit.to_dict()
             for deposit in _take(
-                self._service().list_deposits(client_reference_id=account, page_size=50), 50
+                self._service().deposits.list(client_reference_id=account, limit=50), 50
             )
         ]
         now = self._clock()
@@ -474,9 +474,9 @@ class DemoConsole:
         # The console's order id travels in `metadata`, to the deposit and its webhooks.
         order_id = f"order_{attempt.hex[:12]}"
         with self.recorder.capture() as calls:
-            quote = self._quotes_service().create_quote(
-                account,
-                amount,
+            quote = self._quotes_service().quotes.create(
+                client_reference_id=account,
+                amount=amount,
                 chain_id=chain_id,
                 asset=asset,
                 idempotency_key=str(attempt),
@@ -555,9 +555,9 @@ class DemoConsole:
         if row is None:
             return None
         with self.recorder.capture() as calls:
-            quote = self._service().get_quote(quote_id)
+            quote = self._service().quotes.retrieve(quote_id)
             self.ledger.record_quote_status(quote.to_dict())
-            deposits = list(_take(self._service().list_deposits(quote=quote_id, page_size=10), 10))
+            deposits = list(_take(self._service().deposits.list(quote=quote_id, limit=10), 10))
             payment = quote.payment.to_dict() if isinstance(quote.payment, Payment) else None
             view = self._payment_view(
                 deposits[0].to_dict() if deposits else None, payment, quote.to_dict()
@@ -571,8 +571,8 @@ class DemoConsole:
         with self.recorder.capture() as calls:
             # Returns the customer's active address, issuing it once; the SDK recomputes every
             # network's address from the pins and raises on a mismatch.
-            address = self._service().create_deposit_address(
-                account, metadata={"workspace": account}
+            address = self._service().deposit_addresses.create(
+                client_reference_id=account, metadata={"workspace": account}
             )
         if not isinstance(address.client_secret, str):
             return _json(HTTPStatus.BAD_GATEWAY, {"code": "unexpected_response"})
@@ -606,13 +606,15 @@ class DemoConsole:
             row = db.execute(
                 "SELECT id FROM demo_deposit_addresses WHERE account = ?", (account,)
             ).fetchone()
-        return None if row is None else self._service().get_deposit_address(row[0])
+        return None if row is None else self._service().deposit_addresses.retrieve(row[0])
 
     def _deposit_timeline(self, account: str, deposit_id: str) -> dict[str, Any] | None:
         """A deposit's timeline; before the service records it, the payment its address saw."""
         with self.recorder.capture() as calls:
             try:
-                deposit: dict[str, Any] | None = self._service().get_deposit(deposit_id).to_dict()
+                deposit: dict[str, Any] | None = (
+                    self._service().deposits.retrieve(deposit_id).to_dict()
+                )
             except ApiError as error:
                 if error.status_code != 404:
                     raise
@@ -628,7 +630,7 @@ class DemoConsole:
                 return None
             quote = None
             if deposit is not None and isinstance(deposit.get("quote"), str):
-                quote = self._service().get_quote(deposit["quote"]).to_dict()
+                quote = self._service().quotes.retrieve(deposit["quote"]).to_dict()
                 self.ledger.record_quote_status(quote)
             view = self._payment_view(deposit, payment, quote)
         view["api"] = calls
@@ -650,7 +652,7 @@ class DemoConsole:
             refunds = [
                 refund.to_dict()
                 for refund in _take(
-                    self._service().list_refunds(deposit=deposit["id"], page_size=20), 20
+                    self._service().refunds.list(deposit=deposit["id"], limit=20), 20
                 )
             ]
             if deposit["swept"]:
@@ -756,13 +758,13 @@ class DemoConsole:
             quote = quote.get("id")
         forwarder = None
         if isinstance(deposit_address, str) or isinstance(quote, str):
-            forwarders = service.list_forwarders(
+            forwarders = service.forwarders.list(
                 chain_id=deposit["chain_id"],
                 deposit_address=deposit_address if isinstance(deposit_address, str) else None,
                 quote=quote
                 if not isinstance(deposit_address, str) and isinstance(quote, str)
                 else None,
-                page_size=100,
+                limit=100,
             )
             matches = [
                 item.id
@@ -771,11 +773,11 @@ class DemoConsole:
             ]
             if len(matches) == 1:
                 forwarder = matches[0]
-        sweeps = service.list_sweeps(
+        sweeps = service.sweeps.list(
             chain_id=deposit["chain_id"],
             forwarder=forwarder,
             token=deposit["asset_contract"],
-            page_size=100,
+            limit=100,
         )
         candidate = None
         seen = 0
@@ -802,13 +804,13 @@ class DemoConsole:
         if not isinstance(amount, str) or not ATOMIC.fullmatch(amount):
             return _json(HTTPStatus.BAD_REQUEST, {"code": "amount_atomic_invalid"})
         with self.recorder.capture() as calls:
-            deposit = self._service().get_deposit(deposit_id)
+            deposit = self._service().deposits.retrieve(deposit_id)
             if deposit.client_reference_id != account:
                 return _json(HTTPStatus.NOT_FOUND, {"code": "not_found"})
-            refund = self._service().create_refund(
-                deposit_id,
-                destination,
-                int(amount),
+            refund = self._service().refunds.create(
+                deposit=deposit_id,
+                destination_address=destination,
+                amount_atomic=int(amount),
                 idempotency_key=str(uuid.uuid4()),
                 metadata={"workspace": account},
             )
@@ -831,8 +833,8 @@ class DemoConsole:
         if not self._owns_refund(account, refund_id):
             return _json(HTTPStatus.NOT_FOUND, {"code": "not_found"})
         with self.recorder.capture() as calls:
-            refund = self._service().mark_refund_paid(
-                refund_id, tx_hash.lower(), receipt_log_index=index
+            refund = self._service().refunds.mark_paid(
+                refund_id, transaction_hash=tx_hash.lower(), receipt_log_index=index
             )
         return _json(HTTPStatus.OK, {"refund": _refund_view(refund.to_dict()), "api": calls})
 
@@ -840,7 +842,7 @@ class DemoConsole:
         if not self._owns_refund(account, refund_id):
             return _json(HTTPStatus.NOT_FOUND, {"code": "not_found"})
         with self.recorder.capture() as calls:
-            refund = self._service().cancel_refund(refund_id)
+            refund = self._service().refunds.cancel(refund_id)
         return _json(HTTPStatus.OK, {"refund": _refund_view(refund.to_dict()), "api": calls})
 
     def _owns_refund(self, account: str, refund_id: str) -> bool:
@@ -879,7 +881,7 @@ class DemoConsole:
         service = self._sweeps_service()
         networks = self._payable_networks(service)
         with self.recorder.capture() as calls:
-            unswept = service.get_balance().unswept
+            unswept = service.balance.retrieve().unswept
             groups = [
                 self._sweep_group(network, asset, unswept, now, service)
                 for network in networks
@@ -894,7 +896,7 @@ class DemoConsole:
         asset: dict[str, Any],
         unswept: list[Any],
         now: float,
-        service: TopupClient,
+        service: PhalaPay,
     ) -> dict[str, Any]:
         """One token's sweep on one network."""
         chain_id, token, treasury = network["chain_id"], asset["contract"], network["treasury"]
@@ -960,7 +962,7 @@ class DemoConsole:
             }
 
     def _sweep_group_data(
-        self, static: dict[str, Any], service: TopupClient, unswept: list[Any], now: float
+        self, static: dict[str, Any], service: PhalaPay, unswept: list[Any], now: float
     ) -> dict[str, Any]:
         chain_id, token, treasury = static["chain_id"], static["token"], static["treasury"]
         amounts = next(
@@ -976,17 +978,15 @@ class DemoConsole:
         if amounts["final_amount_atomic"] != "0":
             forwarders = list(
                 _take(
-                    service.list_forwarders(
-                        chain_id=chain_id, sweepable=token, page_size=min(MAX_SWEEP_FORWARDERS, 100)
+                    service.forwarders.list(
+                        chain_id=chain_id, sweepable=token, limit=min(MAX_SWEEP_FORWARDERS, 100)
                     ),
                     MAX_SWEEP_FORWARDERS,
                 )
             )
         sweeps = [
             sweep.to_dict()
-            for sweep in _take(
-                service.list_sweeps(chain_id=chain_id, token=token, page_size=10), 10
-            )
+            for sweep in _take(service.sweeps.list(chain_id=chain_id, token=token, limit=10), 10)
         ]
         # Flush only forwarders the pins derive: the service's word decides nothing here.
         derived = [
@@ -1028,15 +1028,15 @@ class DemoConsole:
 
     # Networks -----------------------------------------------------------------------------------
 
-    def _payable_networks(self, service: TopupClient | None = None) -> list[dict[str, Any]]:
+    def _payable_networks(self, service: PhalaPay | None = None) -> list[dict[str, Any]]:
         """The networks a customer can pay on, each with its tokens: the service's payable assets
         (`GET /v1/config`) on the configured chains (a quote on any other chain has no treasury to
         recompute its address from), in the config's order, then the service's. A configured
         chain the service does not serve yet is left out."""
         return self._networks_cache.get(lambda: self._fetch_payable_networks(service))
 
-    def _fetch_payable_networks(self, service: TopupClient | None) -> list[dict[str, Any]]:
-        offered = (service or self._service()).get_config().assets
+    def _fetch_payable_networks(self, service: PhalaPay | None) -> list[dict[str, Any]]:
+        offered = (service or self._service()).config.retrieve().assets
         networks = []
         for chain in self.config.chains:
             testnet = chain.chain_id not in MAINNETS
@@ -1088,7 +1088,7 @@ class DemoConsole:
     def _fetch_trust_view(self) -> dict[str, Any]:
         attestation: dict[str, Any]
         try:
-            evidence = self._service().attestation(secrets.token_bytes(32))
+            evidence = self._service().attestation.retrieve(secrets.token_bytes(32))
             attestation = _attestation_view(evidence)
         except AttestationError:
             attestation = {"binding_verified": False}
@@ -1124,16 +1124,16 @@ class DemoConsole:
 
     # Service ------------------------------------------------------------------------------------
 
-    def _open(self, name: str, **options: Any) -> TopupClient:
+    def _open(self, name: str, **options: Any) -> PhalaPay:
         with self._lock:
             if name not in self._clients:
                 self._clients[name] = self.config.client(transport=self.recorder, **options)
             return self._clients[name]
 
-    def _service(self) -> TopupClient:
+    def _service(self) -> PhalaPay:
         return self._open("service")
 
-    def _quotes_service(self) -> TopupClient:
+    def _quotes_service(self) -> PhalaPay:
         # Creating a quote waits for its price, up to 15 seconds in the service. An attempt
         # abandoned while it runs holds its idempotency key for a minute, so one attempt may take
         # the whole deadline; retries follow only a quick failure. With an uncached network list
@@ -1141,7 +1141,7 @@ class DemoConsole:
         # (web/src/api.ts, `createQuote`).
         return self._open("quotes", timeout=20, max_attempts=4, request_deadline=20)
 
-    def _sweeps_service(self) -> TopupClient:
+    def _sweeps_service(self) -> PhalaPay:
         return self._open("sweeps", timeout=20)
 
     def drain(self) -> None:

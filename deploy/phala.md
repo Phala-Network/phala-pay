@@ -428,7 +428,7 @@ Setup, in order, during the [staging reset](#staging-reset-human-only)'s steps 7
 
    ```sh
    cd sdk/python
-   uv run --locked topup-sdk keygen --keyid driver/v1 --seed-out ~/staging/driver.seed
+   uv run --locked phala-pay keygen --keyid driver/v1 --seed-out ~/staging/driver.seed
    ```
 
 2. **As the product's merchant**, with the account's first secret test key from

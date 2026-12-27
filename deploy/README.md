@@ -169,7 +169,7 @@ GitHub-hosted `ubuntu-latest` runners.
    [deploy/environments/phala-network/staging/topup-okms](environments/phala-network/staging/topup-okms)), copied
    from the kit's [deploy/environments/example](environments/example/topup) ([Attested settings](#attested-settings)):
    the domain, the object store's endpoint and backup prefix, the admin public key (from
-   `topup-sdk keygen --keyid admin/<Environment>-v1`, a separate key per Environment; the seed stays
+   `phala-pay keygen --keyid admin/<Environment>-v1`, a separate key per Environment; the seed stays
    with the admin), the RPC providers, and the routes. Deploy renders that directory and nothing
    else, so a setting changes only through a reviewed commit and a Deploy `upgrade`.
    The example ships production-eligible Chainlink USDC/USDT routes on Sepolia. A PHA route's Kraken
@@ -344,7 +344,7 @@ Generate an independent key per Environment on the owner's machine using the ins
 SDK CLI. Convert its seed to the PEM the workflow helper accepts:
 
 ```sh
-topup-sdk keygen --keyid maintenance/production-v1 --seed-out maintenance.seed &&
+phala-pay keygen --keyid maintenance/production-v1 --seed-out maintenance.seed &&
 (umask 077 && { printf '302e020100300506032b657004220420'; tr -d '\n' < maintenance.seed; } \
   | xxd -r -p | openssl pkey -inform DER -out maintenance.pem)
 ```
@@ -355,7 +355,7 @@ Environment's `topup/topup.yaml`, next to `admin_key`, before adopting this work
 ```yaml
 maintenance_keys:
   - id: maintenance/production-v1
-    public_key: <public_key printed by topup-sdk keygen>
+    public_key: <public_key printed by phala-pay keygen>
 ```
 
 The list is optional (empty by default), at most eight keys. IDs and public keys must be unique
@@ -999,8 +999,8 @@ jq -e --arg app "$(jq -r '.app_id | ltrimstr("0x") | ascii_downcase' cvm.json)" 
 ```
 
 Then check that `report_data` binds the nonce, the account, the mode, and the listed webhook keys
-with the Python SDK's `topup_sdk.verify_attestation_binding(response, nonce, expected_account=…,
-expected_livemode=…)` (architecture §14 defines the construction; `TopupClient.attestation` runs
+with the Python SDK's `phala_pay.verify_attestation_binding(response, nonce, expected_account=…,
+expected_livemode=…)` (architecture §14 defines the construction; `pay.attestation.retrieve` runs
 it on every fetch).
 
 **Ingress**: the attested compose must publish only `dstack-ingress` on 443; confirm `/openapi.json`

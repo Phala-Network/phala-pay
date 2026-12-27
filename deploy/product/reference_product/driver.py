@@ -29,10 +29,10 @@ from web3 import Web3
 from web3.contract.contract import ContractFunction
 from web3.middleware import SignAndSendRawMiddlewareBuilder
 
-from topup_client.models import Deposit, Quote
-from topup_sdk import RequestSigner, SigningAuth
-from topup_sdk.addresses import same_address
-from topup_sdk.signing import sf_string
+from phala_pay import RequestSigner, SigningAuth
+from phala_pay.addresses import same_address
+from phala_pay.models import Deposit, Quote
+from phala_pay.signing import sf_string
 
 from .config import ChainConfig, ProductConfig
 from .server import deposit_address
