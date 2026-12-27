@@ -14,8 +14,8 @@ def run(ctx: Context) -> None:
         raise ScenarioSkipped("no unsupported_token configured")
     team = ctx.team("asset")
     _, quote = ctx.lock(team, amount_minor=2500)
-    ignored_tx = ctx.pay(quote.address, 1000 * TOKEN_UNIT, token=ctx.config.unsupported_token)
-    supported_tx = ctx.pay(quote.address, int(quote.amount_atomic))
+    ignored_tx = ctx.pay(quote, 1000 * TOKEN_UNIT, token=ctx.config.unsupported_token)
+    supported_tx = ctx.pay(quote, int(quote.amount_atomic))
     deposit, _ = ctx.credited(team, quote.address, quote, tx_hash=supported_tx)
     check(
         all(

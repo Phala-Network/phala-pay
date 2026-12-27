@@ -15,7 +15,7 @@ import sys
 import threading
 import time
 import uuid
-from collections import Counter
+from collections import defaultdict
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -67,11 +67,13 @@ def credit(deposit: Deposit) -> int:
 
 
 class ScenarioFulfillment(Fulfillment):
-    """Reference webhook receiver with per-team delivery counters and one injectable fault."""
+    """Reference webhook receiver that records credit deliveries, with one injectable fault."""
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
-        self.deliveries: Counter[str] = Counter()
+        # The event ids of each team's `deposit.credited` deliveries, by how they were answered.
+        self.acknowledged: defaultdict[str, list[str]] = defaultdict(list)
+        self.unacknowledged: defaultdict[str, list[str]] = defaultdict(list)
         # Teams whose `deposit.credited` is fulfilled but answered 500 until released, as if the
         # product's acknowledgement were lost on the way back.
         self.lose_acks: set[str] = set()
@@ -82,14 +84,16 @@ class ScenarioFulfillment(Fulfillment):
         try:
             envelope = json.loads(body)
             team = str(envelope["data"]["object"]["client_reference_id"])
+            event_id = str(envelope["id"])
             credited = envelope["type"] == "deposit.credited"
         except (ValueError, KeyError, TypeError):
             return answer
         if not credited:
             return answer
         with self._lock:
-            self.deliveries[team] += 1
             lose = answer.status == 204 and team in self.lose_acks
+            acknowledged = answer.status == 204 and not lose
+            (self.acknowledged if acknowledged else self.unacknowledged)[team].append(event_id)
         if lose:
             LOG.info("dropping the acknowledgement of a fulfilled credit for %s", team)
             return Answer(500)
@@ -116,10 +120,13 @@ class Context:
         quote = create_quote(self.config, self.client, self.ledger, team, amount_minor=amount_minor)
         return quote.id, quote
 
-    def pay(self, to: str, amount_atomic: int, token: str | None = None) -> str:
+    def pay(self, quote: Quote, amount_atomic: int, token: str | None = None) -> str:
+        """Pays the quote's address and submits the transaction, as a checkout does: the service
+        looks at it at once, where its own scan for deposits comes every five minutes."""
         default = self.config.chain().test_token.address
-        tx_hash = self.payer.mint_and_transfer(token or default, to, amount_atomic)
-        LOG.info("sent %s atomic to %s in %s", amount_atomic, to, tx_hash)
+        tx_hash = self.payer.mint_and_transfer(token or default, quote.address, amount_atomic)
+        LOG.info("sent %s atomic to %s in %s", amount_atomic, quote.address, tx_hash)
+        self.client.quotes.submit_transaction(quote.id, transaction_hash=tx_hash)
         return tx_hash
 
     def deposit(

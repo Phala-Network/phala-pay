@@ -52,16 +52,18 @@ service; the script reads their mappings after startup.
 ## Scenarios
 
 Each scenario registers fresh workspaces, pays with the test token, and asserts the deposit state
-from the product API, the verified webhooks, and the product ledger of the reference receiver.
+from the product API, the verified webhooks, and the product ledger of the reference receiver. Like a
+checkout, a scenario submits each payment's transaction (`POST /v1/quotes/{id}/transactions`), so
+the service looks at it at once; its own scan for deposits comes every five minutes.
 
 | Scenario | Payment | Expected |
 |---|---|---|
 | `happy_path` | Exact quoted amount, then a second payment to the same address | The quote shows the payment (`payment.status` `seen`, or `recorded` once recorded at two blocks) with `matches_quote`; then `credited` at the quoted price with exactly the quoted credit, and the quote `complete`; the second payment `credited` at spot; the payer's view by `client_secret` shows the payment; `deposit.credited` delivered; one ledger credit each. |
-| `late_payment` | Exact locked amount after `quote.expired` | `credited` at spot; lock stays `expired`. |
+| `late_payment` | Exact locked amount after the quote's window | `credited` at spot; the quote is not completed, and the deposit does not name it. Its `quote.expired` follows within about an hour and is not awaited. |
 | `underpayment` | 97% of the locked amount (tolerance is 1%) | `credited` at spot below the quote; lock not consumed; cancel is refused (`400 quote_payment_received` while the quote is open). |
 | `overpayment` | +0.5%, then +5% on a second lock | Within tolerance: lock price, exact quoted credit, the quote `complete`. Beyond: spot for the full amount, that lock not completed. |
 | `unsupported_asset` | A token without a route, then a supported payment to the same quote address | No merchant deposit or rejection webhook for the unsupported transfer; the supported payment still credits normally. |
-| `product_refusal` | Payment for a suspended workspace | Deposit `credited`; the product holds it without a ledger credit (`account_suspended`) and requests its refund, which stays `pending` until the merchant pays it and marks it paid. |
+| `product_refusal` | Payment for a suspended workspace | Deposit `credited`; the product holds it without a ledger credit (`account_suspended`) and requests its refund: refused with `400 deposit_not_final` until the service has seen the deposit's block final (it checks every ten minutes), then `pending` until the merchant pays it and marks it paid. |
 | `restart_mid_flow` | The product fulfills the credit but its acknowledgement is lost, then the service restarts | The restarted service delivers the same `deposit.credited` again; exactly one ledger credit. Needs `restart_command`, so it is skipped against a deployed service. |
 
 They cover, from the service side: a refusal is a hold and a refund request, delivery is retried
@@ -220,9 +222,9 @@ uv run --locked --project sdk/python python deploy/sandbox/scenarios/run.py --co
 ```
 
 Sepolia deposits are credited about 30 seconds after paying (the route's default confirmation,
-two blocks), but quote expiry and sweeps follow finality, about 15 minutes, so a full run still
-takes a few hours; pass scenario names to run a subset. The late payment scenario waits at least
-the route's quote window (`quote_ttl_seconds`; 120 seconds on the sandbox route).
+two blocks), and no scenario waits for finality. Pass scenario names to run a subset. The late
+payment scenario waits out the route's quote window (`quote_ttl_seconds`; 120 seconds on the sandbox
+route).
 `restart_mid_flow` is reported as `SKIP` without a `restart_command`.
 
 Phala's staging credits its own reference-product CVM and stays internal, so the scenarios do not
