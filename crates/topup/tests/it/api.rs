@@ -1008,8 +1008,9 @@ async fn attestation_binds_the_callers_account_keys_and_needs_a_key() -> Result<
         let (owner, live_key) = seed_product(pool, "attested").await?;
         let test_key = seed::create_api_key(pool, owner.id, false).await?;
         let (other, other_key) = seed_product(pool, "other").await?;
-        let path = "/v1/attestation?nonce=00010203";
-        let attest = async |key: String| api.merchant(&key).get(path).await?.ok();
+        let nonce = Uuid::new_v4();
+        let path = format!("/v1/attestation?nonce={}", nonce.simple());
+        let attest = async |key: String| api.merchant(&key).get(&path).await?.ok();
         let check = |response: &Value, account: &Account, livemode: bool, versions: &[u32]| {
             let keys: Vec<AttestedWebhookKey> = versions
                 .iter()
@@ -1046,7 +1047,7 @@ async fn attestation_binds_the_callers_account_keys_and_needs_a_key() -> Result<
                     })
                 })
                 .collect();
-            let expected = report_data(&[0, 1, 2, 3], &account.public_id, livemode, &keys)
+            let expected = report_data(nonce.as_bytes(), &account.public_id, livemode, &keys)
                 .context("report data")?;
             ensure!(response["object"] == "attestation" && response["tdx_quote"] == "");
             ensure!(response["account"] == account.public_id.as_str());
@@ -1070,13 +1071,13 @@ async fn attestation_binds_the_callers_account_keys_and_needs_a_key() -> Result<
         // Without a key, or with an unknown one, there is no attestation.
         api.send(
             axum::http::Request::builder()
-                .uri(path)
+                .uri(&path)
                 .body(Body::empty())?,
         )
         .await?
         .expect(StatusCode::UNAUTHORIZED)?;
         api.merchant("ppay_sk_live_0000000000000000000000000000000000000000000")
-            .get(path)
+            .get(&path)
             .await?
             .expect(StatusCode::UNAUTHORIZED)?;
 
@@ -1151,7 +1152,7 @@ async fn attestation_binds_the_callers_account_keys_and_needs_a_key() -> Result<
         )
         .await?;
         api.merchant(&live_key)
-            .get(path)
+            .get(&path)
             .await?
             .refused(StatusCode::FORBIDDEN, "testmode_charges_only")?;
         check(&attest(test_key).await?, &owner, false, &[2])?;

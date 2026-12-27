@@ -84,8 +84,7 @@ async fn node(route: &RouteFile) -> Result<Node> {
                     request["params"][1],
                     json!({"blockHash": hash, "requireCanonical": true})
                 );
-                let address: Address =
-                    serde_json::from_value(request["params"][0].clone()).unwrap();
+                let address: Address = request["params"][0].as_str().unwrap().parse().unwrap();
                 let missing =
                     (mode == 1 && address == factory) || (mode == 2 && address == MULTICALL3);
                 if missing {
