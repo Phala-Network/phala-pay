@@ -1,6 +1,6 @@
 import { useMutation } from "@tanstack/react-query";
 import { ChevronDown, CircleAlert, CircleCheck } from "lucide-react";
-import { useId, useState, type SubmitEvent } from "react";
+import { useId, useRef, useState, type SubmitEvent } from "react";
 import { isAddress, isHash, parseUnits } from "viem";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -12,7 +12,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { cn } from "@/lib/utils";
-import type { Deposit, Refund, Timeline } from "./api.js";
+import { TIMELINE_REFUNDS, isTerminalApiError, refundsTotal, type Deposit, type Refund, type Timeline } from "./api.js";
 import { assetOf, networkOf } from "./chains.js";
 import {
   DataItem,
@@ -54,7 +54,7 @@ export function Refunds({ timeline, deposit }: { timeline: Timeline; deposit: De
         <LearnMore anchor="3-refunds" topic="refunds" />
       </p>
       {refundable ? (
-        <RefundForm deposit={deposit} token={token} />
+        <RefundForm deposit={deposit} refunds={timeline.refunds} token={token} />
       ) : (
         <p data-testid="refund-unavailable" className="text-sm text-muted-foreground">
           {deposit.status === "reversed"
@@ -82,13 +82,21 @@ interface RefundToken {
 }
 
 /** One row: the amount, the destination, and the button. */
-function RefundForm({ deposit, token }: { deposit: Deposit; token: RefundToken }) {
+function RefundForm({ deposit, refunds, token }: { deposit: Deposit; refunds: Refund[]; token: RefundToken }) {
   const { symbol, decimals } = token;
-  const remaining = BigInt(deposit.amount_atomic) - BigInt(deposit.amount_refunded_atomic);
+  // As the service counts it: less the succeeded refunds and those still pending, which reserve
+  // their amount. Unknown (`null`) once older refunds may be missing from the timeline.
+  const remaining =
+    refunds.length < TIMELINE_REFUNDS
+      ? BigInt(deposit.amount_atomic) - refundsTotal(refunds, "pending", "succeeded")
+      : null;
   const [amount, setAmount] = useState("");
   const [destination, setDestination] = useState(deposit.from_address);
   const [invalid, setInvalid] = useState<string | null>(null);
   const create = useCreateRefund();
+  // The refund being declared and its idempotency key: kept while its outcome is unknown, so that a
+  // retry is the same request and reserves nothing twice; dropped once the service has answered.
+  const attempt = useRef<{ request: string; key: string } | null>(null);
   const amountId = useId();
   const destinationId = useId();
   const submit = (event: SubmitEvent) => {
@@ -100,8 +108,8 @@ function RefundForm({ deposit, token }: { deposit: Deposit; token: RefundToken }
       setInvalid(`Enter an amount of ${symbol}.`);
       return;
     }
-    if (atomic <= 0n || atomic > remaining) {
-      setInvalid(`Enter at most ${tokens(remaining.toString(), symbol, decimals)}.`);
+    if (atomic <= 0n || (remaining !== null && atomic > remaining)) {
+      setInvalid(remaining === null ? `Enter an amount of ${symbol}.` : `Enter at most ${tokens(remaining.toString(), symbol, decimals)}.`);
       return;
     }
     const address = destination.trim();
@@ -110,9 +118,22 @@ function RefundForm({ deposit, token }: { deposit: Deposit; token: RefundToken }
       return;
     }
     setInvalid(null);
+    const refund = { deposit: deposit.id, amountAtomic: atomic.toString(), destinationAddress: address };
+    const request = JSON.stringify(refund);
+    if (attempt.current?.request !== request) {
+      attempt.current = { request, key: crypto.randomUUID() };
+    }
     create.mutate(
-      { deposit: deposit.id, amountAtomic: atomic.toString(), destinationAddress: address },
-      { onSuccess: () => setAmount("") },
+      { ...refund, idempotencyKey: attempt.current.key },
+      {
+        onSuccess: () => {
+          attempt.current = null;
+          setAmount("");
+        },
+        onError: (error) => {
+          if (isTerminalApiError(error)) attempt.current = null;
+        },
+      },
     );
   };
   const error = invalid ?? (create.error === null ? null : `Could not declare the refund: ${describe(create.error)}.`);
@@ -148,7 +169,7 @@ function RefundForm({ deposit, token }: { deposit: Deposit; token: RefundToken }
         </Button>
       </div>
       <p id={`${amountId}-limit`} className="text-sm text-muted-foreground">
-        At most {tokens(remaining.toString(), symbol, decimals)}, to the payer's address unless you change it.
+        {remaining === null ? "To" : `At most ${tokens(remaining.toString(), symbol, decimals)}, to`} the payer's address unless you change it.
       </p>
       {error !== null && <ErrorAlert text={error} />}
     </form>
