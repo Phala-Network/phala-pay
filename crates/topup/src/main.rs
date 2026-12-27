@@ -770,39 +770,7 @@ async fn run(args: &RunArgs) -> anyhow::Result<ExitCode> {
             .context("invalid public origin")?,
     };
     if args.read_only {
-        const READ_ONLY_CONNECTIONS: u32 = 4;
-        let pool = connect("run", READ_ONLY_CONNECTIONS)
-            .await
-            .context("failed to connect to database")?;
-        check_payment_settings_cutover(&pool).await?;
-        // Admin restore reissues require healthy chain evidence in this serving process too.
-        if let Err(error) = topup::rpc_runtime::preflight(&routes).await {
-            tracing::warn!(%error, "read-only RPC self-test failed; affected chains remain unavailable for restore operations");
-        }
-        let state = topup::api::AppState {
-            pool,
-            max_attached_pending_refunds_per_account: config
-                .max_attached_pending_refunds_per_account,
-            max_attached_pending_refunds: config.max_attached_pending_refunds,
-            max_refund_attachments_per_day: config.max_refund_attachments_per_day,
-            routes: Arc::new(routes),
-            admin_key,
-            maintenance_keys: config.maintenance_keys.clone(),
-            public_origin,
-            attestor: Arc::new(DstackAttestor::new()),
-            rate_lock_quotes: Arc::new(topup::locks::UnavailableQuoteProvider),
-            client_reads: Arc::new(topup::api::ClientReadLimiter::new(
-                client_secret_key().await?,
-                READ_ONLY_CONNECTIONS,
-            )),
-            rate_limits: Arc::default(),
-            hint_limits: Arc::default(),
-            transaction_hints: Arc::default(),
-            screening: Arc::new(topup::refunds::UnavailableDestinationScreener),
-            sanctions_rescreen: Arc::default(),
-            contract_signatures: Arc::new(topup::treasuries::UnavailableContractSignatures),
-        };
-        return serve_read_only(args, state, args.restore_report.clone()).await;
+        return serve_read_only(args, &config, routes, admin_key, public_origin).await;
     }
     let routes = Arc::new(routes);
     let scanner_count = routes.chain_ids().count();
@@ -1040,93 +1008,95 @@ async fn run(args: &RunArgs) -> anyhow::Result<ExitCode> {
     let watch_heads = finalized_heads.clone();
     // The scanner and the reconciler run while frozen after a restore: they rescan the chain from
     // the restored cursor. Every task that credits, settles, or announces waits for the unfreeze.
-    tasks.spawn("finality watch", |cancellation| {
-        after_unfreeze(pool.clone(), cancellation, |cancellation| async move {
-            finality_watch.run(watch_heads, cancellation).await;
-        })
+    tasks.spawn_after_unfreeze("finality watch", &pool, |cancellation| async move {
+        finality_watch.run(watch_heads, cancellation).await;
     });
-    tasks.spawn("refund verification worker", |cancellation| {
-        after_unfreeze(pool.clone(), cancellation, |cancellation| async move {
+    tasks.spawn_after_unfreeze(
+        "refund verification worker",
+        &pool,
+        |cancellation| async move {
             refund_worker.run(cancellation).await;
-        })
-    });
+        },
+    );
     for worker in 0..PUMPS {
         let worker_pump = pump.clone();
-        tasks.spawn(format!("deposit pump {worker}"), |cancellation| {
-            after_unfreeze(pool.clone(), cancellation, move |cancellation| async move {
+        tasks.spawn_after_unfreeze(
+            format!("deposit pump {worker}"),
+            &pool,
+            move |cancellation| async move {
                 tracing::info!(worker, "deposit pump started");
                 worker_pump
                     .run_with_instance(worker.to_string(), cancellation)
                     .await;
-            })
-        });
+            },
+        );
     }
     let age_alerter = AgeAlerter::new(pool.clone(), age_config, AGE_ALERT_INTERVAL);
-    tasks.spawn("age alerter", |cancellation| {
-        after_unfreeze(pool.clone(), cancellation, |cancellation| async move {
-            age_alerter.run(cancellation).await;
-        })
+    tasks.spawn_after_unfreeze("age alerter", &pool, |cancellation| async move {
+        age_alerter.run(cancellation).await;
     });
     tasks.spawn("backup monitor", topup::observability::monitor_backup);
     let business_pool = pool.clone();
     let business_routes = routes.clone();
-    tasks.spawn("RPC usage recorder", |cancellation| {
-        after_unfreeze(pool.clone(), cancellation, |cancellation| async move {
-            recorder.run(accounting_pool, cancellation).await;
-        })
+    tasks.spawn_after_unfreeze("RPC usage recorder", &pool, |cancellation| async move {
+        recorder.run(accounting_pool, cancellation).await;
     });
-    tasks.spawn("business health monitor", |cancellation| {
-        after_unfreeze(
-            business_pool.clone(),
-            cancellation,
-            |cancellation| async move {
-                topup::observability::monitor_business(
-                    business_pool,
-                    business_routes,
-                    monitored_origin,
-                    cancellation,
-                )
-                .await;
-            },
-        )
-    });
+    tasks.spawn_after_unfreeze(
+        "business health monitor",
+        &pool,
+        |cancellation| async move {
+            topup::observability::monitor_business(
+                business_pool,
+                business_routes,
+                monitored_origin,
+                cancellation,
+            )
+            .await;
+        },
+    );
     // The freeze keeps the restored state as it is; pruning waits, and a claim replaces an
     // expired key itself meanwhile.
     let idempotency_pruner =
         topup::api::IdempotencyKeyPruner::new(pool.clone(), IDEMPOTENCY_PRUNE_INTERVAL);
-    tasks.spawn("idempotency key pruner", |cancellation| {
-        after_unfreeze(pool.clone(), cancellation, |cancellation| async move {
-            idempotency_pruner.run(cancellation).await;
-        })
+    tasks.spawn_after_unfreeze("idempotency key pruner", &pool, |cancellation| async move {
+        idempotency_pruner.run(cancellation).await;
     });
     let expiry_worker =
         topup::locks::ExpiryWorker::new(pool.clone(), Arc::clone(&routes), Duration::from_secs(5));
-    tasks.spawn("rate-lock expiry worker", |cancellation| {
-        after_unfreeze(pool.clone(), cancellation, |cancellation| async move {
+    tasks.spawn_after_unfreeze(
+        "rate-lock expiry worker",
+        &pool,
+        |cancellation| async move {
             expiry_worker.run(cancellation).await;
-        })
-    });
+        },
+    );
     let treasury_worker = topup::treasuries::TreasuryWorker::new(
         pool.clone(),
         Arc::clone(&routes),
         Arc::clone(&screening) as Arc<dyn topup::refunds::DestinationScreener>,
         Duration::from_secs(30),
     );
-    tasks.spawn("treasury time-lock worker", |cancellation| {
-        after_unfreeze(pool.clone(), cancellation, |cancellation| async move {
+    tasks.spawn_after_unfreeze(
+        "treasury time-lock worker",
+        &pool,
+        |cancellation| async move {
             treasury_worker.run(cancellation).await;
-        })
-    });
-    tasks.spawn("test webhook delivery worker", |cancellation| {
-        after_unfreeze(pool.clone(), cancellation, |cancellation| async move {
+        },
+    );
+    tasks.spawn_after_unfreeze(
+        "test webhook delivery worker",
+        &pool,
+        |cancellation| async move {
             test_delivery.run(cancellation).await;
-        })
-    });
-    tasks.spawn("live webhook delivery worker", |cancellation| {
-        after_unfreeze(pool.clone(), cancellation, |cancellation| async move {
+        },
+    );
+    tasks.spawn_after_unfreeze(
+        "live webhook delivery worker",
+        &pool,
+        |cancellation| async move {
             live_delivery.run(cancellation).await;
-        })
-    });
+        },
+    );
     let opening_reconciler = Arc::clone(&reconciler);
     tasks.spawn("custody opening capture", |cancellation| async move {
         opening_reconciler.run_opening_loop(cancellation).await;
@@ -1143,6 +1113,76 @@ async fn run(args: &RunArgs) -> anyhow::Result<ExitCode> {
         scanners = scanner_count,
         "topup service started"
     );
+    run_until_shutdown(tasks, lease_owner, &pool).await
+}
+
+/// Serves only the read API of a database restored from backup (`deploy/RESTORE.md`), so the
+/// operator can verify it through the product-signed lookups: no lease-owner lock, scanner, pump,
+/// webhook delivery, reconciler, or signer runs, and every non-GET request is refused.
+async fn serve_read_only(
+    args: &RunArgs,
+    config: &topup::config::Config,
+    routes: topup::routes::RouteSet,
+    admin_key: topup::api::VerificationKey,
+    public_origin: topup::api::PublicOrigin,
+) -> anyhow::Result<ExitCode> {
+    const READ_ONLY_CONNECTIONS: u32 = 4;
+    let pool = connect("run", READ_ONLY_CONNECTIONS)
+        .await
+        .context("failed to connect to database")?;
+    check_payment_settings_cutover(&pool).await?;
+    // Admin restore reissues require healthy chain evidence in this serving process too.
+    if let Err(error) = topup::rpc_runtime::preflight(&routes).await {
+        tracing::warn!(%error, "read-only RPC self-test failed; affected chains remain unavailable for restore operations");
+    }
+    let state = topup::api::AppState {
+        pool: pool.clone(),
+        max_attached_pending_refunds_per_account: config.max_attached_pending_refunds_per_account,
+        max_attached_pending_refunds: config.max_attached_pending_refunds,
+        max_refund_attachments_per_day: config.max_refund_attachments_per_day,
+        routes: Arc::new(routes),
+        admin_key,
+        maintenance_keys: config.maintenance_keys.clone(),
+        public_origin,
+        attestor: Arc::new(DstackAttestor::new()),
+        rate_lock_quotes: Arc::new(topup::locks::UnavailableQuoteProvider),
+        client_reads: Arc::new(topup::api::ClientReadLimiter::new(
+            client_secret_key().await?,
+            READ_ONLY_CONNECTIONS,
+        )),
+        rate_limits: Arc::default(),
+        hint_limits: Arc::default(),
+        transaction_hints: Arc::default(),
+        screening: Arc::new(topup::refunds::UnavailableDestinationScreener),
+        sanctions_rescreen: Arc::default(),
+        contract_signatures: Arc::new(topup::treasuries::UnavailableContractSignatures),
+    };
+    let bind = args.bind;
+    let listener = tokio::net::TcpListener::bind(bind)
+        .await
+        .with_context(|| format!("failed to bind API listener on {bind}"))?;
+    let proxy_listener = bind_proxy_listener(args.proxy_protocol_bind).await?;
+    let application = topup::api::read_only_router(state, args.restore_report.clone());
+    tracing::warn!(%bind, "API listening read-only (--read-only)");
+    serve_read_only_until(
+        listener,
+        proxy_listener,
+        application,
+        pool,
+        wait_for_shutdown_signal(),
+        Duration::from_secs(300),
+        Duration::from_secs(15),
+    )
+    .await
+}
+
+/// Runs `tasks` until a shutdown signal, the first task to exit, or the loss of the lease-owner
+/// lock, then stops them and releases the lock.
+async fn run_until_shutdown(
+    mut tasks: ServiceTasks,
+    lease_owner: topup::reconciler::LeaseOwnerLock,
+    pool: &PgPool,
+) -> anyhow::Result<ExitCode> {
     // The watch cancels every task when the lock connection fails; it is reported below.
     let mut lease_owner_task = tokio::spawn(lease_owner.watch(LEASE_OWNER_PING, tasks.token()));
     let mut clean_shutdown = true;
@@ -1175,7 +1215,7 @@ async fn run(args: &RunArgs) -> anyhow::Result<ExitCode> {
     if !cleanup_service(
         lease_owner_task,
         lease_owner_finished,
-        &pool,
+        pool,
         Duration::from_secs(15),
     )
     .await
@@ -1255,54 +1295,6 @@ async fn cleanup_service(
         clean_shutdown = false;
     }
     clean_shutdown
-}
-
-/// Runs `task` once the service is not frozen after a restore (`topup::restore_mode`); nothing when
-/// shutdown comes first.
-async fn after_unfreeze<F>(
-    pool: sqlx::PgPool,
-    cancellation: CancellationToken,
-    task: impl FnOnce(CancellationToken) -> F,
-) where
-    F: Future<Output = ()>,
-{
-    if topup::restore_mode::wait_until_unfrozen(
-        &pool,
-        topup::restore_mode::UNFREEZE_POLL_INTERVAL,
-        &cancellation,
-    )
-    .await
-    {
-        task(cancellation).await;
-    }
-}
-
-/// Serves only the read API of a database restored from backup (`deploy/RESTORE.md`), so the
-/// operator can verify it through the product-signed lookups: no lease-owner lock, scanner, pump,
-/// webhook delivery, reconciler, or signer runs, and every non-GET request is refused.
-async fn serve_read_only(
-    args: &RunArgs,
-    state: topup::api::AppState,
-    report: Option<PathBuf>,
-) -> anyhow::Result<ExitCode> {
-    let pool = state.pool.clone();
-    let bind = args.bind;
-    let listener = tokio::net::TcpListener::bind(bind)
-        .await
-        .with_context(|| format!("failed to bind API listener on {bind}"))?;
-    let proxy_listener = bind_proxy_listener(args.proxy_protocol_bind).await?;
-    let application = topup::api::read_only_router(state, report);
-    tracing::warn!(%bind, "API listening read-only (--read-only)");
-    serve_read_only_until(
-        listener,
-        proxy_listener,
-        application,
-        pool,
-        wait_for_shutdown_signal(),
-        Duration::from_secs(300),
-        Duration::from_secs(15),
-    )
-    .await
 }
 
 async fn bind_proxy_listener(
@@ -1491,6 +1483,30 @@ impl ServiceTasks {
         let task = task(self.cancellation.clone());
         let handle = self.set.spawn(async move { task.await.into_outcome() });
         self.names.insert(handle.id(), name.into());
+    }
+
+    /// Spawns `task` to run once the service is not frozen after a restore (`topup::restore_mode`);
+    /// it does nothing when shutdown comes first.
+    fn spawn_after_unfreeze<F>(
+        &mut self,
+        name: impl Into<String>,
+        pool: &PgPool,
+        task: impl FnOnce(CancellationToken) -> F + Send + 'static,
+    ) where
+        F: Future<Output = ()> + Send + 'static,
+    {
+        let pool = pool.clone();
+        self.spawn(name, |cancellation| async move {
+            if topup::restore_mode::wait_until_unfrozen(
+                &pool,
+                topup::restore_mode::UNFREEZE_POLL_INTERVAL,
+                &cancellation,
+            )
+            .await
+            {
+                task(cancellation).await;
+            }
+        });
     }
 
     fn name(&self, id: tokio::task::Id) -> &str {
