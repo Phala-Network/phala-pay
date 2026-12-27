@@ -38,6 +38,9 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
   transaction-hint bodies are read at once, so slow unauthenticated senders cannot use up the
   concurrent request limit. Past 64, a hint is answered `503 unavailable` with `Retry-After: 1`, as
   over the limit of 256 requests.
+- An admin signature that expires while the request body arrives is refused, and its replay record is
+  kept five minutes past its expiry. Admin requests that repeat `Content-Digest`, `Signature-Input`,
+  `Signature` or `Idempotency-Key` are refused with the same `401`.
 
 ### JS SDK (`@phala/pay`, `@phala/pay-react`, `@phala/pay-server`)
 
@@ -46,6 +49,8 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
 - `@phala/pay` and `@phala/pay-react`: a quote whose `payment_uri` does not request the quote's
   amount to its address on its chain fails with `address_mismatch`, and the checkout shows nothing to
   pay. The QR code used to show such a `payment_uri` unchecked.
+- `parseTransferUri`, `quoteTransfer` and `depositAddressTransfer` refuse a `payment_uri` that repeats
+  a parameter or has any besides `address` and `uint256`, which a wallet could read differently.
 
 ## [0.15.0] - 2026-12-24
 
