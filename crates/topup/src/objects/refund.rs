@@ -41,11 +41,13 @@ pub struct Refund {
     /// Why the refund failed: `transaction_failed`, `transfer_not_found`, `sender_mismatch`,
     /// `destination_mismatch`, `amount_mismatch`, or `transfer_already_used`.
     /// `transaction_dropped` requires a distinct replacement finalized on both providers with
-    /// the original transaction's dual-verified sender and nonce. Historical refunds may retain
-    /// `transaction_not_found`; missing transactions remain pending and alert after 24 hours.
+    /// the original transaction's dual-verified sender and nonce, which does not pay the refund.
+    /// Historical refunds may retain `transaction_not_found`; missing transactions remain pending
+    /// and alert after 24 hours.
     /// New values may be added.
     pub failure_reason: Option<String>,
-    /// The attached refund transaction, once marked paid.
+    /// The attached refund transaction, once marked paid; the finalized replacement of it, if that
+    /// paid the refund.
     pub transaction_hash: Option<String>,
     /// Position of the paying `Transfer` log among the logs of the transaction's receipt: as named
     /// when marked paid, or found at verification.

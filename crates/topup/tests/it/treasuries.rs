@@ -4,6 +4,7 @@
 
 use crate::support::atomic;
 use crate::support::fakes::{CLEAR, DOLLAR_QUOTE, Sanctions, Screening};
+use crate::support::server::rpc_block;
 use crate::support::sql;
 use std::collections::BTreeMap;
 use std::str::FromStr;
@@ -30,6 +31,7 @@ use topup::treasuries::{
     Rescreen, TIME_LOCK, apply_due, rescreen_due,
 };
 use topup_adapters::chain::evm::EvmClient;
+use topup_adapters::pricing::test_rpc::{self, RpcFixture};
 use topup_core::deposit::{StepOutcome, WaitReason};
 use topup_core::route::RouteFile;
 use topup_core::screening::SanctionsVerdict;
@@ -1476,4 +1478,207 @@ async fn activated_list_rescreens_current_and_pending_before_timelock() -> Resul
         Ok(())
     })
     .await
+}
+
+/// A contract that approved every signature until a signer was removed in block 200, as both
+/// providers answer it; `finalized` is their finalized head, `None` when it cannot be read.
+async fn contract_with_a_removed_signer(
+    pool: &sqlx::PgPool,
+    finalized: Option<u64>,
+) -> (EvmContractSignatures, [RpcFixture; 2]) {
+    let block_hash = |number: u64| B256::from(U256::from(number));
+    let provider = async |id| {
+        test_rpc::rpc(id, move |request| match request["method"].as_str() {
+            Some("eth_getBlockByNumber") => {
+                let number = match request["params"][0].as_str() {
+                    Some("finalized") => finalized,
+                    number => number.and_then(|number| {
+                        u64::from_str_radix(number.strip_prefix("0x")?, 16).ok()
+                    }),
+                };
+                number.map_or(Value::Null, |number| rpc_block(number, 0))
+            }
+            Some("eth_getCode") => json!("0x01"),
+            Some("eth_call") => {
+                let approved = request["params"][1]["blockHash"] == json!(block_hash(100));
+                let magic = if approved { "1626ba7e" } else { "ffffffff" };
+                json!(format!("0x{magic}{}", "00".repeat(28)))
+            }
+            method => panic!("unexpected {method:?}"),
+        })
+        .await
+    };
+    let providers = [provider("proof-a").await, provider("proof-b").await];
+    let clients = providers.each_ref().map(|provider| provider.client.clone());
+    let contracts = EvmContractSignatures::new(pool.clone(), BTreeMap::from([(1, clients)]));
+    (contracts, providers)
+}
+
+/// A proof is checked at the providers' current finalized block, not at the stored checkpoint,
+/// which stays behind while finalized heads cannot be read.
+#[tokio::test]
+async fn a_contract_proof_is_refused_unless_it_holds_at_a_current_finalized_block() -> Result<()> {
+    with_database(async |database| {
+        let pool = &database.app_pool;
+        seed::initialize_dual_chain(pool, 1).await?;
+        seed::checkpoint(pool, 1, 100, Utc::now()).await?;
+        for (finalized, expected) in [
+            (Some(100), ContractAnswer::Valid),
+            (None, ContractAnswer::Unavailable),
+            (Some(200), ContractAnswer::Invalid),
+        ] {
+            let (contracts, _providers) = contract_with_a_removed_signer(pool, finalized).await;
+            let answer = contracts
+                .verify(1, Address::repeat_byte(5), B256::ZERO, Bytes::new())
+                .await;
+            ensure!(answer == expected, "{finalized:?}: {answer:?}");
+        }
+        Ok(())
+    })
+    .await
+}
+
+/// One change that cannot apply, on a frozen chain, does not hold back later ones; the pass still
+/// reports it, and applies it once the chain is lifted.
+#[tokio::test]
+async fn a_due_change_on_a_frozen_chain_does_not_hold_back_later_changes() -> Result<()> {
+    with_database(async |database| {
+        let fixture = Fixture::new(&database.app_pool, Contracts::None).await?;
+        let routes = fixture.route_set()?;
+        let now = Utc::now();
+        let schedule = async |chain, seconds| {
+            seed::schedule_treasury(
+                &fixture.pool,
+                fixture.account.id,
+                true,
+                chain,
+                PrivateKeySigner::random().address(),
+                now - Duration::seconds(seconds),
+            )
+            .await
+        };
+        let frozen = schedule(OTHER_CHAIN, 20).await?;
+        let later = schedule(1, 10).await?;
+        db::chain_reads::freeze(&fixture.pool, OTHER_CHAIN, "custody_balance").await?;
+
+        let pass = apply_due(&fixture.pool, &routes, &CLEAR, now).await;
+        ensure!(pass.is_err(), "the pass must report the frozen change");
+        ensure!(applied(&fixture.pool).await? == vec![later]);
+
+        sql::execute(&fixture.pool, "DELETE FROM reconciliation_blocks").await?;
+        ensure!(apply_due(&fixture.pool, &routes, &CLEAR, now).await? == 1);
+        ensure!(applied(&fixture.pool).await?.contains(&frozen));
+        Ok(())
+    })
+    .await
+}
+
+/// Schedules a change on each of a hundred chains without a route, whose treasuries nothing can
+/// screen, and then one on chain 1; all are due at `now`. Returns the last.
+async fn schedule_after_unscreenable(
+    fixture: &Fixture,
+    now: chrono::DateTime<Utc>,
+) -> Result<uuid::Uuid> {
+    let schedule = async |chain, due| {
+        let address = PrivateKeySigner::random().address();
+        seed::schedule_treasury(&fixture.pool, fixture.account.id, true, chain, address, due).await
+    };
+    for chain in 1_000..1_100 {
+        schedule(chain, now - Duration::hours(1)).await?;
+    }
+    Ok(schedule(1, now).await?)
+}
+
+#[tokio::test]
+async fn due_changes_that_cannot_be_screened_do_not_hold_back_later_changes() -> Result<()> {
+    with_database(async |database| {
+        let fixture = Fixture::new(&database.app_pool, Contracts::None).await?;
+        let now = Utc::now();
+        let screenable = schedule_after_unscreenable(&fixture, now).await?;
+        ensure!(apply_due(&fixture.pool, &fixture.route_set()?, &CLEAR, now).await? == 1);
+        ensure!(applied(&fixture.pool).await? == vec![screenable]);
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn treasuries_that_cannot_be_screened_do_not_use_up_the_daily_screening() -> Result<()> {
+    with_database(async |database| {
+        let fixture = Fixture::new(&database.app_pool, Contracts::None).await?;
+        let now = Utc::now();
+        schedule_after_unscreenable(&fixture, now).await?;
+        sql::execute(
+            &fixture.pool,
+            "UPDATE treasuries SET applied_at = now(), \
+             screened_at = CASE WHEN chain_id = 1 THEN now() ELSE now() - interval '1 hour' END",
+        )
+        .await?;
+        let day = now + RESCREEN_INTERVAL + Duration::minutes(1);
+        let routes = fixture.route_set()?;
+        ensure!(
+            rescreen_due(&fixture.pool, &routes, &CLEAR, day)
+                .await?
+                .clear
+                == 1
+        );
+        Ok(())
+    })
+    .await
+}
+
+/// Cannot tell about one address; every other one is on the list.
+struct UnsureOf(Address);
+
+#[async_trait]
+impl DestinationScreener for UnsureOf {
+    async fn screen(&self, _route: &RouteFile, address: Address) -> DestinationScreening {
+        if address == self.0 {
+            DestinationScreening::Unavailable
+        } else {
+            DestinationScreening::Sanctioned
+        }
+    }
+}
+
+/// A new list still cancels every pending change it names when one of them, whichever comes first,
+/// cannot be screened; the refresh reports that it is incomplete, and is tried again.
+#[tokio::test]
+async fn a_pending_change_that_cannot_be_screened_does_not_shield_the_others() -> Result<()> {
+    with_database(async |database| {
+        let fixture = Fixture::new(&database.app_pool, Contracts::None).await?;
+        let pool = &fixture.pool;
+        let routes = fixture.route_set()?;
+        let due = Utc::now() + TIME_LOCK;
+        let mut changes = Vec::new();
+        for chain in [1, OTHER_CHAIN] {
+            let address = PrivateKeySigner::random().address();
+            let account = fixture.account.id;
+            let id = seed::schedule_treasury(pool, account, true, chain, address, due).await?;
+            changes.push((id, address));
+        }
+        // The pass goes in id order.
+        changes.sort();
+        let screening = UnsureOf(changes[0].1);
+        ensure!(
+            topup::sanctions::rescreen(pool, &routes, &screening)
+                .await
+                .is_err()
+        );
+        let canceled: Vec<uuid::Uuid> =
+            sqlx::query_scalar("SELECT id FROM treasuries WHERE canceled_at IS NOT NULL")
+                .fetch_all(pool)
+                .await?;
+        ensure!(canceled == vec![changes[1].0], "{canceled:?}");
+        Ok(())
+    })
+    .await
+}
+
+async fn applied(pool: &sqlx::PgPool) -> Result<Vec<uuid::Uuid>> {
+    Ok(
+        sqlx::query_scalar("SELECT id FROM treasuries WHERE applied_at IS NOT NULL")
+            .fetch_all(pool)
+            .await?,
+    )
 }

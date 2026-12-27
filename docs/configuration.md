@@ -287,7 +287,7 @@ The files it refuses include:
 | `--bind` | `0.0.0.0:8080` | The API's socket address. |
 | `--proxy-protocol-bind ADDR` | none | Second private listener requiring PROXY v2 from a trusted ingress hop. Same router, request deadlines, and graceful shutdown, including in read-only mode. Never publish this port directly. |
 | `--webhook-proxy URL` | none | The egress proxy every webhook delivery goes through, the smokescreen sidecar in a CVM ([webhook egress](../deploy/README.md#webhook-egress)). Required unless the public origin is `http` (local stacks). |
-| `--read-only` | off | Serves only the read API of a database restored from backup (the restore-check variant, [deploy/RESTORE.md](../deploy/RESTORE.md)): no loop, no lease-owner lock, every write refused, and Sentry reports as `<environment>-restore`. |
+| `--read-only` | off | Serves only the read API of a database restored from backup (the restore-check variant, [deploy/RESTORE.md](../deploy/RESTORE.md)): no loop, no lease-owner lock, every write refused but the operator's restore requests (`/v1/admin/restore/…`), and Sentry reports as `<environment>-restore`. |
 | `--restore-report FILE` | none | With `--read-only`, the restore-check report `/healthz` serves. |
 | `--public-origin URL` | the file's | Replaces `public_origin`: the restore instance's own origin, or a local stack's. The attested service compose never sets it. |
 | `--public-origin-host-env NAME` | none | When the file leaves `public_origin` out: the environment variable holding the origin's host, a lowercase DNS name served as `https://HOST` (the template's `DSTACK_APP_DOMAIN`). |

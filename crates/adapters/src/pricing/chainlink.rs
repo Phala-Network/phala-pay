@@ -15,6 +15,11 @@ sol! {
     function latestRoundData() external view returns (uint80 roundId, int256 answer, uint256 startedAt, uint256 updatedAt, uint80 answeredInRound);
     function decimals() external view returns (uint8);
 }
+/// Oldest block, in seconds, whose sequencer uptime round counts. A stopped sequencer leaves both
+/// endpoints at the last block before the stop, where the feed still says "up". A healthy read is at
+/// most about 35 s old: two blocks behind the head (4 s), then reused for up to 12 s by a quote or
+/// used within a price source's 30 s by a confirmation. The rest allows for an endpoint's lag.
+const MAX_SEQUENCER_BLOCK_AGE_S: u64 = 60;
 /// Validated round evidence, safe to audit.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Round {
@@ -93,14 +98,10 @@ impl Chainlink {
             spread_bps: None,
             valuation: o,
             evidence: round_evidence(&r, self.feed),
-            reuse_until: Some(UnixSeconds::new(
-                r.updated_at
-                    .saturating_add(self.feed.heartbeat_s)
-                    .saturating_add(self.feed.margin_s),
-            )),
+            reuse_until: Some(UnixSeconds::new(expires_at(&r, self.feed))),
         })
     }
-    /// Halts on sequencer down, malformed uptime or recovery grace.
+    /// Halts on sequencer down or stopped, malformed uptime or recovery grace.
     pub async fn sequencer(&self, grace_s: u64) -> Result<serde_json::Value, PriceError> {
         self.sequencer_since(
             grace_s,
@@ -118,17 +119,30 @@ impl Chainlink {
     ) -> Result<serde_json::Value, PriceError> {
         let snapshot = self.snapshots.fetch_since(purpose, arrived).await?;
         let round = round(&snapshot, self.feed)?;
-        let evidence =
-            serde_json::json!({"round":round_evidence(&round, self.feed),"grace_s":grace_s});
-        validate_sequencer(&round, unix_now()?.value(), grace_s).map_err(|_| PriceError::Feed {
-            class: "sequencer_down",
-            evidence: evidence.clone(),
-        })?;
+        let block = snapshot.block;
+        let evidence = serde_json::json!({"round":round_evidence(&round, self.feed),"grace_s":grace_s,"block":block.number,"block_timestamp":block.timestamp});
+        let stopped =
+            unix_now()?.value().saturating_sub(block.timestamp) > MAX_SEQUENCER_BLOCK_AGE_S;
+        // The feed's state is the block's, so the grace period is measured at the block's time.
+        if stopped || validate_sequencer(&round, block.timestamp, grace_s).is_err() {
+            return Err(PriceError::Feed {
+                class: "sequencer_down",
+                evidence,
+            });
+        }
         Ok(evidence)
     }
 }
 fn round_evidence(r: &Round, feed: Feed) -> serde_json::Value {
     serde_json::json!({"feed":feed.name,"chain_id":feed.chain_id,"address":feed.address,"decimals":feed.decimals,"round":r.id.to_string(),"answer":r.answer.to_string(),"answered_in_round":r.answered_in_round.to_string(),"started_at":r.started_at,"updated_at":r.updated_at,"heartbeat_s":feed.heartbeat_s,"margin_s":feed.margin_s,"age_s":unix_now().ok().and_then(|now|now.value().checked_sub(r.updated_at))})
+}
+
+/// The last second at which [`validate_round`] accepts the round.
+pub(super) const fn expires_at(round: &Round, feed: Feed) -> u64 {
+    round
+        .updated_at
+        .saturating_add(feed.heartbeat_s)
+        .saturating_add(feed.margin_s)
 }
 
 /// Pure completeness/freshness validation; preserves the feed update time.
@@ -377,5 +391,75 @@ mod tests {
             reader.quote().await,
             Err(PriceError::Feed { class: "stale", .. })
         ));
+    }
+    /// Two endpoints that answer the same block of `block_time`, whose uptime round says "up" since
+    /// `started_at`.
+    async fn sequencer_at(block_time: u64, started_at: u64) -> Result<(), PriceError> {
+        use super::super::test_rpc;
+        use alloy_primitives::{U256, Uint};
+        use serde_json::json;
+        let endpoint = async |id| {
+            test_rpc::rpc(id, move |request| {
+                if request["method"] == "eth_blockNumber" {
+                    return json!("0x64");
+                }
+                if request["method"] == "eth_getBlockByNumber" {
+                    let mut head = serde_json::to_value(alloy::rpc::types::Block::<
+                        alloy::rpc::types::Transaction,
+                    >::default())
+                    .unwrap();
+                    head["number"] = json!("0x62");
+                    head["hash"] = json!(B256::repeat_byte(1));
+                    head["timestamp"] = json!(format!("0x{block_time:x}"));
+                    return head;
+                }
+                let input = request["params"][0]["input"].as_str().unwrap();
+                let bytes = if input.starts_with("0x313ce567") {
+                    decimalsCall::abi_encode_returns(&0)
+                } else {
+                    latestRoundDataCall::abi_encode_returns(&latestRoundDataReturn {
+                        roundId: Uint::from(20),
+                        answer: alloy_primitives::I256::ZERO,
+                        startedAt: U256::from(started_at),
+                        updatedAt: U256::from(started_at),
+                        answeredInRound: Uint::from(20),
+                    })
+                };
+                json!(format!("0x{}", alloy_primitives::hex::encode(bytes)))
+            })
+            .await
+        };
+        let (a, b) = (endpoint("uptime-a").await, endpoint("uptime-b").await);
+        Chainlink::new(
+            a.client.clone(),
+            b.client.clone(),
+            topup_core::price::feed("BASE_SEQUENCER_UPTIME", 8453).unwrap(),
+        )
+        .unwrap()
+        .sequencer(3600)
+        .await
+        .map(drop)
+    }
+    /// A stopped sequencer leaves both endpoints at the block before the stop, where the feed
+    /// still says "up".
+    #[tokio::test]
+    async fn sequencer_that_stopped_producing_blocks_halts() {
+        let now = unix_now().unwrap().value();
+        let halted = |result| {
+            matches!(
+                result,
+                Err(PriceError::Feed {
+                    class: "sequencer_down",
+                    ..
+                })
+            )
+        };
+        let long_up = now - 86_400;
+        // The confirmation offset, a reused snapshot and an endpoint's normal lag.
+        assert_eq!(sequencer_at(now - 40, long_up).await, Ok(()));
+        assert!(halted(sequencer_at(now - 90, long_up).await));
+        // Recovery grace is counted in the chain's time: at this block 3,590 s have passed.
+        assert!(halted(sequencer_at(now - 40, now - 40 - 3_590).await));
+        assert_eq!(sequencer_at(now - 40, now - 40 - 3_610).await, Ok(()));
     }
 }

@@ -241,9 +241,6 @@ impl ChainReader for Reader {
             _ => ReceiptLookup::Missing,
         })
     }
-    async fn nonce_at(&self, _: Address, _: u64) -> Result<u64, ChainError> {
-        panic!("coverage never searches nonces")
-    }
 }
 
 fn route() -> RouteFile {

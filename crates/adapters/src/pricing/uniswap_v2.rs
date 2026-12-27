@@ -357,15 +357,9 @@ impl UniswapV2 {
             ));
         }
         let a = pair_state(&snapshot)?;
-        let round = super::chainlink::round(
-            &snapshot,
-            feed("ETH_USD", 1).ok_or(PriceError::InvalidPrice)?,
-        )?;
-        let eth = validate_round(
-            &round,
-            feed("ETH_USD", 1).ok_or(PriceError::InvalidPrice)?,
-            now,
-        )?;
+        let eth_feed = feed("ETH_USD", 1).ok_or(PriceError::InvalidPrice)?;
+        let round = super::chainlink::round(&snapshot, eth_feed)?;
+        let eth = validate_round(&round, eth_feed, now)?;
         let (sample, weth) = counterfactual(&a, block)?;
         liquidity(weth, eth.price, &self.policy)?;
         if let Some(previous) = self.store.latest(&self.policy).await? {
@@ -445,7 +439,10 @@ impl UniswapV2 {
             spread_bps: None,
             evidence,
             reuse_until: Some(UnixSeconds::new(
-                block.timestamp.saturating_add(self.policy.max_sample_age_s),
+                block
+                    .timestamp
+                    .saturating_add(self.policy.max_sample_age_s)
+                    .min(super::chainlink::expires_at(&round, eth_feed)),
             )),
         })
     }
@@ -826,6 +823,18 @@ mod tests {
         eth_answer: i64,
         now: u64,
     ) -> RpcFixture {
+        rpc_with_eth_round(id, head, hash, state, eth_answer, now, now).await
+    }
+    /// [`rpc`] whose ETH/USD round was updated at `eth_updated_at`, not in the pinned block.
+    async fn rpc_with_eth_round(
+        id: &str,
+        head: u64,
+        hash: B256,
+        state: PairState,
+        eth_answer: i64,
+        now: u64,
+        eth_updated_at: u64,
+    ) -> RpcFixture {
         test_rpc::rpc(id, move |request| {
             match request["method"].as_str().unwrap() {
                 "eth_blockNumber" => json!(format!("0x{head:x}")),
@@ -880,8 +889,8 @@ mod tests {
                                 &super::super::chainlink::latestRoundDataReturn {
                                     roundId: alloy_primitives::Uint::<80, 2>::from(20),
                                     answer: alloy_primitives::I256::try_from(eth_answer).unwrap(),
-                                    startedAt: U256::from(now),
-                                    updatedAt: U256::from(now),
+                                    startedAt: U256::from(eth_updated_at),
+                                    updatedAt: U256::from(eth_updated_at),
                                     answeredInRound: alloy_primitives::Uint::<80, 2>::from(20),
                                 },
                             )
@@ -1054,7 +1063,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn reuse_until_is_block_timestamp_plus_max_sample_age() {
+    async fn reuse_ends_when_the_sample_or_its_eth_round_expires() {
         let now = unix_now().unwrap().value();
         let block_timestamp = now - 24;
         let hash = B256::repeat_byte(1);
@@ -1087,33 +1096,34 @@ mod tests {
                 spot,
                 cumulative: spot * U256::from(i * 60),
             })
-            .collect();
-        let store = Arc::new(Memory(tokio::sync::Mutex::new(history)));
-        let a = rpc(
-            "reuse-a",
-            100,
-            hash,
-            state.clone(),
-            200_000_000_000,
-            block_timestamp,
-        )
-        .await;
-        let b = rpc(
-            "reuse-b",
-            100,
-            hash,
-            state,
-            200_000_000_000,
-            block_timestamp,
-        )
-        .await;
+            .collect::<Vec<_>>();
         let policy = TwapConfig::default();
-        let reader =
-            UniswapV2::new(a.client.clone(), b.client.clone(), policy.clone(), store).unwrap();
-        assert_eq!(
-            reader.quote().await.unwrap().reuse_until,
-            Some(UnixSeconds::new(block_timestamp + policy.max_sample_age_s))
-        );
+        let eth = feed("ETH_USD", 1).unwrap();
+        let sample_expiry = block_timestamp + policy.max_sample_age_s;
+        // An ETH/USD round just updated outlives the sample; one a minute from its limit does not.
+        let old_round = now + 60 - eth.heartbeat_s - eth.margin_s;
+        for (eth_updated_at, expiry) in [(block_timestamp, sample_expiry), (old_round, now + 60)] {
+            let endpoint = async |id| {
+                rpc_with_eth_round(
+                    id,
+                    100,
+                    hash,
+                    state.clone(),
+                    200_000_000_000,
+                    block_timestamp,
+                    eth_updated_at,
+                )
+                .await
+            };
+            let (a, b) = (endpoint("reuse-a").await, endpoint("reuse-b").await);
+            let store = Arc::new(Memory(tokio::sync::Mutex::new(history.clone())));
+            let reader =
+                UniswapV2::new(a.client.clone(), b.client.clone(), policy.clone(), store).unwrap();
+            assert_eq!(
+                reader.quote().await.unwrap().reuse_until,
+                Some(UnixSeconds::new(expiry))
+            );
+        }
     }
     #[tokio::test]
     async fn pinned_ab_pair_header_and_eth_disagreement_fail_closed() {

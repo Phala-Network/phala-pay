@@ -696,7 +696,9 @@ liquidity, spot divergence (default 3%), sample freshness and jump limits. PHA v
 min(TWAP, current spot) × ETH/USD; independent Kraken order-book mid agreement checks current spot
 × ETH/USD, so average lag cannot overvalue a falling market or reject ordinary agreeing spot moves.
 Base additionally gates on the sequencer uptime
-feed with recovery grace. Test tokens explicitly observe configured mainnet endpoint pairs. Licensing
+feed with recovery grace, measured at the pinned block's time, and refuses a pinned block older than
+60 seconds: when the sequencer stops, both endpoints keep answering the block before the stop, where
+the feed still says "up". Test tokens explicitly observe configured mainnet endpoint pairs. Licensing
 verdicts are compiled into the attested provider registry: production accepts Allowed sources
 and explicitly opted-in PermissionRequired sources;
 Chainlink on-chain consumption is Allowed and is the stablecoin default. Kraken is
@@ -873,7 +875,8 @@ the read endpoint's latest block (a Safe's owners collect signatures, or approve
 `finalized`). `POST /v1/treasuries {chain_id, message,
 signature}` requires the message exactly as issued and proves the address when the signature is an
 EOA's EIP-191 `personal_sign` signature recovering to it (checked with Alloy), or when a contract
-is deployed at it at the agreed checkpoint hash and `isValidSignature(eip191_hash(message),
+is deployed at it at the current finalized block, which both providers must agree on when the proof is
+submitted (`503` otherwise), and `isValidSignature(eip191_hash(message),
 signature)` returns `0x1626ba7e` there on both providers (EIP-1271). On a Safe the
 CompatibilityFallbackHandler wraps that hash in the EIP-712 `SafeMessage(bytes message)` of the
 Safe's domain and checks the owners' signatures of it, or a `SignMessageLib` approval with `0x`:
@@ -1366,7 +1369,8 @@ pays the refund from and attaches with `mark_paid`. At `finalized`, both provide
 `Transfer` of the deposit's token from that treasury to the destination for exactly the amount, in
 a log no other refund holds, named by its position in the receipt (`receipt_log_index`, which
 survives the transaction's re-inclusion, as a deposit's identity does); then `succeeded` and
-`deposit.refunded`. Agreed finalized evidence of a failed transaction or mismatched payout
+`deposit.refunded`. A log only another pending refund names is not used yet: the refund waits until
+that one ends. Agreed finalized evidence of a failed transaction or mismatched payout
 instead marks it `failed` with `failure_reason` and releases the reservation. Once `mark_paid`
 attaches a transaction, the refund cannot be canceled: it may still be mined and remains pending
 and reserved while missing, provisional or disputed. Twenty-four hours without an observed
@@ -1382,13 +1386,16 @@ Use a fresh `Idempotency-Key` for the deliberate renewal. If providers have evic
 before its origin was captured, include optional `original_signed_transaction` with the
 candidate: Alloy decodes the signed EIP-2718 envelope, checks its keccak256 against the original
 hash, and recovers its sender/nonce locally. Legacy and EIP-2930/1559/4844/7702 are supported.
-Only the recovered fields are stored and audited; an already agreed origin is preserved. This
-adds no RPC and does not renew candidate attempts. Only identical
-finalized replacement receipts on both providers, at or below the agreed checkpoint, with both
-replacement origins equal to the original's verified sender and nonce, resolve it as
-`failed` / `transaction_dropped`. Unknown origins, absence and disagreements keep the reservation;
-there is no nonce inference (including EIP-7702 authorization nonce changes). Historical failed
-refunds may still carry `transaction_not_found`.
+Only the recovered fields are stored and audited; an already agreed origin is preserved. This adds
+no RPC and does not renew candidate attempts. Only identical finalized replacement receipts on both
+providers, at or below the agreed checkpoint, with both replacement origins equal to the original's
+verified sender and nonce, resolve it. A replacement whose transfer pays the refund (a wallet's
+speed-up; any matching log counts, since a named log is the original's) makes it `succeeded` with
+the replacement as its `transaction_hash`; the evidence keeps the original hash, and repeating
+`mark_paid` with either is a no-op. One that does not pay it makes it `failed` /
+`transaction_dropped`. Unknown origins, absence and disagreements keep the reservation; there is no
+nonce inference (including EIP-7702 authorization nonce changes). Historical failed refunds may
+still carry `transaction_not_found`.
 
 Refund verification persists its phase and due time before RPC, so restart causes no catch-up
 burst. Phase A uses `eth_getTransactionReceipt` as a scheduling hint: read at 0, 1, 2, 5,
@@ -1606,7 +1613,8 @@ minus finalized flushes in the inclusive discovery range. A supervised worker ca
 outside the quote path, every minute in at most 1,000-address batches per route grouped by pin.
 Both numbered headers must agree below the checkpoint; both canonical-hash Multicall3 vectors
 must agree in full before an insert-only proof is saved. Failures back off six hours; new jobs
-precede repeated failures. Manual reconciliation retries immediately. Existing forwarders and
+precede repeated failures. Manual reconciliation retries immediately. A frozen chain's openings wait
+until it is lifted. Existing forwarders and
 later-added tokens require their original historical pin, with no current-state fallback.
 `TopupCustodyOpeningUnavailable` counts missing proofs per chain/route, leaves those forwarders
 unverified and fails the custody check; other eligible forwarders are still compared. A lowered

@@ -33,7 +33,8 @@ For Base and Base Sepolia, also inspect the Base mainnet sequencer proxy through
 `ankr-base-mainnet`/`blockpi-base-mainnet` in production or
 `ankr-base-mainnet`/`infura-base-mainnet` in staging: zero means up, one means down. A zero or
 future recovery start, inconsistent round, or the first 3,600 seconds after recovery keeps
-valuation halted.
+valuation halted. So does a pinned block more than 60 seconds old (`block_timestamp` in the evidence):
+the sequencer stopped, or both endpoints' heads lag.
 
 For PHA, inspect `uniswap_v2_twap` evidence and `price_source_refusals_total{code=...}`.
 Read the pinned PHA/WETH pair through both mainnet endpoints at the **same canonical block hash** as ETH/USD;

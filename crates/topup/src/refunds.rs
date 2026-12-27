@@ -8,7 +8,9 @@
 //! survives the transaction's re-inclusion in another block before finality. Then the refund is
 //! `succeeded` (`refund.updated`) and `deposit.refunded` is sent; a finalized transaction that does
 //! not pay it makes it `failed` with a `failure_reason`, which releases its reservation of the
-//! deposit, and sends `refund.updated` and `refund.failed`.
+//! deposit, and sends `refund.updated` and `refund.failed`. A finalized replacement of the
+//! transaction (the same sender and nonce, such as a wallet's speed-up) is verified the same way:
+//! it becomes the refund's transaction if it pays it.
 //!
 //! A refund with a transaction attached cannot be canceled: the merchant might pay twice. It
 //! stays reserved until both providers agree on a finalized receipt that resolves it. A payout
@@ -28,7 +30,7 @@ use serde_json::{Value, json};
 use sqlx::{FromRow, PgConnection, PgPool};
 use tokio_util::sync::CancellationToken;
 use topup_adapters::chain::evm::EvmClient;
-use topup_core::refund::{ExpectedRefund, RefundTransfer, match_refund_transfer};
+use topup_core::refund::{ExpectedRefund, RefundFailure, RefundTransfer, match_refund_transfer};
 use topup_core::route::RouteFile;
 use uuid::Uuid;
 
@@ -386,30 +388,40 @@ where
             }
         };
         self.remember_origin(&mut check).await?;
-        let (block_number, block_hash, succeeded, transfers) = match &primary {
-            RefundReceipt::Finalized {
-                block_number,
-                block_hash,
-                succeeded,
-                transfers,
-            } if primary == secondary && *block_number <= checkpoint => {
-                (*block_number, *block_hash, *succeeded, transfers)
+        match primary {
+            RefundReceipt::Finalized { block_number, .. }
+                if primary == secondary && block_number <= checkpoint =>
+            {
+                self.conclude(&check, &primary, None).await
             }
             _ => {
-                return self
-                    .handle_unresolved(&check, checkpoint, &primary, &secondary, now)
-                    .await;
+                self.handle_unresolved(&check, checkpoint, &primary, &secondary, now)
+                    .await
             }
-        };
-        let used = used_logs(&self.pool, &check).await?;
-        let outcome = match_refund_transfer(
-            &check.expected,
+        }
+    }
+
+    /// Ends the refund by the finalized `receipt` both providers agree on: that of its transaction,
+    /// or of the proven `replacement`. A replacement that pays the refund becomes its transaction;
+    /// one that does not leaves it `transaction_dropped`.
+    async fn conclude(
+        &self,
+        check: &RefundCheck,
+        receipt: &RefundReceipt,
+        replacement: Option<B256>,
+    ) -> Result<Verification, sqlx::Error> {
+        let RefundReceipt::Finalized {
+            block_number,
+            block_hash,
             succeeded,
             transfers,
-            check.receipt_log_index,
-            &used,
-        );
-        let evidence = json!({
+        } = receipt
+        else {
+            return Ok(Verification::Waiting);
+        };
+        let tx_hash = replacement.unwrap_or(check.tx_hash);
+        let outcome = paying_log(&self.pool, check, replacement, *succeeded, transfers).await?;
+        let mut evidence = json!({
             "result": match outcome {
                 Ok(_) => "matched",
                 Err(reason) => reason.code(),
@@ -429,12 +441,21 @@ where
                 "amount_atomic": transfer.amount.to_string(),
             })).collect::<Vec<_>>(),
         });
+        if let Some(replacement) = replacement {
+            evidence["original_transaction_hash"] = json!(format!("{:#x}", check.tx_hash));
+            evidence["replacement_transaction_hash"] = json!(format!("{replacement:#x}"));
+            if let Some((sender, nonce)) = check.origin {
+                evidence["sender"] = json!(format!("{sender:#x}"));
+                evidence["nonce"] = json!(nonce);
+            }
+        }
         match outcome {
             Ok(receipt_log_index) => {
                 if succeed(
                     &self.pool,
                     &self.routes,
-                    &check,
+                    check,
+                    tx_hash,
                     receipt_log_index,
                     &evidence,
                 )
@@ -442,17 +463,22 @@ where
                 {
                     return Ok(Verification::Succeeded);
                 }
-                // The refund was held, changed, or another refund took the log since it was read.
+                // The refund was held or changed, or another refund names or took the log.
                 persist_evidence(
                     &self.pool,
-                    &check,
+                    check,
                     &json!({"result": "verification_deferred"}),
                 )
                 .await?;
                 Ok(Verification::Waiting)
             }
-            Err(reason) => {
-                if !fail(&self.pool, &self.routes, &check, reason.code(), &evidence).await? {
+            Err(mismatch) => {
+                let reason = if replacement.is_some() {
+                    RefundFailure::TransactionDropped
+                } else {
+                    mismatch
+                };
+                if !fail(&self.pool, &self.routes, check, reason.code(), &evidence).await? {
                     return Ok(Verification::Waiting);
                 }
                 tracing::warn!(refund_id = %crate::ids::format(crate::ids::REFUND, check.refund_id), reason = reason.code(), "finalized refund transaction does not pay the refund");
@@ -489,7 +515,7 @@ where
     }
 
     /// Handles receipts that are not one finalized answer of both providers: a finalized
-    /// replacement fails the refund; otherwise it waits, at the block the transaction moved to, or
+    /// replacement ends the refund; otherwise it waits, at the block the transaction moved to, or
     /// from the start when it is in none.
     async fn handle_unresolved(
         &self,
@@ -499,9 +525,9 @@ where
         secondary: &RefundReceipt,
         now: DateTime<Utc>,
     ) -> Result<Verification, sqlx::Error> {
-        let replacement = self.resolve_replacement(check, checkpoint).await?;
-        if matches!(replacement, ReplacementVerification::Resolved) {
-            return Ok(Verification::Failed);
+        let replacement = self.read_replacement(check, checkpoint).await;
+        if let ReplacementVerification::Finalized(hash, receipt) = &replacement {
+            return self.conclude(check, receipt, Some(*hash)).await;
         }
         let moved = pending_block(primary, secondary).or(match replacement {
             ReplacementVerification::Moved(block) => Some(block),
@@ -556,13 +582,13 @@ where
     }
 
     /// A positively identified finalized replacement proves the attachment cannot be included.
-    async fn resolve_replacement(
+    async fn read_replacement(
         &self,
         check: &RefundCheck,
         checkpoint: u64,
-    ) -> Result<ReplacementVerification, sqlx::Error> {
+    ) -> ReplacementVerification {
         let (Some(replacement), Some(origin)) = (check.replacement_hash, check.origin) else {
-            return Ok(ReplacementVerification::Waiting);
+            return ReplacementVerification::Waiting;
         };
         let reads = async {
             tokio::join!(
@@ -577,41 +603,26 @@ where
         let Ok((Ok(a), Ok(b), origin_a, origin_b)) =
             tokio::time::timeout(self.config.observe_timeout, reads).await
         else {
-            return Ok(ReplacementVerification::Waiting);
+            return ReplacementVerification::Waiting;
         };
         if let Some(block) = pending_block(&a, &b) {
-            return Ok(ReplacementVerification::Moved(block));
+            return ReplacementVerification::Moved(block);
         }
         if a == RefundReceipt::Missing && b == RefundReceipt::Missing {
-            return Ok(ReplacementVerification::Missing);
+            return ReplacementVerification::Missing;
         }
         let (Ok(Some(from_a)), Ok(Some(from_b))) = (origin_a, origin_b) else {
-            return Ok(ReplacementVerification::Waiting);
+            return ReplacementVerification::Waiting;
         };
         if from_a != origin || from_b != origin || a != b {
-            return Ok(ReplacementVerification::Waiting);
+            return ReplacementVerification::Waiting;
         }
-        let RefundReceipt::Finalized {
-            block_number,
-            block_hash,
-            ..
-        } = a
-        else {
-            return Ok(ReplacementVerification::Waiting);
-        };
-        if block_number > checkpoint {
-            return Ok(ReplacementVerification::Waiting);
+        match a {
+            RefundReceipt::Finalized { block_number, .. } if block_number <= checkpoint => {
+                ReplacementVerification::Finalized(replacement, a)
+            }
+            _ => ReplacementVerification::Waiting,
         }
-        let changed=fail(&self.pool, &self.routes, check, "transaction_dropped", &json!({
-            "result":"replacement_finalized", "replacement_transaction_hash":format!("{replacement:#x}"),
-            "block_number":block_number, "block_hash":format!("{block_hash:#x}"),
-            "sender":format!("{:#x}",origin.0), "nonce":origin.1,
-        })).await?;
-        Ok(if changed {
-            ReplacementVerification::Resolved
-        } else {
-            ReplacementVerification::Waiting
-        })
     }
 
     /// Keeps the sender and nonce when both providers agree, for operator investigation.
@@ -716,9 +727,9 @@ where
     }
 }
 
-#[derive(Clone, Copy)]
 enum ReplacementVerification {
-    Resolved,
+    /// Proven to replace the attachment: its hash and the receipt both providers agree on.
+    Finalized(B256, RefundReceipt),
     Waiting,
     Missing,
     Moved(u64),
@@ -947,24 +958,45 @@ async fn schedule_verification<'c>(
     Ok(())
 }
 
-/// Logs of the transaction that pay or are named by another live refund.
-async fn used_logs(pool: &PgPool, check: &RefundCheck) -> Result<BTreeSet<u64>, sqlx::Error> {
-    let rows = sqlx::query_scalar::<_, i64>(
+/// The log that pays the refund in the finalized receipt of its transaction, or of `replacement`:
+/// one no other refund holds, or else one another pending refund names, which `succeed` leaves to
+/// that refund until it ends. Only a succeeded refund's log is used for good.
+async fn paying_log(
+    pool: &PgPool,
+    check: &RefundCheck,
+    replacement: Option<B256>,
+    succeeded: bool,
+    transfers: &[RefundTransfer],
+) -> Result<Result<u64, RefundFailure>, sqlx::Error> {
+    let others = sqlx::query_as::<_, (i64, bool)>(
         r#"
-        SELECT receipt_log_index
+        SELECT receipt_log_index, status = 'succeeded'
         FROM refunds
         WHERE chain_id = $1 AND tx_hash = $2 AND id <> $3 AND receipt_log_index IS NOT NULL
           AND status IN ('pending', 'succeeded')
         "#,
     )
     .bind(to_i64(check.chain_id)?)
-    .bind(format!("{:#x}", check.tx_hash))
+    .bind(format!("{:#x}", replacement.unwrap_or(check.tx_hash)))
     .bind(check.refund_id)
     .fetch_all(pool)
     .await?;
-    rows.into_iter()
-        .map(|index| u64::try_from(index).map_err(decode_error))
-        .collect()
+    let mut held = BTreeSet::new();
+    let mut used = BTreeSet::new();
+    for (index, paid) in others {
+        let index = u64::try_from(index).map_err(decode_error)?;
+        held.insert(index);
+        if paid {
+            used.insert(index);
+        }
+    }
+    // The merchant named a log of its own transaction; a replacement's logs can differ.
+    let named = check.receipt_log_index.filter(|_| replacement.is_none());
+    let find = |taken| match_refund_transfer(&check.expected, succeeded, transfers, named, taken);
+    Ok(match find(&held) {
+        Err(RefundFailure::TransferAlreadyUsed) => find(&used),
+        outcome => outcome,
+    })
 }
 
 /// The lower block above the agreed checkpoint that either provider has the transaction in.
@@ -1021,13 +1053,15 @@ async fn persist_evidence(
     Ok(())
 }
 
-/// Marks the refund `succeeded` with its log's receipt position and sends `refund.updated` and `deposit.refunded`;
-/// `false` when its deposit has a sanctions hit, the refund is no longer pending, or another
-/// refund took the log first.
+/// Marks the refund `succeeded` with the transaction and log that pay it (`tx_hash` is its own
+/// transaction, or the replacement that takes its place) and sends `refund.updated` and
+/// `deposit.refunded`; `false` when its deposit has a sanctions hit, the refund is no longer
+/// pending, or another refund holds the log.
 async fn succeed(
     pool: &PgPool,
     routes: &RouteSet,
     check: &RefundCheck,
+    tx_hash: B256,
     receipt_log_index: u64,
     evidence: &Value,
 ) -> Result<bool, sqlx::Error> {
@@ -1043,6 +1077,10 @@ async fn succeed(
         r#"
         UPDATE refunds
         SET status = 'succeeded', receipt_log_index = $3, confirmation_evidence = $4,
+            tx_hash = $5,
+            replacement_hash = NULLIF(replacement_hash, $5),
+            replacement_started_at =
+                CASE WHEN replacement_hash <> $5 THEN replacement_started_at END,
             updated_at = now()
         WHERE id = $1 AND status = 'pending' AND tx_hash = $2
         "#,
@@ -1051,6 +1089,7 @@ async fn succeed(
     .bind(format!("{:#x}", check.tx_hash))
     .bind(to_i64(receipt_log_index)?)
     .bind(evidence)
+    .bind(format!("{tx_hash:#x}"))
     .execute(&mut *transaction)
     .await;
     match updated {

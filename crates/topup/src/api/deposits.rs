@@ -547,7 +547,9 @@ pub(crate) async fn update_refund(
 /// idempotent no-ops. After both, an explicit re-POST renews that candidate (or supplies another)
 /// at most once per 24 hours per attachment; never automatically. Only identical
 /// finalized replacement receipts on both providers and the original's verified sender and
-/// nonce prove `transaction_dropped`; missing receipts and account nonce changes never suffice.
+/// nonce prove a replacement; missing receipts and account nonce changes never suffice. A
+/// replacement that pays the refund makes it `succeeded` and becomes its `transaction_hash`;
+/// repeating the original stays a no-op. Any other makes it `failed` with `transaction_dropped`.
 /// If providers have forgotten the original, supply `original_signed_transaction` alongside
 /// the candidate. Its hash must equal `transaction_hash`; local signature recovery supplies the
 /// original sender/nonce only when they were not already captured from both providers. Raw
