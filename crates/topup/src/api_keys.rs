@@ -825,7 +825,7 @@ async fn record(
         },
     )
     .await?;
-    let render = |key: &ApiKey| crate::db::to_object(&crate::api::api_key_object(key, None));
+    let render = |key: &ApiKey| crate::db::to_object(&crate::objects::api_key_object(key, None));
     let before = before.map(render).transpose()?;
     let event = crate::db::NewOutboxEvent::new(
         event_type,

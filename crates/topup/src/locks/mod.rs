@@ -132,7 +132,7 @@ pub struct RateLock {
     pub created_at: DateTime<Utc>,
     /// The deposit that consumed the lock, once consumed.
     pub consumed_by: Option<Uuid>,
-    /// The merchant's metadata (`crate::api` validates it).
+    /// The merchant's metadata ([`crate::metadata`]).
     pub metadata: BTreeMap<String, String>,
     /// The route version the quote was issued on.
     pub route_version: u64,

@@ -31,10 +31,9 @@ use topup_core::address::{deposit_address_salt, forwarder_address};
 use topup_core::route::RouteFile;
 use uuid::Uuid;
 
-use crate::api::error::ApiError;
-use crate::api::metadata::MetadataUpdate;
 use crate::audit::{self, Actor};
 use crate::db::{Account, Customer};
+use crate::metadata::{InvalidMetadata, MetadataUpdate};
 use crate::tenancy::Scope;
 
 /// Rotations one customer may make in a rolling hour.
@@ -165,7 +164,7 @@ pub struct DepositAddress {
     pub created_at: DateTime<Utc>,
     /// Retirement time.
     pub retired_at: Option<DateTime<Utc>>,
-    /// The merchant's metadata (`crate::api` validates it).
+    /// The merchant's metadata ([`crate::metadata`]).
     pub metadata: BTreeMap<String, String>,
     /// The current forwarder on each chain it was issued on, by chain id. Networks superseded by
     /// a treasury change are not listed; they are still credited.
@@ -209,7 +208,7 @@ pub enum DepositAddressError {
     InvalidInput(&'static str),
     /// The merged metadata breaks a limit.
     #[error("invalid metadata")]
-    Metadata(ApiError),
+    Metadata(InvalidMetadata),
     /// Persisted data violated an internal invariant.
     #[error("deposit address database invariant failed")]
     DatabaseInvariant,
