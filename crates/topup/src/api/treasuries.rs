@@ -248,14 +248,12 @@ pub(crate) async fn list_treasuries(
             }
         }
     }
-    let cursor = page.cursor.map(|id| (id, page.before));
-    let (data, has_more) =
-        treasuries::list(&state.pool, merchant.scope, filter, page.limit, cursor)
-            .await
-            .map_err(|error| match error {
-                TreasuryError::NotFound => page.unknown_cursor("treasury"),
-                error => map_error(error),
-            })?;
+    let (data, has_more) = treasuries::list(&state.pool, merchant.scope, filter, page)
+        .await
+        .map_err(|error| match error {
+            TreasuryError::NotFound => page.unknown_cursor("treasury"),
+            error => map_error(error),
+        })?;
     Ok(Json(TreasuryList {
         object: "list".to_owned(),
         url: "/v1/treasuries".to_owned(),

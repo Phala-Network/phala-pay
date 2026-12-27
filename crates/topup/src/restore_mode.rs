@@ -31,6 +31,7 @@ use uuid::Uuid;
 
 use crate::audit::{self, Actor};
 use crate::routes::RouteSet;
+use crate::steps::confirm::valuation_source_code;
 
 /// The current WAL insert timeline, from the name of the current WAL file.
 const CURRENT_TIMELINE: &str =
@@ -981,10 +982,7 @@ async fn restore_reversed(
     .bind(&identity.metadata)
     .bind(credit.map(|credit| credit.valuation_at))
     .bind(credit.map(|credit| credit.price.value().to_string()))
-    .bind(credit.map(|credit| match credit.source {
-        ValuationSource::Spot => "spot",
-        ValuationSource::Lock => "lock",
-    }))
+    .bind(credit.map(|credit| valuation_source_code(credit.source)))
     .bind(credit.map(|credit| credit.credit_minor.value().to_string()))
     .bind(identity.created)
     .bind(identity.replaces)
@@ -1117,10 +1115,7 @@ async fn insert_credit(
     .bind(format!("{:#x}", credit.from_address))
     .bind(credit.amount_atomic.value().to_string())
     .bind(credit.price.value().to_string())
-    .bind(match credit.source {
-        ValuationSource::Spot => "spot",
-        ValuationSource::Lock => "lock",
-    })
+    .bind(valuation_source_code(credit.source))
     .bind(credit.credit_minor.value().to_string())
     .bind(credit.valuation_at)
     .execute(&mut *connection)

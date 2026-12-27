@@ -1,9 +1,8 @@
 # Base onchain KMS: prepare, sign, commit
 
 This flow is opt-in. Existing `kms: phala` deployments use `provision` / `upgrade` as before.
-Phala's production and staging services run from their `topup-okms` directories; the original
-`topup` directories retain Phala KMS. Never switch an existing CVM's
-KMS in place: a new Base app has new derived keys.
+Phala's production and staging services run from their `topup-okms` directories. Never
+switch an existing CVM's KMS in place: a new Base app has new derived keys.
 
 ## Release adoption
 

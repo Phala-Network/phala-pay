@@ -16,7 +16,7 @@ trap 'rm -rf "$tmp"' EXIT INT TERM
 
 jq -n '{"phala-pay": "ghcr.io/phala-network/phala-pay@sha256:\("1" * 64)",
     "postgres-walg": "ghcr.io/phala-network/postgres-walg@sha256:\("2" * 64)"}' >"$tmp/images.json"
-staging="$root/deploy/environments/phala-network/staging/topup"
+staging="$root/deploy/environments/phala-network/staging/topup-okms"
 gateway=gateway.dstack-pha-prod5.phala.network
 # render NAME ENV_DIR [--restore-check]
 render() {
@@ -72,7 +72,7 @@ passes --env "$tmp/complete.env" --compose "$tmp/service.yml" --environment-dir 
 
 # Production and its restore-check variant require both chain-specific BlockPI keys,
 # and reject the former Infura secret.
-production="$root/deploy/environments/phala-network/production/topup"
+production="$root/deploy/environments/phala-network/production/topup-okms"
 for variant in service restore-check; do
     inputs=()
     [[ "$variant" != restore-check ]] || inputs=(--restore-check)
@@ -114,7 +114,7 @@ expect_failure unsealed "AWS_ACCESS_KEY_ID is empty" \
 passes --env "$tmp/unsealed.env" --compose "$tmp/service.yml" --environment-dir "$staging" --unsealed
 
 # A stale or hand-edited render is refused; so is a policy violation it carries.
-sed 's|s3://crypto-topup-test/staging-v030|s3://other/postgres|' "$tmp/service.yml" >"$tmp/edited.yml"
+sed 's|s3://crypto-topup-test/staging-okms1|s3://other/postgres|' "$tmp/service.yml" >"$tmp/edited.yml"
 expect_failure edited "differs from a fresh render" \
     --env "$tmp/complete.env" --compose "$tmp/edited.yml" --environment-dir "$staging"
 sed 's|DOMAIN: pay-api-staging.phala.com|DOMAIN: other.phala.com|' "$tmp/service.yml" >"$tmp/other-domain.yml"

@@ -1,6 +1,6 @@
 # Production launch
 
-RedPill was the first live merchant; Phala Cloud onboarding remains planned. Current deployment
+RedPill was the first live merchant. Current deployment
 records and the limits of the available sign-off evidence are in
 [Phala's instance, Launch evidence](../phala.md#launch-evidence). This procedure is the reusable
 checklist for a merchant account.
@@ -62,9 +62,9 @@ PDT (4:00 PM PST).
 > helpers and recreate `SMOKE_DEPOSIT_IDS` before continuing.
 
 **Production already runs on Base KMS** in `production/topup-okms`; never repeat §§2–4 against it.
-Deploy rejects the Phala KMS modes `provision` and `upgrade` for that directory. Wherever this
-procedure dispatches them, use `prepare`, the Safe approval and `commit` from the
-[Base upgrade runbook](onchain-kms-upgrade.md).
+Every deployment there is `prepare`, a Safe approval and `commit`, as the
+[Base upgrade runbook](onchain-kms-upgrade.md) describes; this procedure adds only the launch's own
+values and checks.
 
 ## 1. Owner prerequisites
 
@@ -110,10 +110,11 @@ test "$(bash "$REPO_DIR/deploy/verify-release.sh" "$RELEASE_TAG" release "$RELEA
 mkdir "$KIT_DIR" && tar -xzf "release/phala-pay-deploy-$RELEASE_TAG.tar.gz" -C "$KIT_DIR" --strip-components=1
 npm ci --prefix "$KIT_DIR/deploy/tools" --ignore-scripts
 
-# dispatch_deploy MODE: prefer the dispatch's printed run id/URL; otherwise discover one new run
+# dispatch_deploy MODE [-f INPUT=VALUE...]: prefer the dispatch's printed run id/URL; otherwise discover one new run
 # for this actor, allowing 60 seconds of clock skew. Never redispatch on an ambiguous outcome.
 dispatch_deploy() {
   local mode=$1 requested_at actor known_runs remote_main dispatch_output line run_ref head_sha
+  shift
   local deadline=$((SECONDS + 300))
   DEPLOY_RUN_ID=""
   actor="$(gh api user --jq .login)" || return 1
@@ -128,7 +129,7 @@ dispatch_deploy() {
   }
   if ! dispatch_output="$(gh workflow run deploy-phala.yml --repo "$GITHUB_REPOSITORY" --ref main \
     -f environment=production -f target=topup -f mode="$mode" \
-    -f environment_dir=deploy/environments/phala-network/production/topup-okms)"; then
+    -f environment_dir=deploy/environments/phala-network/production/topup-okms "$@")"; then
     echo "dispatch outcome uncertain; do not re-dispatch; check the Actions UI" >&2
     return 1
   fi
@@ -155,8 +156,8 @@ dispatch_deploy() {
     echo "run $DEPLOY_RUN_ID uses $head_sha, not APPROVED_COMMIT=$APPROVED_COMMIT; stop" >&2
     gh run cancel "$DEPLOY_RUN_ID" --repo "$GITHUB_REPOSITORY" ||
       echo "cancellation failed; check the Actions UI immediately" >&2
-    if [[ "$mode" == provision ]]; then
-      echo "check whether a CVM was created; follow §2's never provision twice recovery before any retry" >&2
+    if [[ "$mode" == commit ]]; then
+      echo "check whether a CVM was created or updated before any retry (§2, §5)" >&2
     fi
     return 1
   }
@@ -247,8 +248,8 @@ The variables are `PHALA_WORKSPACE`, `PHALA_NODE` (`prod5`) and `TOPUP_MAINTENAN
 `TOPUP_CVM_ID` is absent. `PHALA_NODE` is optional for other instances: empty or unset means
 automatic selection; a set name must start with a letter and contain only letters, digits and
 hyphens. Remove any legacy `PHALA_NODE_ID` variable; the workflow rejects it and requires the
-physical node name in `PHALA_NODE`. The called Deploy job reads it from the Environment and
-passes `--node` only on provision; upgrades keep the CVM's node.
+physical node name in `PHALA_NODE`. It applies to Phala KMS provisioning; with Base KMS the `node`
+of `provision.json` pins the new CVM, and updates keep the CVM's node.
 Both public keys match: `admin/production-v1` and `maintenance/production-v1`.
 
 ### 1.4 R2 bucket and tokens
@@ -354,7 +355,7 @@ bounded by the account's live `max_open_amount_per_customer`, whose default is $
 raises the merchant account's to 1,000,000 cents. Each route's maximum deposit is 10,100 tokens, so a
 $10,000 quote overpaid within its default 1% tolerance is still accepted.
 Any change is a reviewed PR to `topup.yaml`, merged **before** §2. A settings change after
-provisioning costs an extra upgrade and changes the compose hash.
+provisioning changes the compose hash and needs another Safe approval.
 
 **Checks:** a signed approval names the `topup.yaml` commit that §2 will deploy, and records the
 `max_unfinalized_credit` value.
@@ -469,37 +470,34 @@ recorded before §2.
 
 ## 2. Provision the topup CVM
 
-Dispatch provisioning exactly once from `main`. These are the workflow's inputs; the caller fixes
-everything else:
-
-| Input | Value |
-|---|---|
-| Workflow, ref | `deploy-phala.yml` ("Deploy Phala's instance"), `main` |
-| `environment` | `production` |
-| `target` | `topup` |
-| `mode` | `provision` (here), then `upgrade` (§5) |
-| Fixed by the caller | `version: RELEASE_TAG`, `deploy.yml@RELEASE_COMMIT` from §1.1, `environment_dir: deploy/environments/phala-network/production/topup-okms` |
-| Environment placement | `PHALA_NODE: prod5` (node id 26, US-WEST-1); provision only, upgrade keeps the node |
-| Fixed by Deploy | OS image `dstack-0.6.7` non-dev, `tdx.medium`, name `phala-pay-production-<run id>` |
+Follow [Initial provisioning](onchain-kms-upgrade.md#initial-provisioning): it defines the reviewed
+`provision.json`, the Safe batch, what each run checks, and the reviewed pin change that a new app
+needs first. With `TOPUP_CVM_ID` unset, prepare from
+`main` with the Base gateway of the node that `provision.json` pins, and fetch the batch:
 
 ```sh
-dispatch_deploy provision
+export BASE_GATEWAY="gateway.dstack-base-$(jq -er .node "$ENV_DIR/provision.json").phala.network"
+dispatch_deploy prepare -f gateway_domain="$BASE_GATEWAY"
+fetch_record "$DEPLOY_RUN_ID" prepare-record
+```
+
+Review and execute the batch with the code-approval Safe, then merge the PR that records the new
+DstackApp in `dstack-app`. That PR moves `main`: approve the new main commit and repeat §1.1's pin
+checks for it. Then create the CVM, exactly once:
+
+```sh
+export SAFE_TRANSACTION="<executed Base transaction hash>"
+dispatch_deploy commit -f gateway_domain="$BASE_GATEWAY" -f transaction_hash="$SAFE_TRANSACTION"
 fetch_record "$DEPLOY_RUN_ID" provision-record
 export PROVISION_RUN_ID="$DEPLOY_RUN_ID"
-export TOPUP_CVM_ID="$(jq -er '.vm_uuid' provision-record/deploy.json)"
+export TOPUP_CVM_ID="$(jq -er '.vm_uuid // .id' provision-record/deploy.json)"
 gh variable set TOPUP_CVM_ID --repo "$GITHUB_REPOSITORY" --env production --body "$TOPUP_CVM_ID"
 ```
 
-Continuing launch requires the run's `headSha == APPROVED_COMMIT`; a mismatch or unknown SHA
-means stop. On mismatch the helper requests cancellation, but provisioning may already have
-created a CVM: inspect the record and Phala Cloud, preserve any created CVM, and follow the
-"never provision twice" recovery below. Resolve the commit mismatch before continuing launch.
-If an approved run fails, fetch its record anyway. If `deploy.json` names a CVM, set `TOPUP_CVM_ID` and
-continue with §3: never provision twice
-([Deploy, step 2](../README.md#deploy)). If no CVM was created, fix the cause and dispatch
-`provision` again only after confirming in Actions and Phala Cloud that no CVM exists. Never
-re-dispatch merely because run discovery timed out. If `deploy.json` names the CVM but the record
-lacks `cvm.json` or `attestation.json`, fetch the missing documents before §3:
+If the commit run fails, fetch its record anyway. If `deploy.json` names a CVM, set `TOPUP_CVM_ID` and
+continue with §3: never provision twice. Commit again only after confirming in Actions and Phala
+Cloud that no CVM exists, never merely because run discovery timed out. If the record lacks
+`cvm.json` or `attestation.json`, fetch them before §3:
 
 ```sh
 read -rs -p "Production Phala Cloud API key: " PHALA_CLOUD_API_KEY; echo
@@ -512,12 +510,11 @@ test -s provision-record/attestation.json ||
 
 The new CVM shows `error` in Phala Cloud until §4 seals it, by design. Stop if either read fails.
 
-**Checks:** the run summary lists the CVM id, the app id, release `RELEASE_TAG` at `RELEASE_COMMIT`, and the `phala-pay` and
-`postgres-walg` digests that match `release/images.json`. The run's `headSha` equals
-`APPROVED_COMMIT` (asserted by `dispatch_deploy`). It also lists OS image `dstack-0.6.7`
-and the read-back verification. Record the requested node `26` and the actual CVM node's id,
-name and region from the summary and `provision-record/cvm.json` (`.node_info`); require node `26`
-(prod5, US-WEST-1) before continuing. `TOPUP_CVM_ID` is set.
+**Checks:** both runs' `headSha` equals the approved commit (asserted by `dispatch_deploy`). The commit
+run's summary lists the CVM id, the app id, which is `dstack-app`, release `RELEASE_TAG`, the
+`phala-pay` and `postgres-walg` digests of `release/images.json`, OS image `dstack-0.6.7`, and the
+partial quote verification. The node in `provision-record/cvm.json` (`.node_info`) is the one
+`provision.json` pins (prod5, US-WEST-1). `TOPUP_CVM_ID` is set.
 
 ## 3. Create the DNS records
 
@@ -572,15 +569,21 @@ Production does not seal an Infura key. Write it with the editor, never with a h
 passed the typed self-test through compose", `verify-deployment.sh` on chains 1 and 8453, and the
 workspace offering `dstack-0.6.7`. `envs update` succeeds.
 
-## 5. Acceptance upgrade
+## 5. Acceptance deployment
 
-The upgrade first pauses mutations through `https://pay-api.phala.com` with the maintenance key.
-That needs the sealed CVM serving its certificate, so wait for the service before dispatching. The
-upgrade sends no env, so the sealed secrets stay:
+Provisioning proves nothing about the service's health. Deploy the same release again through
+[prepare, approval and commit](onchain-kms-upgrade.md#upgrades-and-rollback), which runs the full
+acceptance even when the compose is unchanged. Commit first pauses mutations through
+`https://pay-api.phala.com` with the maintenance key, so wait until the sealed CVM serves its
+certificate. It sends no env, so the sealed secrets stay:
 
 ```sh
 HEALTH_WAIT_SECONDS=1800 "$KIT_DIR/deploy/phala-cvm.sh" healthz https://pay-api.phala.com
-dispatch_deploy upgrade
+dispatch_deploy prepare
+fetch_record "$DEPLOY_RUN_ID" acceptance-prepare-record
+jq '{already_approved, compose_hash}' acceptance-prepare-record/onchain-prepare.json.summary.json
+# With a batch in the record, execute it and pass its transaction hash instead.
+dispatch_deploy commit -f transaction_hash=already-registered
 fetch_record "$DEPLOY_RUN_ID" upgrade-record
 export UPGRADE_RUN_ID="$DEPLOY_RUN_ID"
 export AWS_ENDPOINT=https://1d694c298092ffa09c793cbca4587812.r2.cloudflarestorage.com
@@ -1405,20 +1408,20 @@ verified configuration and review its hard-coded sampler cadence and RPC budget.
 
 - **Before enabling merchant charges (§§2–9):** leave every account without live charges or paused, fix
   the cause, and repeat the failed section. A configuration fix is a reviewed PR to `$ENV_DIR`
-  followed by `dispatch_deploy upgrade`. To abandon the launch, stop the CVM
+  deployed as in §5. To abandon the launch, stop the CVM
   (`"$KIT_DIR/deploy/phala" cvms stop "$TOPUP_CVM_ID"`), and keep the app, the bucket, and the DNS records
   until the owner decides.
 - **After charges:** pause first. Pause `quotes` on the affected routes, or `quotes` and
   `settlement` on the merchant account
   (`admin POST "/v1/admin/accounts/$MERCHANT_ACCOUNT_ID/pause" '{"scopes":["quotes","settlement"],"reason":"<incident>"}'`).
-  Follow [incident communication](incident-communication.md). Revert a bad setting with a PR and
-  `dispatch_deploy upgrade` at the approved release. Never run down migrations, edit the database,
+  Follow [incident communication](incident-communication.md). Revert a bad setting with a PR
+  deployed as in §5 at the approved release. Never run down migrations, edit the database,
   or release reservations.
 - **Release defect with a recorded prior deployment:** check the new release's changelog and
   [Rollback compatibility](../README.md#rollback-compatibility). Rehearse N → N-1 → N using that
   recorded target's own CLI and configuration. A reviewed PR restores `deploy-phala.yml`'s tag
   and commit and the retained configuration; this changes the shared staging/production pin.
-  Approve the new main commit (§1.1), then `dispatch_deploy upgrade`. If the changelog requires
+  Approve the new main commit (§1.1), then deploy it as in §5. If the changelog requires
   restore, follow that procedure instead.
 - **First production deployment:** there is no prior production rollback target. Keep charges
   paused and fix forward with an approved, staging-soaked release; never choose an older release
@@ -1465,11 +1468,12 @@ recovery store, with non-secret run links in the deployment record.
 - [ ] §1.10 `pay-api.phala.com` records are DNS only with CAA compatible; owner's
       `pay.phala.com` JavaScript Detections decision and accepted CSP violations recorded.
 - [ ] §1.11 Staging live SDN smoke passed; evidence and owner/Compliance sign-off recorded.
-- [ ] §2 Provision run `<id>` has `headSha == APPROVED_COMMIT`; `TOPUP_CVM_ID` set; missing
+- [ ] §2 Prepare run `<id>`, Safe transaction `<hash>` and commit run `<id>`, each run with
+      `headSha == APPROVED_COMMIT`; `TOPUP_CVM_ID` set; missing
       CVM/attestation documents fetched before DNS setup.
 - [ ] §3 CNAME and TXT resolve publicly.
 - [ ] §4 Online preflight passed with `rpc check` on all four endpoints; secrets sealed.
-- [ ] §5 Acceptance upgrade run `<id>` passed with `headSha == APPROVED_COMMIT`; WAL
+- [ ] §5 Acceptance commit run `<id>` passed with `headSha == APPROVED_COMMIT`; WAL
       archiving confirmed; unavailability recorded.
 - [ ] §6 Attestation, OS hash `e6cd2f2d…`, ingress evidence, `/healthz`, endpoint readiness,
       OFAC snapshot, and Crons verified.

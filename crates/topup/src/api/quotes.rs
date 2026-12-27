@@ -31,6 +31,7 @@ use super::models::{
     ClientQuote, Config, ConfigAsset, CreateQuoteRequest, ExpandableDeposit, Quote, QuoteList,
     QuoteView, UpdateMetadataRequest,
 };
+use super::pagination::PageParams;
 use super::repository;
 
 type ApiResult<T> = Result<T, ApiError>;
@@ -252,9 +253,7 @@ pub(crate) async fn list_quotes(
 ) -> ApiResult<Json<QuoteList>> {
     let mut client_reference_id = None;
     let mut status_filter = None;
-    let mut limit = 10;
-    let mut starting_after = None;
-    let mut ending_before = None;
+    let mut page = PageParams::default();
     for (name, value) in query_pairs(query.as_deref()) {
         match name.as_str() {
             "client_reference_id" => client_reference_id = Some(value),
@@ -267,58 +266,21 @@ pub(crate) async fn list_quotes(
                     _ => return Err(ApiError::invalid_param("status", "unknown status")),
                 });
             }
-            "limit" => {
-                limit = value
-                    .parse::<i64>()
-                    .ok()
-                    .filter(|limit| (1..=100).contains(limit))
-                    .ok_or_else(|| ApiError::invalid_param("limit", "limit must be 1 to 100"))?;
-            }
-            "starting_after" | "ending_before" => {
-                let id = ids::parse(ids::QUOTE, &value)
-                    .ok_or_else(|| ApiError::invalid_param(name.clone(), "not a qt_ id"))?;
-                if name == "starting_after" {
-                    starting_after = Some(id);
-                } else {
-                    ending_before = Some(id);
-                }
-            }
-            other => {
-                return Err(
-                    ApiError::unknown_param(format!("unknown parameter {other}")).with_param(other),
-                );
-            }
+            _ => page.parse(&name, &value, ids::QUOTE)?,
         }
     }
-    let cursor = match (starting_after, ending_before) {
-        (Some(_), Some(_)) => {
-            return Err(ApiError::bad_request(
-                "starting_after and ending_before are mutually exclusive",
-            ));
-        }
-        (Some(id), None) => Some((id, false)),
-        (None, Some(id)) => Some((id, true)),
-        (None, None) => None,
-    };
+    let page = page.page()?;
     let (locks, has_more) = locks::list(
         &state.pool,
         merchant.scope,
         client_reference_id.as_deref(),
         status_filter,
-        cursor,
-        limit,
+        page,
     )
     .await
-    .map_err(|error| match (error, cursor) {
-        (RateLockError::NotFound, Some((_, before))) => ApiError::invalid_param(
-            if before {
-                "ending_before"
-            } else {
-                "starting_after"
-            },
-            "no such quote",
-        ),
-        (error, _) => map_error(error),
+    .map_err(|error| match error {
+        RateLockError::NotFound => page.unknown_cursor("quote"),
+        error => map_error(error),
     })?;
     let mut connection = state.pool.acquire().await?;
     let quote_ids = locks.iter().map(|lock| lock.id).collect::<Vec<_>>();

@@ -23,6 +23,7 @@ use crate::db::{EventObject, NewOutboxEvent, Notice};
 use crate::ids;
 use crate::metadata::{InvalidMetadata, Metadata, MetadataUpdate};
 use crate::objects::{DeliveryAttempt, WebhookEndpointObject};
+use crate::pagination::Page;
 use crate::tenancy::Scope;
 
 /// Endpoints per account and mode, Stripe's limit.
@@ -328,17 +329,6 @@ pub async fn create<'c>(
     Ok(created)
 }
 
-/// Pagination of [`list`], newest first.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Page {
-    /// At most this many.
-    pub limit: i64,
-    /// The endpoint the page starts after (or ends before, with `before`).
-    pub cursor: Option<Uuid>,
-    /// Whether `cursor` is `ending_before`.
-    pub before: bool,
-}
-
 /// The scope's endpoints, newest first, and whether more follow; `NotFound` for a cursor outside
 /// the scope.
 pub async fn list(
@@ -355,44 +345,27 @@ pub async fn list(
         .push_bind(scope.account_id())
         .push(" AND livemode = ")
         .push_bind(scope.livemode());
-    if let Some(cursor) = page.cursor {
-        let found: Option<(DateTime<Utc>, Uuid)> = sqlx::query_as(
-            "SELECT created_at, id FROM webhook_endpoints \
-             WHERE id = $1 AND account_id = $2 AND livemode = $3 AND deleted_at IS NULL",
-        )
-        .bind(cursor)
-        .bind(scope.account_id())
-        .bind(scope.livemode())
-        .fetch_optional(pool)
-        .await?;
-        let (created_at, id) = found.ok_or(EndpointError::NotFound)?;
-        builder
-            .push(if page.before {
-                " AND (created_at, id) > ("
-            } else {
-                " AND (created_at, id) < ("
-            })
-            .push_bind(created_at)
-            .push(", ")
-            .push_bind(id)
-            .push(")");
-    }
-    builder.push(if page.before {
-        " ORDER BY created_at ASC, id ASC LIMIT "
-    } else {
-        " ORDER BY created_at DESC, id DESC LIMIT "
-    });
-    builder.push_bind(page.limit.saturating_add(1));
+    let cursor = match page.cursor {
+        Some(id) => Some(
+            sqlx::query_as(
+                "SELECT created_at, id FROM webhook_endpoints \
+                 WHERE id = $1 AND account_id = $2 AND livemode = $3 AND deleted_at IS NULL",
+            )
+            .bind(id)
+            .bind(scope.account_id())
+            .bind(scope.livemode())
+            .fetch_optional(pool)
+            .await?
+            .ok_or(EndpointError::NotFound)?,
+        ),
+        None => None,
+    };
+    page.select(&mut builder, ["created_at", "id"], cursor);
     let mut rows = builder
         .build_query_as::<WebhookEndpoint>()
         .fetch_all(pool)
         .await?;
-    let limit = usize::try_from(page.limit).unwrap_or(usize::MAX);
-    let has_more = rows.len() > limit;
-    rows.truncate(limit);
-    if page.before {
-        rows.reverse();
-    }
+    let has_more = page.cut(&mut rows);
     Ok((rows, has_more))
 }
 

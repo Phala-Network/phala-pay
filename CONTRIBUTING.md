@@ -363,7 +363,8 @@ Release rollback rules:
    with it and the Phala Cloud template's compose from it, and attests `images.json`, the kit,
    `phala-cloud-template.yml`, `deploy.sh` (whose admin key generation uses this version's Python
    SDK), and `SHA256SUMS`. Only then does it publish the SDKs from the `npm` and `pypi`
-   environments with trusted publishing (npm provenance, PyPI attestations). Last, it publishes
+   environments with trusted publishing (npm provenance, PyPI attestations), uploading the files that
+   `js-build` and `py-build` built in jobs without publishing rights. Last, it publishes
    the GitHub release `v<version>`, the Latest release, with those assets and the changelog
    section, the SDKs' changes included, as its notes (`scripts/changelog-section.sh`), and checks
    that `https://pay.phala.com/deploy.sh` serves its `deploy.sh`.
@@ -389,8 +390,8 @@ outside the tagged commit (a registry or GitHub outage, a missing setting), fix 
 
 - `py-publish` uploads the run's own build and skips the files PyPI already has, completing a
   partial upload;
-- `js-publish` is done when npm already has the version from the tagged commit (its `gitHead`), and
-  fails when npm has it from any other commit;
+- `js-publish` uploads the run's own tarballs and skips a package npm already has with the same
+  `dist.integrity`; it fails when npm has the version with any other content;
 - `release` creates the GitHub release once. If it failed before the release was published, delete
   the draft release it may have left (a draft is not yet immutable) and re-run it; once the
   release is published, never re-run it;

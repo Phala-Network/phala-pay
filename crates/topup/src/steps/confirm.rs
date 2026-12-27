@@ -201,7 +201,6 @@ impl ConfirmStep {
     }
 
     /// Builds a one-route step with injected chain and price adapters for tests.
-    #[allow(clippy::too_many_arguments)]
     pub fn single<R1, R2>(
         pool: PgPool,
         route: RouteFile,
@@ -244,7 +243,6 @@ impl ConfirmStep {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     async fn bounded_evidence(
         &self,
         chains: &ChainPair,
@@ -745,45 +743,39 @@ fn delivered_outcome(
     context: &ConfirmationContext,
     effects: TransitionEffects,
 ) -> Result<TransitionEffects, Stop> {
+    let contradicted = |event: Uuid, field, effects| {
+        Box::new(retry(
+            RetryError::InvariantViolation,
+            json!({
+                "stage": "restore",
+                "error": "delivered_event_contradicts_chain",
+                "event": crate::ids::format(crate::ids::EVENT, event),
+                "field": field,
+                "providers": provider_evidence(canonical),
+            }),
+            effects,
+        ))
+    };
     // After a restore, the credit the merchant was told for this deposit stands: a settled
     // amount is immutable. A delivered transfer that is not the chain's holds the deposit
     // until the operator discards the delivered credit (deploy/runbooks/restore.md).
     if let Some(delivered) = &context.delivered {
         if let Some(field) = delivered.contradiction(deposit, canonical) {
-            return Err(Box::new(retry(
-                RetryError::InvariantViolation,
-                json!({
-                    "stage": "restore",
-                    "error": "delivered_event_contradicts_chain",
-                    "event": crate::ids::format(crate::ids::EVENT, delivered.event_id),
-                    "field": field,
-                    "providers": provider_evidence(canonical),
-                }),
-                effects,
-            )));
+            return Err(contradicted(delivered.event_id, field, effects));
         }
         return Err(Box::new(carried_forward(
-            deposit, canonical, context, delivered, effects,
+            canonical, context, delivered, effects,
         )));
     }
     // A rejection the merchant was told before a restore stands: no later policy check
     // rewrites it (docs/design/payment-settings.md §11).
     if let Some(rejection) = &context.delivered_rejection {
         if let Some(field) = rejection.transfer.contradiction(deposit, canonical) {
-            return Err(Box::new(retry(
-                RetryError::InvariantViolation,
-                json!({
-                    "stage": "restore",
-                    "error": "delivered_event_contradicts_chain",
-                    "event": crate::ids::format(
-                        crate::ids::EVENT,
-                        event_id("deposit.rejected", deposit.id),
-                    ),
-                    "field": field,
-                    "providers": provider_evidence(canonical),
-                }),
+            return Err(contradicted(
+                event_id("deposit.rejected", deposit.id),
+                field,
                 effects,
-            )));
+            ));
         }
         return Err(Box::new(rejected_result(
             deposit,
@@ -993,7 +985,6 @@ fn valued(
 /// Values the deposit at the credit a delivered event told the merchant, and consumes the quote it
 /// paid when that credit was the quote's.
 fn carried_forward(
-    _deposit: &Deposit,
     canonical: &TransferLog,
     context: &ConfirmationContext,
     delivered: &ImportedCredit,
@@ -1193,6 +1184,12 @@ trait ContextLookup: Send + Sync {
 
 struct PostgresContextLookup(PgPool);
 
+fn lease_token(deposit: &Deposit) -> Result<Uuid, sqlx::Error> {
+    deposit
+        .lease_token
+        .ok_or_else(|| sqlx::Error::Protocol("confirmation requires a processing lease".into()))
+}
+
 #[async_trait]
 impl ContextLookup for PostgresContextLookup {
     async fn hint_evidence(&self, id: Uuid) -> Result<Option<Value>, sqlx::Error> {
@@ -1259,9 +1256,7 @@ impl ContextLookup for PostgresContextLookup {
         policy: Confirmations,
         now: DateTime<Utc>,
     ) -> Result<Option<crate::db::confirmation::ReadClaim>, sqlx::Error> {
-        let token = deposit.lease_token.ok_or_else(|| {
-            sqlx::Error::Protocol("confirmation requires a processing lease".into())
-        })?;
+        let token = lease_token(deposit)?;
         crate::db::confirmation::claim_read(
             &self.0,
             deposit.id,
@@ -1276,9 +1271,7 @@ impl ContextLookup for PostgresContextLookup {
         deposit: &Deposit,
         claim: crate::db::confirmation::ReadClaim,
     ) -> Result<bool, sqlx::Error> {
-        let token = deposit.lease_token.ok_or_else(|| {
-            sqlx::Error::Protocol("confirmation requires a processing lease".into())
-        })?;
+        let token = lease_token(deposit)?;
         crate::db::confirmation::reserve_receipt(&self.0, deposit.id, token, claim.version).await
     }
     async fn finish_probe(
@@ -1290,9 +1283,7 @@ impl ContextLookup for PostgresContextLookup {
         ready: bool,
         now: DateTime<Utc>,
     ) -> Result<bool, sqlx::Error> {
-        let token = deposit.lease_token.ok_or_else(|| {
-            sqlx::Error::Protocol("confirmation requires a processing lease".into())
-        })?;
+        let token = lease_token(deposit)?;
         crate::db::confirmation::finish_probe(
             &self.0, deposit.id, token, claim, policy, anchor, ready, now,
         )
@@ -1504,37 +1495,25 @@ fn confirmed_evidence_from(
     deposit: &Deposit,
     address: Address,
 ) -> FinalityResult {
-    let (primary_heads, primary_receipt) = match primary {
-        Ok((h, r)) => (Ok(h), Ok(r)),
-        Err(e) => (Err(e.clone()), Err(e)),
-    };
-    let (secondary_heads, secondary_receipt) = match secondary {
-        Ok((h, r)) => (Ok(h), Ok(r)),
-        Err(e) => (Err(e.clone()), Err(e)),
-    };
-    let (primary_heads, secondary_heads, primary_receipt, secondary_receipt) = match (
-        primary_heads,
-        secondary_heads,
-        primary_receipt,
-        secondary_receipt,
-    ) {
-        (Ok(primary_heads), Ok(secondary_heads), Ok(primary), Ok(secondary)) => {
-            (primary_heads, secondary_heads, primary, secondary)
-        }
-        (primary_heads, secondary_heads, primary_receipt, secondary_receipt) => {
-            return FinalityResult::Retry(
-                RetryError::RpcDisagreement,
-                json!({
-                    "stage": "finality",
-                    "error": "rpc_failure",
-                    "provider_a_head": chain_result_code(&primary_heads),
-                    "provider_b_head": chain_result_code(&secondary_heads),
-                    "provider_a_receipt": chain_result_code(&primary_receipt),
-                    "provider_b_receipt": chain_result_code(&secondary_receipt),
-                }),
-            );
-        }
-    };
+    let ((primary_heads, primary_receipt), (secondary_heads, secondary_receipt)) =
+        match (primary, secondary) {
+            (Ok(primary), Ok(secondary)) => (primary, secondary),
+            (primary, secondary) => {
+                let primary = chain_result_code(&primary);
+                let secondary = chain_result_code(&secondary);
+                return FinalityResult::Retry(
+                    RetryError::RpcDisagreement,
+                    json!({
+                        "stage": "finality",
+                        "error": "rpc_failure",
+                        "provider_a_head": primary,
+                        "provider_b_head": secondary,
+                        "provider_a_receipt": primary,
+                        "provider_b_receipt": secondary,
+                    }),
+                );
+            }
+        };
     let required_block = receipt_block(&primary_receipt)
         .into_iter()
         .chain(receipt_block(&secondary_receipt))
@@ -1693,7 +1672,8 @@ fn stored_valuation(
     }
 }
 
-const fn valuation_source_code(source: ValuationSource) -> &'static str {
+/// The stored code of a valuation's source.
+pub(crate) const fn valuation_source_code(source: ValuationSource) -> &'static str {
     match source {
         ValuationSource::Spot => "spot",
         ValuationSource::Lock => "lock",

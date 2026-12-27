@@ -6,9 +6,9 @@ tmp=$(mktemp -d "${TMPDIR:-/tmp}/attestation-tests.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT INT TERM
 mkdir -p "$tmp/kit/deploy"
 cp "$root/deploy/verify-attestation.sh" "$tmp/kit/deploy/"
-hash=$(cat "$root/deploy/environments/phala-network/production/topup/os-image-hash")
-cmp "$root/deploy/environments/phala-network/staging/topup/os-image-hash" \
-    "$root/deploy/environments/phala-network/production/topup/os-image-hash"
+hash=$(cat "$root/deploy/environments/phala-network/production/topup-okms/os-image-hash")
+cmp "$root/deploy/environments/phala-network/staging/topup-okms/os-image-hash" \
+    "$root/deploy/environments/phala-network/production/topup-okms/os-image-hash"
 export FIXTURE_PORT_POLICY='{"ports":[{"port":443,"pp":true}],"restrict_mode":false}'
 export VERIFIED_RESULT="$tmp/result.json" FIXTURE_DIR="$tmp"
 cat >"$tmp/kit/deploy/dstack-verifier.sh" <<'SH'
@@ -128,7 +128,7 @@ jq -n '{"phala-pay":"ghcr.io/phala-network/phala-pay@sha256:\("1" * 64)",
     "postgres-walg":"ghcr.io/phala-network/postgres-walg@sha256:\("2" * 64)"}' >"$tmp/images.json"
 variant=restore-check
 for environment in staging production; do
-    env_dir="$root/deploy/environments/phala-network/$environment/topup"
+    env_dir="$root/deploy/environments/phala-network/$environment/topup-okms"
     "$root/deploy/render.sh" --images "$tmp/images.json" --gateway-domain gateway.example.net \
         "$env_dir" >"$tmp/service.yml"
     "$root/deploy/render.sh" --restore-check --images "$tmp/images.json" --origin https://restore.example.net \

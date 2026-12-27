@@ -24,11 +24,10 @@ use super::auth::Merchant;
 use super::error::{ApiError, ErrorResponse};
 use super::extract::query_pairs;
 use super::models::{Balance, BalanceAmount, Forwarder, ForwarderList, Sweep, SweepList};
+use super::pagination::PageParams;
 
 type ApiResult<T> = Result<T, ApiError>;
 
-const DEFAULT_LIMIT: i64 = 10;
-const MAX_LIMIT: i64 = 100;
 // Bound screening to stay within each provider's RPC rate budget.
 const SWEEPABLE_SCREENING_CONCURRENCY: usize = 4;
 
@@ -181,7 +180,7 @@ pub(crate) async fn list_sweeps(
         .push_bind(scope.account_id())
         .push(" AND address.livemode = ")
         .push_bind(scope.livemode());
-    let mut page = Page::default();
+    let mut page = PageParams::default();
     for (name, value) in query_pairs(query.as_deref()) {
         match name.as_str() {
             "chain_id" => {
@@ -202,43 +201,29 @@ pub(crate) async fn list_sweeps(
             _ => page.parse(&name, &value, ids::SWEEP)?,
         }
     }
-    let cursor = page.cursor()?;
-    let before = cursor.is_some_and(|(_, _, before)| before);
-    if let Some((id, param, before)) = cursor {
-        let created_at: DateTime<Utc> = sqlx::query_scalar(
-            "SELECT flushed.created_at FROM flushed \
-             JOIN addresses AS address ON address.id = flushed.address_id \
-             WHERE flushed.id = $1 AND address.account_id = $2 AND address.livemode = $3",
-        )
-        .bind(id)
-        .bind(scope.account_id())
-        .bind(scope.livemode())
-        .fetch_optional(&state.pool)
-        .await?
-        .ok_or_else(|| ApiError::invalid_param(param, "no such sweep"))?;
-        builder
-            .push(if before {
-                " AND (flushed.created_at, flushed.id) > ("
-            } else {
-                " AND (flushed.created_at, flushed.id) < ("
-            })
-            .push_bind(created_at)
-            .push(", ")
-            .push_bind(id)
-            .push(")");
-    }
-    builder
-        .push(if before {
-            " ORDER BY flushed.created_at ASC, flushed.id ASC LIMIT "
-        } else {
-            " ORDER BY flushed.created_at DESC, flushed.id DESC LIMIT "
-        })
-        .push_bind(page.limit.saturating_add(1));
+    let page = page.page()?;
+    let cursor = match page.cursor {
+        Some(id) => Some(
+            sqlx::query_as(
+                "SELECT flushed.created_at, flushed.id FROM flushed \
+                 JOIN addresses AS address ON address.id = flushed.address_id \
+                 WHERE flushed.id = $1 AND address.account_id = $2 AND address.livemode = $3",
+            )
+            .bind(id)
+            .bind(scope.account_id())
+            .bind(scope.livemode())
+            .fetch_optional(&state.pool)
+            .await?
+            .ok_or_else(|| page.unknown_cursor("sweep"))?,
+        ),
+        None => None,
+    };
+    page.select(&mut builder, ["flushed.created_at", "flushed.id"], cursor);
     let mut rows = builder
         .build_query_as::<SweepRow>()
         .fetch_all(&state.pool)
         .await?;
-    let has_more = page.truncate(&mut rows, before)?;
+    let has_more = page.cut(&mut rows);
     let data = rows
         .into_iter()
         .map(|row| {
@@ -325,7 +310,7 @@ pub(crate) async fn list_forwarders(
     let mut sweepable = None;
     let mut requested_chain = None;
     let mut conditions = Vec::new();
-    let mut page = Page::default();
+    let mut page = PageParams::default();
     for (name, value) in query_pairs(query.as_deref()) {
         match name.as_str() {
             "chain_id" => {
@@ -345,9 +330,8 @@ pub(crate) async fn list_forwarders(
             _ => page.parse(&name, &value, ids::FORWARDER)?,
         }
     }
-    let cursor = page.cursor()?;
-    let before = cursor.is_some_and(|(_, _, before)| before);
-    if let Some((id, param, _)) = cursor {
+    let page = page.page()?;
+    if let Some(id) = page.cursor {
         let known: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM addresses \
              WHERE id = $1 AND account_id = $2 AND livemode = $3)",
@@ -358,7 +342,7 @@ pub(crate) async fn list_forwarders(
         .fetch_one(&state.pool)
         .await?;
         if !known {
-            return Err(ApiError::invalid_param(param, "no such forwarder"));
+            return Err(page.unknown_cursor("forwarder"));
         }
     }
     let mut builder = if sweepable.is_some() {
@@ -407,9 +391,9 @@ pub(crate) async fn list_forwarders(
             }
         }
     }
-    if let Some((id, _, before)) = cursor {
+    if let Some(id) = page.cursor {
         builder
-            .push(if before {
+            .push(if page.before {
                 " AND address.id < "
             } else {
                 " AND address.id > "
@@ -417,7 +401,7 @@ pub(crate) async fn list_forwarders(
             .push_bind(id);
     }
     builder
-        .push(if before {
+        .push(if page.before {
             " ORDER BY address.id DESC LIMIT "
         } else {
             " ORDER BY address.id ASC LIMIT "
@@ -427,7 +411,7 @@ pub(crate) async fn list_forwarders(
         .build_query_as::<ForwarderRow>()
         .fetch_all(&state.pool)
         .await?;
-    let has_more = page.truncate(&mut rows, before)?;
+    let has_more = page.cut(&mut rows);
     let data = rows
         .into_iter()
         .map(|row| {
@@ -532,75 +516,6 @@ async fn sweepable_treasuries(
         }
     }
     Ok(clear)
-}
-
-/// Stripe's `limit`, `starting_after`, and `ending_before`.
-struct Page {
-    limit: i64,
-    starting_after: Option<Uuid>,
-    ending_before: Option<Uuid>,
-}
-
-impl Default for Page {
-    fn default() -> Self {
-        Self {
-            limit: DEFAULT_LIMIT,
-            starting_after: None,
-            ending_before: None,
-        }
-    }
-}
-
-impl Page {
-    fn parse(&mut self, name: &str, value: &str, prefix: &str) -> ApiResult<()> {
-        match name {
-            "limit" => {
-                self.limit = value
-                    .parse::<i64>()
-                    .ok()
-                    .filter(|limit| (1..=MAX_LIMIT).contains(limit))
-                    .ok_or_else(|| ApiError::invalid_param("limit", "limit must be 1 to 100"))?;
-            }
-            "starting_after" | "ending_before" => {
-                let id = ids::parse(prefix, value)
-                    .ok_or_else(|| ApiError::invalid_param(name, format!("not a {prefix} id")))?;
-                if name == "starting_after" {
-                    self.starting_after = Some(id);
-                } else {
-                    self.ending_before = Some(id);
-                }
-            }
-            other => {
-                return Err(
-                    ApiError::unknown_param(format!("unknown parameter {other}")).with_param(other),
-                );
-            }
-        }
-        Ok(())
-    }
-
-    /// The cursor, its parameter, and whether the page is before it.
-    fn cursor(&self) -> ApiResult<Option<(Uuid, &'static str, bool)>> {
-        match (self.starting_after, self.ending_before) {
-            (Some(_), Some(_)) => Err(ApiError::bad_request(
-                "starting_after and ending_before are mutually exclusive",
-            )),
-            (Some(id), None) => Ok(Some((id, "starting_after", false))),
-            (None, Some(id)) => Ok(Some((id, "ending_before", true))),
-            (None, None) => Ok(None),
-        }
-    }
-
-    /// Cuts the extra row fetched to learn `has_more`, and puts a page before the cursor back in
-    /// order.
-    fn truncate<T>(&self, rows: &mut Vec<T>, before: bool) -> ApiResult<bool> {
-        let has_more = i64::try_from(rows.len()).map_err(|_| ApiError::internal())? > self.limit;
-        rows.truncate(usize::try_from(self.limit).map_err(|_| ApiError::internal())?);
-        if before {
-            rows.reverse();
-        }
-        Ok(has_more)
-    }
 }
 
 fn chain_id(value: &str) -> ApiResult<i64> {

@@ -59,8 +59,7 @@ pub(crate) async fn list_api_keys(
             );
         }
     }
-    let cursor = page.cursor.map(|id| (id, page.before));
-    let (keys, has_more) = api_keys::list(&state.pool, merchant.scope, page.limit, cursor)
+    let (keys, has_more) = api_keys::list(&state.pool, merchant.scope, page)
         .await
         .map_err(map_error)?
         .ok_or_else(|| page.unknown_cursor("API key"))?;

@@ -351,37 +351,9 @@ where
         let mut check = row.into_check()?;
         let checkpoint = self.heads.get(check.chain_id).map(|head| head.number);
         if check.observed_block.is_none() {
-            // Phase A uses receipts only. Verify is an hourly fallback, even if read fails.
-            let (a, b) = tokio::join!(self.probe(&self.primary, &check), async {
-                if check.poll_verify {
-                    self.probe(&self.secondary, &check).await
-                } else {
-                    (None, false)
-                }
-            });
-            if a.1 || b.1 {
-                self.probe_origin(&mut check, now).await?;
-            }
-            let block = [a.0, b.0].into_iter().flatten().min();
-            let Some(block) = block else {
-                let overdue = now.signed_duration_since(check.paid_at) >= NOT_FOUND_AFTER;
-                persist_evidence(
-                    &self.pool,
-                    &check,
-                    &json!({
-                        "result": if overdue { "not_found_overdue" } else { "not_included" },
-                        "reversal": "unproven",
-                    }),
-                )
-                .await?;
-                if overdue {
-                    tracing::warn!(tags.alert="TopupRefundProgressAge",chain_id=check.chain_id,refund_id=%check.refund_id,
-                        "refund receipt is still absent after 24 hours; reservation remains pending");
-                }
+            let Some(block) = self.observe_inclusion(&mut check, now).await? else {
                 return Ok(Verification::Waiting);
             };
-            observe_block(&self.pool, &check, Some(block), now).await?;
-            check.observed_block = Some(block);
             // Phase B makes no RPC while the inclusion height exceeds the published checkpoint.
             if checkpoint.is_none_or(|checkpoint| block > checkpoint) {
                 return Ok(Verification::Waiting);
@@ -414,61 +386,19 @@ where
             }
         };
         self.remember_origin(&mut check).await?;
-        let (block_number, block_hash, succeeded, transfers) = match (&primary, &secondary) {
-            (
-                RefundReceipt::Finalized {
-                    block_number,
-                    block_hash,
-                    succeeded,
-                    transfers,
-                },
-                _,
-            ) if primary == secondary && *block_number <= checkpoint => {
+        let (block_number, block_hash, succeeded, transfers) = match &primary {
+            RefundReceipt::Finalized {
+                block_number,
+                block_hash,
+                succeeded,
+                transfers,
+            } if primary == secondary && *block_number <= checkpoint => {
                 (*block_number, *block_hash, *succeeded, transfers)
             }
             _ => {
-                let replacement = self.resolve_replacement(&check, checkpoint).await?;
-                if matches!(replacement, ReplacementVerification::Resolved) {
-                    return Ok(Verification::Failed);
-                }
-                let moved = [&primary, &secondary]
-                    .into_iter()
-                    .filter_map(|receipt| match receipt {
-                        RefundReceipt::Pending { block_number } => Some(*block_number),
-                        _ => None,
-                    })
-                    .min()
-                    .or(match replacement {
-                        ReplacementVerification::Moved(block) => Some(block),
-                        _ => None,
-                    });
-                if let Some(block) = moved {
-                    observe_block(&self.pool, &check, Some(block), now).await?;
-                } else if primary == RefundReceipt::Missing
-                    && secondary == RefundReceipt::Missing
-                    && (check.replacement_hash.is_none()
-                        || matches!(replacement, ReplacementVerification::Missing))
-                {
-                    observe_block(&self.pool, &check, None, now).await?;
-                    let overdue = now.signed_duration_since(check.paid_at) >= NOT_FOUND_AFTER;
-                    persist_evidence(&self.pool, &check, &json!({"result":if overdue {"not_found_overdue"} else {"not_included"},"reversal":"unproven"})).await?;
-                    if overdue {
-                        tracing::warn!(tags.alert="TopupRefundProgressAge",chain_id=check.chain_id,refund_id=%check.refund_id,
-                            "refund receipt is still absent after 24 hours; reservation remains pending");
-                    }
-                    return Ok(Verification::Waiting);
-                }
-                persist_evidence(
-                    &self.pool,
-                    &check,
-                    &json!({"result":"unresolved","reversal":"unproven"}),
-                )
-                .await?;
-                if primary != secondary {
-                    tracing::warn!(tags.alert="TopupRpcDisagreement",chain_id=check.chain_id,refund_id=%check.refund_id,
-                        "providers disagree on a refund transaction");
-                }
-                return Ok(Verification::Waiting);
+                return self
+                    .handle_unresolved(&check, checkpoint, &primary, &secondary, now)
+                    .await;
             }
         };
         let used = used_logs(&self.pool, &check).await?;
@@ -531,6 +461,76 @@ where
         }
     }
 
+    /// Phase A, on receipts only: the block that includes the refund's transaction (or its
+    /// replacement), recorded; `None` while neither provider has a receipt. Verify is an hourly
+    /// fallback, even if read fails.
+    async fn observe_inclusion(
+        &self,
+        check: &mut RefundCheck,
+        now: DateTime<Utc>,
+    ) -> Result<Option<u64>, sqlx::Error> {
+        let (a, b) = tokio::join!(self.probe(&self.primary, check), async {
+            if check.poll_verify {
+                self.probe(&self.secondary, check).await
+            } else {
+                (None, false)
+            }
+        });
+        if a.1 || b.1 {
+            self.probe_origin(check, now).await?;
+        }
+        let Some(block) = [a.0, b.0].into_iter().flatten().min() else {
+            record_absent(&self.pool, check, now).await?;
+            return Ok(None);
+        };
+        observe_block(&self.pool, check, Some(block), now).await?;
+        check.observed_block = Some(block);
+        Ok(Some(block))
+    }
+
+    /// Handles receipts that are not one finalized answer of both providers: a finalized
+    /// replacement fails the refund; otherwise it waits, at the block the transaction moved to, or
+    /// from the start when it is in none.
+    async fn handle_unresolved(
+        &self,
+        check: &RefundCheck,
+        checkpoint: u64,
+        primary: &RefundReceipt,
+        secondary: &RefundReceipt,
+        now: DateTime<Utc>,
+    ) -> Result<Verification, sqlx::Error> {
+        let replacement = self.resolve_replacement(check, checkpoint).await?;
+        if matches!(replacement, ReplacementVerification::Resolved) {
+            return Ok(Verification::Failed);
+        }
+        let moved = pending_block(primary, secondary).or(match replacement {
+            ReplacementVerification::Moved(block) => Some(block),
+            _ => None,
+        });
+        if let Some(block) = moved {
+            observe_block(&self.pool, check, Some(block), now).await?;
+        } else if *primary == RefundReceipt::Missing
+            && *secondary == RefundReceipt::Missing
+            && (check.replacement_hash.is_none()
+                || matches!(replacement, ReplacementVerification::Missing))
+        {
+            observe_block(&self.pool, check, None, now).await?;
+            record_absent(&self.pool, check, now).await?;
+            return Ok(Verification::Waiting);
+        }
+        persist_evidence(
+            &self.pool,
+            check,
+            &json!({"result":"unresolved","reversal":"unproven"}),
+        )
+        .await?;
+        if primary != secondary {
+            tracing::warn!(tags.alert="TopupRpcDisagreement",chain_id=check.chain_id,refund_id=%check.refund_id,
+                "providers disagree on a refund transaction");
+        }
+        Ok(Verification::Waiting)
+    }
+
     async fn probe(
         &self,
         reader: &dyn RefundChainReader,
@@ -579,14 +579,7 @@ where
         else {
             return Ok(ReplacementVerification::Waiting);
         };
-        if let Some(block) = [&a, &b]
-            .into_iter()
-            .filter_map(|receipt| match receipt {
-                RefundReceipt::Pending { block_number } => Some(*block_number),
-                _ => None,
-            })
-            .min()
-        {
+        if let Some(block) = pending_block(&a, &b) {
             return Ok(ReplacementVerification::Moved(block));
         }
         if a == RefundReceipt::Missing && b == RefundReceipt::Missing {
@@ -972,6 +965,40 @@ async fn used_logs(pool: &PgPool, check: &RefundCheck) -> Result<BTreeSet<u64>, 
     rows.into_iter()
         .map(|index| u64::try_from(index).map_err(decode_error))
         .collect()
+}
+
+/// The lower block above the agreed checkpoint that either provider has the transaction in.
+fn pending_block(a: &RefundReceipt, b: &RefundReceipt) -> Option<u64> {
+    [a, b]
+        .into_iter()
+        .filter_map(|receipt| match receipt {
+            RefundReceipt::Pending { block_number } => Some(*block_number),
+            _ => None,
+        })
+        .min()
+}
+
+/// Records that no block includes the transaction, and warns once it is overdue.
+async fn record_absent(
+    pool: &PgPool,
+    check: &RefundCheck,
+    now: DateTime<Utc>,
+) -> Result<(), sqlx::Error> {
+    let overdue = now.signed_duration_since(check.paid_at) >= NOT_FOUND_AFTER;
+    persist_evidence(
+        pool,
+        check,
+        &json!({
+            "result": if overdue { "not_found_overdue" } else { "not_included" },
+            "reversal": "unproven",
+        }),
+    )
+    .await?;
+    if overdue {
+        tracing::warn!(tags.alert="TopupRefundProgressAge",chain_id=check.chain_id,refund_id=%check.refund_id,
+            "refund receipt is still absent after 24 hours; reservation remains pending");
+    }
+    Ok(())
 }
 
 async fn persist_evidence(
