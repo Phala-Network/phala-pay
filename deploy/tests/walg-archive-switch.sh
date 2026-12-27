@@ -197,7 +197,7 @@ exec wal-g "$@"
 HOLD
 chmod 755 "$tmp" "$tmp/wal-g-hold"
 start progress --init -v "$tmp/wal-g-hold:/usr/local/bin/wal-g-hold:ro" -e WALG_BIN=wal-g-hold \
-    -e WALG_WAL_TIMEOUT_SECONDS=120 -e WALG_FILE_PREFIX=/tmp -e AWS_ACCESS_KEY_ID=test "$image"
+    -e WALG_WAL_TIMEOUT_SECONDS=120 -e WALG_FILE_PREFIX=/tmp "$image"
 # sample WHEN: run the backup job until its first sample and set progress_gap from it.
 sample() {
     marker=/run/topup-observability/wal-progress

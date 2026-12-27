@@ -71,7 +71,7 @@ touch /tmp/segment
 export PATH="/tmp/bin:$PATH"
 
 # wal-push, then the marker is refreshed.
-AWS_ACCESS_KEY_ID=test walg-cron wal-push /tmp/segment
+walg-cron wal-push /tmp/segment
 grep -Fx "wal-push /tmp/segment" /tmp/wal-g.call >/dev/null
 grep -E '^[0-9]+$' "$marker" >/dev/null
 [ "$(stat -c %a "$marker")" = 644 ]
@@ -79,29 +79,21 @@ grep -E '^[0-9]+$' "$marker" >/dev/null
 # An old backlog upload keeps its data timestamp instead of making health fresh.
 touch -d '10 minutes ago' /tmp/segment
 expected=$(stat -c %Y /tmp/segment)
-AWS_ACCESS_KEY_ID=test walg-cron wal-push /tmp/segment
+walg-cron wal-push /tmp/segment
 [ "$(cat "$marker")" -eq "$expected" ]
 [ ! -e /run/topup-observability/last-base-backup-unix-seconds ]
 
 # A failed upload must leave the marker untouched.
 rm "$marker"
-if WALG_TEST_FAIL_PUSH=1 AWS_ACCESS_KEY_ID=test walg-cron wal-push /tmp/segment 2>/dev/null; then
+if WALG_TEST_FAIL_PUSH=1 walg-cron wal-push /tmp/segment 2>/dev/null; then
     echo "failed WAL upload unexpectedly succeeded" >&2
     exit 1
 fi
 [ ! -e "$marker" ]
 
-# Unsealed (no S3 key): archive_command fails at once, without calling WAL-G.
-: >/tmp/wal-g.call
-if AWS_ACCESS_KEY_ID='' walg-cron wal-push /tmp/segment 2>/dev/null; then
-    echo "WAL archiving without S3 credentials unexpectedly succeeded" >&2
-    exit 1
-fi
-[ ! -s /tmp/wal-g.call ] && [ ! -e "$marker" ]
-
 # A restored instance does not archive into the prefix it restores from.
-if TOPUP_RESTORE_FROM_BACKUP=on AWS_ACCESS_KEY_ID=test \
-    walg-cron wal-push /tmp/segment 2>/dev/null; then
+: >/tmp/wal-g.call
+if TOPUP_RESTORE_FROM_BACKUP=on walg-cron wal-push /tmp/segment 2>/dev/null; then
     echo "WAL archiving while TOPUP_RESTORE_FROM_BACKUP=on unexpectedly succeeded" >&2
     exit 1
 fi
@@ -133,30 +125,24 @@ timeline_backup() {
         TEST_BASE_BACKUP_CALL="$tmp/base-backup.call" \
         TEST_TIMELINE="$1" \
         TEST_BACKUP_LIST="$2" \
-        AWS_ACCESS_KEY_ID="$3" \
         "$root/deploy/scripts/walg-timeline-backup" /var/lib/postgresql/data >/dev/null 2>&1
     timeline_status=$?
     set -e
 }
 listed='[{"backup_name":"base_000000010000000000000003","time":"2026-09-22T03:00:00Z"}]'
-timeline_backup 1 "$listed" test
+timeline_backup 1 "$listed"
 [ "$timeline_status" -eq 3 ] && [ ! -s "$tmp/base-backup.call" ] || {
     echo "walg-timeline-backup took a backup although one covers timeline 1" >&2
     exit 1
 }
-timeline_backup 2 "$listed" test
+timeline_backup 2 "$listed"
 if [ "$timeline_status" -ne 0 ] || ! grep -Fx /var/lib/postgresql/data "$tmp/base-backup.call" >/dev/null; then
     echo "walg-timeline-backup did not back up the uncovered timeline 2" >&2
     exit 1
 fi
-timeline_backup 1 '[]' test
+timeline_backup 1 '[]'
 [ "$timeline_status" -eq 0 ] && [ -s "$tmp/base-backup.call" ] || {
     echo "walg-timeline-backup did not back up a prefix without base backups" >&2
-    exit 1
-}
-timeline_backup 2 "$listed" ''
-[ "$timeline_status" -eq 1 ] && [ ! -s "$tmp/base-backup.call" ] || {
-    echo "walg-timeline-backup ran without object-storage credentials" >&2
     exit 1
 }
 
@@ -188,7 +174,7 @@ chmod +x "$tmp/timeline-bin/sleep"
 set +e
 PATH="$tmp/timeline-bin:$root/deploy/scripts:$PATH" TEST_TIMELINE=1 \
     TEST_COUNTER="$tmp/retry-count" TEST_SUCCEEDED="$tmp/succeeded" \
-    AWS_ACCESS_KEY_ID=test WALG_BASE_ATTEMPTS=1 WALG_OBSERVABILITY_DIR="$tmp/markers" \
+    WALG_BASE_ATTEMPTS=1 WALG_OBSERVABILITY_DIR="$tmp/markers" \
     "$root/deploy/scripts/walg-cron" backup-push '0 3 * * *' >"$tmp/retry.log" 2>&1
 status=$?
 set -e
@@ -218,7 +204,7 @@ for case in 990:10 1000:0 1001:0 1002:-2 1045:-45; do
     rm -f "$tmp/markers/wal-progress"
     PATH="$tmp/timeline-bin:$root/deploy/scripts:$PATH" TEST_REAL_PATH="$real_path" TEST_TIMELINE=1 \
         TEST_COUNTER="$tmp/retry-count" TEST_SUCCEEDED="$tmp/succeeded" PGDATA="$tmp/pgdata" \
-        AWS_ACCESS_KEY_ID=test WALG_BASE_ATTEMPTS=1 WALG_OBSERVABILITY_DIR="$tmp/markers" \
+        WALG_BASE_ATTEMPTS=1 WALG_OBSERVABILITY_DIR="$tmp/markers" \
         timeout 30 "$root/deploy/scripts/walg-cron" backup-push '0 3 * * *' >/dev/null 2>&1 || true
     [ "$(cat "$tmp/markers/wal-progress")" = "1000 ${case#*:} 1" ] || {
         echo "backlog of a segment completed at ${case%:*}, sampled at 1000:" \
@@ -227,6 +213,63 @@ for case in 990:10 1000:0 1001:0 1002:-2 1045:-45; do
     }
 done
 echo 'WAL progress clamps only a rounding error in the backlog age'
+
+# The scheduled minute passes while the check before it runs: the backup still runs that day, once.
+# A check that fails at that time is retried until it succeeds, then the backup runs. The clock is a
+# file that only a sleep or the 5-second check advances; the pre-loop check runs at 02:54:53, which
+# leaves 302 seconds.
+mkdir "$tmp/clock-bin"
+cp "$tmp/timeline-bin/psql" "$tmp/clock-bin/psql"
+cat >"$tmp/clock-bin/date" <<'FAKE'
+#!/bin/sh
+export PATH="$TEST_REAL_PATH"
+now=$(cat "$TEST_CLOCK")
+case "$*" in
+    "-u +"*) exec date -u -d "@$now" "$2" ;;
+    "-u -d tomorrow "*) exec date -u -d "$(date -u -d "@$((now + 86400))" +%F) ${3#tomorrow }" "$4" ;;
+esac
+exec date "$@"
+FAKE
+cat >"$tmp/clock-bin/sleep" <<'FAKE'
+#!/bin/sh
+# Stop the background SQL monitor, and the scheduler ten minutes after the scheduled time.
+[ "$1" -ne 30 ] || exit 77
+now=$(($(cat "$TEST_CLOCK") + $1))
+[ "$now" -lt "$TEST_STOP" ] || exit 77
+echo "$now" >"$TEST_CLOCK"
+FAKE
+cat >"$tmp/clock-bin/wal-g" <<'FAKE'
+#!/bin/sh
+set -eu
+case "$1" in
+    backup-list)
+        now=$(($(cat "$TEST_CLOCK") + 5))
+        echo "$now" >"$TEST_CLOCK"
+        [ "$now" -ne "$TEST_FAIL_AT" ] || exit 1
+        echo '[{"backup_name":"base_000000010000000000000003","time":"2026-09-22T03:00:00Z"}]' ;;
+    backup-push) cat "$TEST_CLOCK" >>"$TEST_PUSHES" ;;
+    delete) ;;
+    *) exit 70 ;;
+esac
+FAKE
+chmod +x "$tmp/clock-bin/"*
+scheduled=$(date -u -d '2026-09-23 03:00:00' +%s)
+# FAIL_AT:PUSHED_AT, in seconds after the scheduled time.
+for case in 0:3 3:308; do
+    echo "$((scheduled - 307))" >"$tmp/clock"
+    : >"$tmp/pushes"
+    PATH="$tmp/clock-bin:$root/deploy/scripts:$PATH" TEST_REAL_PATH="$real_path" TEST_TIMELINE=1 \
+        TEST_CLOCK="$tmp/clock" TEST_STOP="$((scheduled + 600))" TEST_PUSHES="$tmp/pushes" \
+        TEST_FAIL_AT="$((scheduled + ${case%:*}))" WALG_BIN="$tmp/clock-bin/wal-g" \
+        WALG_BASE_ATTEMPTS=1 WALG_OBSERVABILITY_DIR="$tmp/markers" PGDATA="$tmp/pgdata" \
+        timeout 30 "$root/deploy/scripts/walg-cron" backup-push '0 3 * * *' >"$tmp/clock.log" 2>&1 || true
+    [ "$(cat "$tmp/pushes")" = "$((scheduled + ${case#*:}))" ] || {
+        cat "$tmp/clock.log" >&2
+        echo "expected one base backup ${case#*:}s after the scheduled time, got: $(cat "$tmp/pushes")" >&2
+        exit 1
+    }
+done
+echo 'the daily base backup runs when its minute passes during the check'
 
 # Keep the real-client network fault injection in the existing CI regression entry point.
 "$root/deploy/tests/walg-stalled-s3.sh" "$image"

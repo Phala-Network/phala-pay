@@ -104,6 +104,8 @@ def flush_transactions(
     """Groups forwarders of one chain, such as `GET /v1/forwarders?sweepable=<token>` lists,
     into `flush_transaction` calls: one per factory and treasury, of at most `max_salts`
     forwarders each."""
+    if type(max_salts) is not int or max_salts < 1:
+        raise ValueError("max_salts must be a positive integer")
     groups: dict[tuple[str, str], list[str]] = {}
     chains = set()
     for forwarder in forwarders:

@@ -75,6 +75,9 @@ export function flushTransactions(
   token: string,
   maxSalts = 200,
 ): Call[] {
+  if (!Number.isSafeInteger(maxSalts) || maxSalts < 1) {
+    throw new TypeError("maxSalts must be a positive integer");
+  }
   const groups = new Map<string, { factory: string; treasury: string; salts: Hex[] }>();
   const chains = new Set<number>();
   for (const forwarder of forwarders) {

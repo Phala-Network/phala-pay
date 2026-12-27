@@ -34,6 +34,19 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
   granting it while your caller can still run v0.16.0 or earlier.
 - The debug-only `topup attest --dev`.
 
+### Fixed
+
+- The daily base backup is no longer skipped when its scheduled time passes while the backup job
+  checks the existing backups, or when that check fails then: it runs once the check succeeds.
+
+### JS SDK (`@phala/pay`, `@phala/pay-react`, `@phala/pay-server`)
+
+#### Fixed
+
+- `@phala/pay-server`: `flushTransactions` refuses a `maxSalts` that is not a positive safe integer.
+  A fractional one could put more forwarders in a call than it allows, and zero, a negative one or
+  `NaN` failed with an unrelated error.
+
 ### Python SDK (`phala-pay`)
 
 - **Breaking:** `phala_pay` is the only package `phala-pay` installs. `topup_sdk` and `topup_client`
@@ -69,6 +82,10 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
   name.
 - `PhalaPay` accepts `AddressPins`, the pins without `webhook_keys`, for a client that has yet to
   attest them. Such a client refuses every webhook.
+- **Fixed:** `deposit_net_amount` and `balance_delta` refuse a deposit that has an `amount_reversed`
+  but is not `reversed`, which the service never sends, as the JS server SDK does.
+- **Fixed:** `flush_transactions` refuses a `max_salts` that is not a positive integer. A negative one
+  returned no calls, so the sweep silently moved nothing.
 - `pay.attestation.retrieve(nonce)` fetches attestation evidence and checks that it binds the nonce,
   account, mode, and webhook keys.
 
