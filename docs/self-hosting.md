@@ -2,8 +2,8 @@
 
 Phala Pay is open-source, self-hosted software. An operator runs its own instance in its own
 dstack confidential VM (CVM) on Phala Cloud, for its own merchants, each an account (`acct_…`)
-that the operator creates. Phala's instance serves RedPill (live) and Phala Cloud (planned),
-with no third-party merchants; its staging instance and the demo at [pay.phala.com](https://pay.phala.com/)
+that the operator creates. Phala's instance serves RedPill, which is live, and
+Phala Cloud, which is integrated but has not taken a live payment yet, with no third-party merchants; its staging instance and the demo at [pay.phala.com](https://pay.phala.com/)
 are Phala's own, on Sepolia and Base Sepolia. Nothing in an instance depends on Phala's: you deploy
 a verified [release](https://github.com/Phala-Network/phala-pay/releases) of the software from a
 repository of your own that holds only your settings, to your own Phala Cloud workspace, serve your
@@ -263,7 +263,7 @@ Deploy `upgrade`, never a runtime setting.
 - **The routes of Phala's staging** are test routes on Sepolia and Base Sepolia
   ([deploy/phala.md, "Staging routes"](../deploy/phala.md#staging-routes) lists them, with their
   tokens and faucets). Any instance can copy them from its
-  [topup.yaml](../deploy/environments/phala-network/staging/topup/topup.yaml) for a first
+  [topup.yaml](../deploy/environments/phala-network/staging/topup-okms/topup.yaml) for a first
   noncommercial instance with `environment: staging` (or `testnet`, `local`, `sandbox`) and the
   existing price-source opt-ins. In production, PermissionRequired sources need the route's explicit
   `allow_unclear_sources: true` owner acceptance; Prohibited, Unclear and unknown sources are refused.

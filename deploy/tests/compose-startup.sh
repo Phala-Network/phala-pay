@@ -30,7 +30,7 @@ product_user=$(awk '$1 == "USER" { user = $2 } END { print user }' "$root/deploy
 
 for variant in service restore-check template product; do
     inputs=(--gateway-domain gateway.dstack-pha-prod5.phala.network)
-    environment="$staging/topup"
+    environment="$staging/topup-okms"
     case "$variant" in
         restore-check) inputs=(--restore-check --origin https://restore.example.net) ;;
         template) inputs=(--template); environment="$root/deploy/environments/phala-cloud-template/topup" ;;

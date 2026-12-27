@@ -30,6 +30,7 @@ use zeroize::Zeroizing;
 use crate::audit::{self, Actor, ActorType};
 use crate::db::Account;
 use crate::ids;
+use crate::pagination::Page;
 use crate::tenancy::{Permission, Principal, Scope};
 
 /// Base62 characters of the random part.
@@ -397,14 +398,12 @@ pub async fn authenticate(
     }))
 }
 
-/// A page of the scope's keys, newest first, and whether more follow in its direction (Stripe's
-/// cursor pagination): `cursor` is the key the page starts after (or, with `before`, ends before);
-/// `None` for a cursor outside the scope.
+/// A page of the scope's keys, newest first, and whether more follow in its direction; `None`
+/// for a cursor outside the scope.
 pub async fn list(
     pool: &PgPool,
     scope: Scope,
-    limit: i64,
-    cursor: Option<(Uuid, bool)>,
+    page: Page,
 ) -> Result<Option<(Vec<ApiKey>, bool)>, ApiKeyError> {
     let mut builder = sqlx::QueryBuilder::<sqlx::Postgres>::new(concat!(
         "SELECT ",
@@ -415,37 +414,24 @@ pub async fn list(
         .push_bind(scope.account_id())
         .push(" AND livemode = ")
         .push_bind(scope.livemode());
-    let before = cursor.is_some_and(|(_, before)| before);
-    if let Some((id, _)) = cursor {
-        let found: Option<(DateTime<Utc>, Uuid)> = sqlx::query_as(
-            "SELECT created_at, id FROM api_keys WHERE id = $1 AND account_id = $2 AND livemode = $3",
-        )
-        .bind(id)
-        .bind(scope.account_id())
-        .bind(scope.livemode())
-        .fetch_optional(pool)
-        .await?;
-        let Some((created_at, id)) = found else {
-            return Ok(None);
-        };
-        builder
-            .push(if before {
-                " AND (created_at, id) > ("
-            } else {
-                " AND (created_at, id) < ("
-            })
-            .push_bind(created_at)
-            .push(", ")
-            .push_bind(id)
-            .push(")");
-    }
-    builder
-        .push(if before {
-            " ORDER BY created_at ASC, id ASC LIMIT "
-        } else {
-            " ORDER BY created_at DESC, id DESC LIMIT "
-        })
-        .push_bind(limit.saturating_add(1));
+    let cursor = match page.cursor {
+        Some(id) => {
+            let found = sqlx::query_as(
+                "SELECT created_at, id FROM api_keys WHERE id = $1 AND account_id = $2 AND livemode = $3",
+            )
+            .bind(id)
+            .bind(scope.account_id())
+            .bind(scope.livemode())
+            .fetch_optional(pool)
+            .await?;
+            if found.is_none() {
+                return Ok(None);
+            }
+            found
+        }
+        None => None,
+    };
+    page.select(&mut builder, ["created_at", "id"], cursor);
     let mut keys = builder
         .build_query_as::<KeyRow>()
         .fetch_all(pool)
@@ -453,12 +439,7 @@ pub async fn list(
         .into_iter()
         .map(ApiKey::try_from)
         .collect::<Result<Vec<_>, _>>()?;
-    let limit = usize::try_from(limit).unwrap_or(usize::MAX);
-    let has_more = keys.len() > limit;
-    keys.truncate(limit);
-    if before {
-        keys.reverse();
-    }
+    let has_more = page.cut(&mut keys);
     Ok(Some((keys, has_more)))
 }
 

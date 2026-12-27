@@ -1,5 +1,6 @@
 //! Tenant-scoped treasury lookup and pagination.
 use super::{CancellationReason, Kind, Status, Treasury, TreasuryError, parse_chain_address};
+use crate::pagination::Page;
 use crate::tenancy::Scope;
 use alloy_primitives::Address;
 use chrono::{DateTime, Duration, Utc};
@@ -139,19 +140,16 @@ pub struct ListFilter {
     pub status: Option<Status>,
 }
 
-/// A page of the scope's treasuries, newest first, at most `limit`, and whether more follow in its
-/// direction (Stripe's cursor pagination): `cursor` is the treasury the page starts after (or, with
-/// `before`, ends before); `NotFound` for a cursor outside the scope.
+/// A page of the scope's treasuries, newest first, and whether more follow in its direction;
+/// `NotFound` for a cursor outside the scope.
 pub async fn list(
     pool: &PgPool,
     scope: Scope,
     filter: ListFilter,
-    limit: i64,
-    cursor: Option<(Uuid, bool)>,
+    page: Page,
 ) -> Result<(Vec<Treasury>, bool), TreasuryError> {
-    let before = cursor.is_some_and(|(_, before)| before);
-    let cursor = match cursor {
-        Some((id, _)) => Some(
+    let cursor = match page.cursor {
+        Some(id) => Some(
             sqlx::query_as::<_, (DateTime<Utc>, Uuid)>(
                 "SELECT created_at, id FROM treasuries \
                  WHERE id = $1 AND account_id = $2 AND livemode = $3",
@@ -171,7 +169,7 @@ pub async fn list(
         query.push_str(status.condition());
     }
     query.push_str(" AND ($3::bigint IS NULL OR chain_id = $3)");
-    query.push_str(if before {
+    query.push_str(if page.before {
         " AND ($5::timestamptz IS NULL OR (created_at, id) > ($5, $6)) \
          ORDER BY created_at ASC, id ASC LIMIT $4"
     } else {
@@ -187,17 +185,12 @@ pub async fn list(
         .bind(scope.account_id())
         .bind(scope.livemode())
         .bind(chain_id)
-        .bind(limit.saturating_add(1))
+        .bind(page.limit.saturating_add(1))
         .bind(cursor.map(|(created_at, _)| created_at))
         .bind(cursor.map(|(_, id)| id))
         .fetch_all(pool)
         .await?;
-    let limit = usize::try_from(limit).map_err(|_| TreasuryError::DatabaseInvariant)?;
-    let has_more = rows.len() > limit;
-    rows.truncate(limit);
-    if before {
-        rows.reverse();
-    }
+    let has_more = page.cut(&mut rows);
     let treasuries = rows
         .into_iter()
         .map(TreasuryRow::into_treasury)

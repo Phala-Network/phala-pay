@@ -161,7 +161,7 @@ mod tests {
     #[test]
     fn allocations_round_trip_and_reject_unknown_duplicate_or_unbounded_dimensions() {
         let configured = include_str!(
-            "../../../../deploy/environments/phala-network/production/topup/topup.yaml"
+            "../../../../deploy/environments/phala-network/production/topup-okms/topup.yaml"
         );
         let config = crate::config::Config::parse(configured).unwrap();
         let again = crate::config::Config::parse(&config.resolved_json().unwrap()).unwrap();
@@ -193,7 +193,7 @@ mod tests {
                 .is_err()
         );
         let staging = crate::config::Config::parse(include_str!(
-            "../../../../deploy/environments/phala-network/staging/topup/topup.yaml"
+            "../../../../deploy/environments/phala-network/staging/topup-okms/topup.yaml"
         ))
         .unwrap();
         assert_eq!(

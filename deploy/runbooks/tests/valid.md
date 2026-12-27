@@ -10,8 +10,8 @@ cargo test --locked -p topup --test refunds refund_flow -- --nocapture
 docker compose -f deploy/docker-compose.staging.yml exec -T topup topup restore-check
 docker compose -f deploy/docker-compose.staging.yml exec -T postgres psql -c "SELECT 'topup bogus'"
 topup reconcile \
-  --config deploy/environments/phala-network/staging/topup/topup.yaml
-cargo run --locked -q -p topup -- config check deploy/environments/phala-network/staging/topup/topup.yaml
+  --config deploy/environments/phala-network/staging/topup-okms/topup.yaml
+cargo run --locked -q -p topup -- config check deploy/environments/phala-network/staging/topup-okms/topup.yaml
 export TOPIC="$(cast keccak Flushed)"
 psql "$DATABASE_URL" <<'SQL'
 topup bogus --not-a-command

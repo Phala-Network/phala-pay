@@ -27,8 +27,9 @@ webhooks, and refunds, running in an attested confidential VM.
 
 ## What it isn't
 
-- **Not a hosted service.** Phala's instance serves its own products: RedPill (live) and Phala
-  Cloud (planned). Other merchants run their own ([self-hosting](docs/self-hosting.md)).
+- **Not a hosted service.** Phala's instance serves its own products: RedPill is live; Phala
+  Cloud is integrated but has not taken a live payment yet. Other merchants run their own
+  ([self-hosting](docs/self-hosting.md)).
 - **Not a wallet, exchange, or dashboard.** There is no custody, trading, fiat conversion,
   signup, or merchant UI; merchants use the API and the SDKs.
 - **Not a compliance service.** Beyond direct sanctions screening, compliance (KYC, KYT, the

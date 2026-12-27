@@ -36,12 +36,10 @@ use super::models::{
     CreateDepositAddressRequest, DepositAddress, DepositAddressAsset, DepositAddressList,
     DepositAddressNetwork, DepositAddressView, Payment, UpdateMetadataRequest,
 };
+use super::pagination::{Page, PageParams};
 use super::repository;
 
 type ApiResult<T> = Result<T, ApiError>;
-
-const DEFAULT_LIMIT: i64 = 10;
-const MAX_LIMIT: i64 = 100;
 
 #[utoipa::path(
     post,
@@ -144,14 +142,7 @@ pub(crate) async fn list_deposit_addresses(
     let (addresses, has_more) = deposit_addresses::list(&state.pool, merchant.scope, &filter)
         .await
         .map_err(|error| match error {
-            DepositAddressError::NotFound => ApiError::invalid_param(
-                if filter.before {
-                    "ending_before"
-                } else {
-                    "starting_after"
-                },
-                "no such deposit address",
-            ),
+            DepositAddressError::NotFound => filter.page.unknown_cursor("deposit address"),
             error => map_error(error),
         })?;
     let mut connection = state.pool.acquire().await?;
@@ -847,11 +838,11 @@ fn route_asset(routes: &RouteSet, chain_id: u64, contract: EvmAddress) -> Option
 
 fn parse_filter(pairs: &[(String, String)]) -> ApiResult<ListFilter> {
     let mut filter = ListFilter {
-        limit: DEFAULT_LIMIT,
-        ..ListFilter::default()
+        client_reference_id: None,
+        status: None,
+        page: Page::default(),
     };
-    let mut starting_after = None;
-    let mut ending_before = None;
+    let mut page = PageParams::default();
     for (name, value) in pairs {
         match name.as_str() {
             "client_reference_id" => filter.client_reference_id = Some(value.clone()),
@@ -862,42 +853,10 @@ fn parse_filter(pairs: &[(String, String)]) -> ApiResult<ListFilter> {
                     _ => return Err(ApiError::invalid_param("status", "unknown status")),
                 });
             }
-            "limit" => {
-                filter.limit = value
-                    .parse::<i64>()
-                    .ok()
-                    .filter(|limit| (1..=MAX_LIMIT).contains(limit))
-                    .ok_or_else(|| ApiError::invalid_param("limit", "limit must be 1 to 100"))?;
-            }
-            "starting_after" | "ending_before" => {
-                let id = ids::parse(ids::DEPOSIT_ADDRESS, value)
-                    .ok_or_else(|| ApiError::invalid_param(name.clone(), "not a da_ id"))?;
-                if name == "starting_after" {
-                    starting_after = Some(id);
-                } else {
-                    ending_before = Some(id);
-                }
-            }
-            other => {
-                return Err(
-                    ApiError::unknown_param(format!("unknown parameter {other}")).with_param(other),
-                );
-            }
+            _ => page.parse(name, value, ids::DEPOSIT_ADDRESS)?,
         }
     }
-    match (starting_after, ending_before) {
-        (Some(_), Some(_)) => {
-            return Err(ApiError::bad_request(
-                "starting_after and ending_before are mutually exclusive",
-            ));
-        }
-        (Some(id), None) => filter.cursor = Some(id),
-        (None, Some(id)) => {
-            filter.cursor = Some(id);
-            filter.before = true;
-        }
-        (None, None) => {}
-    }
+    filter.page = page.page()?;
     Ok(filter)
 }
 

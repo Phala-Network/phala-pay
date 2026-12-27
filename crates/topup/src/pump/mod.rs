@@ -16,7 +16,7 @@ use sqlx::PgPool;
 use tokio::time::{Instant, sleep, timeout_at};
 use tokio_util::sync::CancellationToken;
 use topup_core::deposit::{
-    DepositState, RetryError, StepOutcome, TransitionKind, WaitReason, next,
+    DepositState, RetryError, StepOutcome, Transition, TransitionKind, WaitReason, next,
 };
 use topup_core::retry::backoff;
 use tracing::Instrument as _;
@@ -423,7 +423,7 @@ impl Pump {
         watcher_handoff: bool,
     ) -> Result<Persisted, PumpError> {
         let deposit_id = deposit.id;
-        let result = match next(deposit.state, &result.outcome) {
+        let (result, transition) = match next(deposit.state, &result.outcome) {
             Ok(transition) => (result, transition),
             Err(error) => {
                 tracing::error!(
@@ -446,38 +446,8 @@ impl Pump {
                 (result, transition)
             }
         };
-        let (result, transition) = result;
-        let attempt = match transition.kind {
-            TransitionKind::Advanced => 0,
-            TransitionKind::Retry => deposit.attempt.saturating_add(1),
-            TransitionKind::Wait | TransitionKind::Rejected | TransitionKind::Reversed => {
-                deposit.attempt
-            }
-        };
-        let delay = match transition.kind {
-            TransitionKind::Retry => {
-                let retry_attempt = u32::try_from(deposit.attempt).unwrap_or(u32::MAX);
-                backoff(retry_attempt, self.jitter.next_u64())
-            }
-            TransitionKind::Wait => wait_delay(&result.outcome, self.config.wait_interval),
-            TransitionKind::Advanced | TransitionKind::Rejected | TransitionKind::Reversed => {
-                Duration::ZERO
-            }
-        };
-        let chrono_delay =
-            chrono::Duration::from_std(delay).map_err(|_| PumpError::ScheduleOutsideChronoRange)?;
-        let next_attempt_at = now
-            .checked_add_signed(chrono_delay)
-            .ok_or(PumpError::ScheduleOutsideChronoRange)?;
-        let update = TransitionUpdate {
-            transition,
-            rejection_reason: match result.outcome {
-                StepOutcome::Reject(reason) => Some(reason),
-                _ => None,
-            },
-            attempt,
-            next_attempt_at,
-        };
+        let update = self.schedule(deposit, transition, &result.outcome, now)?;
+        let attempt = update.attempt;
         let mut transaction = self.pool.begin().await?;
         // Coverage and finality take the chain lock before any deposit row lock.
         // Leave the freeze decision to apply_transition so waits/retries remain allowed.
@@ -559,6 +529,47 @@ impl Pump {
                 Ok(Persisted::Capped(exposure))
             }
         }
+    }
+
+    /// When the deposit is due again after `transition`: a retry backs off, a wait has its reason's
+    /// delay, and any other is due at once.
+    fn schedule(
+        &self,
+        deposit: &Deposit,
+        transition: Transition,
+        outcome: &StepOutcome,
+        now: DateTime<Utc>,
+    ) -> Result<TransitionUpdate, PumpError> {
+        let (attempt, delay) = match transition.kind {
+            TransitionKind::Advanced => (0, Duration::ZERO),
+            TransitionKind::Retry => {
+                let retry_attempt = u32::try_from(deposit.attempt).unwrap_or(u32::MAX);
+                (
+                    deposit.attempt.saturating_add(1),
+                    backoff(retry_attempt, self.jitter.next_u64()),
+                )
+            }
+            TransitionKind::Wait => (
+                deposit.attempt,
+                wait_delay(outcome, self.config.wait_interval),
+            ),
+            TransitionKind::Rejected | TransitionKind::Reversed => {
+                (deposit.attempt, Duration::ZERO)
+            }
+        };
+        let delay =
+            chrono::Duration::from_std(delay).map_err(|_| PumpError::ScheduleOutsideChronoRange)?;
+        Ok(TransitionUpdate {
+            transition,
+            rejection_reason: match outcome {
+                StepOutcome::Reject(reason) => Some(*reason),
+                _ => None,
+            },
+            attempt,
+            next_attempt_at: now
+                .checked_add_signed(delay)
+                .ok_or(PumpError::ScheduleOutsideChronoRange)?,
+        })
     }
 
     async fn run_step(&self, deposit: &Deposit, clock: Option<DateTime<Utc>>) -> StepResult {

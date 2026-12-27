@@ -24,7 +24,8 @@ use super::models::{
     PauseRequest, PauseResponse, ReconciliationBlockLiftResponse, RoutePauseResponse, Treasury,
     UpdateAccountRequest,
 };
-use super::repository::{self, IssuedAccount};
+use super::repository::accounts::{self, IssuedAccount};
+use super::repository::{self, daily_report};
 
 type ApiResult<T> = Result<T, ApiError>;
 
@@ -61,9 +62,9 @@ pub(crate) async fn create_account(
         &request.due_diligence.reviewed_by,
     )?;
     validate_reason(&request.reason)?;
-    let account = repository::create_account(
+    let account = accounts::create_account(
         &state.pool,
-        &repository::NewAccount {
+        &accounts::NewAccount {
             name,
             contact: to_json(&request.contact)?,
             due_diligence: to_json(&request.due_diligence)?,
@@ -95,7 +96,7 @@ pub(crate) async fn get_account(
     ApiPath(account): ApiPath<String>,
 ) -> ApiResult<Json<AccountResponse>> {
     let account_id = parse_account_id(&account)?;
-    let account = repository::admin_account(&state.pool, account_id).await?;
+    let account = accounts::admin_account(&state.pool, account_id).await?;
     Ok(Json(account_response(&state, account).await?))
 }
 
@@ -127,11 +128,11 @@ pub(crate) async fn update_account(
         validate_contact(contact)?;
     }
     validate_reason(&request.reason)?;
-    let account = repository::update_account(
+    let account = accounts::update_account(
         &state.pool,
         &state.routes,
         account_id,
-        &repository::AccountChanges {
+        &accounts::AccountChanges {
             charges_enabled: request.charges_enabled,
             restricted: request.restricted,
             contact: request.contact.as_ref().map(to_json).transpose()?,
@@ -589,7 +590,7 @@ pub(crate) async fn daily_report(
                 ApiError::invalid_param("failing_for_hours", "failing_for_hours must be 1 to 720")
             })?;
     }
-    let mut report = repository::daily_report(
+    let mut report = daily_report::daily_report(
         &state.pool,
         state.routes.routes(),
         chrono::Utc::now(),

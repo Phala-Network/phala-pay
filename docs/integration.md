@@ -1703,8 +1703,8 @@ Sepolia and Base Sepolia, listed with their tokens and faucets in
 depth 21, typically about 7 seconds after paying. Route files carry no treasury, so set your own on
 each chain first (§1.6).
 
-For example, Phala's instance serves its own products: RedPill (live) and Phala Cloud (planned),
-with no third-party merchants. Production `https://pay-api.phala.com` serves only live Ethereum
+For example, Phala's instance serves its own products, with no third-party merchants:
+RedPill is live; Phala Cloud is integrated but has not taken a live payment yet. Production `https://pay-api.phala.com` serves only live Ethereum
 USDC/USDT and Base USDC, with no test routes. Staging `https://pay-api-staging.phala.com` is
 test-only on Sepolia and Base Sepolia ([Phala's instance](../deploy/phala.md)).
 

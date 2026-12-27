@@ -159,32 +159,9 @@ pub(crate) async fn list(
     if let Some(name) = name {
         query.push(" AND name=").push_bind(name);
     }
-    if let Some((at, id)) = cursor {
-        query
-            .push(if page.before {
-                " AND (first_seen_at,id) > ("
-            } else {
-                " AND (first_seen_at,id) < ("
-            })
-            .push_bind(at)
-            .push(",")
-            .push_bind(id)
-            .push(")");
-    }
-    query
-        .push(if page.before {
-            " ORDER BY first_seen_at,id LIMIT "
-        } else {
-            " ORDER BY first_seen_at DESC,id DESC LIMIT "
-        })
-        .push_bind(page.limit.saturating_add(1));
+    page.select(&mut query, ["first_seen_at", "id"], cursor);
     let mut rows: Vec<Row> = query.build_query_as().fetch_all(&state.pool).await?;
-    let limit = usize::try_from(page.limit).map_err(|_| ApiError::internal())?;
-    let has_more = rows.len() > limit;
-    rows.truncate(limit);
-    if page.before {
-        rows.reverse();
-    }
+    let has_more = page.cut(&mut rows);
     Ok(Json(AlertList {
         object: "list",
         url: "/v1/admin/alerts",
