@@ -414,7 +414,7 @@
   .docs-prose :where(table.index td:first-child) { white-space: nowrap; }
   /* The indexes of one page start their second columns on one line. */
   @media (width >= 40rem) {
-    .docs-prose :where(table.index th:first-child) { width: 10rem; }
+    .docs-prose :where(table.index th:first-child) { width: 10.25rem; }
   }
   /* A document's own list of contents, for GitHub: not where the page's outline is shown. */
   @media (width >= 80rem) {
