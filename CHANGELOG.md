@@ -22,12 +22,6 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
   (`WALG_WAL_TIMEOUT_SECONDS`) rises from 10 to 30 seconds, because a repeated push downloads the
   segment to compare it.
 
-### Removed
-
-- The `20261228000000` migration drops the unused table `reconciliation_deposit_cursors`. The
-  compatibility floor rises to `20261227000000`, so going below v0.16.0 requires restoring a backup
-  taken before the upgrade to v0.16.0.
-
 ## [0.16.0] - 2026-12-26
 
 ### Upgrading from v0.15.0

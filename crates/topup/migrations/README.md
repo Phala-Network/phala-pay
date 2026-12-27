@@ -105,7 +105,7 @@ the owner creates; no application table grants `TRUNCATE`. The migration narrows
 | `custody_opening_jobs` | `SELECT`, `INSERT`; `UPDATE` of `attempts`, `next_attempt_at` only |
 | `flushed`, `flush_failures` | `SELECT`, `INSERT` (finalized chain facts) |
 | `reconciliation_blocks`, `deposit_address_client_secrets` | `SELECT`, `INSERT`, `DELETE` |
-| `restores` | `SELECT`, `INSERT`, `UPDATE` |
+| `reconciliation_deposit_cursors`, `restores` | `SELECT`, `INSERT`, `UPDATE` |
 | `restore_delivered_credits` | `SELECT`, `INSERT`; `UPDATE` of `discarded_at`, `discarded_by`, and `discard_reason` only |
 | `restore_timeline` | `SELECT`, `UPDATE` |
 | `restore_delivered_events`, `restore_deposit_tombstones` | `SELECT`, `INSERT` |
@@ -464,10 +464,3 @@ that chain reads replaced in v0.10.0. No release since references them, so N-1 (
 new schema. `rpc_recoveries` stays: it is an audit record under the retention policy. The down
 migration recreates the empty tables with their constraints and grants. The compatibility floor
 rises to `20261113000000`, v0.15.0's newest migration.
-
-## Legacy deposit cursors
-
-`20261228000000_drop_reconciliation_deposit_cursors` drops a table that no code reads or writes;
-the reconciler's position is in `reconciliation_work_cursors`. N-1 (v0.16.0) does not reference it, so
-it runs on the new schema. The down migration recreates the empty table with its constraints and
-grants. The compatibility floor rises to `20261227000000`, v0.16.0's newest migration.
