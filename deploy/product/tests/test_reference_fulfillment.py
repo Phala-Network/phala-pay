@@ -775,6 +775,50 @@ def test_product_api_submits_a_signed_transaction_hint() -> None:
         assert api.submit_transaction(TEAM, QUOTE_ID, tx_hash) == submission
 
 
+def _drive(monkeypatch: pytest.MonkeyPatch, **deposit_fields: Any) -> tuple[Mock, Mock]:
+    """The deposit driver's product API, whose workspace shows one credited deposit with
+    `deposit_fields`, and its payer."""
+    api = create_autospec(driver.ProductApi, instance=True, spec_set=True)
+    api.__enter__.return_value = api
+    api.quote.return_value = Quote.from_dict(_quote())
+    payer = create_autospec(driver.Payer, instance=True)
+    payer.address = CONFIG.payer
+    payer.mint_and_transfer.return_value = "0x" + "ab" * 32
+
+    def account(team: str) -> dict[str, Any]:
+        _, payload = _credited(client_reference_id=team, **deposit_fields)
+        event = json.loads(payload)
+        deposit = event["data"]["object"]
+        return {
+            "deposits": [deposit],
+            "events": [event],
+            "credits": [{"provider_order_id": deposit["id"], "amount_minor": deposit["amount"]}],
+        }
+
+    api.account.side_effect = account
+    monkeypatch.setattr(driver, "ProductApi", lambda *_: api)
+    monkeypatch.setattr(driver, "Payer", lambda *_: payer)
+    monkeypatch.setattr(driver, "deposit_address", lambda *_: "0x" + "66" * 20)
+    return api, payer
+
+
+@pytest.mark.parametrize("options", [{"pay_bps": 9_700}, {"pay_after_expiry": True}], ids=str)
+def test_deposit_driver_expects_an_off_quote_payment_at_spot_and_without_a_quote(
+    monkeypatch: pytest.MonkeyPatch, options: dict[str, Any]
+) -> None:
+    def deposit(**options: Any) -> None:
+        driver.run_deposit(CONFIG, DRIVER, amount_minor=2_500, timeout=1, **options)
+
+    with monkeypatch.context() as patch:
+        _drive(patch, amount=2_425, price_source="spot", quote=None)
+        deposit(**options)
+        with pytest.raises(RuntimeError, match="valued at the spot price"):
+            deposit()
+    _drive(monkeypatch, amount=2_425, price_source="spot")
+    with pytest.raises(RuntimeError, match="names another account or quote"):
+        deposit(**options)
+
+
 @pytest.mark.parametrize(
     "hint_error",
     [
@@ -789,30 +833,9 @@ def test_deposit_driver_submits_after_payment_and_keeps_scanner_fallback(
     caplog: pytest.LogCaptureFixture,
     hint_error: driver.ProductApiError | httpx.HTTPError | None,
 ) -> None:
-    api = create_autospec(driver.ProductApi, instance=True, spec_set=True)
-    api.__enter__.return_value = api
-    api.quote.return_value = Quote.from_dict(_quote())
-    payer = create_autospec(driver.Payer, instance=True)
-    payer.address = CONFIG.payer
-    tx_hash = "0x" + "ab" * 32
-    payer.mint_and_transfer.return_value = tx_hash
+    api, payer = _drive(monkeypatch)
     if hint_error is not None:
         api.submit_transaction.side_effect = hint_error
-
-    def account(team: str) -> dict[str, Any]:
-        _, payload = _credited(client_reference_id=team)
-        event = json.loads(payload)
-        deposit = event["data"]["object"]
-        return {
-            "deposits": [deposit],
-            "events": [event],
-            "credits": [{"provider_order_id": deposit["id"], "amount_minor": 2500}],
-        }
-
-    api.account.side_effect = account
-    monkeypatch.setattr(driver, "ProductApi", lambda *_: api)
-    monkeypatch.setattr(driver, "Payer", lambda *_: payer)
-    monkeypatch.setattr(driver, "deposit_address", lambda *_: "0x" + "66" * 20)
     actions = Mock()
     actions.attach_mock(payer.mint_and_transfer, "pay")
     actions.attach_mock(api.submit_transaction, "submit")
@@ -820,7 +843,7 @@ def test_deposit_driver_submits_after_payment_and_keeps_scanner_fallback(
     team = api.register.call_args.args[0]
     assert actions.mock_calls == [
         mock.call.pay(TOKEN, "0x" + "66" * 20, 25_000_000_000_000_000_000),
-        mock.call.submit(team, QUOTE_ID, tx_hash),
+        mock.call.submit(team, QUOTE_ID, "0x" + "ab" * 32),
     ]
     api.account.assert_called_once_with(team)
     assert ("scanner discovery will continue" in caplog.text) == (hint_error is not None)

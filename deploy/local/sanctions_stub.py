@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Hermetic SLS publication endpoints for the CVM rehearsal's production binary."""
+"""Hermetic SLS publication endpoints for a production binary: the CVM rehearsal and the sandbox."""
 
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer

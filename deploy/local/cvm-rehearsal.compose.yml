@@ -1,8 +1,8 @@
 # CVM rehearsal overlay, applied by deploy/local/cvm-rehearsal.sh after the compose
 # deploy/render.sh rendered from a staging-shaped environment (the rehearsal's own addresses and
 # providers). It replaces only what a CVM provides and a workstation does not: the dstack socket
-# (the simulator), object storage (s3.compose.yml), and, with chains.compose.yml before it, the
-# chains of the committed routes. Images, commands, settings, inline configs, and healthchecks all
+# (the simulator), object storage (s3.compose.yml), and, with chains.compose.yml and
+# sanctions.compose.yml before it, the chains of the committed routes and the sanctions list. Images, commands, settings, inline configs, and healthchecks all
 # come from the rendered file, and the secrets from a `.env` of the rendered compose's sealed names.
 #
 # The exception is the custom domain: dstack-ingress does not run, because tls-alpn-01 needs the
@@ -31,32 +31,6 @@ services:
       timeout: 2s
       retries: 30
     restart: unless-stopped
-
-  # Fixed production SLS URLs resolve here on this disposable network. TLS verification uses
-  # the rehearsal's certificate; neither endpoint can reach real OFAC.
-  sanctions-stub:
-    image: ${TOPUP_TEST_TLS_IMAGE:?}
-    command: [python, /etc/sanctions-stub/server.py, "443", /etc/sanctions-stub/sdn.xml, /etc/test-tls/cert.pem, /etc/test-tls/key.pem]
-    networks:
-      default:
-        aliases: [sanctionslistservice.ofac.treas.gov, wc2h-sls-prod-public-published.s3.us-gov-west-1.amazonaws.com]
-    configs:
-      - source: sanctions_stub_server
-        target: /etc/sanctions-stub/server.py
-      - source: sanctions_stub_xml
-        target: /etc/sanctions-stub/sdn.xml
-      - source: test_tls_certificate
-        target: /etc/test-tls/cert.pem
-      - source: test_tls_key
-        target: /etc/test-tls/key.pem
-    cap_drop: [ALL]
-    security_opt: ["no-new-privileges:true"]
-    healthcheck:
-      test: ["CMD", python, "-c", "import socket; socket.create_connection(('127.0.0.1', 443), timeout=2).close()"]
-      interval: 2s
-      timeout: 3s
-      retries: 15
-    restart: "no"
 
   keys:
     volumes: !override
@@ -111,9 +85,3 @@ services:
 
 volumes:
   dstack_socket:
-
-configs:
-  sanctions_stub_server:
-    content: ${TOPUP_SANCTIONS_STUB_SERVER:?}
-  sanctions_stub_xml:
-    content: ${TOPUP_SANCTIONS_STUB_XML:?}
