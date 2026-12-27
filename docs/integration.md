@@ -113,8 +113,10 @@ accepts nothing until its payment settings list the chains and assets it takes**
 
 **Pin your addresses (required).** Configure in your own server, never from an API response, the
 inputs every address you show is recomputed from: your account id (`acct_…`), the forwarder
-factory and implementation of the attested deployment (§5.5), and **your own treasury on each
-chain**, as you proved it. The SDKs derive each address from these pins, never from the
+factory and implementation of the attested deployment
+([deploy/CONTRACTS.md](../deploy/CONTRACTS.md)), and **your own treasury on each
+chain**, as you proved it. The SDK READMEs list every field of the pins and how to encode them
+([Python](../sdk/python/README.md), [Node](../sdk/js-server/README.md)). The SDKs derive each address from these pins, never from the
 response's `treasury`: a compromised service could return an attacker's treasury together with the
 valid `CREATE2` address of that treasury, which a check over the response's own treasury would
 pass. Pins-based clients fail closed without every pin (`AddressMismatchError`).
@@ -135,7 +137,7 @@ from phala_pay import PhalaPay
 
 # PHALA_PAY_API_KEY is your server's restricted key, "ppay_rk_test_…" or "ppay_rk_live_…" (§5.4).
 # PHALA_PAY_PINS encodes your service origin, account, attested forwarder and webhook keys,
-# and your own treasury on each chain (§5.3, §5.5). Every quote's address is recomputed from these
+# and your own treasury on each chain ("Pin your addresses" above, §5.3). Every quote's address is recomputed from these
 # pins before it is returned, and one you cannot derive raises.
 pay = PhalaPay.from_env()
 
@@ -204,9 +206,8 @@ from phala_pay import SignatureVerificationError
 @app.post("/webhooks/phala-pay")
 async def webhook(request: Request) -> Response:
     try:
-        event = pay.webhooks.construct_event(
-            await request.body(), request.headers, WEBHOOK_KEYS, ACCOUNT, expected_livemode=False
-        )
+        # The pins in `pay` name the webhook keys, the account and the mode.
+        event = pay.webhooks.construct_event(await request.body(), request.headers)
     except (SignatureVerificationError, ValueError):
         return Response(status_code=400)
     if event.type.startswith("deposit."):
@@ -1138,8 +1139,9 @@ webhook-signature: v1a,<base64 ed25519 over "{webhook-id}.{webhook-timestamp}.{r
 ### 2.2 The fulfillment function
 
 ```python
-from phala_pay import SignatureError, verify_webhook
+from phala_pay import SignatureError, load_webhook_public_key, verify_webhook
 
+WEBHOOK_KEYS = [load_webhook_public_key(key) for key in PINNED_KEYS]  # each "whpk_…" (§5.3)
 RANK = {"pending": 0, "credited": 1, "rejected": 1, "reversed": 2}
 
 def handle_webhook(headers: dict[str, str], raw_body: bytes) -> int:
@@ -1858,7 +1860,8 @@ print([key.public_key for key in response.webhook_keys])  # whpk_, current first
 worthless without the verifier step: it proves only that the response is self-consistent.
 
 Each `public_key` is in Standard Webhooks' form, `whpk_` and the standard base64 of the key's 32
-raw bytes, which `report_data` binds; both SDK verifiers take the key in this form only.
+raw bytes, which `report_data` binds; both SDKs' pins and event constructors take the key in this
+form only, and Python's lower-level `verify_webhook` takes it parsed by `load_webhook_public_key`.
 
 `report_data` is `sha256(len(nonce) ‖ nonce ‖ len(account) ‖ account ‖ livemode ‖ (version ‖
 public_key)*)`: one-byte lengths, the UTF-8 `acct_` id, one byte `1` live or `0` test, and each
@@ -1941,7 +1944,7 @@ from phala_pay import PhalaPay
 
 # Set PHALA_PAY_API_KEY and PHALA_PAY_PINS in your server's environment.
 # Pins (Quickstart) bind your service origin, account, attested forwarder and webhook keys
-# (§5.3, §5.5), and your own treasury per chain (§1.6). Every quote and deposit address is
+# (§5.3), and your own treasury per chain (§1.6). Every quote and deposit address is
 # recomputed from them before it is returned; a missing pin fails closed.
 with PhalaPay.from_env() as pay:
     config = pay.config.retrieve()

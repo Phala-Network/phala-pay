@@ -119,7 +119,7 @@ Failures raise `ApiError` with the service's stable `code`, `error_type`, `param
 `DepositStatus`, `RefundStatus`, `TreasuryStatus`, `EventType`, …); the generated models keep
 statuses as `str`, so a value added later still parses.
 `PhalaPay(api_key, pins=pins)` requires a `phala_pay.Pins` object or its encoded `ppay_pins_v1.…`
-string in both live and test mode. `PhalaPay.from_env()` reads `PHALA_PAY_API_KEY` and
+string, which `encode_pins(pins)` returns, in both live and test mode. `PhalaPay.from_env()` reads `PHALA_PAY_API_KEY` and
 `PHALA_PAY_PINS`. Pins bind `api_base`, `account`, `livemode`, `factory`, `implementation`,
 `treasuries` (your proved treasury per chain), and `webhook_keys` (version/public-key pairs) from
 the verified attestation. The API key must match the pinned mode; an optional `api_base` override
