@@ -153,6 +153,37 @@ describe("DepositAddress", () => {
     expect(screen.getByText(shownValue(OTHER))).toBeDefined();
   });
 
+  it("reports each choice, and keeps its own without a value", () => {
+    const onOptionChange = vi.fn();
+    render(<DepositAddress depositAddress={details()} chainId={84532} asset="usdc" onOptionChange={onOptionChange} />);
+    expect(chosen()).toBe("USDC · Base Sepolia");
+    expect(onOptionChange).not.toHaveBeenCalled();
+    choose("Network", "Sepolia");
+    expect(onOptionChange).toHaveBeenCalledExactlyOnceWith({ chain_id: 11155111, asset: "usdc" });
+    expect(chosen()).toBe("USDC · Sepolia");
+  });
+
+  it("shows exactly the value it is given, and no address for one it does not take", () => {
+    const onOptionChange = vi.fn();
+    const view = (value: { chain_id: number; asset: string } | null) => (
+      <DepositAddress depositAddress={details()} value={value} onOptionChange={onOptionChange} />
+    );
+    const { rerender } = render(view({ chain_id: 84532, asset: "USDC" }));
+    expect(chosen()).toBe("USDC · Base Sepolia");
+    // The host decides.
+    choose("Token", "PHA");
+    expect(onOptionChange).toHaveBeenCalledExactlyOnceWith({ chain_id: 11155111, asset: "pha" });
+    expect(chosen()).toBe("USDC · Base Sepolia");
+    rerender(view({ chain_id: 11155111, asset: "pha" }));
+    expect(screen.getByRole("img").getAttribute("aria-label")).toBe("Deposit address for PHA on Sepolia");
+    for (const value of [{ chain_id: 84532, asset: "pha" }, null]) {
+      rerender(view(value));
+      expect(screen.queryByRole("img")).toBeNull();
+      expect(screen.queryByText(shownValue(ADDRESS))).toBeNull();
+      expect(screen.getByRole("group", { name: "Pay with" })).toBeDefined();
+    }
+  });
+
   it("refuses details whose payment URI pays another address", () => {
     expect(() =>
       render(

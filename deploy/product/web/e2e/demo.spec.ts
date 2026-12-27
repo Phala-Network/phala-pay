@@ -18,7 +18,7 @@ import {
   type Hash,
 } from "viem";
 import { baseSepolia, sepolia } from "viem/chains";
-import type { CreatedQuote, Timeline } from "../src/api.js";
+import type { CreatedQuote, DepositAddressResponse, Timeline } from "../src/api.js";
 import { DOCS, docPath } from "../src/content/docs.js";
 import { tokens } from "../src/format.js";
 import { EXPIRED_QUOTE_INTERVAL_MS, QUERY_RETRY_LIMIT, TIMELINE_ACTIVE_INTERVAL_MS, TIMELINE_INTERVAL_MS } from "../src/polling.js";
@@ -1280,6 +1280,56 @@ test("fixed-address quotes credit once at lock, then spot, and a new quote close
   expect(previous.replaced_by).toBe(replacement.quote);
   expect(previous.expires_at).toBe(current.window_start);
 });
+
+for (const width of [390, 1440]) {
+  test(`the deposit address and the wallet form send the same token on the same network, at ${width}px`, async ({ page }) => {
+    // Sepolia's address takes USDT no more: the product still offers it.
+    await page.route("**/api/deposit_address", async (route) => {
+      const response = await route.fetch();
+      const body = await response.json() as DepositAddressResponse;
+      for (const network of body.deposit_address.networks) {
+        network.assets = network.assets.filter((each) => each.asset !== "usdt");
+      }
+      await route.fulfill({ response, json: body });
+    });
+    await mintUsdc(env("PAYER_ADDRESS"), parseUnits("25", 6), true);
+    await installWallet(page);
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(new URL("#demo", env("SITE_URL")).href);
+    const product = page.getByRole("region", { name: "Customer view" });
+    await page.getByRole("tab", { name: "Deposit address" }).click();
+    await expectChosen(product, "PHA · Sepolia");
+    await product.getByRole("button", { name: "Show my deposit address" }).click();
+    const form = product.getByRole("form", { name: "Pay to the deposit address from a browser wallet" });
+    const send = form.getByRole("button", { name: "Send" });
+    await expect(form).toContainText("(Test PHA)");
+    const qr = product.getByRole("img", { name: /^Deposit address for / });
+    await expect(qr).toHaveAccessibleName("Deposit address for PHA on Sepolia");
+
+    // Chosen in the address's own fields, the wallet form follows, and sends just that.
+    await chooseOption(product, "USDC · Base Sepolia");
+    await expect(qr).toHaveAccessibleName("Deposit address for USDC on Base Sepolia");
+    await expect(form).toContainText("(Test USDC)");
+    const onBase = { rpc: env("BASE_ANVIL_URL"), token: env("BASE_USDC_ADDRESS") };
+    const before = await tokenBalance(env("PAYER_ADDRESS"), onBase);
+    await form.getByLabel(/^Send from your browser wallet/).fill("25");
+    await send.click();
+    await expect(form.getByRole("link")).toHaveAttribute("href", /^https:\/\/sepolia\.basescan\.org\/tx\/0x/);
+    expect(before - await tokenBalance(env("PAYER_ADDRESS"), onBase)).toBe(parseUnits("25", 6));
+
+    // A token the address does not take, chosen for the other method: no address, nothing to send.
+    await product.getByRole("tab", { name: "Exact amount", exact: true }).click();
+    await chooseOption(product, "USDT · Sepolia");
+    await product.getByRole("tab", { name: "Deposit address", exact: true }).click();
+    await expect(form).toContainText("(Test USDT)");
+    await expect(send).toBeDisabled();
+    await expect(qr).toHaveCount(0);
+    await product.getByRole("combobox", { name: "Token", exact: true }).click();
+    await product.getByRole("listbox", { name: "Token", exact: true }).getByRole("option", { name: "PHA", exact: true }).click();
+    await expect(qr).toHaveAccessibleName("Deposit address for PHA on Sepolia");
+    await expect(send).toBeEnabled();
+  });
+}
 
 test("a deposit address: one verified address, any amount credited at spot, then reversed", async ({
   page,

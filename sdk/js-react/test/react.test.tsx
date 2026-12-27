@@ -338,6 +338,42 @@ describe("Checkout", () => {
   });
 });
 
+it("asks the wallet once until it answers, across the payment methods", async () => {
+  const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
+  const answers: { approve: (hash: string) => void; reject: (error: Error) => void }[] = [];
+  vi.stubGlobal("ethereum", browserWallet(HASH, 10n ** 30n, (method) =>
+    method === "eth_sendTransaction"
+      ? new Promise<string>((approve, reject) => { answers.push({ approve, reject }); })
+      : node(null)(method, undefined)).provider);
+  await renderCheckout();
+  const pay = () => screen.getByRole<HTMLButtonElement>("button", { name: "Pay with Browser wallet" });
+  const lookAway = async () => {
+    await user.click(screen.getByRole("tab", { name: "Manual transfer" }));
+    await user.click(screen.getByRole("tab", { name: "Browser wallet" }));
+  };
+  await user.click(await screen.findByRole("button", { name: "Pay with Browser wallet" }));
+  await vi.waitFor(() => expect(answers).toHaveLength(1));
+  await lookAway();
+  expect(pay().disabled).toBe(true);
+  expect(screen.getByText("Confirm the payment in Browser wallet…")).toBeDefined();
+  await user.click(pay());
+  expect(answers).toHaveLength(1);
+
+  // Rejected while the payer looks at another method: they can pay again.
+  await user.click(screen.getByRole("tab", { name: "Manual transfer" }));
+  await act(async () => {
+    answers[0]?.reject(Object.assign(new Error("rejected"), { code: 4001 }));
+    await vi.advanceTimersByTimeAsync(100);
+  });
+  await user.click(screen.getByRole("tab", { name: "Browser wallet" }));
+  expect(pay().disabled).toBe(false);
+  await user.click(pay());
+  await vi.waitFor(() => expect(answers).toHaveLength(2));
+  await lookAway();
+  await act(async () => { answers[1]?.approve(HASH); await vi.advanceTimersByTimeAsync(100); });
+  expect(screen.getByRole("status").textContent).toBe("Sent, waiting for confirmation");
+});
+
 describe("Checkout payment check", () => {
   const CHECK_URL = `${API_BASE}/v1/quotes/${QUOTE_ID}/check?client_secret=${CLIENT_SECRET}`;
   const NOTICE = "A sent payment usually shows here within a minute. Do not pay again.";

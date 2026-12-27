@@ -268,6 +268,46 @@ test("pays a quote from a browser wallet, end to end on Anvil", async ({ page })
   expect(JSON.parse(hints[0]?.body ?? "{}")).toEqual({ transaction_hash: await page.locator(".pp-tx__hash").textContent() });
 });
 
+for (const width of [390, 1440]) {
+  test(`asks the wallet once while its approval is open, whatever tab the payer looks at, at ${width}px`, async ({ page }) => {
+    const { quote, secret } = newQuote();
+    await serveQuote(page, quote, secret);
+    // The wallet's approval stays open until the test rejects it.
+    let sends = 0;
+    let reject: () => void = () => undefined;
+    await page.exposeFunction("holdSend", () => {
+      sends += 1;
+      return new Promise<void>((done) => { reject = done; });
+    });
+    await page.addInitScript(() => {
+      window.addEventListener("eip6963:announceProvider", (event) => {
+        const { provider } = (event as CustomEvent<{ provider: { request: (call: { method: string }) => Promise<unknown>; held?: true } }>).detail;
+        if (provider.held) return;
+        provider.held = true;
+        const request = provider.request.bind(provider);
+        provider.request = async (call) => {
+          if (call.method !== "eth_sendTransaction") return request(call);
+          await (window as unknown as { holdSend: () => Promise<void> }).holdSend();
+          throw Object.assign(new Error("rejected"), { code: 4001 });
+        };
+      }, { capture: true });
+    });
+    await installWallet(page);
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(`/?client_secret=${secret}&expected_address=${quote.address}&api_base=${API_BASE}`);
+    const pay = page.getByRole("button", { name: "Pay with Test Wallet" });
+    await pay.click();
+    await expect.poll(() => sends).toBe(1);
+    await page.getByRole("tab", { name: "Manual transfer" }).click();
+    await page.getByRole("tab", { name: "Browser wallet" }).click();
+    await expect(pay).toBeDisabled();
+    await expect(page.getByText("Confirm the payment in Test Wallet…")).toBeVisible();
+    reject();
+    await expect(pay).toBeEnabled();
+    expect(sends).toBe(1);
+  });
+}
+
 test("pays with the page's own viem wallet client instead of discovered wallets", async ({ page }) => {
   const { quote, secret } = newQuote();
   await serveQuote(page, quote, secret);

@@ -34,6 +34,16 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
   granting it while your caller can still run v0.16.0 or earlier.
 - The debug-only `topup attest --dev`.
 
+### JS SDK (`@phala/pay`, `@phala/pay-react`, `@phala/pay-server`)
+
+- **Fixed:** `@phala/pay-react`'s `<Checkout>` and `<PaymentElement>` keep the wallet's button
+  disabled, with "Confirm the payment in …", until the wallet answers, also when the payer looks at
+  another payment method meanwhile. Coming back enabled it again, so a second transfer could be
+  approved too.
+- **Added:** `<DepositAddress>` takes `value` and `onOptionChange`, as `<PaymentElement>` does, so
+  that your page and the component share one choice of token and network. Without them it works as
+  before.
+
 ### Python SDK (`phala-pay`)
 
 - **Breaking:** `phala_pay` is the only package `phala-pay` installs. `topup_sdk` and `topup_client`
