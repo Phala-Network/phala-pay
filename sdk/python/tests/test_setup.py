@@ -32,6 +32,15 @@ OS_HASH = re.findall(r"^os_hash=(\w+)$", _setup.VERIFIER.read_text(), re.MULTILI
 IDENTITY = ("--app-id", APP_ID, "--compose-hash", COMPOSE_HASH)
 UNVERIFIED = "--allow-unverified-test-keys"
 SIGNATURE = "0x" + "5a" * 65
+# The checkout server's key of docs/integration.md §5.4.
+PERMISSIONS = {
+    "quotes.write",
+    "deposit_addresses.write",
+    "deposits.read",
+    "events.read",
+    "refunds.read",
+    "account.read",
+}
 
 
 class Killed(BaseException):
@@ -94,7 +103,8 @@ class World:
         if key is None or key["status"] != "active":
             return error(401, "invalid_api_key")
         path = request.url.path.removeprefix("/v1/")
-        if key["type"] == "restricted" and path != "account":
+        allowed = path == "account" and "account.read" in (key["permissions"] or [])
+        if key["type"] == "restricted" and not allowed:
             return error(403, "permission_denied")
         if request.method == "GET":
             return httpx.Response(200, json=self.read(path, request))
@@ -208,6 +218,10 @@ class World:
             assert not [secret for secret in hidden if secret in output]
         return code, output
 
+    def saved(self) -> str:
+        admin = self.state / f"{'live' if self.live else 'test'}.admin-key"
+        return admin.read_text() + self.env.read_text()
+
     def writes(self) -> list[str]:
         return [f"{r.method} {r.url.path}" for r in self.requests if r.method != "GET"]
 
@@ -266,7 +280,7 @@ def live(tmp_path: Path, world_of: Any) -> World:
 def assert_ready(world: World) -> None:
     values = read_env(world.env)
     runtime = values["PHALA_PAY_API_KEY"]
-    assert world.secrets[runtime]["permissions"] == _setup.RUNTIME_PERMISSIONS
+    assert set(world.secrets[runtime]["permissions"]) == PERMISSIONS
     pins = parse_pins(values["PHALA_PAY_PINS"])
     assert (pins.account, pins.livemode) == (ACCOUNT, world.live)
     assert same_address(pins.factory, FORWARDER_FACTORY)
@@ -325,6 +339,13 @@ def test_killed_around_every_write_a_rerun_finishes(
             kills += 1
             code, output = world.run(*options)
             assert code == 0, (kills, output)
+            # A key the killed run made and never saved is named.
+            stray = [
+                key["id"]
+                for secret, key in world.secrets.items()
+                if key["status"] == "active" and secret not in world.saved()
+            ]
+            assert re.findall(r"^Review: .* (key_\w+) ", output, re.MULTILINE) == stray
         assert_ready(world)
         if world.steps < world.kill_at:
             break
@@ -420,6 +441,50 @@ def test_a_signature_can_come_later_and_a_pending_treasury_leaves_the_pins_alone
     assert_ready(live)
 
 
+def test_a_pending_change_to_another_treasury_stops_before_any_pins(live: World) -> None:
+    assert live.run(*IDENTITY)[0] == 0
+    other = "0x" + "b0" * 20
+    live.treasuries.append(
+        {
+            **live.treasuries[0],
+            "id": "tr_2",
+            "address": other,
+            "status": "pending",
+            "effective_at": 1798372786,
+        }
+    )
+    before = live.files()
+    code, output = live.run(*IDENTITY)
+    assert (code, live.writes(), live.files()) == (2, [], before)
+    assert f"Treasury {other} on chain 1 applies at 2026-12-2" in output
+    live.env.unlink()
+    assert live.run(*IDENTITY)[0] == 2
+    assert not live.env.exists()
+
+
+@pytest.mark.parametrize(
+    ("permissions", "missing"),
+    [
+        ({"account.read"}, PERMISSIONS - {"account.read"}),
+        (PERMISSIONS - {"account.read"}, {"account.read"}),
+        (PERMISSIONS | {"balance.read"}, set()),
+        (PERMISSIONS - {"refunds.read"} | {"refunds.write"}, set()),
+    ],
+)
+def test_a_server_key_that_cannot_serve_checkout_is_not_ready(
+    world: World, permissions: set[str], missing: set[str]
+) -> None:
+    key = world.issue("mine", sorted(permissions))
+    world.env.write_text(f"PHALA_PAY_API_KEY={key}\n")
+    code, output = world.run(*IDENTITY)
+    assert code == bool(missing)
+    assert ("Ready" in output) is not bool(missing)
+    named = re.search(r"lacks (.*): remove", output)
+    assert set(named[1].split(", ") if named else []) == missing
+    assert ("PHALA_PAY_PINS" in world.env.read_text()) is not bool(missing)
+    assert key in world.env.read_text()
+
+
 def test_settings_that_differ_are_shown_and_never_changed(world: World) -> None:
     chain = {"chain_id": 11155111, "assets": [{"asset": "pha"}]}
     world.settings = {"status": "configured", "chains": [chain]}
@@ -469,7 +534,7 @@ def test_another_secret_key_is_listed_for_review_and_kept(world: World) -> None:
     world.secrets[other]["id"] += "\x1b[2J"
     code, output = world.run(*IDENTITY)
     assert code == 0
-    assert "Review: another secret key works, key_" in output
+    assert "Review: another key works that you may not need, key_" in output
     assert "\x1b" not in output
     assert world.secrets[other]["status"] == "active"
 

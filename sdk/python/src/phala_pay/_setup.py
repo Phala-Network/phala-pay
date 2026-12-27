@@ -46,6 +46,7 @@ SAFE_GUIDE = (
     "https://github.com/Phala-Network/phala-pay/blob/main/docs/integration.md#16-treasuries"
 )
 REPLACES = "phala-pay setup, replaces "  # and the key's id: the name of an admin key made here
+RUNTIME_NAME = "phala-pay setup, server"
 RUNTIME_PERMISSIONS = [
     "quotes.write",
     "deposit_addresses.write",
@@ -100,7 +101,7 @@ def setup(args: argparse.Namespace) -> int:
             key = _new_key(pay, REPLACES + replaced.id)
         write_private(admin_file, key + "\n")
     with PhalaPay(key, pins=pins) as pay:
-        others = _revoke_replaced(pay, key)
+        _revoke_replaced(pay, key)
         _accept(pay, accepted)
         if args.webhook_url:
             _register(pay, args.webhook_url)
@@ -116,7 +117,9 @@ def setup(args: argparse.Namespace) -> int:
             # A key only this machine holds, for `listen` and `trigger`: never in live pins.
             local = _local_key(state / SEED_FILE)
             webhook_keys = (*webhook_keys, (LOCAL_KEY_VERSION, local_public_key(local)))
-        _write_env(args.env_file, pay, Pins(**vars(pins), webhook_keys=webhook_keys), staging=state)
+        full = Pins(**vars(pins), webhook_keys=webhook_keys)
+        runtime = _write_env(args.env_file, pay, full, staging=state)
+        others = _to_review(pay, key, runtime)
     _summarize(args, attested, admin_file, others, unverified=missing)
     return 0
 
@@ -173,16 +176,27 @@ def _new_key(pay: PhalaPay, name: str, permissions: list[str] | None = None) -> 
     return str(created.secret)
 
 
-def _revoke_replaced(pay: PhalaPay, key: str) -> list[ApiKeyObject]:
-    """Revokes the key the admin key's name says it replaces; returns the other secret keys."""
+def _revoke_replaced(pay: PhalaPay, key: str) -> None:
+    """Revokes the key the admin key's name says it replaces."""
     keys = pay.api_keys.list()
     own = _own_key(keys, key)
-    others = [entry for entry in keys if entry.type_ == "secret" and _works(entry) and entry != own]
-    for entry in others:
-        if own.name == REPLACES + entry.id:
+    for entry in keys:
+        if own.name == REPLACES + entry.id and _works(entry):
             pay.api_keys.revoke(entry.id)
             print(f"Replaced and revoked {_named(entry)}.")
-    return [entry for entry in others if own.name != REPLACES + entry.id]
+
+
+def _to_review(pay: PhalaPay, *used: str) -> list[ApiKeyObject]:
+    """Every other working key that is secret or, as a run that stopped leaves one, made here."""
+    keys = pay.api_keys.list()
+    known = [_own_key(keys, key) for key in used]
+    return [
+        entry
+        for entry in keys
+        if _works(entry)
+        and entry not in known
+        and (entry.type_ == "secret" or entry.name == RUNTIME_NAME)
+    ]
 
 
 # The service's identity --------------------------------------------------------------------------
@@ -315,15 +329,11 @@ def _prove(pay: PhalaPay, chain: int, address: str, signature: str | None, state
     """Whether `address` is the chain's active treasury, once its owner signed the challenge."""
     mode = "live" if pay.livemode else "test"
     challenge = state / f"{mode}.treasury-{chain}-{address.lower()}.txt"
-    treasury = next(
-        (
-            entry
-            for entry in pay.treasuries.list(chain_id=chain)
-            if entry.status in ("active", "pending") and same_address(entry.address, address)
-        ),
-        None,
-    )
-    if treasury is None:
+    listed = pay.treasuries.list(chain_id=chain)
+    # A pending change replaces the active treasury on its own, which would make the pins stale.
+    pending = next((entry for entry in listed if entry.status == "pending"), None)
+    active = any(e.status == "active" and same_address(e.address, address) for e in listed)
+    if not pending and not active:
         message = challenge.read_text("utf-8") if challenge.exists() else ""
         if _expiry(message) < time.time() + 30:
             message = pay.treasuries.challenge(chain_id=chain, address=address).message
@@ -333,11 +343,12 @@ def _prove(pay: PhalaPay, chain: int, address: str, signature: str | None, state
             signature = _ask_signature(chain, address, challenge, message)
         if not signature:
             return False
-        treasury = pay.treasuries.create(chain_id=chain, message=message, signature=signature)
+        created = pay.treasuries.create(chain_id=chain, message=message, signature=signature)
+        pending = created if created.status == "pending" else None
     challenge.unlink(missing_ok=True)
-    if treasury.status == "pending":
-        when = time.strftime("%Y-%m-%d %H:%M", time.localtime(treasury.effective_at))
-        print(f"Treasury {address} on chain {chain} applies at {when}.")
+    if pending:
+        when = time.strftime("%Y-%m-%d %H:%M", time.localtime(pending.effective_at))
+        print(printable(f"Treasury {pending.address} on chain {chain} applies at {when}."))
         return False
     return True
 
@@ -402,15 +413,21 @@ def _local_key(path: Path) -> Ed25519PrivateKey:
         raise ConfigurationError(f"{path} is not a seed: remove it and run setup again") from None
 
 
-def _write_env(path: Path, admin: PhalaPay, pins: Pins, *, staging: Path) -> None:
-    """Sets the two variables, keeping a runtime key that works and every other line."""
+def _write_env(path: Path, admin: PhalaPay, pins: Pins, *, staging: Path) -> str:
+    """Sets the two variables, keeping a runtime key that works and every other line; returns that
+    key."""
     current = read_env(path)
     key = current.get("PHALA_PAY_API_KEY", "")
     if _parsed(key_livemode, key) is None or not _accepted(key, pins):
-        key = _new_key(admin, "phala-pay setup, server", RUNTIME_PERMISSIONS)
+        key = _new_key(admin, RUNTIME_NAME, RUNTIME_PERMISSIONS)
+    elif missing := _missing_permissions(_own_key(admin.api_keys.list(), key)):
+        raise ConfigurationError(
+            f"the key in {path} lacks {', '.join(missing)}: remove its line and run setup again, "
+            "which creates one"
+        )
     values = {"PHALA_PAY_API_KEY": key, "PHALA_PAY_PINS": encode_pins(pins)}
     if values.items() <= current.items():
-        return
+        return key
     lines = []
     for line in path.read_text("utf-8").splitlines() if path.exists() else []:
         name = line.strip().removeprefix("export ").partition("=")[0].strip()
@@ -420,6 +437,13 @@ def _write_env(path: Path, admin: PhalaPay, pins: Pins, *, staging: Path) -> Non
             lines.append(f"{name}={values.pop(name)}")
     lines += [f"{name}={value}" for name, value in values.items()]
     write_private(path, "\n".join(lines) + "\n", staging=staging)
+    return key
+
+
+def _missing_permissions(key: ApiKeyObject) -> list[str]:
+    held = set(key.permissions or [])
+    held |= {code.removesuffix("write") + "read" for code in held if code.endswith(".write")}
+    return [code for code in RUNTIME_PERMISSIONS if code not in held]
 
 
 def _accepted(key: str, pins: Pins) -> bool:
@@ -427,9 +451,10 @@ def _accepted(key: str, pins: Pins) -> bool:
         with PhalaPay(key, pins=pins) as pay:
             pay.account.retrieve()
     except ApiError as error:
-        if error.status_code in (401, 403):
+        if error.status_code == 401:
             return False
-        raise
+        if error.status_code != 403:  # it works, but may not read the account
+            raise
     return True
 
 
@@ -459,7 +484,7 @@ Your decision: that each treasury is yours. The service accepted its signature.
 
 Move {admin_file} offline: it controls keys, treasuries and settings.""")
     for entry in others:
-        print(f"Review: another secret key works, {_named(entry)}.")
+        print(f"Review: another key works that you may not need, {_named(entry)}.")
     folder, name = str(args.env_file.parent), args.env_file.name
     if (
         shutil.which("git")

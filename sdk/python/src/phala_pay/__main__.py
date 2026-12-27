@@ -38,7 +38,9 @@ in test mode .phala-pay/test.webhook-seed, the key of `listen` and `trigger`, wh
 hold. Whoever has the seed can forge test credits on any server using those pins.
 
 Verification runs the pinned dstack verifier and needs Docker, jq, curl, tar and sha256sum, and the
---app-id and --compose-hash your operator gave you. Live mode always requires it.
+--app-id and --compose-hash your operator gave you. Live mode always requires it. The service gets
+your operator's key before it is verified, because the evidence is per account and needs it; setup
+replaces and revokes that key right after the verification.
 
 Exits 0 when ready, 2 when a person must act first (a signature, a pending treasury), else 1."""
 
