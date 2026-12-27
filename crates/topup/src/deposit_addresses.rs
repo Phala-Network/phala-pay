@@ -32,10 +32,12 @@ use topup_core::route::RouteFile;
 use uuid::Uuid;
 
 use crate::audit::{self, Actor};
+use crate::db::chain_reads::{AddressAdmission, admit_addresses};
 use crate::db::{Account, Customer};
 use crate::metadata::{InvalidMetadata, MetadataUpdate};
 use crate::pagination::Page;
 use crate::tenancy::Scope;
+use crate::treasuries::TreasuryError;
 
 /// Rotations one customer may make in a rolling hour.
 pub const MAX_ROTATIONS_PER_HOUR: i64 = 10;
@@ -216,6 +218,15 @@ pub enum DepositAddressError {
     /// PostgreSQL rejected or failed the operation.
     #[error("{0}")]
     Database(#[from] sqlx::Error),
+}
+
+impl From<TreasuryError> for DepositAddressError {
+    fn from(error: TreasuryError) -> Self {
+        match error {
+            TreasuryError::Database(error) => Self::Database(error),
+            _ => Self::DatabaseInvariant,
+        }
+    }
 }
 
 /// Returns `customer`'s active address, issuing one on `chains` when there is none.
@@ -478,11 +489,7 @@ pub async fn reissue(
         Some(restore_point - crate::treasuries::IN_FORCE_TOLERANCE),
         Utc::now(),
     )
-    .await
-    .map_err(|error| match error {
-        crate::treasuries::TreasuryError::Database(error) => DepositAddressError::Database(error),
-        _ => DepositAddressError::DatabaseInvariant,
-    })?
+    .await?
     .into_iter()
     .filter_map(|(chain_id, treasury)| {
         issuable
@@ -733,6 +740,26 @@ async fn target_version(
     Ok(version)
 }
 
+/// Admits `count` new networks on `chain`, or refuses the issuance.
+async fn admit(
+    transaction: &mut Transaction<'_, Postgres>,
+    chain: &Chain,
+    count: usize,
+) -> Result<(), DepositAddressError> {
+    match admit_addresses(
+        transaction,
+        chain.chain_id,
+        count,
+        chain.max_issued_addresses,
+    )
+    .await?
+    {
+        AddressAdmission::Admitted => Ok(()),
+        AddressAdmission::NotReady => Err(DepositAddressError::ChainUnavailable),
+        AddressAdmission::CapacityReached => Err(DepositAddressError::AddressCapacityReached),
+    }
+}
+
 /// Gives each re-issued deposit address of `versions` (its id and salt) a network over every
 /// treasury of `in_force` that is not its chain's current one in `current` (issuance gave it that
 /// one): superseded, as a treasury change leaves a network, so payments to it are still credited.
@@ -775,21 +802,7 @@ async fn keep_network(
     if exists {
         return Ok(());
     }
-    match crate::db::chain_reads::admit_address(
-        transaction,
-        chain.chain_id,
-        chain.max_issued_addresses,
-    )
-    .await?
-    {
-        crate::db::chain_reads::AddressAdmission::Admitted => {}
-        crate::db::chain_reads::AddressAdmission::NotReady => {
-            return Err(DepositAddressError::ChainUnavailable);
-        }
-        crate::db::chain_reads::AddressAdmission::CapacityReached => {
-            return Err(DepositAddressError::AddressCapacityReached);
-        }
-    }
+    admit(transaction, &chain, 1).await?;
     sqlx::query(
         r#"
         INSERT INTO addresses (
@@ -1066,14 +1079,7 @@ async fn with_treasuries(
     chains: &[ChainContracts],
 ) -> Result<Vec<Chain>, DepositAddressError> {
     crate::treasuries::lock(transaction, scope, false).await?;
-    let treasuries = crate::treasuries::current(transaction, scope)
-        .await
-        .map_err(|error| match error {
-            crate::treasuries::TreasuryError::Database(error) => {
-                DepositAddressError::Database(error)
-            }
-            _ => DepositAddressError::DatabaseInvariant,
-        })?;
+    let treasuries = crate::treasuries::current(transaction, scope).await?;
     Ok(chains
         .iter()
         .filter_map(|chain| {
@@ -1202,21 +1208,7 @@ pub async fn sync_networks(
         if restored > 0 {
             continue;
         }
-        match crate::db::chain_reads::admit_address(
-            transaction,
-            chain.chain_id,
-            chain.max_issued_addresses,
-        )
-        .await?
-        {
-            crate::db::chain_reads::AddressAdmission::Admitted => {}
-            crate::db::chain_reads::AddressAdmission::NotReady => {
-                return Err(DepositAddressError::ChainUnavailable);
-            }
-            crate::db::chain_reads::AddressAdmission::CapacityReached => {
-                return Err(DepositAddressError::AddressCapacityReached);
-            }
-        }
+        admit(transaction, chain, 1).await?;
         // Discovery starts after the current agreed checkpoint. A background dual-provider
         // snapshot at that checkpoint accounts for any counterfactual prefunding in custody.
         sqlx::query(
@@ -1324,22 +1316,7 @@ pub(crate) async fn replace_networks(
             new_addresses.push(address.clone());
         }
     }
-    match crate::db::chain_reads::admit_addresses(
-        transaction,
-        chain.chain_id,
-        ids.len(),
-        chain.max_issued_addresses,
-    )
-    .await?
-    {
-        crate::db::chain_reads::AddressAdmission::Admitted => {}
-        crate::db::chain_reads::AddressAdmission::NotReady => {
-            return Err(DepositAddressError::ChainUnavailable);
-        }
-        crate::db::chain_reads::AddressAdmission::CapacityReached => {
-            return Err(DepositAddressError::AddressCapacityReached);
-        }
-    }
+    admit(transaction, &chain, ids.len()).await?;
     // As in `sync_networks`, new forwarders start after the current agreed checkpoint.
     sqlx::query(
         r#"
