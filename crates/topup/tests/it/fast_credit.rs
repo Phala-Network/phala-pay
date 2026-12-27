@@ -240,15 +240,13 @@ async fn a_transaction_replaced_with_the_same_nonce_is_reversed_once() -> Result
         )
         .await?;
         let quotes: Arc<dyn topup::locks::QuoteProvider> = Arc::new(FixedQuote(9_000_000));
-        let (new_quote, _) = topup::locks::create(
+        let new_quote = support::quotes::create(
             &chain.pool,
             &quotes,
-            &topup::client_secret::ClientSecretKey::ephemeral(),
             &account,
             &customer,
             &chain.route,
-            1000,
-            topup_core::money::MinorAmount::new(90),
+            90,
             &Default::default(),
         )
         .await?;
@@ -1424,7 +1422,6 @@ async fn wallet_paid_fixed_address_uses_one_lock_then_spot_and_requote_cuts_wind
         let account = db::get_account(&chain.pool, customer.account_id)
             .await?
             .context("account")?;
-        let key = topup::client_secret::ClientSecretKey::ephemeral();
         let prices: Arc<dyn topup::locks::QuoteProvider> = Arc::new(FixedQuote(9_000_000));
         let metadata =
             std::collections::BTreeMap::from([("order_id".to_owned(), "fixed-wallet".to_owned())]);
@@ -1436,15 +1433,13 @@ async fn wallet_paid_fixed_address_uses_one_lock_then_spot_and_requote_cuts_wind
             seed::FIXTURE_TREASURY,
         )
         .await?;
-        let (first, _) = topup::locks::create(
+        let first = support::quotes::create(
             &chain.pool,
             &prices,
-            &key,
             &account,
             &customer,
             &chain.route,
-            1000,
-            topup_core::money::MinorAmount::new(90),
+            90,
             &metadata,
         )
         .await?;
@@ -1493,15 +1488,13 @@ async fn wallet_paid_fixed_address_uses_one_lock_then_spot_and_requote_cuts_wind
         )
         .await?;
         ensure!(associated.is_none());
-        let (replacement, _) = topup::locks::create(
+        let replacement = support::quotes::create(
             &chain.pool,
             &prices,
-            &key,
             &account,
             &customer,
             &chain.route,
-            1000,
-            topup_core::money::MinorAmount::new(90),
+            90,
             &metadata,
         )
         .await?;

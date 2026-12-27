@@ -20,13 +20,14 @@ fn succeeds(command: &mut Command) -> String {
     String::from_utf8(output.stdout).expect("UTF-8 output")
 }
 
-/// Runs the command, which must fail with `message` on standard error.
+/// Runs the command, which must fail and print `message`: as a log line, or as a usage error.
 #[track_caller]
 fn fails(command: &mut Command, message: &str) {
     let output = command.output().expect("topup process should start");
-    let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(!output.status.success(), "{command:?}: {output:?}");
-    assert!(stderr.contains(message), "{command:?}: {stderr}");
+    let printed = [output.stdout, output.stderr].concat();
+    let printed = String::from_utf8_lossy(&printed);
+    assert!(printed.contains(message), "{command:?}: {printed}");
 }
 
 /// A service configuration around the route fixture, written to a temporary file removed on drop.

@@ -4,6 +4,7 @@ pub mod api;
 pub mod chain;
 pub mod fakes;
 pub mod queries;
+pub mod quotes;
 pub mod routes;
 pub mod sanctions;
 pub mod seed;

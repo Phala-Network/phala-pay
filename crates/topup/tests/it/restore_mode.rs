@@ -26,6 +26,7 @@ use topup::api::{
     AppState, AttestationError, AttestationFuture, AttestationRequest, Attestor, WebhookKeysFuture,
 };
 use topup::db::{self, NewDeposit};
+use topup::deposit_addresses;
 use topup::deposit_addresses::REISSUE_VERSIONS_AHEAD;
 use topup::finality::FinalityWatch;
 use topup::pump::{Pump, PumpConfig, RunOnceResult, StepSet};
@@ -1391,25 +1392,24 @@ async fn reissued_new_version_backfills_credits_and_reconciles_from_the_restore_
         let harness = Harness::new(database).await?;
         harness.deposit_address("restore-prefunding").await?;
         harness.scan_to(250, Utc::now()).await?;
-        let (reissued, created) = topup::deposit_addresses::reissue(
+        let (reissued, created) = deposit_addresses::reissue(
             pool,
             &harness.account,
-            true,
-            "restore-prefunding",
-            &[topup::deposit_addresses::ChainContracts::of(
-                &harness.route,
-                1_000,
-            )],
-            topup::deposit_addresses::ReissueTarget {
-                version: Some(2),
-                address: None,
+            deposit_addresses::Reissue {
+                livemode: true,
+                client_reference_id: "restore-prefunding",
+                chains: &[deposit_addresses::ChainContracts::of(&harness.route, 1_000)],
+                target: deposit_addresses::ReissueTarget {
+                    version: Some(2),
+                    address: None,
+                },
+                id: None,
+                client_secret_hash: None,
+                restore_point: Some(Utc::now() - TimeDelta::minutes(1)),
+                backfill_from: &std::collections::BTreeMap::from([(1, 100)]),
+                actor: &topup::audit::Actor::system("custody-regression"),
+                reason: "recover issued version",
             },
-            None,
-            None,
-            Some(Utc::now() - TimeDelta::minutes(1)),
-            &std::collections::BTreeMap::from([(1, 100)]),
-            &topup::audit::Actor::system("custody-regression"),
-            "recover issued version",
         )
         .await?;
         ensure!(created && reissued.version == 2);

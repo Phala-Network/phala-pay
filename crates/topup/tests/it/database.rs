@@ -42,11 +42,12 @@ fn migrate(url: &str) -> Result<std::process::Output> {
 #[track_caller]
 fn refuse_the_cutover(url: &str) -> Result<()> {
     let output = migrate(url)?;
-    let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(!output.status.success());
+    let printed = [output.stdout, output.stderr].concat();
+    let printed = String::from_utf8_lossy(&printed);
     assert!(
-        stderr.contains("payment settings cutover is incomplete; upgrade through 0.9.x first"),
-        "{stderr}"
+        printed.contains("payment settings cutover is incomplete; upgrade through 0.9.x first"),
+        "{printed}"
     );
     Ok(())
 }

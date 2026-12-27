@@ -800,10 +800,12 @@ async fn missed_positions_restart_crash_and_stale_claims_never_reset_budgets() -
             f.id,
             token,
             first,
-            Confirmations::Depth(2),
-            f.due,
-            false,
-            f.due,
+            confirmation::Probe {
+                policy: Confirmations::Depth(2),
+                anchor: f.due,
+                ready: false,
+                at: f.due,
+            },
         )
         .await?;
         ensure!(due(pool, f.id).await? == f.due + Duration::seconds(4));
@@ -845,10 +847,12 @@ async fn missed_positions_restart_crash_and_stale_claims_never_reset_budgets() -
                 f.id,
                 token,
                 resumed,
-                Confirmations::Depth(2),
-                now,
-                false,
-                now
+                confirmation::Probe {
+                    policy: Confirmations::Depth(2),
+                    anchor: now,
+                    ready: false,
+                    at: now
+                }
             )
             .await?
         );
@@ -1068,10 +1072,12 @@ async fn slow_gauges_are_db_derived_once_only_and_keep_resolved_entries() -> Res
             first.id,
             token,
             claim,
-            Confirmations::Depth(2),
-            now,
-            false,
-            now,
+            db::confirmation::Probe {
+                policy: Confirmations::Depth(2),
+                anchor: now,
+                ready: false,
+                at: now,
+            },
         )
         .await?;
         ensure!(

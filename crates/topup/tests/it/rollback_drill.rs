@@ -25,7 +25,7 @@ use std::{
 };
 use topup::{
     audit::Actor,
-    deposit_addresses::{ChainContracts, ReissueTarget},
+    deposit_addresses::{ChainContracts, Reissue, ReissueTarget},
     routes::RouteSet,
 };
 use topup_core::{
@@ -648,7 +648,29 @@ async fn published_image_round_trip() -> Result<()> {
         current_service.stop()?;
         ensure!(sql::value_for::<i64, _>(&database.app_pool, "SELECT count(*) FROM deposits WHERE tx_hash=$1", format!("{pending_hint:#x}")).await?==0);
         let historic_block:i64=sql::value_for(&database.app_pool, "SELECT block_number FROM deposits WHERE tx_hash=$1", format!("{first:#x}")).await?;
-        let (reissued,created)=topup::deposit_addresses::reissue(&database.app_pool,&account,true,"round-trip",&[ChainContracts::of(&route, 1000)],ReissueTarget {version:Some(2),address:Some(historical_forwarder)},None,None,Some(Utc::now()-chrono::TimeDelta::hours(1)),&std::collections::BTreeMap::from([(1,u64::try_from(historic_block.saturating_sub(16))?)]),&Actor::system("rollback-drill"),"historical payment reissue").await?;
+        let (reissued, created) = topup::deposit_addresses::reissue(
+            &database.app_pool,
+            &account,
+            Reissue {
+                livemode: true,
+                client_reference_id: "round-trip",
+                chains: &[ChainContracts::of(&route, 1000)],
+                target: ReissueTarget {
+                    version: Some(2),
+                    address: Some(historical_forwarder),
+                },
+                id: None,
+                client_secret_hash: None,
+                restore_point: Some(Utc::now() - chrono::TimeDelta::hours(1)),
+                backfill_from: &std::collections::BTreeMap::from([(
+                    1,
+                    u64::try_from(historic_block.saturating_sub(16))?,
+                )]),
+                actor: &Actor::system("rollback-drill"),
+                reason: "historical payment reissue",
+            },
+        )
+        .await?;
         ensure!(created && reissued.version==2);
         ensure!(sqlx::query_scalar::<_,bool>("SELECT dual_covered_through IS NULL AND created_block < $2 FROM addresses \
             WHERE deposit_address_id=$1").bind(reissued.id).bind(i64::try_from(historical_block)?).fetch_one(&database.app_pool).await?);

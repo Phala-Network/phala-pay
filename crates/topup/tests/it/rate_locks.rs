@@ -1737,19 +1737,16 @@ impl Seller {
         route: &RouteFile,
         cents: u64,
     ) -> Result<RateLock, RateLockError> {
-        let (lock, _) = locks::create(
+        support::quotes::create(
             &self.pool,
             &self.prices,
-            &ClientSecretKey::ephemeral(),
             &self.account,
             customer,
             route,
-            1000,
-            MinorAmount::new(cents),
+            cents,
             &Default::default(),
         )
-        .await?;
-        Ok(lock)
+        .await
     }
 
     /// Cancels the account's quote as its API key does.

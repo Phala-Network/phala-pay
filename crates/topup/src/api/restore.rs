@@ -619,16 +619,18 @@ pub(crate) async fn reissue_deposit_address(
     let (reissued, issued) = deposit_addresses::reissue(
         &state.pool,
         &account,
-        request.livemode,
-        &request.client_reference_id,
-        &chains,
-        target,
-        id,
-        client_secret_hash.as_ref(),
-        restore.restore_point,
-        &restore.restored_cursors,
-        &actor,
-        &request.reason,
+        deposit_addresses::Reissue {
+            livemode: request.livemode,
+            client_reference_id: &request.client_reference_id,
+            chains: &chains,
+            target,
+            id,
+            client_secret_hash: client_secret_hash.as_ref(),
+            restore_point: restore.restore_point,
+            backfill_from: &restore.restored_cursors,
+            actor: &actor,
+            reason: &request.reason,
+        },
     )
     .await
     .map_err(super::deposit_addresses::map_error)?;
