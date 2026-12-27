@@ -34,7 +34,7 @@ services:
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
       # A repeated push of an archived segment succeeds without writing; different content fails.
       WALG_PREVENT_WAL_OVERWRITE: "true"
-      WALG_WAL_TIMEOUT_SECONDS: "10"
+      WALG_WAL_TIMEOUT_SECONDS: "30"
       WALG_WAL_ATTEMPTS: "1"
       WALG_BASE_TIMEOUT_SECONDS: "1800"
       WALG_BASE_ATTEMPTS: "2"
@@ -196,7 +196,7 @@ services:
       WALG_LIBSODIUM_KEY_TRANSFORM: hex
       AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
-      WALG_WAL_TIMEOUT_SECONDS: "10"
+      WALG_WAL_TIMEOUT_SECONDS: "30"
       WALG_WAL_ATTEMPTS: "1"
       WALG_BASE_TIMEOUT_SECONDS: "1800"
       WALG_BASE_ATTEMPTS: "2"

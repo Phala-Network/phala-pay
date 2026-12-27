@@ -7,7 +7,7 @@ if [ "${1:-}" = run ] && [ "$#" -ge 3 ]; then
     operation=$2
     shift 2
     case "$operation" in
-        wal) deadline=${WALG_WAL_TIMEOUT_SECONDS:-10}; attempts=${WALG_WAL_ATTEMPTS:-1} ;;
+        wal) deadline=${WALG_WAL_TIMEOUT_SECONDS:-30}; attempts=${WALG_WAL_ATTEMPTS:-1} ;;
         base) deadline=${WALG_BASE_TIMEOUT_SECONDS:-1800}; attempts=${WALG_BASE_ATTEMPTS:-2} ;;
         restore) deadline=${WALG_RESTORE_TIMEOUT_SECONDS:-120}; attempts=${WALG_RESTORE_ATTEMPTS:-3} ;;
         *) exit 64 ;;
