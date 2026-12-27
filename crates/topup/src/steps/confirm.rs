@@ -1672,7 +1672,8 @@ fn stored_valuation(
     }
 }
 
-const fn valuation_source_code(source: ValuationSource) -> &'static str {
+/// The stored code of a valuation's source.
+pub(crate) const fn valuation_source_code(source: ValuationSource) -> &'static str {
     match source {
         ValuationSource::Spot => "spot",
         ValuationSource::Lock => "lock",
