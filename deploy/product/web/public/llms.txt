@@ -10,7 +10,7 @@ Deposit addresses are forwarder contracts that can only pay the merchant's treas
 
 Credit arrives in about 7 seconds on Base or 30 seconds on Ethereum, confirmed by a second RPC provider and watched to finality. Signed webhooks update the merchant's ledger. The service runs in an Intel TDX confidential VM with verifiable attestation.
 
-Examples include top-ups and credits for apps and platforms, such as AI APIs, cloud, and compute. There is no public hosted service: each operator runs its own instance on its own Phala Cloud workspace. Phala runs an instance only for Phala Cloud.
+Examples include top-ups and credits for apps and platforms, such as AI APIs, cloud, and compute. There is no public hosted service: each operator runs its own instance on its own Phala Cloud workspace. Phala runs an instance only for its own products; RedPill (redpill.ai) takes live payments through it.
 
 Phala Pay is pre-1.0 and has not had a third-party security audit. The live demo uses test tokens on Sepolia and Base Sepolia.
 
@@ -34,4 +34,5 @@ Phala Pay is pre-1.0 and has not had a third-party security audit. The live demo
 - [@phala/pay-server on npm](https://www.npmjs.com/package/@phala/pay-server)
 - [phala-pay on PyPI](https://pypi.org/project/phala-pay/)
 - [GitHub](https://github.com/Phala-Network/phala-pay)
+- [Security](https://pay.phala.com/security)
 - [Compare](https://pay.phala.com/compare)

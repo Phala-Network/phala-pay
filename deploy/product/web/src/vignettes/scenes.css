@@ -1,0 +1,46 @@
+/*
+ * Motion for the product scenes. A scene is drawn finished: without script, before hydration, off
+ * screen, paused, or where motion is not welcome, it shows its last state. While it is in view
+ * (src/vignettes/play.ts sets `data-playing`) its loop starts and ends on that state. Only opacity,
+ * transform, and a stroke's dash offset move, so nothing on the page shifts.
+ */
+@media (prefers-reduced-motion: no-preference) {
+  [data-playing] {
+    /* The hero, one payment in 9 seconds: paid (held), a new one waiting, received, credited. */
+    .scene-paid { animation: scene-paid 9s linear infinite; }
+    .scene-waiting { animation: scene-waiting 9s linear infinite; }
+    .scene-received { animation: scene-received 9s linear infinite; }
+    .scene-press { animation: scene-press 9s linear infinite; }
+    .scene-event { animation: scene-event 9s linear infinite; }
+    .scene-listening { animation: scene-listening 9s linear infinite; }
+    .scene-swept { animation: scene-swept 9s linear infinite; }
+    .scene-hop { animation: scene-hop 9s ease-in-out infinite; }
+    /* The money path: squares run along the rails into the treasury, which fills. */
+    .scene-run-x { animation: scene-run-x 3s linear infinite; }
+    .scene-run-y { animation: scene-run-y 3s linear infinite; }
+    .scene-dash { animation: scene-dash 3s linear infinite; }
+    .scene-fill { animation: scene-fill 3s ease-out infinite; }
+    .scene-later-1 { animation-delay: -1s; }
+    .scene-later-2 { animation-delay: -2s; }
+  }
+}
+@keyframes scene-paid { 0%, 34% { opacity: 1; } 37%, 71% { opacity: 0; } 74%, 100% { opacity: 1; } }
+@keyframes scene-waiting { 0%, 37% { opacity: 0; } 40%, 55% { opacity: 1; } 57%, 100% { opacity: 0; } }
+@keyframes scene-received { 0%, 57% { opacity: 0; } 59%, 71% { opacity: 1; } 73%, 100% { opacity: 0; } }
+@keyframes scene-press { 0%, 51% { transform: scale(1); } 53% { transform: scale(0.97); } 55%, 100% { transform: scale(1); } }
+@keyframes scene-event { 0%, 34% { opacity: 1; transform: none; } 37%, 73% { opacity: 0; transform: translateY(0.5rem); } 77%, 100% { opacity: 1; transform: none; } }
+@keyframes scene-listening { 0%, 37% { opacity: 0; } 40%, 72% { opacity: 1; } 74%, 100% { opacity: 0; } }
+@keyframes scene-swept { 0%, 34% { opacity: 1; } 37%, 90% { opacity: 0; } 92%, 100% { opacity: 1; } }
+/* From the wallet to the deposit address as the payment is received, on to the treasury once swept. */
+@keyframes scene-hop {
+  0%, 34% { transform: translateX(100cqw); opacity: 1; }
+  36% { transform: translateX(100cqw); opacity: 0; }
+  38% { transform: translateX(0); opacity: 0; }
+  41%, 56% { transform: translateX(0); opacity: 1; }
+  62%, 82% { transform: translateX(50cqw); opacity: 1; }
+  90%, 100% { transform: translateX(100cqw); opacity: 1; }
+}
+@keyframes scene-run-x { from { transform: translateX(0); opacity: 0; } 10%, 90% { opacity: 1; } to { transform: translateX(100cqw); opacity: 0; } }
+@keyframes scene-run-y { from { transform: translateY(0); opacity: 0; } 15%, 85% { opacity: 1; } to { transform: translateY(100cqh); opacity: 0; } }
+@keyframes scene-dash { from { stroke-dashoffset: 0; } to { stroke-dashoffset: -100; } }
+@keyframes scene-fill { 0% { transform: scale(1.35); } 40%, 100% { transform: scale(1); } }

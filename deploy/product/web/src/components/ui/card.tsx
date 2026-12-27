@@ -20,7 +20,7 @@ function Card({ className, ...props }: React.ComponentProps<"div">) {
 
 /**
  * A card's inset from its edges, the same for every card on the site (the demo's panels, the
- * features in src/Site.tsx): 28px on a phone (20px under 384px, where the demo's controls need the
+ * features in src/home/Features.tsx): 28px on a phone (20px under 384px, where the demo's controls need the
  * room), 40px from sm, 48px from 2xl. A part of a card outside its header, content, and footer takes
  * it too.
  */
