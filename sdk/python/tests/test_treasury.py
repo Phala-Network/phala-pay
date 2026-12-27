@@ -6,7 +6,7 @@ import pytest
 from eth_account import Account
 from eth_account.messages import encode_defunct
 
-from topup_sdk import sign_treasury_challenge
+from phala_pay import sign_treasury_challenge
 
 KEY = "0x" + "4c" * 32
 ADDRESS = Account.from_key(KEY).address

@@ -8,16 +8,16 @@ from typing import Any
 
 import pytest
 
-from topup_client.models.deposit import Deposit
-from topup_client.models.quote import Quote
-from topup_sdk import (
+from phala_pay import (
+    Deposit,
+    Quote,
     address_url,
     stripe_receipt_credit_note,
     stripe_receipt_invoice,
     stripe_receipt_invoice_item,
     transaction_url,
 )
-from topup_sdk.chains import network_name
+from phala_pay.chains import network_name
 
 ROOT = Path(__file__).resolve().parents[3]
 API = json.loads((ROOT / "crates/topup/openapi.json").read_text())

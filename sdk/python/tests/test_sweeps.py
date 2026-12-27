@@ -11,14 +11,14 @@ import pytest
 from eth_abi.abi import encode
 from eth_utils.crypto import keccak
 
-from topup_sdk import (
+from phala_pay import (
     batch_checksum,
     flush_transaction,
     flush_transactions,
     safe_batch,
     write_safe_batch,
 )
-from topup_sdk.sweeps import _serialize
+from phala_pay.sweeps import _serialize
 
 FACTORY = "0xe8A9Ab1AbC7651A5b7C2ED5B662F2f80BF5C446d"
 TREASURY = "0x0000000000000000000000000000000000007EA5"

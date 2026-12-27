@@ -155,8 +155,11 @@ comes from a release.
    key id go into the environment directory's `topup.yaml` (step 4):
 
    ```sh
-   uvx --from "phala-pay==${version#v}" topup-sdk keygen --keyid admin/production-v1 --seed-out ~/phala-pay/admin.seed
+   uvx --from "phala-pay==${version#v}" phala-pay keygen --keyid admin/production-v1 --seed-out ~/phala-pay/admin.seed
    ```
+
+   Releases through v0.16.0 name the command `topup-sdk`: run `topup-sdk keygen` there, with the
+   same `uvx --from` and options.
 
 3. **Environments.** In your repository's Settings > Environments: `production` and, for a
    pre-production instance with test routes only, `staging` (the only names Deploy accepts).

@@ -19,7 +19,9 @@ export const LINKS = {
   reference: "/reference",
   changelog: "/docs/changelog",
   license: `${REPO}/blob/main/LICENSE`,
-  security: `${REPO}/blob/main/SECURITY.md`,
+  /** The site's own page; the repository's policy is `policy`. */
+  security: "/security",
+  policy: `${REPO}/blob/main/SECURITY.md`,
   disclosure: `${REPO}/blob/main/SECURITY.md#reporting-a-vulnerability`,
   issues: `${REPO}/issues`,
 };
@@ -33,18 +35,19 @@ export const LINKS = {
  * `max-w-measure`).
  */
 export const CONTAINER = "mx-auto w-full max-w-[calc(var(--container-page)+2*var(--spacing-gutter))] px-gutter";
-/** Every H2, and every other page's H1: a step larger on a wide screen. */
+/** Every page's H1 but the home page's. */
+export const H1 = "text-title font-semibold text-balance sm:text-display-sm 2xl:text-display";
+/** Every H2: a step larger on a wide screen. */
 export const H2 = "text-title-sm font-semibold text-balance sm:text-title 2xl:text-title-lg";
 /** A section's introduction under its heading, at a reading measure, its lines balanced; a step larger from lg. */
 export const LEAD = "max-w-measure text-lead text-balance text-body-foreground lg:text-lead-lg";
-/** One rhythm for every section: 96px above and below on phones, 128px from lg, 160px from 2xl. */
-export const SECTION = "py-24 lg:py-32 2xl:py-40";
+/** One rhythm for every section: 64px above and below on phones, 112px from lg, 128px from 2xl. */
+export const SECTION = "py-16 sm:py-20 lg:py-28 2xl:py-32";
 /**
- * A band set apart in the theme's own tone: a faint lime-tinted neutral in the light theme, a step
- * above the page in the dark. Every section stays in its theme; variety comes from the layout, the
- * surface, and the full-width rules between sections.
+ * A section in the dark theme whatever the page's: where the money goes, and the close. On the dark
+ * page, its rules set it apart.
  */
-export const BAND = "border-b bg-band";
+export const DARK_SECTION = "dark border-y bg-background text-foreground";
 export const ICON = { "aria-hidden": true, strokeWidth: 1.75 } as const;
 /** An inline text link, in the text's colour. */
 export const TEXT_LINK = "font-medium text-foreground underline decoration-foreground/30 underline-offset-4 transition-colors hover:decoration-foreground";
@@ -65,15 +68,18 @@ export function Eyebrow({ children, className }: { children: ReactNode; classNam
   );
 }
 
-/** A section's label, heading, and introduction, stacked, on the page's left edge as every section's are. */
-export function Intro({ id, eyebrow, title, lead, className }: {
-  id: string; eyebrow: string; title: string; lead?: ReactNode; className?: string;
-}) {
+/**
+ * A section's heading and introduction: the claim, and its second half in the muted colour, as one
+ * heading.
+ */
+export function Intro({ id, title, tail, lead }: { id: string; title: string; tail?: string; lead?: ReactNode }) {
   return (
-    <div className={cn("max-w-3xl", className)}>
-      <Eyebrow>{eyebrow}</Eyebrow>
-      <h2 id={id} className={cn(H2, "mt-4")}>{unbroken(title)}</h2>
-      {lead !== undefined && <p className={cn(LEAD, "mt-6")}>{lead}</p>}
+    <div className="max-w-3xl">
+      <h2 id={id} className={H2}>
+        {unbroken(title)}
+        {tail !== undefined && <>{" "}<span className="block text-muted-foreground">{unbroken(tail)}</span></>}
+      </h2>
+      {lead !== undefined && <p className={cn(LEAD, "mt-5")}>{lead}</p>}
     </div>
   );
 }
@@ -118,16 +124,16 @@ export function DeployButton({ variant = "primary" }: { variant?: "primary" | "b
 
 /**
  * The release's status, a neutral badge (a status, not the brand's accent) in the hero and the
- * footer, linked to the security policy that says what pre-1.0 covers.
+ * footer, linked to the security page's account of it.
  */
 export function ReleaseBadge({ className }: { className?: string }) {
   const [stage, ...status] = HERO_META.split(" · ");
   return (
-    <a href={LINKS.security} className={cn("group inline-flex min-h-8 items-center gap-2.5 rounded-full border bg-card py-0.5 pr-3 pl-1 text-sm text-body-foreground shadow-card transition-colors hover:text-foreground", className)}>
+    <a href={`${LINKS.security}#status`} className={cn("group inline-flex min-h-8 items-center gap-2.5 rounded-full border bg-card py-0.5 pr-3 pl-1 text-sm text-body-foreground shadow-card transition-colors hover:text-foreground", className)}>
       <span className="inline-flex h-6 items-center rounded-full bg-muted px-2.5 mono-label text-foreground">{stage}</span>
       <span className="sr-only"> · </span>
       {status.join(" · ")}
-      <span className="sr-only">: the security policy</span>
+      <span className="sr-only">: what that means</span>
       <ChevronRight {...ICON} className={cn("size-4 text-muted-foreground", NUDGE)} />
     </a>
   );

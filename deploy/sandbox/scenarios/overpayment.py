@@ -16,11 +16,11 @@ def run(ctx: Context) -> None:
     deposit, credited = ctx.credited(team, within.address, within)
     check(credited["price_source"] == "quote", "in-tolerance payment was not valued at the lock")
     check(deposit.amount == within.amount, "in-tolerance credit differs from quote")
-    check(ctx.client.get_quote(within_ref).status == "complete", "lock not completed")
+    check(ctx.client.quotes.retrieve(within_ref).status == "complete", "lock not completed")
 
     beyond_ref, beyond = ctx.lock(team, amount_minor=2500)
     ctx.pay(beyond.address, int(beyond.amount_atomic) * 105 // 100)
     deposit, credited = ctx.credited(team, beyond.address, beyond)
     check(credited["price_source"] == "spot", "overpayment was valued at the lock price")
     check(credit(deposit) > beyond.amount, "overpayment was capped")
-    check(ctx.client.get_quote(beyond_ref).status != "complete", "lock was completed")
+    check(ctx.client.quotes.retrieve(beyond_ref).status != "complete", "lock was completed")

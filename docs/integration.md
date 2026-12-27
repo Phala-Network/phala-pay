@@ -22,9 +22,9 @@ this guide and the code disagree, the code wins. The contract is defined by:
 Phala Pay has the Python SDK and three lockstep JavaScript packages, all in this repository:
 
 - [sdk/python](../sdk/python), `phala-pay` (import `phala_pay`): the backend client,
-  `PhalaPay(...).quotes.create(...)` and `.webhooks.construct_event(...)` in Stripe's shape, over
-  `topup_sdk` (signing, verification, address recomputation, `topup-sdk send-test-event`) and
-  `topup_client`, generated from the OpenAPI document.
+  `PhalaPay(...).quotes.create(...)` and `.webhooks.construct_event(...)` in Stripe's shape, with
+  signing, verification, and address recomputation beside it, the `phala-pay send-test-event`
+  command, and `phala_pay.models`, generated from the OpenAPI document.
 - [sdk/js](../sdk/js), `@phala/pay`: the framework-free browser checkout core, retrieval and wallet
   helpers, payment options, payment URIs, icons, formatting, and public types;
 - [sdk/js-react](../sdk/js-react), `@phala/pay-react`: `<PaymentElement>`, `<Checkout>`,
@@ -113,12 +113,13 @@ accepts nothing until its payment settings list the chains and assets it takes**
 
 **Pin your addresses (required).** Configure in your own server, never from an API response, the
 inputs every address you show is recomputed from: your account id (`acct_…`), the forwarder
-factory and implementation of the attested deployment (§5.5), and **your own treasury on each
-chain**, as you proved it. The SDKs derive each address from these pins, never from the
+factory and implementation of the attested deployment
+([deploy/CONTRACTS.md](../deploy/CONTRACTS.md)), and **your own treasury on each
+chain**, as you proved it. The SDK READMEs list every field of the pins and how to encode them
+([Python](../sdk/python/README.md), [Node](../sdk/js-server/README.md)). The SDKs derive each address from these pins, never from the
 response's `treasury`: a compromised service could return an attacker's treasury together with the
 valid `CREATE2` address of that treasury, which a check over the response's own treasury would
-pass. Pins-based clients fail closed without every pin (`AddressMismatchError`). The low-level
-Python `TopupClient` permits a test-mode fallback to the response's treasury with a warning.
+pass. Pins-based clients fail closed without every pin (`AddressMismatchError`).
 
 **1. Backend: create a quote for the chosen token, return its checkout params.** The browser calls
 this when the payer submits, with the token and network they chose and the idempotency key the
@@ -136,7 +137,7 @@ from phala_pay import PhalaPay
 
 # PHALA_PAY_API_KEY is your server's restricted key, "ppay_rk_test_…" or "ppay_rk_live_…" (§5.4).
 # PHALA_PAY_PINS encodes your service origin, account, attested forwarder and webhook keys,
-# and your own treasury on each chain (§5.3, §5.5). Every quote's address is recomputed from these
+# and your own treasury on each chain ("Pin your addresses" above, §5.3). Every quote's address is recomputed from these
 # pins before it is returned, and one you cannot derive raises.
 pay = PhalaPay.from_env()
 
@@ -205,9 +206,8 @@ from phala_pay import SignatureVerificationError
 @app.post("/webhooks/phala-pay")
 async def webhook(request: Request) -> Response:
     try:
-        event = pay.webhooks.construct_event(
-            await request.body(), request.headers, WEBHOOK_KEYS, ACCOUNT, expected_livemode=False
-        )
+        # The pins in `pay` name the webhook keys, the account and the mode.
+        event = pay.webhooks.construct_event(await request.body(), request.headers)
     except (SignatureVerificationError, ValueError):
         return Response(status_code=400)
     if event.type.startswith("deposit."):
@@ -758,7 +758,7 @@ address = pay.deposit_addresses.create(client_reference_id="team-42",
   `PhalaPay(api_key, pins=pins)` checks every network
   of an active address over your pinned treasury of its chain and raises `AddressMismatchError`
   (`verifyDepositAddress(pins, address)` in `@phala/pay-server/helpers`);
-  `topup_sdk.deposit_address(...)` recomputes any version offline.
+  `phala_pay.deposit_address(...)` recomputes any version offline.
 - A network pays the treasury it was issued for, forever. When your treasury on one network
   changes, that network's address changes (the others do not); payments to the old address on
   that network are still credited and still reach the old treasury, and a refund of such a deposit
@@ -813,8 +813,9 @@ consecutive non-terminal 4xx responses other than 408/429; 404 still stops on th
 
 Your treasury is the only address your forwarders can pay: one per chain and mode, an EOA or a
 Safe deployed on that chain. You set it through the API with a signed EIP-4361 (Sign-In with
-Ethereum) message, which proves you control it and that it exists on the chain; the operator never
-sets it.
+Ethereum) message, which proves you control it and that it exists on the chain. The operator has no
+admin call to set it, but one that issued itself a key of your account could prove a treasury of its own
+for addresses made later: pin your treasury in your server (Quickstart), and the SDK refuses them.
 
 ```sh
 # 1. The message to sign, usable once: 10 minutes for an EOA, 24 hours for a Safe.
@@ -931,7 +932,7 @@ gas, with one `factory.flush(treasury, salts, token)` per token and treasury (de
 The call is built offline, from the forwarders, by the SDKs:
 
 ```python
-from topup_sdk import flush_transactions, safe_batch, write_safe_batch
+from phala_pay import flush_transactions, safe_batch, write_safe_batch
 
 forwarders = list(pay.forwarders.list(chain_id=1, sweepable=PHA))
 calls = flush_transactions(forwarders, PHA)  # one {to, data, value} per treasury, 200 each
@@ -1133,14 +1134,15 @@ webhook-signature: v1a,<base64 ed25519 over "{webhook-id}.{webhook-timestamp}.{r
   `data.object`, it is what the deposit held when it was credited.
 - `webhook-id` is the event's `id`: `evt_` and the hex of
   `uuid_v5(DEPOSIT_NAMESPACE, "deposit.credited:" + deposit UUID)`
-  (`topup_sdk.credited_event_id`), so every retry, resend, and re-emission after a service
+  (`phala_pay.credited_event_id`), so every retry, resend, and re-emission after a service
   restore carries the same id.
 
 ### 2.2 The fulfillment function
 
 ```python
-from topup_sdk import SignatureError, verify_webhook
+from phala_pay import SignatureError, load_webhook_public_key, verify_webhook
 
+WEBHOOK_KEYS = [load_webhook_public_key(key) for key in PINNED_KEYS]  # each "whpk_…" (§5.3)
 RANK = {"pending": 0, "credited": 1, "rejected": 1, "reversed": 2}
 
 def handle_webhook(headers: dict[str, str], raw_body: bytes) -> int:
@@ -1233,7 +1235,7 @@ implement it, with tests of partial refunds, reversals, and out-of-order deliver
 
 Optional hardening, your choice: fetch `GET /v1/deposits/{id}` in `fulfill` and require
 `status: "credited"` with the same amount; recompute the deposit id, `dep_` and the hex of
-`uuid_v5(NS, "{chain_id}:{tx_hash}:{receipt_log_index}")` (`topup_sdk.deposit_id`), where
+`uuid_v5(NS, "{chain_id}:{tx_hash}:{receipt_log_index}")` (`phala_pay.deposit_id`), where
 `receipt_log_index` is the transfer's position among its transaction's receipt logs (0 for a plain
 token transfer), and verify the cited log on your own node at finality (a deposit with `replaces`
 set has another id: verify its log alone, §1.3); per-deposit and per-period caps as review holds. None is needed for
@@ -1382,7 +1384,7 @@ make the calls. Python accepts the generated `Deposit` model; Node accepts the c
 server SDK `Deposit` (or its `ReceiptDeposit` subset). All amounts use the deposit's own currency;
 there is no currency conversion.
 
-| Python (`topup_sdk`) | Node (`@phala/pay-server/helpers`) | Stripe call |
+| Python (`phala_pay`) | Node (`@phala/pay-server/helpers`) | Stripe call |
 |---|---|---|
 | `stripe_receipt_invoice(deposit, *, customer, description=None)` | `stripeReceiptInvoice(deposit, { customer, description? })` | `Invoice.create` |
 | `stripe_receipt_invoice_item(deposit, *, invoice, customer)` | `stripeReceiptInvoiceItem(deposit, { invoice, customer })` | `InvoiceItem.create` |
@@ -1411,7 +1413,7 @@ Metadata records `phala_pay_deposit`, `phala_pay_quote` (omitted for a spot depo
 The invoice displays Network, Token, Transaction, and, when it fits, Explorer. The helper respects
 Stripe's [four-field, 40-character name, 140-character value limits](https://docs.stripe.com/api/invoices/create).
 The footer keeps the full explorer link even if it cannot fit in a field; an unknown chain shows
-the hash without inventing a URL. `transaction_url` / `address_url` (`topup_sdk`) and
+the hash without inventing a URL. `transaction_url` / `address_url` (`phala_pay`) and
 `transactionUrl` / `addressUrl` (`@phala/pay-server`, also `/helpers`) expose the same explorers as
 `@phala/pay`; unknown chains or malformed hashes/addresses return `None` / `undefined`.
 Transaction hashes must be `0x` plus 64 hexadecimal characters, addresses `0x` plus 40.
@@ -1430,7 +1432,7 @@ Python, using the official `stripe` library (`deposit` is a generated `Deposit`;
 import os
 
 import stripe
-from topup_sdk import stripe_receipt_invoice, stripe_receipt_invoice_item
+from phala_pay import stripe_receipt_invoice, stripe_receipt_invoice_item
 
 stripe.api_key = os.environ["STRIPE_SECRET_KEY"]
 # Inside a worker holding the per-deposit lock. customer is your Stripe Customer id.
@@ -1533,7 +1535,7 @@ The helpers preserve that default. To opt out, pass `email_type="none"` in Pytho
 `email_type: "none"` in Node as shown below:
 
 ```python
-from topup_sdk import stripe_receipt_credit_note
+from phala_pay import stripe_receipt_credit_note
 
 params = stripe_receipt_credit_note(
     deposit, invoice=receipt.invoice_id,
@@ -1709,13 +1711,13 @@ test-only on Sepolia and Base Sepolia ([Phala's instance](../deploy/phala.md)).
 
 ### 4.2 Testing your receiver
 
-`topup-sdk send-test-event` exercises your webhook receiver the way `stripe trigger` does:
+`phala-pay send-test-event` exercises your webhook receiver the way `stripe trigger` does:
 
 ```sh
 cd sdk/python
-uv run --locked topup-sdk keygen --keyid test-webhooks/v1 --seed-out /tmp/test-service.seed
+uv run --locked phala-pay keygen --keyid test-webhooks/v1 --seed-out /tmp/test-service.seed
 # Configure your test instance to pin the printed webhook_public_key in place of your webhook key, then:
-uv run --locked topup-sdk send-test-event --url https://test.example/topup/webhooks \
+uv run --locked phala-pay send-test-event --url https://test.example/topup/webhooks \
   --seed-file /tmp/test-service.seed --account acct_… --client-reference-id test-workspace \
   --amount 250
 ```
@@ -1737,7 +1739,7 @@ backend, run on Phala's staging, the model for fulfillment, holds, and refunds.
 
 ### 4.4 Go-live checklist
 
-- [ ] `topup-sdk send-test-event` passes against your production code path, and the ledger holds
+- [ ] `phala-pay send-test-event` passes against your production code path, and the ledger holds
       one credit.
 - [ ] Fulfillment keyed by the deposit id (`dep_…`) under a unique index, committed before `2xx`;
       refusals recorded as holds, never answered `5xx`.
@@ -1842,8 +1844,8 @@ keys:
 
 ```python
 import json, os
-from topup_client.models import AttestationResponse
-from topup_sdk import verify_attestation_binding
+from phala_pay import verify_attestation_binding
+from phala_pay.models import AttestationResponse
 
 response = AttestationResponse.from_dict(json.load(open("attestation.json")))
 keys = verify_attestation_binding(  # raises AttestationError
@@ -1855,17 +1857,18 @@ keys = verify_attestation_binding(  # raises AttestationError
 print([key.public_key for key in response.webhook_keys])  # whpk_, current first; pin them
 ```
 
-`TopupClient.attestation(nonce)` fetches and runs the same binding check. The binding alone is
+`pay.attestation.retrieve(nonce)` fetches and runs the same binding check. The binding alone is
 worthless without the verifier step: it proves only that the response is self-consistent.
 
 Each `public_key` is in Standard Webhooks' form, `whpk_` and the standard base64 of the key's 32
-raw bytes, which `report_data` binds; both SDK verifiers take the key in this form only.
+raw bytes, which `report_data` binds; both SDKs' pins and event constructors take the key in this
+form only, and Python's lower-level `verify_webhook` takes it parsed by `load_webhook_public_key`.
 
 `report_data` is `sha256(len(nonce) ‖ nonce ‖ len(account) ‖ account ‖ livemode ‖ (version ‖
 public_key)*)`: one-byte lengths, the UTF-8 `acct_` id, one byte `1` live or `0` test, and each
 listed key's version as 4 big-endian bytes followed by its 32 raw bytes.
 
-**Rolling.** `POST /v1/account/webhook_keys/roll {expires_in}` (`TopupClient.roll_webhook_key`)
+**Rolling.** `POST /v1/account/webhook_keys/roll {expires_in}` (`pay.account.roll_webhook_key`)
 makes the next version sign every delivery; the current one keeps signing beside it for
 `expires_in` seconds, so each delivery carries one `v1a` entry per key. In live mode the overlap is
 172800 (48 hours, the default, as long as a treasury change's time-lock) to 604800 (7 days); test
@@ -1891,7 +1894,7 @@ With a secret key you manage the keys of its account and mode (design D7), as St
 
 **Restricted keys.** Run production with a restricted key, Stripe's
 [restricted keys](https://docs.stripe.com/keys#limit-access): `ppay_rk_…` holds only the
-permissions it is created with, so a server compromise cannot redirect your funds or silence your
+permissions it is created with, so a leaked server key cannot change your treasury or silence your
 notices. Keep secret keys offline, for administration only: keys, treasuries (and their crediting
 pause), webhook endpoints (and resending events), webhook keys, and account settings
 (payment settings, pause) are managed only with a secret key, and no permission lets a
@@ -1942,7 +1945,7 @@ from phala_pay import PhalaPay
 
 # Set PHALA_PAY_API_KEY and PHALA_PAY_PINS in your server's environment.
 # Pins (Quickstart) bind your service origin, account, attested forwarder and webhook keys
-# (§5.3, §5.5), and your own treasury per chain (§1.6). Every quote and deposit address is
+# (§5.3), and your own treasury per chain (§1.6). Every quote and deposit address is
 # recomputed from them before it is returned; a missing pin fails closed.
 with PhalaPay.from_env() as pay:
     config = pay.config.retrieve()
@@ -1985,10 +1988,10 @@ key without its `secret`, which is never stored: if a roll's response was lost, 
 canceled quote and revoking a revoked key return it unchanged. Updating metadata is
 idempotent by its merge: sending the same `metadata` again leaves the object unchanged.
 
-`TopupClient.create_quote` and `create_refund` send a fresh key unless you pass one, and reuse it
+`pay.quotes.create` and `pay.refunds.create` send a fresh key unless you pass one, and reuse it
 on every retry.
 
-`TopupClient` retries transport errors, `429` (after its `Retry-After`), `500`, `502`, `503`,
+The Python `PhalaPay` retries transport errors, `429` (after its `Retry-After`), `500`, `502`, `503`,
 `504`, and `409 idempotency_key_in_use`, up to 4 attempts with exponential backoff from 0.5 s; a
 response marked `Idempotent-Replayed` is the request's saved outcome and is raised, not retried.
 
@@ -2039,11 +2042,11 @@ release only fixes or adds.
 #### SDK
 
 - `phala-pay`, `@phala/pay`, `@phala/pay-react`, and `@phala/pay-server` are released with the service, at its version, changed or not: a
-  minor release may break the public API (`phala_pay` and `topup_sdk` exports, generated
-  `topup_client` names, the JavaScript exports and component props); pin the version you tested.
-- Each release's `topup_client` is generated from that release's `openapi.json`.
-- Only `make -C sdk/python generate` changes `src/topup_client`; CI fails if regeneration is not a
-  no-op, so a PR that changes `openapi.json` regenerates the client in the same PR.
+  minor release may break the public API (`phala_pay` exports, generated
+  `phala_pay.models` names, the JavaScript exports and component props); pin the version you tested.
+- Each release's `phala_pay.models` is generated from that release's `openapi.json`.
+- Only `make -C sdk/python generate` changes `src/phala_pay/_generated`; CI fails if regeneration is not a
+  no-op, so a PR that changes `openapi.json` regenerates the models in the same PR.
 
 #### Compatibility
 
@@ -2175,9 +2178,8 @@ confirmation remains required for crediting. Automatic discovery every 15 to 60
 seconds also watches open, unexpired quotes while its independent daily budget remains available.
 
 Use `pay.checkQuote(clientSecret)` (or exported `checkQuote` with API origin and secret) in the
-browser, `pay.quotes.check(quoteId)` in Node, or `pay.quotes.check(quote_id)` in Python. The lower
-level Python `TopupClient.check_quote(quote_id)` is also available. Treat acknowledgement as a
-request receipt and keep the existing status polling/webhook path.
+browser, `pay.quotes.check(quoteId)` in Node, or `pay.quotes.check(quote_id)` in Python. Treat
+acknowledgement as a request receipt and keep the existing status polling/webhook path.
 
 `<Checkout>` (and `<PaymentElement>`'s checkout) needs no integration change: while the quote is
 waiting and its wallet tab has sent nothing, its "I've paid — check now" button requests a check,

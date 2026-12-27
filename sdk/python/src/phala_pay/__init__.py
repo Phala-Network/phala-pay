@@ -13,12 +13,14 @@
     if event.type == "deposit.credited":
         credit_once(event.deposit.id, event.deposit.client_reference_id, event.deposit.amount)
 
-`topup_sdk` holds the lower-level pieces (address derivation, attestation, webhook and admin
-request signatures, offline `flush_transaction` and `safe_batch`, `export_account`) and
-`topup_client` the client generated from the OpenAPI document.
+Beside the client are the pieces a merchant runs without it, each in the module named here and
+importable from this one: `addresses`, `attestation`, `chains`, `fulfillment`, `receipts`,
+`signing`, `sweeps`, `treasury`, and `webhooks`. `errors` holds the exceptions and `models` every
+API object.
 """
 
-from topup_client.models import (
+from ._client import PhalaPay
+from ._generated.models import (
     Balance,
     ClientQuote,
     Config,
@@ -31,19 +33,9 @@ from topup_client.models import (
     TransactionSubmission,
     Treasury,
 )
-from topup_sdk import (
-    AddressMismatchError,
-    ApiError,
-    ApiErrorCode,
-    AttestationError,
-    KnownErrorCode,
-    flush_transaction,
-    flush_transactions,
-    safe_batch,
-    write_safe_batch,
-)
-
-from ._client import PhalaPay
+from ._generated.models.known_error_code import KnownErrorCode
+from ._ledger import BalanceDelta, DepositSnapshot, balance_delta, deposit_net_amount
+from ._pins import AddressPins, Pins, encode_pins, parse_pins
 from ._types import (
     ApiKeyStatus,
     DepositAddressStatus,
@@ -57,10 +49,53 @@ from ._types import (
     TreasuryStatus,
     WebhookEndpointStatus,
 )
-from ._webhook import Event, EventData, EventRequest, SignatureVerificationError, Webhook
+from .addresses import deposit_address, deposit_address_salt, deposit_id, forwarder_address
+from .attestation import attestation_report_data, verify_attestation_binding
+from .chains import address_url, network_name, transaction_url
+from .errors import (
+    AddressMismatchError,
+    ApiError,
+    ApiErrorCode,
+    AttestationError,
+    ConfigurationError,
+    LedgerSnapshotError,
+    PhalaPayError,
+    ResponseValidationError,
+    SignatureError,
+    TransportError,
+)
+from .events import Event, EventData, EventRequest, SignatureVerificationError, Webhook
+from .fulfillment import CREDITED_EVENT, CreditedDeposit, FulfillmentError, credited_event_id
+from .receipts import (
+    StripeReceiptCreditNoteParams,
+    StripeReceiptInvoiceItemParams,
+    StripeReceiptInvoiceParams,
+    stripe_receipt_credit_note,
+    stripe_receipt_invoice,
+    stripe_receipt_invoice_item,
+)
+from .signing import RequestSigner, SigningAuth, VerifiedRequest, load_public_key, verify_request
+from .sweeps import (
+    batch_checksum,
+    flush_transaction,
+    flush_transactions,
+    safe_batch,
+    write_safe_batch,
+)
+from .treasury import sign_treasury_challenge
+from .webhooks import (
+    WebhookEvent,
+    load_webhook_public_key,
+    sign_webhook,
+    verify_webhook,
+    verify_webhook_signature,
+    webhook_public_key_bytes,
+)
 
 __all__ = [
+    "CREDITED_EVENT",
     "AddressMismatchError",
+    "AddressPins",
     "ApiError",
     "ApiErrorCode",
     "ApiKeyStatus",
@@ -70,6 +105,7 @@ __all__ = [
     "ClientQuote",
     "Config",
     "ConfigurationError",
+    "CreditedDeposit",
     "Deposit",
     "DepositAddress",
     "DepositAddressStatus",
@@ -80,6 +116,7 @@ __all__ = [
     "EventRequest",
     "EventType",
     "Forwarder",
+    "FulfillmentError",
     "KnownErrorCode",
     "LedgerSnapshotError",
     "PaymentSettingsStatus",
@@ -92,31 +129,51 @@ __all__ = [
     "Refund",
     "RefundStatus",
     "RejectionReason",
+    "RequestSigner",
     "ResponseValidationError",
+    "SignatureError",
     "SignatureVerificationError",
+    "SigningAuth",
+    "StripeReceiptCreditNoteParams",
+    "StripeReceiptInvoiceItemParams",
+    "StripeReceiptInvoiceParams",
     "Sweep",
     "TransactionSubmission",
     "TransportError",
     "Treasury",
     "TreasuryStatus",
+    "VerifiedRequest",
     "Webhook",
     "WebhookEndpointStatus",
+    "WebhookEvent",
+    "address_url",
+    "attestation_report_data",
     "balance_delta",
+    "batch_checksum",
+    "credited_event_id",
+    "deposit_address",
+    "deposit_address_salt",
+    "deposit_id",
     "deposit_net_amount",
     "encode_pins",
     "flush_transaction",
     "flush_transactions",
+    "forwarder_address",
+    "load_public_key",
+    "load_webhook_public_key",
+    "network_name",
     "parse_pins",
     "safe_batch",
+    "sign_treasury_challenge",
+    "sign_webhook",
+    "stripe_receipt_credit_note",
+    "stripe_receipt_invoice",
+    "stripe_receipt_invoice_item",
+    "transaction_url",
+    "verify_attestation_binding",
+    "verify_request",
+    "verify_webhook",
+    "verify_webhook_signature",
+    "webhook_public_key_bytes",
     "write_safe_batch",
 ]
-
-from ._errors import (
-    ConfigurationError,
-    LedgerSnapshotError,
-    PhalaPayError,
-    ResponseValidationError,
-    TransportError,
-)
-from ._ledger import BalanceDelta, DepositSnapshot, balance_delta, deposit_net_amount
-from ._pins import Pins, encode_pins, parse_pins

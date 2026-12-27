@@ -15,8 +15,8 @@ from typing import Any
 
 import httpx
 
-from topup_sdk import AddressMismatchError, ApiError
-from topup_sdk.errors import ResponseValidationError, TransportError
+from phala_pay import AddressMismatchError, ApiError
+from phala_pay.errors import ResponseValidationError, TransportError
 
 from .cache import CachedFailureError, Failure
 from .config import MissingProductKeyError

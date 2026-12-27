@@ -67,7 +67,7 @@ set -euo pipefail
 repository=Phala-Network/phala-pay
 # The release this script deploys; the Release workflow sets its tag in the published asset.
 release=latest
-# The Python SDK whose topup-sdk keygen generates an admin key: the release's own version, which
+# The Python SDK whose phala-pay keygen generates an admin key: the release's own version, which
 # scripts/version.sh sets. A pre-release publishes no SDK, so its run needs TOPUP_ADMIN_PUBLIC_KEY.
 sdk=phala-pay==0.16.0
 
@@ -355,15 +355,15 @@ main() {
             ask ADMIN_SEED_FILE "New file for the admin seed" "$PWD/$CVM_NAME-admin.seed"
             local keygen
             if command -v uvx >/dev/null; then
-                keygen=(uvx --from "$sdk" topup-sdk)
+                keygen=(uvx --from "$sdk" phala-pay)
             elif command -v pipx >/dev/null; then
-                keygen=(pipx run --spec "$sdk" topup-sdk)
+                keygen=(pipx run --spec "$sdk" phala-pay)
             else
-                die "generating the admin key needs uv or pipx (the Python SDK's topup-sdk keygen)"
+                die "generating the admin key needs uv or pipx (the Python SDK's phala-pay keygen)"
             fi
             # keygen writes the seed mode 0600, refuses an existing file, and prints the public key.
             TOPUP_ADMIN_PUBLIC_KEY=$("${keygen[@]}" keygen --keyid admin/v1 --seed-out "$ADMIN_SEED_FILE" \
-                </dev/null | jq -er '.public_key') || die "topup-sdk keygen failed"
+                </dev/null | jq -er '.public_key') || die "phala-pay keygen failed"
             say "the admin seed is in $ADMIN_SEED_FILE (mode 0600): keep it offline, it is the admin key"
         fi
         check TOPUP_ADMIN_PUBLIC_KEY '^[A-Za-z0-9+/]{43}=$' "a base64 ed25519 public key"

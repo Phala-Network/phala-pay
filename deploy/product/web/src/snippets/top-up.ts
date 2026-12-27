@@ -19,3 +19,9 @@ export async function createTopUp(
   }, { idempotencyKey });
   return pay.checkoutParams(quote);
 }
+
+// Or one address the customer keeps:
+export const newAddress = (team: string) =>
+  pay.depositAddresses.create({
+    client_reference_id: team,
+  });

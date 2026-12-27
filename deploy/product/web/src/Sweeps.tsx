@@ -4,7 +4,7 @@ import { Download } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import type { FlushCall, SweepGroup } from "./api.js";
-import { Empty, ExplorerLink, LearnMore, TOUCH, downloadJson, errorMessage, useShowAll, wallet } from "./common.js";
+import { Empty, ExplorerLink, LearnMore, LoadingRows, TOUCH, downloadJson, errorMessage, useShowAll, wallet } from "./common.js";
 import { day, duration, time, tokens } from "./format.js";
 import { useSweeps } from "./queries.js";
 
@@ -52,9 +52,7 @@ export function Sweeps({ ready }: { ready: boolean }) {
         </p>
       )}
       {view === null ? (
-        <p className="text-sm text-muted-foreground" aria-busy="true">
-          {query.isError ? "Sweeps are unavailable right now; retrying…" : "Loading…"}
-        </p>
+        query.isError ? <Empty>Sweeps are unavailable right now; retrying…</Empty> : <LoadingRows />
       ) : view.groups.length === 0 ? (
         <Empty>No network accepts payments right now.</Empty>
       ) : (

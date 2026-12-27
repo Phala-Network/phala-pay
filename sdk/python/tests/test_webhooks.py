@@ -6,7 +6,7 @@ from collections.abc import Mapping, Sequence
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 
-from topup_sdk import (
+from phala_pay import (
     SignatureError,
     WebhookEvent,
     sign_webhook,

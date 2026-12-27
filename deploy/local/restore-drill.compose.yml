@@ -8,8 +8,8 @@ services:
   topup:
     ports: !reset []
 
-  # WAL-G against the backup prefix, for the drill's own commands (profile `tools`): the object
-  # listing, the wrong-key restore, and the write probe. Never part of a CVM's compose.
+  # WAL-G against the backup prefix, for the drill's object listings (profile `tools`). Never part
+  # of a CVM's compose.
   restore:
     image: ${TOPUP_LOCAL_POSTGRES_IMAGE:-phala-pay-postgres-walg:local}
     profiles: [tools]

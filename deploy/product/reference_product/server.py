@@ -33,8 +33,8 @@ from starlette.responses import JSONResponse
 from starlette.responses import Response as HttpResponse
 from starlette.routing import Route
 
-from topup_sdk import load_public_key
-from topup_sdk.addresses import deposit_address_salt, forwarder_address
+from phala_pay import load_public_key
+from phala_pay.addresses import deposit_address_salt, forwarder_address
 
 from .accounts import AccountApi
 from .config import MissingProductKeyError, ProductConfig

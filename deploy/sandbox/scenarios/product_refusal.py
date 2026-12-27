@@ -24,5 +24,9 @@ def run(ctx: Context) -> None:
     check(order is not None and order.status == "held", "the refusal was not recorded")
     check(order is not None and order.reason == "account_suspended", "wrong hold reason")
     check(ctx.ledger.credits_for(team) == [], "a refused deposit was credited")
-    refund = ctx.client.create_refund(deposit.id, REFUND_TO, int(deposit.amount_atomic))
+    refund = ctx.client.refunds.create(
+        deposit=deposit.id,
+        destination_address=REFUND_TO,
+        amount_atomic=int(deposit.amount_atomic),
+    )
     check(refund.status == "pending", f"refund is {refund.status}, not pending")

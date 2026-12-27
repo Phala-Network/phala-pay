@@ -6,14 +6,15 @@ import { ICON_BUTTON, ThemeToggle, type Theme } from "./theme.js";
 import { LINKS, CONTAINER, ICON, Lockup } from "./siteParts.js";
 
 /** The part of the site a page belongs to, which the header marks as current. */
-export type Section = "compare" | "docs" | "reference";
+export type Section = "security" | "compare" | "docs" | "reference";
 
 export function isSection(value: string | undefined): value is Section {
-  return value === "compare" || value === "docs" || value === "reference";
+  return value === "security" || value === "compare" || value === "docs" || value === "reference";
 }
 
 const NAV: { href: string; label: string; section?: Section }[] = [
   { href: "/#demo", label: "Demo" },
+  { href: LINKS.security, label: "Security", section: "security" },
   { href: "/compare", label: "Compare", section: "compare" },
   { href: LINKS.docs, label: "Docs", section: "docs" },
   { href: LINKS.reference, label: "API reference", section: "reference" },
@@ -60,12 +61,12 @@ export function SiteHeader({ theme, onThemeChange, current }: { theme: Theme; on
         <a href="/" className="flex rounded-md" aria-label="Phala Pay home">
           <Lockup />
         </a>
-        <nav aria-label="Site" className="ml-10 hidden md:block xl:ml-14">
-          <ul className="flex items-center gap-1">
+        <nav aria-label="Site" className="ml-5 hidden md:block lg:ml-10 xl:ml-14">
+          <ul className="flex items-center lg:gap-1">
             {NAV.map(({ href, label, section }) => (
               <li key={label}>
                 <a href={href} aria-current={section !== undefined && section === current ? "page" : undefined}
-                  className="inline-flex h-9 items-center rounded-md px-3 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground aria-[current=page]:bg-muted aria-[current=page]:text-foreground">
+                  className="inline-flex h-9 items-center rounded-md px-2.5 text-sm font-medium whitespace-nowrap text-muted-foreground transition-colors lg:px-3 hover:text-foreground aria-[current=page]:bg-muted aria-[current=page]:text-foreground">
                   {label}
                 </a>
               </li>
@@ -77,7 +78,7 @@ export function SiteHeader({ theme, onThemeChange, current }: { theme: Theme; on
             <span aria-hidden="true" className="github-icon inline-block size-4 shrink-0 bg-current" />
           </a>
           <ThemeToggle theme={theme} onChange={onThemeChange} />
-          <span aria-hidden="true" className="mx-2 hidden h-5 w-px bg-border md:block" />
+          <span aria-hidden="true" className="mx-2 hidden h-5 w-px bg-border lg:block" />
           <Button asChild size="sm" className="hidden h-9 md:inline-flex">
             <a href={LINKS.selfHosting}>Self-host</a>
           </Button>

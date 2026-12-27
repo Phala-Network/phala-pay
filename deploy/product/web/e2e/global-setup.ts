@@ -159,8 +159,8 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
     const payer = onSepolia.payer;
 
     const webhookSeed = randomBytes(32);
-    // The stand-in service does not check the key; the product runs with a restricted key's form.
-    writeFileSync(join(work, "product.key"), `ppay_rk_test_${"A".repeat(43)}000000`, { mode: 0o600 });
+    // The stand-in service does not check the key; the SDK needs its checksum valid.
+    writeFileSync(join(work, "product.key"), `ppay_rk_test_${"A".repeat(43)}3s89I1`, { mode: 0o600 });
     const product = `http://127.0.0.1:${productPort}`;
     const service = `http://127.0.0.1:${servicePort}`;
     const origin = `http://127.0.0.1:${sitePort}`;

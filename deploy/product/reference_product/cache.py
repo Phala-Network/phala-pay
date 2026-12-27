@@ -11,7 +11,7 @@ from contextlib import suppress
 from dataclasses import dataclass
 from http import HTTPStatus
 
-from topup_sdk.errors import TopupError, TransportError
+from phala_pay.errors import PhalaPayError, TransportError
 
 from .transport import operation_deadline
 
@@ -30,7 +30,7 @@ class Failure:
     source_message: str = ""
 
 
-class CachedFailureError(TopupError):
+class CachedFailureError(PhalaPayError):
     """A fresh control-flow signal carrying a cached failure value to the HTTP boundary."""
 
     def __init__(self, failure: Failure) -> None:
