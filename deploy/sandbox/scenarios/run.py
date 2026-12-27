@@ -27,6 +27,7 @@ from reference_product.config import ProductConfig
 from reference_product.driver import Payer
 from reference_product.ledger import ProductLedger
 from reference_product.server import ProductServer
+from reference_product.transport import DeadlineTransport
 from reference_product.webhook_keys import pin_webhook_keys
 
 SCENARIOS: dict[str, ModuleType] = {
@@ -59,7 +60,7 @@ def main() -> int:
     config = ProductConfig.load(args.config)
     ledger = ProductLedger()
     results: list[tuple[str, str, float, str]] = []
-    with config.client() as client:
+    with DeadlineTransport() as transport, config.client(transport=transport) as client:
         pinned = pin_webhook_keys(config)
         fulfillment = harness.ScenarioFulfillment(config, ledger, lambda: pinned)
         with ProductServer(fulfillment):
