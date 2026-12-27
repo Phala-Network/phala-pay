@@ -9,8 +9,8 @@ import { useHydrated } from "../islands.js";
  * The integration's code, an island of its own: one window, a tab for each piece (the
  * WAI-ARIA tabs pattern: arrow keys move between tabs), the shown one's file name and copy button in
  * its header. Radix Tabs is not used here: it writes style attributes into the prerendered HTML,
- * which the CSP's style-src refuses. Without script the window shows the first tab's code; the tabs
- * and the copy button work once it hydrates.
+ * which the CSP's style-src refuses. Without script the window shows every piece
+ * under its name, and no tabs; the tabs and the copy button work once it hydrates.
  */
 export function CodeTabs() {
   const hydrated = useHydrated();
@@ -36,7 +36,7 @@ export function CodeTabs() {
         }
         header={
           <>
-            <div role="tablist" aria-label="Integration code" className="flex h-full items-stretch gap-4 sm:gap-6"
+            <div role="tablist" aria-label="Integration code" className="flex h-full items-stretch gap-4 noscript:hidden sm:gap-6"
               onKeyDown={(event) => {
                 if (event.key === "ArrowRight") select(shown + 1);
                 else if (event.key === "ArrowLeft") select(shown - 1);
@@ -52,7 +52,8 @@ export function CodeTabs() {
                 </button>
               ))}
             </div>
-            <span className="ml-auto font-mono text-mono text-code-muted max-sm:hidden">{current?.file}</span>
+            <span className="hidden text-sm text-code-muted noscript:block">Integration code</span>
+            <span className="ml-auto font-mono text-mono text-code-muted max-sm:hidden noscript:hidden">{current?.file}</span>
             {hydrated && current !== undefined
               ? <CopyButton value={current.code} label={`Copy ${current.file}`} className="text-code-muted hover:bg-white/10 hover:text-code-foreground max-sm:ml-auto" />
               : <span aria-hidden="true" className="size-8 max-sm:ml-auto" />}
@@ -62,9 +63,10 @@ export function CodeTabs() {
         {/* The panels share one grid cell, so the window is as tall as the longest snippet whichever
             is shown; the others are invisible (and so out of the accessibility tree too). */}
         <div className="grid">
-          {CODE.map(({ id: key, file, lines }, index) => (
+          {CODE.map(({ id: key, label, file, lines }, index) => (
             <div key={key} role="tabpanel" id={`${id}-panel-${key}`} aria-labelledby={`${id}-tab-${key}`}
-              className={cn("col-start-1 row-start-1 min-w-0", index !== shown && "invisible")}>
+              className={cn("col-start-1 row-start-1 min-w-0", index !== shown && "invisible", "noscript:visible noscript:row-start-auto")}>
+              <p className="hidden px-4 pt-4 text-sm font-medium text-code-muted noscript:block sm:px-5 2xl:px-7">{label}</p>
               {/* On a phone, 12px code in a 16px margin: the snippets' 45-character lines fit 390px;
                   on a wide screen, 14px, in its wider window. */}
               <CodeBody label={file} className="px-4 text-xs/relaxed sm:px-5 sm:text-mono 2xl:px-7 2xl:text-sm/7">

@@ -15,4 +15,4 @@ export const CODE = [
   { id: "webhook", label: "Webhook", file: "webhook.ts", ...webhook },
   { id: "install", label: "Install", file: "Terminal", ...install },
 ];
-export const CODE_NOTE = { before: "Credit the account when the signed ", code: "deposit.credited", after: " webhook arrives." };
+export const CODE_NOTE = { before: "Webhooks repeat and arrive out of order: apply the net change from ", code: "balanceDelta", after: ", commit, then answer 2xx." };

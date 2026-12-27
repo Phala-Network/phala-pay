@@ -2,13 +2,13 @@
 
 > Self-hosted, open-source, non-custodial crypto payments API for ERC-20 tokens on Ethereum and Base.
 
-Phala Pay accepts ERC-20 tokens on Ethereum and Base: stablecoins such as USDC and USDT, and volatile tokens priced on-chain, such as PHA via TWAP. Each customer can reuse their deposit address. A quote locks a USD price for the first eligible exact payment in its window. Other eligible transfers use the market price at confirmation. A live (production) route needs commercially licensed price sources. USDC and USDT have commercially licensed price sources; other tokens depend on theirs. The live demo uses test PHA, USDC and USDT on Sepolia, and only test USDC on Base Sepolia.
+Phala Pay accepts ERC-20 tokens on Ethereum and Base: stablecoins such as USDC and USDT, and volatile tokens priced on-chain, such as PHA via TWAP. Each customer can reuse their deposit address. A quote locks a USD price for the first payment in its window that matches its amount, within a small tolerance. Other transfers within the limits use the market price at confirmation; one below the minimum or above the maximum is not credited. A live (production) route needs commercially licensed price sources. USDC and USDT have commercially licensed price sources; other tokens depend on theirs. The live demo uses test PHA, USDC and USDT on Sepolia, and only test USDC on Base Sepolia.
 
-The software is free under Apache-2.0 and takes no per-payment fee. Operators pay for their own Phala Cloud instance, two RPC providers per chain, backup storage, and sweep gas. Payers pay network fees.
+The software is free under Apache-2.0 (the forwarder contracts are MIT) and takes no per-payment fee. Operators pay for their own Phala Cloud instance, two RPC providers per chain, backup storage, and sweep gas. Payers pay network fees.
 
-Deposit addresses are forwarder contracts that can only pay the merchant's treasury. The merchant sets it with a signed message, and sweeps and refunds from its own wallet or Safe. The service holds no funds and sends no transactions.
+Deposit addresses are forwarder contracts that can only pay the merchant's treasury, fixed when the address is made: no one can redirect an existing address. Setting a treasury takes a signature from it. An operator could issue itself a key and set another treasury for addresses made later; an SDK that pins the merchant's treasury refuses those addresses. The merchant sweeps and refunds from its own wallet or Safe. The service holds no funds and sends no transactions.
 
-Credit arrives in about 7 seconds on Base or 30 seconds on Ethereum, confirmed by a second RPC provider and watched to finality. Signed webhooks update the merchant's ledger. The service runs in an Intel TDX confidential VM with verifiable attestation.
+At the default confirmations, a payment from the wallet checkout is credited in about 7 seconds on Base or 30 seconds on Ethereum; a plain transfer takes about five minutes plus confirmation, or up to about 70 minutes at an address that has been idle for a while. Each is confirmed by a second RPC provider and watched to finality. Signed webhooks update the merchant's ledger. The service runs in an Intel TDX confidential VM with verifiable attestation.
 
 Examples include top-ups and credits for apps and platforms, such as AI APIs, cloud, and compute. There is no public hosted service: each operator runs its own instance on its own Phala Cloud workspace. Phala runs an instance only for its own products; RedPill (redpill.ai) takes live payments through it.
 

@@ -1,27 +1,26 @@
+import { PhalaPay } from "@phala/pay-server";
 import {
-  PhalaPay,
-  SignatureVerificationError as BadSignature,
-  type Deposit,
-} from "@phala/pay-server";
+  balanceDelta,
+} from "@phala/pay-server/helpers";
+import { lockDeposit } from "./your-db.js";
 
 const pay = PhalaPay.fromEnv();
 
-export async function webhook(
-  request: Request,
-  apply: (deposit: Deposit) => Promise<void>,
-) {
-  const body = await request.text();
-  const { headers } = request;
-  try {
-    const { deposit } =
-      await pay.webhooks.constructEvent(
-        body, headers,
-      );
-    if (deposit) await apply(deposit);
-    return new Response();
-  } catch (error) {
-    if (!(error instanceof BadSignature))
-      throw error; // delivered again
+export async function webhook(req: Request) {
+  const body = await req.text();
+  const event = await pay.webhooks
+    .constructEvent(body, req.headers)
+    .catch(() => null); // not signed by Pay
+  if (!event)
     return new Response("", { status: 400 });
-  }
+  const { deposit } = event;
+  // One transaction, with the row locked:
+  if (deposit)
+    await lockDeposit(deposit.id, (row) => {
+      const next = balanceDelta(row.snapshot,
+        { amount: null, ...deposit });
+      row.snapshot = next.snapshot;
+      row.balance += next.delta; // US cents
+    });
+  return new Response(); // after the commit
 }

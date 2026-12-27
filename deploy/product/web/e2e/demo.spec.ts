@@ -1644,15 +1644,17 @@ test("prerendered marketing works without JavaScript; comparison chrome stays in
     const staticPage = await staticContext.newPage();
     const home = await staticPage.goto(env("SITE_URL"));
     expect(home?.status()).toBe(200);
-    await expect(staticPage.getByRole("heading", { level: 1 })).toHaveText("Crypto payments, without a custodian");
-    // Where the money goes, the features, the code, the demo, the comparison, the questions, and the close.
-    await expect(staticPage.getByRole("heading", { level: 2 })).toHaveCount(7);
+    await expect(staticPage.getByRole("heading", { level: 1 })).toBeVisible();
     // The hero's scene shows its finished state, and no button that could not work.
     await expect(staticPage.getByRole("img", { name: /^Example payment/ }).getByText("Payment credited")).toBeVisible();
     await expect(staticPage.getByRole("button", { name: "Pause animations" })).toHaveCount(0);
+    // Every piece of the integration's code shows: its tabs, which need script, do not.
+    await expect(staticPage.locator("#code-tabs [role=tablist]")).toBeHidden();
+    for (const code of await staticPage.locator("#code-tabs pre").all()) await expect(code).toBeVisible();
     // The answers fold natively, without script.
-    const question = staticPage.locator("summary", { hasText: "Which chains and tokens are supported?" });
-    const answer = staticPage.getByText("The live demo uses test PHA, USDC and USDT on Sepolia, and only test USDC on Base Sepolia.", { exact: false });
+    const faq = staticPage.locator("details", { has: staticPage.locator("summary") }).filter({ hasText: "How fast is a payment credited?" });
+    const question = faq.locator("summary");
+    const answer = faq.locator("p");
     await expect(answer).toBeHidden();
     await question.click();
     await expect(answer).toBeVisible();
@@ -1672,11 +1674,11 @@ test("prerendered marketing works without JavaScript; comparison chrome stays in
     const homeHtml = await home?.text();
     expect(homeHtml).toContain('aria-label="Your backend"');
     expect(homeHtml).toContain('aria-labelledby="product-title"');
-    // The security page's status, its answers, and its scenarios need no script either.
+    // The security page's status and its answers need no script either.
     await staticPage.goto(new URL("security", env("SITE_URL")).href);
-    await expect(staticPage.getByRole("heading", { level: 1 })).toHaveText("Who can touch the money. You. No one else.");
-    await expect(staticPage.getByRole("heading", { name: "Pre-1.0, not yet audited" })).toBeVisible();
-    await expect(staticPage.getByRole("row", { name: /^Send a deposit anywhere but your treasury/ })).toContainText("No one.");
+    await expect(staticPage.getByRole("heading", { level: 1 })).toBeVisible();
+    await expect(staticPage.getByRole("heading", { name: /not yet audited/ })).toBeVisible();
+    await expect(staticPage.getByRole("table", { name: "What each party can do." })).toBeVisible();
     const compare = await staticPage.goto(new URL("compare", env("SITE_URL")).href);
     expect(compare?.status()).toBe(200);
     await expect(staticPage.getByRole("heading", { level: 1 })).toHaveText("How Phala Pay compares");

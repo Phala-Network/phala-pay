@@ -444,6 +444,12 @@
   .docs-prose :where(h2, h3, h4):hover .heading-anchor { @apply opacity-100; }
 }
 
+/* The stage's slots: whole tiles only, so none is cut at an edge, at any width. */
+.stage-slots {
+  background: var(--stage-line);
+  mask: url("./icons/slot.svg") 0 0 / 20px 20px round;
+}
+@media (width >= 48rem) { .stage-slots { mask-size: 40px 40px; } }
 .github-icon { mask: url("./icons/github.svg") center / contain no-repeat; }
 /* A still of the SDK's checkout (src/vignettes/checkout.tsx): its selected tab, a drawing without the
    tab's role. */

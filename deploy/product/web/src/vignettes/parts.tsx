@@ -8,15 +8,15 @@ import { cn } from "@/lib/utils";
 /**
  * A product scene: an illustration, read out as `label` (its parts are drawings of controls, not
  * controls). A `loop` one plays while in view (src/vignettes/play.ts) and has a pause button, which
- * only shows where motion is welcome.
+ * only shows where motion is welcome; `toggle` places it.
  */
-export function Scene({ label, loop = false, className, children }: { label: string; loop?: boolean; className?: string; children: ReactNode }) {
+export function Scene({ label, loop = false, toggle = "right-3 bottom-3", className, children }: { label: string; loop?: boolean; toggle?: string; className?: string; children: ReactNode }) {
   return (
     <figure data-scene={loop ? "" : undefined} className="relative min-w-0">
       <div role="img" aria-label={label} className={className}>{children}</div>
       {loop && (
         <button type="button" hidden data-scene-toggle aria-label="Pause animations" aria-pressed="false"
-          className="group absolute right-3 bottom-3 inline-flex size-9 items-center justify-center rounded-md border bg-card text-muted-foreground transition-colors before:absolute before:-inset-1 hover:text-foreground motion-reduce:hidden [&[hidden]]:hidden">
+          className={cn("group absolute inline-flex size-9 items-center justify-center rounded-md border bg-card text-muted-foreground transition-colors before:absolute before:-inset-1 hover:text-foreground motion-reduce:hidden [&[hidden]]:hidden", toggle)}>
           <Pause aria-hidden="true" className="size-4 group-aria-pressed:hidden" />
           <Play aria-hidden="true" className="hidden size-4 group-aria-pressed:block" />
         </button>

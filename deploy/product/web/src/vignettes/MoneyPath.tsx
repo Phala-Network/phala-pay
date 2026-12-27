@@ -67,7 +67,7 @@ export function MoneyPath() {
             <Landmark aria-hidden="true" strokeWidth={1.75} className="size-5 text-brand" />
             <span className="text-base font-semibold">Your treasury</span>
           </div>
-          <span className="mt-1 text-muted-foreground">A wallet or Safe only you control</span>
+          <span className="mt-1 text-muted-foreground">A wallet or Safe you control</span>
           <Slots count={32} filled={21} className="mt-6 grid-cols-8 sm:grid-cols-16 lg:mt-auto lg:grid-cols-8 2xl:[&>:nth-child(n+25)]:hidden" />
         </div>
         <div className="mt-6 flex items-start gap-3 rounded-xl border border-dashed px-4 py-3.5 text-sm text-muted-foreground lg:col-span-3 lg:col-start-1 lg:mt-2 lg:items-center">
