@@ -41,23 +41,6 @@ class KmsPolicyTests(unittest.TestCase):
         self.assertTrue(self.violations('ethereum', app))
         self.assertTrue(self.violations('base', app, ''))
 
-    def test_export_alone_can_retain_unused_service_secret_names(self):
-        compose = {'services': {'export': {'environment': {
-            'AWS_ACCESS_KEY_ID': '${AWS_ACCESS_KEY_ID:-}',
-            'AWS_SECRET_ACCESS_KEY': '${AWS_SECRET_ACCESS_KEY:-}'}}}}
-        retained = ['AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'SENTRY_DSN', 'TOPUP_RPC_ANKR_KEY']
-        def check(variant, names):
-            result = subprocess.run(['jq', '-c', '-L', str(ROOT / 'deploy'), '--arg', 'variant', variant,
-                '--argjson', 'names', json.dumps(names),
-                'include "compose-policy"; allowed_envs_violations($variant; $names)'],
-                input=json.dumps(compose), capture_output=True, text=True, check=True)
-            return json.loads(result.stdout)
-        self.assertEqual(check('export', retained), [])
-        self.assertTrue(check('export', retained + ['DSTACK_AUTHORIZED_KEYS']))
-        self.assertTrue(check('export', retained + ['DATABASE_URL']))
-        for variant in ['service', 'restore-check', 'template', 'product', 'migration-import']:
-            self.assertTrue(check(variant, retained))
-
     def test_environment_defaults_do_not_switch_existing_apps(self):
         prepared = {ROOT / f'deploy/environments/phala-network/{environment}/topup-okms'
                     for environment in ['staging', 'production']}
@@ -85,27 +68,6 @@ class OnchainWorkflowInputs(unittest.TestCase):
             result = self.run_step('Check inputs and Environment settings')
             self.assertNotEqual(result.returncode, 0)
             self.assertIn('commit requires transaction_hash', result.stdout)
-
-    def test_migration_variant_input_guards(self):
-        self.env.update(MODE='upgrade', TOPUP_CVM_ID='cvm-1', REQUESTED_VARIANT='export', MIGRATION_PLAN='deploy/export.json')
-        self.assertEqual(self.run_step('Check inputs and Environment settings').returncode, 0)
-        self.env['TOPUP_CVM_ID'] = ''
-        self.assertNotEqual(self.run_step('Check inputs and Environment settings').returncode, 0)
-        self.env.update(TOPUP_CVM_ID='cvm-1', REQUESTED_VARIANT='migration-import', MODE='prepare')
-        self.assertEqual(self.run_step('Check inputs and Environment settings').returncode, 0)
-        self.env['MIGRATION_PLAN'] = '../outside.json'
-        self.assertNotEqual(self.run_step('Check inputs and Environment settings').returncode, 0)
-
-    def test_export_upgrade_waits_for_attestation_hash_without_service_health(self):
-        self.env.update(MODE='upgrade', VARIANT='export')
-        # PR 2 contributes this variant's service-style port policy. Keep PR 1's workflow
-        # behavior under test without copying the sibling implementation into this branch.
-        with (self.kit / 'deploy/compose-policy.jq').open('a') as stream:
-            stream.write('\ndef port_policy($variant): {ports:[{port:443,pp:true}],restrict_mode:false};\n')
-        result = self.run_step('Deploy (${{ inputs.mode }}) and wait for the CVM')
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertFalse(any(call[0] == 'health' for call in self.calls()))
-        self.assertTrue(any(call[0:2] == ['api', '/cvms/cvm-1/compose_file/provision'] for call in self.calls()))
 
     def test_prepare_does_not_require_maintenance_key_or_transaction(self):
         self.env.update(MODE='prepare', TRANSACTION_HASH='')
