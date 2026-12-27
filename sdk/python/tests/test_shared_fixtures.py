@@ -31,7 +31,7 @@ from ._support import EPOCH, load
 def test_manifest_declares_implemented_and_pending_groups() -> None:
     manifest = load("manifest.json")
     groups = manifest["groups"]
-    assert set(groups) == {"pins", "addresses", "webhooks", "ledger", "transport"}
+    assert set(groups) == {"pins", "addresses", "webhooks", "trigger", "ledger", "transport"}
     assert groups["addresses"]["python"] is True
     assert groups["webhooks"]["python"] is True
     assert all(groups[name]["python"] is True for name in ("pins", "ledger", "transport"))

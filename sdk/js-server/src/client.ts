@@ -83,13 +83,14 @@ export class PhalaPay {
   ): PhalaPay {
     requireServer();
     const values = env ?? serverEnv();
-    const apiKey = values["PHALA_PAY_API_KEY"];
-    const pins = values["PHALA_PAY_PINS"];
-    if (!apiKey || !pins)
-      throw new ConfigurationError("PHALA_PAY_API_KEY and PHALA_PAY_PINS are required");
+    const required = (name: string): string => {
+      const value = values[name];
+      if (!value) throw new ConfigurationError(`Missing ${name}: run \`phala-pay setup\``);
+      return value;
+    };
     return new PhalaPay({
-      apiKey,
-      pins,
+      apiKey: required("PHALA_PAY_API_KEY"),
+      pins: required("PHALA_PAY_PINS"),
       ...(options.apiBase === undefined ? {} : { apiBase: options.apiBase }),
     });
   }
@@ -153,16 +154,14 @@ export class PhalaPay {
     if (value["object"] === "quote" && value["status"] === "open") {
       if (!valid(value, schemas["Quote"] ?? {})) throw new ResponseValidationError();
       const quote = value as Quote;
-      if (!this.pins.treasuries[String(quote.chain_id)])
-        throw new AddressMismatchError("Missing pinned chain");
+      this.#requireTreasury(`quote ${quote.id}`, quote.chain_id);
       verifyQuoteAddress(this.pins, quote);
     }
     if (value["object"] === "deposit_address" && value["status"] === "active") {
       if (!valid(value, schemas["DepositAddress"] ?? {})) throw new ResponseValidationError();
       const address = value as import("./types.js").DepositAddress;
       for (const network of address.networks)
-        if (!this.pins.treasuries[String(network.chain_id)])
-          throw new AddressMismatchError("Missing pinned chain");
+        this.#requireTreasury(`deposit address ${address.id}`, network.chain_id);
       verifyDepositAddress(this.pins, address);
       if (
         typeof address.address === "string" &&
@@ -176,6 +175,10 @@ export class PhalaPay {
     for (const key of ["data", "deposit", "quote", "deposit_address", "object"]) {
       if (isRecord(value[key]) || Array.isArray(value[key])) this.#verify(value[key]);
     }
+  }
+  #requireTreasury(where: string, chain: number): void {
+    if (!this.pins.treasuries[String(chain)])
+      throw new AddressMismatchError(`${where}: no treasury pinned for chain ${chain}`);
   }
   async #constructEvent(
     body: string | Uint8Array,
@@ -233,8 +236,14 @@ export class PhalaPay {
         this.#verify(event.data.object);
       }
       return event;
-    } catch {
-      throw new SignatureVerificationError("Webhook verification failed");
+    } catch (error) {
+      // Fixed reasons only: never the body, a key, or a signature.
+      if (error instanceof SignatureVerificationError) throw error;
+      throw new SignatureVerificationError(
+        error instanceof ResponseValidationError
+          ? "webhook resource does not match the pins"
+          : "malformed webhook envelope or resource",
+      );
     }
   }
 }

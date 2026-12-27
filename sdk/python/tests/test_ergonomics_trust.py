@@ -721,3 +721,58 @@ def test_event_snapshots_are_checked_and_old_ones_pass(
         else:
             with pytest.raises(expected):
                 client.events.retrieve("evt_1")
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"chain_id": "11155111"},
+        {"chain_id": 11155111.0},
+        {"chain_id": []},
+        {"treasury": 1},
+        {"treasury": "0xzz"},
+        {"address": None},
+        {"deposit_address_version": "1"},
+        {"deposit_address_version": True},
+    ],
+)
+def test_wrongly_typed_fields_of_an_open_quote_are_a_malformed_response(
+    changes: dict[str, object],
+) -> None:
+    with (
+        pay(lambda _: httpx.Response(200, json=_quote(**changes))) as client,
+        pytest.raises(ResponseValidationError),
+    ):
+        client.quotes.retrieve("qt_1")
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("chain_id", "1"), ("chain_id", None), ("treasury", 1), ("address", 1), ("version", "1")],
+)
+def test_wrongly_typed_fields_of_an_active_address_are_a_malformed_response(
+    field: str, value: object
+) -> None:
+    body = cast(dict[str, Any], _deposit_address())
+    (body if field == "version" else body["networks"][0])[field] = value
+    with (
+        pay(lambda _: httpx.Response(200, json=body)) as client,
+        pytest.raises(ResponseValidationError),
+    ):
+        client.deposit_addresses.retrieve("da_1")
+
+
+def test_configuration_errors_name_what_is_missing() -> None:
+    env = {"PHALA_PAY_API_KEY": KEY, "PHALA_PAY_PINS": encode_pins(pins())}
+    for name in env:
+        for value in ({}, {name: ""}):
+            with pytest.raises(ConfigurationError, match=f"missing {name}: run `phala-pay setup`"):
+                PhalaPay.from_env({key: env[key] for key in env if key != name} | value)
+    with pytest.raises(ConfigurationError, match=r"invalid pins: .*treasury chain id"):
+        PhalaPay(KEY, pins=encoded({**pin_document(), "treasuries": {"01": OTHER}}))
+    trust = replace(pins(), treasuries={1: OTHER})
+    with (
+        pay(lambda _: httpx.Response(200, json=_quote()), trust=trust) as client,
+        pytest.raises(AddressMismatchError, match="no treasury pinned for chain 11155111"),
+    ):
+        client.quotes.retrieve("qt_1")

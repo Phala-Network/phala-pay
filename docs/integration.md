@@ -23,8 +23,8 @@ Phala Pay has the Python SDK and three lockstep JavaScript packages, all in this
 
 - [sdk/python](../sdk/python), `phala-pay` (import `phala_pay`): the backend client,
   `PhalaPay(...).quotes.create(...)` and `.webhooks.construct_event(...)` in Stripe's shape, with
-  signing, verification, and address recomputation beside it, the `phala-pay send-test-event`
-  command, and `phala_pay.models`, generated from the OpenAPI document.
+  signing, verification, and address recomputation beside it, the `phala-pay listen` and
+  `phala-pay trigger` commands, and `phala_pay.models`, generated from the OpenAPI document.
 - [sdk/js](../sdk/js), `@phala/pay`: the framework-free browser checkout core, retrieval and wallet
   helpers, payment options, payment URIs, icons, formatting, and public types;
 - [sdk/js-react](../sdk/js-react), `@phala/pay-react`: `<PaymentElement>`, `<Checkout>`,
@@ -1710,21 +1710,23 @@ test-only on Sepolia and Base Sepolia ([Phala's instance](../deploy/phala.md)).
 
 ### 4.2 Testing your receiver
 
-`phala-pay send-test-event` exercises your webhook receiver the way `stripe trigger` does:
+`phala-pay trigger` exercises your webhook receiver the way `stripe trigger` does, for a test quote
+you created, and `phala-pay listen` forwards your account's test events to it:
 
 ```sh
-cd sdk/python
-uv run --locked phala-pay keygen --keyid test-webhooks/v1 --seed-out /tmp/test-service.seed
-# Configure your test instance to pin the printed webhook_public_key in place of your webhook key, then:
-uv run --locked phala-pay send-test-event --url https://test.example/topup/webhooks \
-  --seed-file /tmp/test-service.seed --account acct_… --client-reference-id test-workspace \
-  --amount 250
+mkdir -m 700 .phala-pay
+phala-pay keygen --keyid test-webhooks/v1 --seed-out .phala-pay/test.webhook-seed
+# Add the printed webhook_public_key to your test PHALA_PAY_PINS as version 4294967295, then:
+phala-pay trigger deposit.credited --quote qt_… --check \
+  --forward-to http://localhost:3000/webhooks/phala-pay
+phala-pay listen --forward-to http://localhost:3000/webhooks/phala-pay
 ```
 
-It sends a signed test-mode `deposit.credited` of your account, the same event again, a copy
-signed by another key, and another account's event signed by the pinned key, and passes when
+`trigger --check` sends a signed test-mode `deposit.credited` of your account, the same event again,
+a copy signed by another key, and another account's event signed by the pinned key, and passes when
 your answers are `2xx`, `2xx`, `4xx`, and `4xx`. Then check your ledger: exactly one credit
-of `--amount` cents for `--client-reference-id`. The reference product's tests
+of the quote's `amount` for its `client_reference_id`. Whoever holds the seed can forge test credits
+on any server using those test pins; never add it to live pins. The reference product's tests
 ([deploy/product/tests](../deploy/product/tests)) are a worked example of the §2 obligations.
 
 ### 4.3 Test mode
@@ -1738,7 +1740,7 @@ backend, run on Phala's staging, the model for fulfillment, holds, and refunds.
 
 ### 4.4 Go-live checklist
 
-- [ ] `phala-pay send-test-event` passes against your production code path, and the ledger holds
+- [ ] `phala-pay trigger --check` passes against your production code path, and the ledger holds
       one credit.
 - [ ] Fulfillment keyed by the deposit id (`dep_…`) under a unique index, committed before `2xx`;
       refusals recorded as holds, never answered `5xx`.

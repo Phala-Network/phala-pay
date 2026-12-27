@@ -1997,7 +1997,7 @@ reissues catching up before negative decisions). Tenancy
 v1.4.1 messages and `SignMessageLib`), webhook endpoints and fair delivery, refunds, deposit
 addresses, metadata, and the exposure cap. The suite's shared route fixture credits at `finalized`, so it also checks
 that `finalized` reproduces crediting only final deposits. The reference product's tests cover the §11 obligations (credit once across
-redeliveries, forged deliveries refused, holds); `phala-pay send-test-event` checks any receiver;
+redeliveries, forged deliveries refused, holds); `phala-pay trigger --check` checks any receiver;
 `signer::dstack`
 against the simulator when explicitly enabled; attestation report-data construction against a known vector and the simulator
 response when available.

@@ -37,8 +37,12 @@ def credited_event_id(deposit_id: str) -> str:
     Derived from the `dep_` id, so every retry, replay, and re-emission after a service restore
     carries the same id.
     """
+    return event_id(CREDITED_EVENT, deposit_id)
+
+
+def event_id(event_type: str, deposit_id: str) -> str:
     deposit = parse_id(DEPOSIT, deposit_id)
-    return object_id(EVENT, uuid.uuid5(DEPOSIT_NAMESPACE, f"{CREDITED_EVENT}:{deposit}"))
+    return object_id(EVENT, uuid.uuid5(DEPOSIT_NAMESPACE, f"{event_type}:{deposit}"))
 
 
 class FulfillmentError(PhalaPayError):
