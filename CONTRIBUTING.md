@@ -112,6 +112,7 @@ CI also runs ShellCheck on every shell script and the tests in [deploy/tests](de
 
 ```sh
 make sdk-check                                  # Python: ruff, mypy --strict, pytest, and the codegen no-op check
+make local-tools-check                          # the local drills' Python (deploy/local): ruff and mypy --strict
 make sdk-generate                               # Python client and JS OpenAPI types after an openapi.json change
 (cd sdk/js && pnpm install && pnpm --filter @phala/pay check && pnpm --filter @phala/pay-react check && pnpm --filter @phala/pay-server check) # JavaScript packages
 (cd sdk/js && pnpm run e2e:docker)              # TypeScript: the browser end-to-end tests on Anvil
