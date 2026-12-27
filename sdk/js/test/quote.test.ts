@@ -60,6 +60,10 @@ describe("quoteTransfer", () => {
     ["no chain", quote({ payment_uri: `ethereum:${TOKEN}/transfer?address=${ADDRESS}&uint256=1` })],
     ["no amount", quote({ payment_uri: `ethereum:${TOKEN}@11155111/transfer?address=${ADDRESS}` })],
     ["a scientific amount", quote({ payment_uri: `ethereum:${TOKEN}@11155111/transfer?address=${ADDRESS}&uint256=1e20` })],
+    ["a second recipient", quote({ payment_uri: `${quote().payment_uri}&address=0x${"2".repeat(40)}` })],
+    ["an encoded second recipient", quote({ payment_uri: `${quote().payment_uri}&%61ddress=0x${"2".repeat(40)}` })],
+    ["a second amount", quote({ payment_uri: `${quote().payment_uri}&uint256=1` })],
+    ["a native value too", quote({ payment_uri: `${quote().payment_uri}&value=1` })],
   ])("refuses a payment URI with %s", (_, value) => {
     expect(() => quoteTransfer(value)).toThrow(TypeError);
   });

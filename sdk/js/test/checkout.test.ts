@@ -358,6 +358,7 @@ describe("expectedAddress", () => {
     ["another recipient", quote({ address: `0x${"22".repeat(20)}` }).payment_uri],
     ["another amount", quote({ amount_atomic: "1" }).payment_uri],
     ["another chain", quote({ chain_id: 1 }).payment_uri],
+    ["a second recipient", `${quote().payment_uri}&address=0x${"22".repeat(20)}`],
     ["no token transfer", `ethereum:${ADDRESS}@11155111?value=1`],
   ])("fails closed when only payment_uri names %s", async (_, payment_uri) => {
     const { fetch, calls } = fakeFetch(quote({ payment_uri }));

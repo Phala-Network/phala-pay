@@ -75,6 +75,11 @@ describe("depositAddressTransfer", () => {
       network(11155111, []),
       { ...asset(11155111, "pha", TOKEN), payment_uri: `ethereum:${ADDRESS}@11155111?value=1` },
     ],
+    [
+      "a second recipient",
+      network(11155111, []),
+      { ...asset(11155111, "pha", TOKEN), payment_uri: `${asset(11155111, "pha", TOKEN).payment_uri}&address=${OTHER}` },
+    ],
   ])("refuses a payment URI with %s", (_, onNetwork, token) => {
     expect(() => depositAddressTransfer(onNetwork, token)).toThrow(TypeError);
   });
