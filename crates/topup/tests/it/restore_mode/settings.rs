@@ -4,13 +4,13 @@ use super::*;
 
 /// The account's live settings state: its status, current revision, and holding restore.
 async fn settings_state(harness: &Harness) -> Result<(String, Uuid, Option<Uuid>)> {
-    Ok(sql::row_for(
+    sql::row_for(
         &harness.pool,
         "SELECT status, current_revision_id, held_by FROM payment_settings_state \
          WHERE account_id = $1 AND livemode",
         harness.account.id,
     )
-    .await?)
+    .await
 }
 
 /// The payment settings scenarios of a restore (docs/design/payment-settings.md §11, §12): an

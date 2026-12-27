@@ -531,7 +531,7 @@ impl Scenario {
                 DepositState::Rejected
             },
             reason: (!routed).then_some(RejectReason::UnsupportedAsset),
-            ..seed::scanned_deposit(address_id, &transfer)
+            ..seed::scanned_deposit(address_id, transfer)
         })
     }
 
@@ -635,12 +635,12 @@ impl Scenario {
     }
 
     async fn reversal_evidence(&self, id: Uuid) -> Result<serde_json::Value> {
-        Ok(sql::value_for(
+        sql::value_for(
             &self.pool,
             "SELECT evidence FROM transitions WHERE deposit_id = $1 AND to_state = 'reversed'",
             id,
         )
-        .await?)
+        .await
     }
 
     /// The deposit object of deposit `id`'s `event_type` event.
@@ -690,13 +690,13 @@ impl Scenario {
     }
 
     async fn quote_consumed_by(&self) -> Result<(String, Option<Uuid>)> {
-        Ok(sql::row_for(
+        sql::row_for(
             &self.pool,
             "SELECT quote.status, quote.consumed_by FROM quotes AS quote \
              JOIN addresses AS address ON address.quote_id = quote.id WHERE address.id = $1",
             self.recipient_id,
         )
-        .await?)
+        .await
     }
 
     async fn deposit(&self, id: Uuid) -> Result<db::Deposit> {

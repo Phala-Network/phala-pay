@@ -347,7 +347,7 @@ async fn wait_until(mut condition: impl AsyncFnMut() -> Result<bool>) -> Result<
     Ok(())
 }
 async fn deposits(pool: &sqlx::PgPool) -> Result<i64> {
-    Ok(sql::value(pool, "SELECT count(*) FROM deposits").await?)
+    sql::value(pool, "SELECT count(*) FROM deposits").await
 }
 
 #[tokio::test]
@@ -634,7 +634,7 @@ async fn reversal_history_written_during_hint_rpc_never_reenters_as_fresh_eviden
                 chain_id: CHAIN,
                 route: Some(route),
                 route_version: Some(u64::try_from(version)?),
-                ..seed::scanned_deposit(address_id, &log)
+                ..seed::scanned_deposit(address_id, log)
             };
             if case == "different" {
                 old.tx_nonce += 1;

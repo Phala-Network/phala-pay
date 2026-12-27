@@ -280,7 +280,7 @@ fn transfer(from: Address, to: &str, amount: u64, receipt_log_index: u64) -> Ref
 }
 
 async fn refund_status(pool: &PgPool, id: Uuid) -> Result<String> {
-    Ok(sql::value_for(pool, "SELECT status FROM refunds WHERE id = $1", id).await?)
+    sql::value_for(pool, "SELECT status FROM refunds WHERE id = $1", id).await
 }
 
 /// One provider answering with a script of receipts, in order, and with a fixed view of the

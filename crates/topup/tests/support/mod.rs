@@ -1,11 +1,10 @@
-#![allow(dead_code)]
-
 pub mod api;
 pub mod chain;
 pub mod fakes;
 pub mod queries;
 pub mod quotes;
 pub mod routes;
+#[allow(dead_code)] // Only unit tests publish another list.
 pub mod sanctions;
 pub mod seed;
 pub mod server;

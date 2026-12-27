@@ -114,8 +114,7 @@ async fn one_address_for_every_asset_and_chain_is_idempotent_per_customer_and_mo
                 &json!({"client_reference_id": "team-42", "chain_id": 1, "asset": "pha"}),
             )
             .await?
-            .expect(StatusCode::BAD_REQUEST)?
-            .body;
+            .expect(StatusCode::BAD_REQUEST)?;
         let body = fixture
             .live
             .post("/v1/deposit_addresses", &json!({"client_reference_id": ""}))

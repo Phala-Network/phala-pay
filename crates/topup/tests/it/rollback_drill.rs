@@ -436,13 +436,13 @@ async fn ready(service: &mut Service, origin: &str) -> Result<()> {
 }
 async fn credited(database: &TestDatabase, tx: B256) -> Result<()> {
     wait_until("payment credited", || async {
-        Ok(sql::value_for::<bool, _>(
+        sql::value_for::<bool, _>(
             &database.app_pool,
             "SELECT EXISTS(SELECT 1 FROM deposits WHERE tx_hash=$1 AND state IN \
         ('credited','swept'))",
             format!("{tx:#x}"),
         )
-        .await?)
+        .await
     })
     .await
 }
@@ -581,7 +581,7 @@ async fn published_image_round_trip() -> Result<()> {
         let first=send(&anvil,token,"transfer(address,uint256)",&[&format!("{forwarder:#x}"),"1000000000000000000"])?;anvil.mine(16)?;
         // Scanner rounds start with the service; restart at a round boundary as N does below.
         previous.stop()?;previous=start_service(Some(&image),&previous_path,&database,&kms,port,&tls,directory.path())?;ready(&mut previous,&origin).await?;credited(&database,first).await?;
-        wait_until("N-1 finalized payment",||async {Ok(sql::value_for::<bool, _>(&database.app_pool, "SELECT final_at IS NOT NULL FROM deposits WHERE tx_hash=$1", format!("{first:#x}")).await?)}).await?;
+        wait_until("N-1 finalized payment",||async {sql::value_for::<bool, _>(&database.app_pool, "SELECT final_at IS NOT NULL FROM deposits WHERE tx_hash=$1", format!("{first:#x}")).await}).await?;
         previous.stop()?;
         finalize_logged_block(&anvil,token,treasury)?;
         reconcile(Some(&image),&previous_path,&database,&tls)?;
@@ -619,7 +619,7 @@ async fn published_image_round_trip() -> Result<()> {
 
         // Restart at a scheduled-round boundary without changing production cadences.
         current_service.stop()?;scanner_gate.store(false,Ordering::SeqCst);current_service=start_service(None,&current_path,&database,&kms,port,&tls,directory.path())?;ready(&mut current_service,&origin).await?;credited(&database,second).await?;
-        wait_until("N finalized second payment",||async {Ok(sql::value_for::<bool, _>(&database.app_pool, "SELECT final_at IS NOT NULL FROM deposits WHERE tx_hash=$1", format!("{second:#x}")).await?)}).await?;
+        wait_until("N finalized second payment",||async {sql::value_for::<bool, _>(&database.app_pool, "SELECT final_at IS NOT NULL FROM deposits WHERE tx_hash=$1", format!("{second:#x}")).await}).await?;
         let first_salt:String=sql::value_for(&database.app_pool, "SELECT salt FROM addresses WHERE deposit_address_id=$1", da_id).await?;
         let n_flush=send(&anvil,factory,"flush(address,bytes32[],address)",&[&format!("{treasury:#x}"),&format!("[{first_salt}]"),&format!("{token:#x}")])?;
         anvil.mine(16)?;
@@ -713,8 +713,8 @@ async fn published_image_round_trip() -> Result<()> {
         send(&anvil,factory,"flush(address,bytes32[],address)",&[&format!("{treasury:#x}"),&salts,&format!("{token:#x}")])?;
         anvil.mine(16)?;
         previous.stop()?;previous=start_service(Some(&image),&previous_path,&database,&kms,port,&tls,directory.path())?;ready(&mut previous,&origin).await?;
-        wait_until("N-1 finality and sweep",||async {Ok(sql::value::<bool>(&database.app_pool, "SELECT count(*)=4 AND bool_and(final_at IS NOT NULL AND state='swept') FROM \
-            deposits").await?)}).await?;
+        wait_until("N-1 finality and sweep",||async {sql::value::<bool>(&database.app_pool, "SELECT count(*)=4 AND bool_and(final_at IS NOT NULL AND state='swept') FROM \
+            deposits").await}).await?;
         ensure!(sql::value_for::<i64, _>(&database.app_pool, "SELECT count(*) FROM deposits WHERE tx_hash=$1", format!("{historical:#x}")).await?==1);
         wait_until("N-1 indexed flush",||async {Ok(sql::count(&database.app_pool, "SELECT count(*) FROM flushed").await?>0)}).await?;
         previous.stop()?;
@@ -727,11 +727,11 @@ async fn published_image_round_trip() -> Result<()> {
             first_slow_at,first_unresolved_at FROM deposits WHERE id=ANY($1) ORDER BY id").bind(quota_before.iter().map(|row|row.0).collect::<Vec<_>>()).fetch_all(&database.app_pool).await?;
         ensure!(quota_after==quota_before,"N-1 reset confirmation quota or history");
         let mut final_current=start_service(None,&current_path,&database,&kms,port,&tls,directory.path())?;ready(&mut final_current,&origin).await?;
-        wait_until("N dual verification and address coverage complete",||async {Ok(sql::value::<bool>(&database.app_pool, "SELECT NOT EXISTS(SELECT 1 FROM deposits WHERE dual_verified_at IS NULL) AND \
+        wait_until("N dual verification and address coverage complete",||async {sql::value::<bool>(&database.app_pool, "SELECT NOT EXISTS(SELECT 1 FROM deposits WHERE dual_verified_at IS NULL) AND \
             NOT EXISTS(SELECT 1 FROM addresses a JOIN chain_coverage c USING(chain_id) \
-            WHERE a.dual_covered_through IS DISTINCT FROM c.through_block)").await?)}).await?;
-        wait_until("coverage cancellation and expiry",||async {Ok(sql::value_for::<bool, _>(&database.app_pool, "SELECT bool_and(status IN ('expired','cancelled')) FROM quotes WHERE \
-            id=ANY($1)", vec![expiry_id,topup::ids::parse(topup::ids::QUOTE,cancel["id"].as_str().unwrap()).unwrap()]).await?)}).await?;
+            WHERE a.dual_covered_through IS DISTINCT FROM c.through_block)").await}).await?;
+        wait_until("coverage cancellation and expiry",||async {sql::value_for::<bool, _>(&database.app_pool, "SELECT bool_and(status IN ('expired','cancelled')) FROM quotes WHERE \
+            id=ANY($1)", vec![expiry_id,topup::ids::parse(topup::ids::QUOTE,cancel["id"].as_str().unwrap()).unwrap()]).await}).await?;
         ensure!(sql::count(&database.app_pool, "SELECT count(*) FROM deposits").await?==4);
         ensure!(sql::count(&database.app_pool, "SELECT count(*) FROM events WHERE type='deposit.credited'").await?==4);
         ensure!(sql::value::<bool>(&database.app_pool, "SELECT bool_and(final_at IS NOT NULL AND state='swept') FROM deposits").await?);

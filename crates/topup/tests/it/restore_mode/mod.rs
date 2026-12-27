@@ -401,12 +401,12 @@ fn new_deposit(tx_hash: B256, address_id: Uuid, amount_atomic: U256) -> NewDepos
 
 /// A deposit's payment settings binding: its revision, or the restore whose hold it waits on.
 async fn binding(harness: &Harness, deposit: Uuid) -> Result<(Option<Uuid>, Option<Uuid>)> {
-    Ok(sql::row_for(
+    sql::row_for(
         &harness.pool,
         "SELECT settings_revision_id, settings_hold_id FROM deposits WHERE id = $1",
         deposit,
     )
-    .await?)
+    .await
 }
 
 /// The revision id of a payment settings object.
@@ -597,13 +597,13 @@ impl topup::pump::Step for Unreached {
 
 /// The stored valuation of a deposit: state, price source, price, credit.
 async fn valuation(harness: &Harness, deposit: Uuid) -> Result<(String, String, String, String)> {
-    Ok(sql::row_for(
+    sql::row_for(
         &harness.pool,
         "SELECT state, price_source, price_scaled::text, credit_minor::text \
          FROM deposits WHERE id = $1",
         deposit,
     )
-    .await?)
+    .await
 }
 
 fn checklist(reason: &str) -> Value {
@@ -862,7 +862,7 @@ impl Pipeline {
                 DepositState::Rejected
             },
             reason: (!routed).then_some(topup_core::deposit::RejectReason::UnsupportedAsset),
-            ..seed::scanned_deposit(address_id, &transfer)
+            ..seed::scanned_deposit(address_id, transfer)
         };
         let committed =
             db::commit_confirmed_scan(&harness.pool, 1, &[deposit], transfer.block_number).await?;
@@ -1020,10 +1020,10 @@ async fn credit(harness: &Harness, deposit: Uuid, recipient: Address, spot: u64)
 
 /// A deposit's state and rejection reason.
 async fn outcome(harness: &Harness, deposit: Uuid) -> Result<(String, Option<String>)> {
-    Ok(sql::row_for(
+    sql::row_for(
         &harness.pool,
         "SELECT state, reason FROM deposits WHERE id = $1",
         deposit,
     )
-    .await?)
+    .await
 }

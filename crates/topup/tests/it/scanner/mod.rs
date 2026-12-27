@@ -331,20 +331,20 @@ async fn initialized(pool: &PgPool, head: u64) -> Result<(Reader, Reader)> {
 
 /// The block of the only deposit, and whether both endpoints proved it.
 async fn only_deposit(pool: &PgPool) -> Result<(i64, bool)> {
-    Ok(sql::row(
+    sql::row(
         pool,
         "SELECT block_number,dual_verified_at IS NOT NULL FROM deposits",
     )
-    .await?)
+    .await
 }
 
 /// The state of the only deposit, and whether both endpoints proved it.
 async fn only_state(pool: &PgPool) -> Result<(String, bool)> {
-    Ok(sql::row(
+    sql::row(
         pool,
         "SELECT state,dual_verified_at IS NOT NULL FROM deposits",
     )
-    .await?)
+    .await
 }
 
 async fn deposits(pool: &PgPool) -> Result<i64> {
@@ -364,18 +364,18 @@ async fn freezing_check(pool: &PgPool) -> Result<String> {
 }
 
 async fn marker(database: &TestDatabase, id: Uuid) -> Result<Option<i64>> {
-    Ok(sql::value_for(
+    sql::value_for(
         &database.app_pool,
         "SELECT dual_covered_through FROM addresses WHERE id=$1",
         id,
     )
-    .await?)
+    .await
 }
 
 async fn compat(database: &TestDatabase) -> Result<(i64, Option<DateTime<Utc>>)> {
-    Ok(sql::row(
+    sql::row(
         &database.app_pool,
         "SELECT scanned_block,scanned_block_time FROM cursors WHERE chain_id=1",
     )
-    .await?)
+    .await
 }

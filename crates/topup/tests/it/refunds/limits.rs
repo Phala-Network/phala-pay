@@ -55,12 +55,12 @@ async fn refund_attachment_daily_cap_is_atomic_across_merchants_and_keeps_reserv
         ensure!(refusals == 3);
         let (merchant, id) = admitted.context("one admission")?;
         let attachment = async || -> Result<(chrono::DateTime<Utc>, i64)> {
-            Ok(sql::row(
+            sql::row(
                 pool,
                 "SELECT paid_at, (SELECT count(*) FROM audit WHERE action = 'refund.mark_paid') \
                  FROM refunds WHERE tx_hash IS NOT NULL",
             )
-            .await?)
+            .await
         };
         let original = attachment().await?;
         merchant.mark_paid(&id, REFUND_TX).await?.ok()?;
@@ -190,7 +190,7 @@ async fn refund_attachment_pending_cap_keeps_existing_checks_and_reservations() 
             }
             let (merchant, deposit, id) = &refunds[limit];
             merchant
-                .mark_paid(&id, OTHER_TX)
+                .mark_paid(id, OTHER_TX)
                 .await?
                 .refused(StatusCode::UNPROCESSABLE_ENTITY, CAP)?;
             // The refusal keeps the reservation.

@@ -1096,7 +1096,7 @@ async fn add_subscribed_endpoint(
 }
 
 async fn endpoint_id(pool: &PgPool, url: &str) -> Result<Uuid> {
-    Ok(sql::value_for(pool, "SELECT id FROM webhook_endpoints WHERE url = $1", url).await?)
+    sql::value_for(pool, "SELECT id FROM webhook_endpoints WHERE url = $1", url).await
 }
 
 /// The `type` of every event the receiver got, in order.
@@ -1455,12 +1455,12 @@ async fn an_undelivered_test_event_stops_while_other_notices_retry() -> Result<(
             .await?;
             delivery.run_once().await?;
             let stopped = async |event: Uuid| -> Result<bool> {
-                Ok(sql::value_for(
+                sql::value_for(
                     pool,
                     "SELECT failed_at IS NOT NULL FROM webhook_deliveries WHERE event_id = $1",
                     event,
                 )
-                .await?)
+                .await
             };
             Ok((stopped(test).await?, stopped(notice).await?))
         };

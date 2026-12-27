@@ -264,12 +264,12 @@ fn scripted(included: BTreeSet<B256>) -> ScriptedChain {
 }
 
 async fn schedule(pool: &sqlx::PgPool, id: Uuid) -> Result<(DateTime<Utc>, DateTime<Utc>)> {
-    Ok(sql::row_for(
+    sql::row_for(
         pool,
         "SELECT finality_due_at, finality_check_at FROM deposits WHERE id=$1",
         id,
     )
-    .await?)
+    .await
 }
 
 #[tokio::test]
@@ -550,12 +550,12 @@ async fn unresolved_counts(pool: &sqlx::PgPool, now: DateTime<Utc>) -> Result<(u
 }
 
 async fn first_unresolved(pool: &sqlx::PgPool, id: Uuid) -> Result<Option<DateTime<Utc>>> {
-    Ok(sql::value_for(
+    sql::value_for(
         pool,
         "SELECT first_unresolved_at FROM deposits WHERE id=$1",
         id,
     )
-    .await?)
+    .await
 }
 
 #[tokio::test]

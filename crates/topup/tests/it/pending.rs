@@ -476,7 +476,7 @@ impl Checkout {
 
     async fn address_id(&self, pool: &sqlx::PgPool, name: &str) -> Result<Uuid> {
         let quote = topup::ids::parse(topup::ids::QUOTE, &self.id(name)?).context("quote id")?;
-        Ok(sql::value_for(pool, "SELECT address_id FROM quotes WHERE id = $1", quote).await?)
+        sql::value_for(pool, "SELECT address_id FROM quotes WHERE id = $1", quote).await
     }
 
     async fn quote(&self, name: &str) -> Result<Value> {
@@ -490,20 +490,20 @@ impl Checkout {
 }
 
 async fn pending_rows(pool: &sqlx::PgPool) -> Result<i64> {
-    Ok(sql::value(pool, "SELECT count(*) FROM pending_transfers").await?)
+    sql::value(pool, "SELECT count(*) FROM pending_transfers").await
 }
 
 async fn outbox_rows(pool: &sqlx::PgPool) -> Result<i64> {
-    Ok(sql::value(pool, "SELECT count(*) FROM events").await?)
+    sql::value(pool, "SELECT count(*) FROM events").await
 }
 
 async fn pending_block_time(pool: &sqlx::PgPool, tx_hash: &str) -> Result<DateTime<Utc>> {
-    Ok(sql::value_for(
+    sql::value_for(
         pool,
         "SELECT block_time FROM pending_transfers WHERE tx_hash = $1",
         tx_hash,
     )
-    .await?)
+    .await
 }
 
 /// Seeds a test-mode account and its customer `ws-pending`; returns the account's test key.

@@ -330,7 +330,7 @@ async fn cancel_waits_for_an_uncommitted_deposit_to_the_lock_address() -> Result
 }
 
 async fn lock_waiters(pool: &PgPool) -> Result<i64> {
-    Ok(sql::value(
+    sql::value(
         pool,
         r#"
         SELECT count(*)
@@ -340,7 +340,7 @@ async fn lock_waiters(pool: &PgPool) -> Result<i64> {
           AND pid <> pg_backend_pid()
         "#,
     )
-    .await?)
+    .await
 }
 
 /// Cancels the customer's quote `quote_id` as its API key does.

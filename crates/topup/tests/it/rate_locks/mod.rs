@@ -193,7 +193,7 @@ async fn exposure(pool: &PgPool, scope: &str) -> Result<u64> {
 
 /// Status of the quote `quote_id`.
 async fn lock_status(pool: &PgPool, quote_id: Uuid) -> Result<String> {
-    Ok(sql::value_for(pool, "SELECT status FROM quotes WHERE id = $1", quote_id).await?)
+    sql::value_for(pool, "SELECT status FROM quotes WHERE id = $1", quote_id).await
 }
 
 async fn insert_rejected_deposit(pool: &PgPool, route: &RouteFile, address_id: Uuid) -> Result<()> {

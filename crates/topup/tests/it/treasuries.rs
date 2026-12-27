@@ -174,8 +174,7 @@ async fn proofs_are_refused_unless_they_answer_an_unused_live_challenge_of_the_s
         // A challenge of the other mode is not this mode's.
         submit(&fixture.test, 1, message, &signature)
             .await?
-            .expect(StatusCode::BAD_REQUEST)?
-            .body;
+            .expect(StatusCode::BAD_REQUEST)?;
 
         // The right proof succeeds once; the same nonce is refused afterwards.
         submit(&fixture.live, 1, message, &signature).await?.ok()?;
@@ -720,8 +719,7 @@ async fn treasuries_of_another_account_or_mode_are_not_found() -> Result<()> {
             merchant
                 .get(&format!("/v1/treasuries/{id}"))
                 .await?
-                .expect(StatusCode::NOT_FOUND)?
-                .body;
+                .expect(StatusCode::NOT_FOUND)?;
             merchant
                 .post(&format!("/v1/treasuries/{id}/cancel"), &Value::Null)
                 .await?
@@ -1313,7 +1311,7 @@ impl Fixture {
 
     /// Deliveries of `event_type` events, each to the endpoint of its own mode.
     async fn deliveries(&self, event_type: &str) -> Result<i64> {
-        Ok(sql::value_for(
+        sql::value_for(
             &self.pool,
             "SELECT count(*) FROM webhook_deliveries AS delivery \
              JOIN events AS event ON event.id = delivery.event_id \
@@ -1321,7 +1319,7 @@ impl Fixture {
              WHERE event.type = $1 AND endpoint.livemode = event.livemode",
             event_type,
         )
-        .await?)
+        .await
     }
 }
 

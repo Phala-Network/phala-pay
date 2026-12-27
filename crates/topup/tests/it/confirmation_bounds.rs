@@ -459,12 +459,12 @@ async fn terminal_reference(pool: &PgPool, id: Uuid) -> Result<(Uuid, DateTime<U
 }
 
 async fn due(pool: &PgPool, id: Uuid) -> Result<DateTime<Utc>> {
-    Ok(sql::value_for(
+    sql::value_for(
         pool,
         "SELECT finality_check_at FROM deposits WHERE id=$1",
         id,
     )
-    .await?)
+    .await
 }
 /// Moves the endpoints' clock to when the deposit's evidence is due next, and returns that time.
 async fn clock_to_due(r: &Rpc, pool: &PgPool, id: Uuid) -> Result<DateTime<Utc>> {
@@ -473,12 +473,12 @@ async fn clock_to_due(r: &Rpc, pool: &PgPool, id: Uuid) -> Result<DateTime<Utc>>
     Ok(next)
 }
 async fn pump_due(pool: &PgPool, id: Uuid) -> Result<DateTime<Utc>> {
-    Ok(sql::value_for(
+    sql::value_for(
         pool,
         "SELECT GREATEST(finality_check_at,next_attempt_at) FROM deposits WHERE id=$1",
         id,
     )
-    .await?)
+    .await
 }
 fn set_clock(r: &Rpc, now: DateTime<Utc>) {
     r.clock

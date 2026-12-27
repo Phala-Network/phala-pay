@@ -50,7 +50,7 @@ async fn pre_auth_database_gate_bounds_bearer_work_and_preserves_other_requests(
         )
         .await?;
         let quote = address.quote_id.context("seeded quote")?;
-        let state = app_state(&pool);
+        let state = app_state(pool);
         let secret = support::issue_client_secret(pool, &state.client_reads, quote).await?;
         let quote_path = format!("/v1/quotes/{}", topup::locks::quote_id(quote));
         let api = Api::new(state);
@@ -1091,7 +1091,6 @@ async fn attestation_binds_the_callers_account_keys_and_needs_a_key() -> Result<
                         &json!({ "expires_in": expires_in }),
                     )
                     .await
-                    .map_err(anyhow::Error::from)
             }
         };
         let too_long = roll(604_801).await?;

@@ -526,21 +526,21 @@ async fn consume_lock(pool: &PgPool, quote_id: Uuid, number: u8) -> Result<()> {
 }
 
 async fn quote_status(pool: &PgPool, quote_id: &str) -> Result<String> {
-    Ok(sql::value_for(
+    sql::value_for(
         pool,
         "SELECT status FROM quotes WHERE id = $1",
         topup::ids::parse(topup::ids::QUOTE, quote_id).context("quote id")?,
     )
-    .await?)
+    .await
 }
 
 async fn quote_address_id(pool: &PgPool, quote_id: &str) -> Result<Uuid> {
-    Ok(sql::value_for(
+    sql::value_for(
         pool,
         "SELECT address_id FROM quotes WHERE id = $1",
         topup::ids::parse(topup::ids::QUOTE, quote_id).context("quote id")?,
     )
-    .await?)
+    .await
 }
 
 /// The path a payer's browser reads the quote at.

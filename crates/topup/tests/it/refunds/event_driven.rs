@@ -212,7 +212,7 @@ fn replace(merchant: &Seller, id: &str) -> impl Future<Output = Result<Answer>> 
         .post(&format!("/v1/refunds/{id}/mark_paid"), &body)
 }
 async fn next(pool: &PgPool, id: Uuid) -> Result<chrono::DateTime<Utc>> {
-    Ok(sql::value_for(pool, "SELECT next_check_at FROM refunds WHERE id=$1", id).await?)
+    sql::value_for(pool, "SELECT next_check_at FROM refunds WHERE id=$1", id).await
 }
 
 #[tokio::test]
