@@ -73,6 +73,15 @@ STUB_SERVE=certificate "$tmp/kit/deploy/verify-ingress-evidence.sh" "$domain" "0
     { cat "$tmp/out" >&2; fail "refused the certificate its evidence names"; }
 grep -q "certificate evidence of $domain passed" "$tmp/out" || fail "did not report the passed evidence"
 
+# The manifest names each file exactly once: the certificate twice does not stand in for the account.
+mkdir "$tmp/twice"
+cp "$tmp/evidence/"* "$tmp/twice/"
+(cd "$tmp/evidence" && sha256sum "cert-$domain.pem" "cert-$domain.pem") >"$tmp/twice/sha256sum.txt"
+! STUB_EVIDENCE="$tmp/twice" STUB_SERVE=certificate "$tmp/kit/deploy/verify-ingress-evidence.sh" \
+    "$domain" "$app_id" >"$tmp/out" 2>&1 || fail "accepted a manifest without the ACME account"
+grep -q "does not list acme-account.json and cert-$domain.pem once each" "$tmp/out" ||
+    { cat "$tmp/out" >&2; fail "refused the manifest for another reason"; }
+
 # 2.8 withdraws evidence until it can regenerate it. Exercise curl's actual HTTP retry behavior,
 # serving each file with 404 once and then the valid fixture, or with 404 on every request.
 cat >"$tmp/server.py" <<'PY'

@@ -176,6 +176,36 @@ fn restore_check_reports_failures() {
     );
 }
 
+/// A check removes an earlier run's report before it does anything else, so `/healthz` never shows
+/// that report while the check runs or after it died. The database here accepts and never answers.
+#[test]
+fn restore_check_removes_an_earlier_report_first() {
+    let config = ConfigFile::new("https://topup.example");
+    let database = std::net::TcpListener::bind("127.0.0.1:0").expect("listener");
+    let port = database.local_addr().expect("address").port();
+    let report =
+        std::env::temp_dir().join(format!("topup-restore-stale-{}.json", std::process::id()));
+    std::fs::write(&report, r#"{"status":"ok"}"#).expect("earlier report written");
+    let mut check = command(&["restore-check", "--config", config.path(), "--report"])
+        .arg(&report)
+        .env(
+            "DATABASE_URL",
+            format!("postgres://postgres@127.0.0.1:{port}/topup"),
+        )
+        .spawn()
+        .expect("topup process should start");
+    // The check has reached the database, and hangs there.
+    let _connection = database.accept().expect("connection");
+    let stale = report.exists();
+    check.kill().expect("check killed");
+    check.wait().expect("check exited");
+    let _ = std::fs::remove_file(&report);
+    assert!(
+        !stale,
+        "the earlier report outlived the start of a new check"
+    );
+}
+
 #[test]
 fn restore_check_needs_a_failure_instant_for_an_lsn() {
     fails(

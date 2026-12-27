@@ -80,6 +80,9 @@ case "$1" in
     *) exec /usr/local/bin/docker-entrypoint.sh "$@" ;;
 esac
 
+# A report left by an earlier restore check on this volume; topup and restore-check start later.
+rm -f "$marker_dir/restore-check.json"
+
 restore=${TOPUP_RESTORE_FROM_BACKUP:-off}
 case "$restore" in
     on|off) ;;

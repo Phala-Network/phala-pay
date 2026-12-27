@@ -159,6 +159,16 @@ test -z "$(docker run --rm -v "$volume:/var/lib/postgresql" --entrypoint ls "$im
     exit 1
 }
 
+# Every PostgreSQL start removes an earlier restore check's report, before topup can serve it. The
+# listing error ends this start.
+docker run --rm -e WALG_FILE_PREFIX=/nonexistent --entrypoint sh "$image" -c '
+    report=/run/topup-observability/restore-check.json
+    mkdir -p "$(dirname "$report")" && touch "$report"
+    ! postgres-walg-entrypoint postgres 2>/dev/null && [ ! -e "$report" ]' || {
+    echo "a PostgreSQL start kept the earlier restore-check report" >&2
+    exit 1
+}
+
 # A data directory that holds a cluster is started as is, without listing the prefix: no fetch,
 # and with TOPUP_RESTORE_FROM_BACKUP=on archiving off even when a user flag asks for it.
 start existing -v "$volume:/var/lib/postgresql" -e WALG_FILE_PREFIX=/tmp "$image"

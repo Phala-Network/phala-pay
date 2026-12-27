@@ -34,6 +34,20 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
   granting it while your caller can still run v0.16.0 or earlier.
 - The debug-only `topup attest --dev`.
 
+### Fixed
+
+- After a second restore check on the same volume, `/healthz` no longer shows the earlier check's
+  report while the new check runs, or if it dies: `restore_check` is `null` until it finishes.
+- Deploy's health check requires `200` from `/healthz`; it accepted a redirect.
+- `verify-ingress-evidence.sh` requires the ACME account and the certificate once each in the
+  evidence manifest. The certificate listed twice, without the account, passed.
+
+### Security
+
+- The deploy kit's pre-launch script no longer sets a root password or SSH keys in the CVM, from
+  `DSTACK_ROOT_PASSWORD`, `DSTACK_ROOT_PUBLIC_KEY`, `DSTACK_AUTHORIZED_KEYS` or the Phala Cloud
+  account's saved keys. The script is part of the attested app-compose, so its hash changes.
+
 ### Python SDK (`phala-pay`)
 
 - **Breaking:** `phala_pay` is the only package `phala-pay` installs. `topup_sdk` and `topup_client`
