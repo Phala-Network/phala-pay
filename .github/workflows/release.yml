@@ -22,7 +22,8 @@ name: Release
 # the one-command deploy, set to deploy this release, whose Python SDK it generates the admin key
 # with); and SHA256SUMS. Only then does a stable version publish the
 # SDKs: sdk/js, sdk/js-react, and sdk/js-server to npm, and sdk/python to PyPI as phala-pay (its `project.name`).
-# Publishing uses trusted publishing (OIDC) only: no token or secret is stored anywhere. The owner
+# `py-build` and `js-build` build the packages without publishing rights; the publish jobs only upload
+# those files. Publishing uses trusted publishing (OIDC) only: no token or secret is stored anywhere. The owner
 # registers this repository, this workflow file (release.yml), and the job's environment as the
 # trusted publisher: `npm` on npmjs.com and `pypi` on pypi.org. Each environment accepts only `v*`
 # tags and may add required reviewers. npm's trusted publishing does not support self-hosted
@@ -276,16 +277,14 @@ jobs:
         with:
           skip-existing: true
 
-  js-publish:
-    needs: [version, assets]
+  # Builds and packs the JavaScript packages, whose build runs third-party dependencies, outside the
+  # job that can mint the publishing token. `npm pack` writes the bytes `npm publish` would upload.
+  js-build:
+    needs: [ci, rollback, codeql, version]
     if: ${{ !contains(needs.version.outputs.version, '-') }}
     runs-on: ubuntu-latest
-    environment: npm
-    permissions:
-      contents: read
-      id-token: write
-    env:
-      VERSION: ${{ needs.version.outputs.version }}
+    outputs:
+      sha256sums: ${{ steps.pack.outputs.sha256sums }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -293,16 +292,53 @@ jobs:
       - uses: ./.github/actions/sdk-js
         with:
           e2e: "false"
-      - name: npm supports trusted publishing (11.5.1 or later)
-        working-directory: sdk/js
-        run: |
-          npm --version
-          node -e 'const [a, b, c] = process.argv[1].split(".").map(Number); process.exit(a > 11 || (a === 11 && (b > 5 || (b === 5 && c >= 1))) ? 0 : 1)' "$(npm --version)"
       - name: Build all JavaScript packages
         working-directory: sdk/js
         run: pnpm --filter @phala/pay build && pnpm --filter @phala/pay-react build && pnpm --filter @phala/pay-server build
+      - name: Pack all JavaScript packages
+        id: pack
+        run: |
+          mkdir "$RUNNER_TEMP/dist"
+          for directory in sdk/js sdk/js-react sdk/js-server; do
+            (cd "$directory" && npm pack --pack-destination "$RUNNER_TEMP/dist")
+          done
+          cd "$RUNNER_TEMP/dist"
+          { echo "sha256sums<<EOF"; sha256sum -- *.tgz; echo EOF; } | tee -a "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sdk-js-dist
+          path: ${{ runner.temp }}/dist
+          if-no-files-found: error
+
+  # Publishes js-build's tarballs as they are: no checkout, no dependency install, no package script.
+  js-publish:
+    needs: [version, js-build, assets]
+    runs-on: ubuntu-latest
+    environment: npm
+    permissions:
+      id-token: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          registry-url: https://registry.npmjs.org
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sdk-js-dist
+          path: dist
+      - name: Verify the tarballs' digests
+        working-directory: dist
+        env:
+          SHA256SUMS: ${{ needs.js-build.outputs.sha256sums }}
+        run: sha256sum --check --strict <<<"$SHA256SUMS"
+      - name: npm supports trusted publishing (11.5.1 or later)
+        run: |
+          npm --version
+          node -e 'const [a, b, c] = process.argv[1].split(".").map(Number); process.exit(a > 11 || (a === 11 && (b > 5 || (b === 5 && c >= 1))) ? 0 : 1)' "$(npm --version)"
       - name: Publish all JavaScript packages to npm with provenance
-        working-directory: sdk/js
+        working-directory: dist
         run: |
           # Check every name before publishing anything: npm cannot configure a trusted publisher
           # until the package exists. New scoped names need an owner bootstrap first.
@@ -318,14 +354,15 @@ jobs:
           done
           publish() {
             package=$1
-            directory=$2
-            if view=$(npm view "${package}@${VERSION}" gitHead --json 2>/dev/null); then
-              [[ "$(jq -r . <<<"$view")" == "$GITHUB_SHA" ]] || {
-                echo "::error::${package} ${VERSION} is already published, not from ${GITHUB_SHA}: ${view}"; exit 1;
+            tarball=./$2-$VERSION.tgz
+            integrity="sha512-$(openssl dgst -sha512 -binary "$tarball" | base64 -w 0)"
+            if view=$(npm view "${package}@${VERSION}" dist.integrity --json 2>/dev/null); then
+              [[ "$(jq -r . <<<"$view")" == "$integrity" ]] || {
+                echo "::error::${package} ${VERSION} is already published, not as this run's tarball (${integrity}): ${view}"; exit 1;
               }
-              echo "${package} ${VERSION} is already published from ${GITHUB_SHA}"
+              echo "${package} ${VERSION} is already published as this run's tarball"
             elif [[ "$(jq -r '.error.code? // empty' <<<"$view" 2>/dev/null)" == E404 ]]; then
-              if ! (cd "$directory" && npm publish --provenance --access public); then
+              if ! npm publish "$tarball" --provenance --access public; then
                 echo "::error::Publishing ${package} ${VERSION} failed. If npm reports E404 or an authentication error, confirm the package's GitHub Actions trusted publisher is configured for Phala-Network/phala-pay, .github/workflows/release.yml, environment npm. New packages require an owner-published public 0.0.0 placeholder (deprecated as 'placeholder') before trusted publishing can be configured. See the npm error above for other failures."
                 exit 1
               fi
@@ -333,9 +370,9 @@ jobs:
               echo "::error::cannot read ${package} ${VERSION} from npm: ${view}"; exit 1
             fi
           }
-          publish @phala/pay .
-          publish @phala/pay-react ../js-react
-          publish @phala/pay-server ../js-server
+          publish @phala/pay phala-pay
+          publish @phala/pay-react phala-pay-react
+          publish @phala/pay-server phala-pay-server
 
   # After the SDKs, which a pre-release skips: the release's notes link all three JS packages, and its
   # deploy.sh generates the admin key with its Python SDK.
