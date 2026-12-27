@@ -754,6 +754,8 @@ Record each as unverified until it has been seen.
   `ingress_certs` volume. Afterwards the domain must serve a new serial with a later expiry from a
   publicly trusted chain, `/healthz` must still answer 200, and `verify-ingress-evidence.sh` must
   pass again, since evidence checked before a renewal says nothing about the new certificate.
+  The private ingress log must also show a successful `tls-alpn-01` issuance for that renewal; if
+  the log cannot be read, record the issuance as unverified.
 
   ```sh
   openssl s_client -connect "$DOMAIN:443" -servername "$DOMAIN" -verify_hostname "$DOMAIN" \
