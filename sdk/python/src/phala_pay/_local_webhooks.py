@@ -6,6 +6,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import re
 import sys
 import time
 import uuid
@@ -22,7 +23,7 @@ from ._pins import LOCAL_KEY_VERSION, Pins
 from ._secrets import printable
 from ._transport import _transient
 from .addresses import DEPOSIT_NAMESPACE, deposit_id, keccak256
-from .errors import ApiError, ConfigurationError, TransportError
+from .errors import ApiError, ConfigurationError, ResponseValidationError, TransportError
 from .fulfillment import event_id
 from .ids import DEPOSIT, parse_id
 from .webhooks import WEBHOOK_PUBLIC_KEY_PREFIX, sign_webhook
@@ -150,13 +151,20 @@ def trigger(
 def deposit_event(account: str, quote: Quote, event_type: str) -> dict[str, Any]:
     """The event of a deposit that would pay `quote` exactly. Everything in it derives from the
     quote, so the types describe one deposit and a repeat is the same event."""
+    amount_atomic = quote.amount_atomic
+    if (
+        type(quote.amount) is not int
+        or not isinstance(amount_atomic, str)
+        or not re.fullmatch(r"[1-9][0-9]{0,77}", amount_atomic)  # at most a uint256's digits
+    ):
+        raise ResponseValidationError("the quote has a malformed amount")
     tx_hash = "0x" + keccak256(f"phala-pay trigger:{quote.id}".encode()).hex()
     deposit = deposit_id(quote.chain_id, tx_hash, 0)
     subject = parse_id(DEPOSIT, deposit)
     refunded, reversed_ = event_type == "deposit.refunded", event_type == "deposit.reversed"
-    refunded_atomic = int(quote.amount_atomic) // 2 if refunded else 0
+    refunded_atomic = int(amount_atomic) // 2 if refunded else 0
     # The service's formula: the refunded share of the credit, rounded down.
-    refunded_amount = quote.amount * refunded_atomic // int(quote.amount_atomic)
+    refunded_amount = quote.amount * refunded_atomic // int(amount_atomic)
     if refunded:
         if not refunded_amount:
             raise ConfigurationError("half of this quote is less than one cent: use a larger one")
@@ -177,7 +185,7 @@ def deposit_event(account: str, quote: Quote, event_type: str) -> dict[str, Any]
         "asset": quote.asset,
         # The quote names its token only in `ethereum:<token>@<chain>/transfer?…`.
         "asset_contract": quote.payment_uri.removeprefix("ethereum:").partition("@")[0],
-        "amount_atomic": quote.amount_atomic,
+        "amount_atomic": amount_atomic,
         "amount": quote.amount,
         "currency": quote.currency,
         "exchange_rate": quote.exchange_rate,
