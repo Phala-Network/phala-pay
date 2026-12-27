@@ -181,9 +181,8 @@ Download and verify the artifacts as in [Verify a release](../docs/self-hosting.
 with the kit extracted to `kit/`. This does not require upgrading the live instance. The
 environment directory is the live one, at the commit Deploy rendered: for example
 `production/topup` in the operator's environment repository, and for Phala's staging
-`deploy/environments/phala-network/staging/topup-okms`; `ENV_DIR` below is that directory.
-Phala's backups from before the Base migration need
-[the old app and configuration](phala.md#backups-from-before-the-base-migration). Pass a provisional origin (with Base KMS, the known `RESTORE_URL`, and skip step 4): the instance's gateway host is known only after creation, and the variant
+`deploy/environments/phala-network/staging/topup-okms`; `ENV_DIR` below is that directory. Pass a
+provisional origin (with Base KMS, the known `RESTORE_URL`, and skip step 4): the instance's gateway host is known only after creation, and the variant
 needs no gateway domain.
 
 ```sh
