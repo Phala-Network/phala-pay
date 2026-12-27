@@ -1,6 +1,7 @@
 import { StrictMode } from "react";
 import { hydrateRoot } from "react-dom/client";
-import { isSection, SiteFooter } from "./Site.js";
+import { isSection } from "./SiteHeader.js";
+import { SiteFooter } from "./SiteFooter.js";
 import { Header } from "./Header.js";
 import { ISLAND_PREFIXES } from "./islands.js";
 

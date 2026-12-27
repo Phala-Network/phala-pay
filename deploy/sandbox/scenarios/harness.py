@@ -24,11 +24,11 @@ from typing import Any
 REPOSITORY = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPOSITORY / "deploy/product"))
 
+from reference_product.accounts import create_quote, register_team  # noqa: E402
 from reference_product.config import ProductConfig  # noqa: E402
 from reference_product.driver import Payer  # noqa: E402
 from reference_product.fulfillment import Answer, Fulfillment  # noqa: E402
 from reference_product.ledger import ProductLedger  # noqa: E402
-from reference_product.server import create_quote, register_team  # noqa: E402
 from topup_client.models import Deposit, Quote  # noqa: E402
 from topup_sdk import TopupClient  # noqa: E402
 from topup_sdk.addresses import same_address  # noqa: E402

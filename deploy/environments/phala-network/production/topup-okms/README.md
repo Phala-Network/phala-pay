@@ -1,7 +1,7 @@
 # Production Base KMS environment
 
-This directory is the active configuration of the **production Base app**, selected
-explicitly with Deploy's `environment_dir`. The original
+This directory is the active configuration of the **production Base app** and the default
+of [Deploy Phala's instance](../../../../../.github/workflows/deploy-phala.yml). The original
 [`../topup`](../topup/compose.yaml) directory retains the production Phala KMS configuration
 of the source service. Follow the [migration runbook](../../../../runbooks/onchain-kms-migration.md)
 for live steps and approval gates. Production and staging use separate DstackApps owned by

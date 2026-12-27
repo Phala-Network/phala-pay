@@ -18,6 +18,7 @@ from topup_sdk import (
     deposit_address,
 )
 
+from . import _support
 from ._support import CLIENT_ACCOUNT as ACCOUNT
 from ._support import CLIENT_API_KEY as API_KEY
 from ._support import EPOCH, QUOTE_ID
@@ -27,21 +28,6 @@ LIVE_KEY = "ppay_rk_live_" + "A" * 43 + "000000"
 FACTORY = "0x" + "aa" * 20
 IMPLEMENTATION = "0x" + "bb" * 20
 TREASURY = "0x" + "cc" * 20
-
-
-# The terms a quote was issued with (`Quote.terms`), as the service resolves them from a route's
-# defaults.
-QUOTE_TERMS = {
-    "quote_ttl_seconds": 900,
-    "quote_spread_bps": 50,
-    "quote_tolerance_bps": 100,
-    "quote_amount_decimals": 4,
-    "min_amount": 100,
-    "min_deposit_atomic": "0",
-    "max_deposit_atomic": "1000000000000000000000000",
-    "min_refund_atomic": "1",
-    "confirmations": "2",
-}
 
 
 def _quote(**fields: object) -> dict[str, object]:
@@ -55,30 +41,11 @@ def _quote(**fields: object) -> dict[str, object]:
         version=1,
     )
     return {
-        "id": QUOTE_ID,
-        "object": "quote",
-        "livemode": False,
+        **_support._quote(),
         "client_reference_id": "ws 1",
         "treasury": TREASURY,
-        "metadata": {},
-        "amount": 2500,
-        "currency": "usd",
-        "chain_id": 11155111,
-        "asset": "pha",
-        "amount_atomic": "100",
-        "exchange_rate": "25.00000000",
         "address": address,
-        "deposit_address": "da_" + "0d" * 16,
-        "deposit_address_version": 1,
-        "window_start": EPOCH,
-        "replaced_by": None,
         "payment_uri": f"ethereum:0x{'22' * 20}@11155111/transfer?address={address}&uint256=100",
-        "status": "open",
-        "expires_at": EPOCH + 900,
-        "created": EPOCH,
-        "payment": None,
-        "deposit": None,
-        "terms": QUOTE_TERMS,
         **fields,
     }
 
