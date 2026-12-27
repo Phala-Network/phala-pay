@@ -58,8 +58,8 @@ staging instance ([staging reference product](deploy/phala.md#staging-reference-
 
 - **Quotes**: a locked price and an exact token amount on the customer's own deposit address,
   valid for `(window_start, expires_at]`. One window is open per customer and route; a new quote
-  closes the previous window. Late, partial, or extra payments within the per-transfer
-  limits are still credited, at spot.
+  closes the previous window. Late or extra payments, and amounts outside the quote's
+  tolerance, are still credited, at spot, within the per-transfer limits.
 - **Deposit addresses**: one persistent, rotatable address per customer for every supported token
   on every chain (the same address where the treasury is the same). Quotes use this address;
   other transfers are credited at spot within per-transfer limits.

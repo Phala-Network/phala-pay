@@ -45,10 +45,10 @@ export const FEATURES = {
   checkout: {
     title: "A checkout inside your own page",
     text: "React components, or a small client for any framework. They take your theme and show live status until the payment is credited.",
-    points: ["Browser wallet, QR code, or manual transfer", "USD price locked while the customer pays", "Late or inexact payments within your limits credited at the market rate"],
+    points: ["Browser wallet, QR code, or manual transfer", "USD price locked while the customer pays", "Late payments, or amounts outside the tolerance, credited at the market rate, within your limits"],
   },
   addresses: { title: "One address per customer", text: "Customers save it and pay whenever they like, within your limits. It stays the same on every network where your treasury is the same." },
-  ledger: { title: "Signed events your ledger can trust", text: "Each webhook is signed with your account's own key, and retried until your server answers 2xx or you turn the endpoint off. Repeats and late arrivals are normal; the SDK works out the net change." },
+  ledger: { title: "Signed events your ledger can trust", text: "Payment events are signed with your account's own key and retried until your server answers 2xx, while the endpoint is enabled. Repeats and late arrivals are normal; the SDK works out the net change." },
   reversals: { title: "Refunds and reorgs, accounted for", text: "You pay refunds from your own wallet, and Phala Pay verifies them on chain. If a reorg replaces a payment, you get the event that takes the credit back." },
   attestation: { title: "Check what is running", text: "Attestation shows which code holds your webhook key when you ask. Ask again after each upgrade." },
 };

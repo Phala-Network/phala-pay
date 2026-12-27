@@ -14,9 +14,12 @@ export async function webhook(req: Request) {
   if (!event)
     return new Response("", { status: 400 });
   const { deposit } = event;
-  // One transaction, with the row locked:
+  // One transaction, with both rows locked:
   if (deposit)
-    await lockDeposit(deposit.id, (row) => {
+    await lockDeposit({
+      id: deposit.id,
+      customer: deposit.client_reference_id,
+    }, (row) => {
       const next = balanceDelta(row.snapshot,
         { amount: null, ...deposit });
       row.snapshot = next.snapshot;
