@@ -42,7 +42,6 @@ set -euo pipefail
 
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
 source "$root/deploy/contracts/common.sh"
-source "$root/deploy/local/price-fixtures.sh"
 for command in docker forge cast jq python3 openssl; do
     require_command "$command"
 done
@@ -63,7 +62,7 @@ client="$project-client"
 product_project="$project-product"
 owner="0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"
 export TOPUP_LOCAL_DSTACK_IMAGE="phala-pay-dstack-simulator:$project"
-export REHEARSAL_PRICE_ANVIL_TIMESTAMP
+export LOCAL_PRICE_CHAIN_TIMESTAMP
 # The sealed names of the rendered compose (filled in after the first render).
 env_names=()
 local_images=()
@@ -80,7 +79,7 @@ cp "$root/deploy/environments/phala-network/staging/topup-okms/topup.yaml" "$env
 
 # Compose as the CVM runs it: the rendered file with its `.env`. The staging names are removed
 # from the calling environment so a developer's or CI's AWS_* or TOPUP_* cannot override
-# the `.env` file. The project directory anchors the overlay's `extends` paths.
+# the `.env` file. The project directory anchors the overlay's `include` path.
 dc() {
     local unset=() name
     for name in "${env_names[@]}"; do
@@ -88,7 +87,7 @@ dc() {
     done
     env "${unset[@]}" docker compose --progress quiet -p "$project" --project-directory "$root/deploy/local" \
         --env-file "$cvm/.env" -f "$compose_file" \
-        -f "$root/deploy/local/cvm-rehearsal.compose.yml" \
+        -f "$root/deploy/local/chains.compose.yml" -f "$root/deploy/local/cvm-rehearsal.compose.yml" \
         -f "$root/deploy/local/test-tls.compose.yml" -f "$tmp/rpc-tls.json" "$@"
 }
 
@@ -249,7 +248,7 @@ mapfile -t env_names < <(docker compose -f "$compose_file" config --variables |
 
 echo "== starting Anvil (asset and hermetic price chains) and the client container"
 # Anchor after image builds; build duration must not age the price fixtures.
-REHEARSAL_PRICE_ANVIL_TIMESTAMP=$(($(date +%s) - 1950))
+LOCAL_PRICE_CHAIN_TIMESTAMP=$(($(date +%s) - 1950))
 dc up -d --wait anvil anvil-base-sepolia anvil-mainnet-price anvil-base-mainnet-price >/dev/null
 rpc_url="http://$(dc port anvil 8545)"
 base_rpc_url="http://$(dc port anvil-base-sepolia 8545)"
@@ -323,7 +322,10 @@ printf 'base-sepolia: usdc=%s sanctions_oracle=%s\n' \
     "$base_second_token" "$base_oracle"
 
 echo "== installing hermetic mainnet price fixtures"
-install_anvil_price_fixtures "$mainnet_price_rpc_url" "$base_mainnet_price_rpc_url"
+install_anvil_multicall3 "$mainnet_price_rpc_url"
+install_anvil_multicall3 "$base_mainnet_price_rpc_url"
+pair_timestamp=$(python3 "$root/deploy/local/price_fixtures.py" install \
+    "$mainnet_price_rpc_url" "$base_mainnet_price_rpc_url")
 
 echo "== writing the configuration and rendering the staging compose"
 # Phala's staging configuration with this network's addresses: Sepolia takes the test PHA,
@@ -445,73 +447,10 @@ echo "ok: migrate exited 0"
 echo "== seeding the hermetic thirty-minute TWAP window"
 # Keep the sampler out of the compressed history; resume it against the completed window.
 dc stop --timeout 10 topup >/dev/null
-# The staging sampler persists one sample per five minutes. Rehearsal time is compressed by mining
-# those timestamps on the local production-chain-id Anvil; every row still carries a real local
-# block hash, so the reader's restart/reorg checks remain exercised. EVM BLOCKHASH reaches only
-# 256 blocks back: the window plus sampling margin is about 2100 seconds, or 175 blocks at the
-# mainnet price chain's 12-second interval. One-second mining would put that history out of reach.
 twap_policy=$(jq -c '[.routes[].price | (.primary // [])[] | select(.source == "uniswap_v2_twap") | .twap] | unique | if length == 1 then .[0] else error("inconsistent rehearsal TWAP policies") end' "$environment/topup.yaml")
-jq -e '(.window_s + 300) / 12 < 256' <<<"$twap_policy" >/dev/null ||
-    die "rehearsal TWAP window plus sampling margin exceeds BLOCKHASH reach at 12 seconds per block"
-twap_sql="$tmp/twap.sql"
-: >"$twap_sql"
-pair_timestamp_last=$((ANVIL_PRICE_PAIR_TIMESTAMP - 1800))
-# The first seeded block must follow Anvil's real head, even when setup is fast.
-seed_head_timestamp=$(cast block latest --field timestamp --rpc-url "$mainnet_price_rpc_url")
-window_start=$(python3 - "$seed_head_timestamp" <<'PY'
-import sys, time
-now = int(time.time())
-start = max(int(sys.argv[1], 0) + 1, now - 2100)
-if start + 1800 > now:
-    raise ValueError("price fixture must begin at least thirty minutes before the wall clock")
-print(start)
-PY
-)
-twap_spot=$(python3 - <<'PY'
-print((100 * 10**18 << 112) // (100_000 * 10**18))
-PY
-)
-for i in $(seq 1 7); do
-    sample_timestamp=$((window_start + (i - 1) * 300))
-    cast rpc --rpc-url "$mainnet_price_rpc_url" anvil_setNextBlockTimestamp "$sample_timestamp" >/dev/null
-    cast rpc --rpc-url "$mainnet_price_rpc_url" evm_mine >/dev/null
-    # Capture number/hash/timestamp together, from the block actually mined.
-    sample_header=$(cast block latest --json --rpc-url "$mainnet_price_rpc_url" | jq -ce '.data')
-    sample_block=$(jq -r '.number' <<<"$sample_header")
-    sample_timestamp=$(jq -r '.timestamp' <<<"$sample_header")
-    read -r sample_block sample_timestamp < <(python3 - "$sample_block" "$sample_timestamp" <<'PY'
-import sys
-print(*(int(value, 0) for value in sys.argv[1:]))
-PY
-)
-    sample_hash=$(jq -r '.hash' <<<"$sample_header")
-    sample_cumulative=$(python3 - "$sample_timestamp" "$pair_timestamp_last" "$twap_spot" <<'PY'
-import sys
-timestamp, previous, spot = map(int, sys.argv[1:])
-print(f"0x{(spot * ((timestamp - previous) & 0xffffffff)) % (1 << 256):064x}")
-PY
-)
-    sample_json=$(jq -cn --arg block "$sample_block" --arg hash "$sample_hash" \
-        --arg timestamp "$sample_timestamp" --arg cumulative "$sample_cumulative" \
-        --arg spot "$(python3 - "$twap_spot" <<'PY'
-import sys
-print(f"0x{int(sys.argv[1]):064x}")
-PY
-)" \
-        '{block:($block|tonumber),hash:$hash,timestamp:($timestamp|tonumber),cumulative:$cumulative,spot:$spot}')
-    printf "INSERT INTO price_twap_observations (policy, block_number, block_timestamp, sample) VALUES ('%s', %s, %s, '%s');\n" \
-        "$twap_policy" "$sample_block" "$sample_timestamp" "$sample_json" >>"$twap_sql"
-done
-dc exec -T postgres psql -U postgres -d topup -X -v ON_ERROR_STOP=1 <"$twap_sql" >/dev/null
-# Price readers pin two blocks below head; make the final sample available at that height.
-for i in 1 2; do
-    cast rpc --rpc-url "$mainnet_price_rpc_url" anvil_setNextBlockTimestamp "$((sample_timestamp + 12 * i))" >/dev/null
-    cast rpc --rpc-url "$mainnet_price_rpc_url" evm_mine >/dev/null
-done
-cast rpc --rpc-url "$base_mainnet_price_rpc_url" evm_mine >/dev/null
-cast rpc --rpc-url "$base_mainnet_price_rpc_url" evm_mine >/dev/null
-cast rpc --rpc-url "$mainnet_price_rpc_url" anvil_setIntervalMining 12 >/dev/null
-cast rpc --rpc-url "$base_mainnet_price_rpc_url" anvil_setIntervalMining 1 >/dev/null
+python3 "$root/deploy/local/price_fixtures.py" twap-history "$mainnet_price_rpc_url" \
+    "$base_mainnet_price_rpc_url" "$pair_timestamp" "$twap_policy" >"$tmp/twap.sql"
+dc exec -T postgres psql -U postgres -d topup -X -v ON_ERROR_STOP=1 <"$tmp/twap.sql" >/dev/null
 dc start topup >/dev/null
 echo "ok: persisted seven 300-second samples covering the minimum TWAP window"
 

@@ -1,10 +1,9 @@
 # CVM rehearsal overlay, applied by deploy/local/cvm-rehearsal.sh after the compose
 # deploy/render.sh rendered from a staging-shaped environment (the rehearsal's own addresses and
 # providers). It replaces only what a CVM provides and a workstation does not: the dstack socket
-# (the simulator), object storage (s3.compose.yml), and the asset chains (an Anvil with Sepolia's
-# chain id and one with Base Sepolia's, for the committed routes of each). Images, commands,
-# settings, inline configs, and healthchecks all come from the rendered file, and the secrets from a
-# `.env` of the rendered compose's sealed names.
+# (the simulator), object storage (s3.compose.yml), and, with chains.compose.yml before it, the
+# chains of the committed routes. Images, commands, settings, inline configs, and healthchecks all
+# come from the rendered file, and the secrets from a `.env` of the rendered compose's sealed names.
 #
 # The exception is the custom domain: dstack-ingress does not run, because tls-alpn-01 needs the
 # public DNS records and Let's Encrypt connecting through the dstack gateway (the upstream
@@ -32,79 +31,6 @@ services:
       timeout: 2s
       retries: 30
     restart: unless-stopped
-
-  anvil:
-    networks: !override
-      default: { aliases: [anvil-b, provider-a.tenderly.test, sentio-sepolia-a.sentio.test, provider-b.publicnode.test, ethpandaops-sepolia-b.ethereum-foundation.test] }
-    extends: { file: ../sandbox/docker-compose.local.yml, service: anvil }
-    ports: !override
-      - "127.0.0.1::8545"
-
-  # Base Sepolia's chain id, an OP-stack one: its routes credit at depth 21 on Anvil's head,
-  # 20 s of these 1 s blocks.
-  anvil-base-sepolia:
-    networks: !override
-      default: { aliases: [anvil-base-sepolia-b, base-sepolia-a.tenderly.test, sentio-base-sepolia-a.sentio.test, base-sepolia-b.publicnode.test] }
-    extends: { file: ../sandbox/docker-compose.local.yml, service: anvil }
-    command: !override
-      - --host
-      - 0.0.0.0
-      - --port
-      - "8545"
-      - --chain-id
-      - "84532"
-      - --block-time
-      - "1"
-      - --slots-in-an-epoch
-      - "4"
-    ports: !override
-      - "127.0.0.1::8545"
-
-  # Hermetic price observation chains. They use production chain ids and fixture bytecode at the
-  # reviewed feed/pair addresses, so CI never reaches Ethereum or Base public RPCs.
-  anvil-mainnet-price:
-    networks: !override
-      default: { aliases: [price-mainnet-a.tenderly.test, price-mainnet-a-mevblocker.mevblocker.test, price-mainnet-b.drpc.test, price-mainnet-b-flashbots.flashbots.test] }
-    extends: { file: ../sandbox/docker-compose.local.yml, service: anvil }
-    command: !override
-      - --host
-      - 0.0.0.0
-      - --port
-      - "8545"
-      - --chain-id
-      - "1"
-      - --timestamp
-      - "${REHEARSAL_PRICE_ANVIL_TIMESTAMP:-1}"
-    ports: !override
-      - "127.0.0.1::8545"
-
-  anvil-base-mainnet-price:
-    networks: !override
-      default: { aliases: [price-base-mainnet-a.tenderly.test, price-base-mainnet-a-sentio.sentio.test, price-base-mainnet-b.publicnode.test, price-base-mainnet-b-llama.llama.test] }
-    extends: { file: ../sandbox/docker-compose.local.yml, service: anvil }
-    command: !override
-      - --host
-      - 0.0.0.0
-      - --port
-      - "8545"
-      - --chain-id
-      - "8453"
-      - --timestamp
-      - "${REHEARSAL_PRICE_ANVIL_TIMESTAMP:-1}"
-    ports: !override
-      - "127.0.0.1::8545"
-
-  # Local responses for the PHA exchange check. The service aliases match the reviewed
-  # exchange hostnames; test-only endpoint overrides keep CI off the public Internet.
-  price-stub:
-    image: ${TOPUP_TEST_TLS_IMAGE:-ghcr.io/astral-sh/uv:0.12.18-python3.14-trixie-slim@sha256:00facf17b58b02b725155862c5cd637f688f906bf7eb5b5194647886d8805cf3}
-    command: [python, /etc/price-stub/server.py, "8080"]
-    networks:
-      default:
-        aliases: [api.kraken.com, data-api.binance.vision]
-    configs:
-      - source: price_stub_server
-        target: /etc/price-stub/server.py
 
   # Fixed production SLS URLs resolve here on this disposable network. TLS verification uses
   # the rehearsal's certificate; neither endpoint can reach real OFAC.
@@ -163,9 +89,6 @@ services:
       - dstack_socket:/var/run
       - db_app:/run/db-app:ro
       - observability:/run/topup-observability:ro
-    environment:
-      TOPUP_TEST_KRAKEN_ENDPOINT: http://price-stub:8080/0/public/Ticker
-      TOPUP_TEST_BINANCE_ENDPOINT: http://price-stub:8080/api/v3/ticker/price
     depends_on:
       dstack-simulator:
         condition: service_healthy
@@ -190,8 +113,6 @@ volumes:
   dstack_socket:
 
 configs:
-  price_stub_server:
-    content: ${TOPUP_PRICE_STUB_SERVER:-# rehearsal supplies the hermetic price stub}
   sanctions_stub_server:
     content: ${TOPUP_SANCTIONS_STUB_SERVER:?}
   sanctions_stub_xml:

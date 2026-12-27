@@ -181,7 +181,7 @@ TOPUP_LOCAL_DSTACK_IMAGE=validate TOPUP_TEST_TLS_IMAGE=validate \
     TOPUP_SANCTIONS_STUB_XML="$(<"$root/crates/topup/tests/fixtures/sdn.xml")" \
     "$compose" -p validate-rehearsal \
     --project-directory "$root/deploy/local" -f "$tmp/service.yml" \
-    -f "$root/deploy/local/cvm-rehearsal.compose.yml" \
+    -f "$root/deploy/local/chains.compose.yml" -f "$root/deploy/local/cvm-rehearsal.compose.yml" \
     -f "$root/deploy/local/test-tls.compose.yml" config --format json >"$tmp/rehearsal.json"
 # Compare both through the runtime loader: it normalizes memory units and omits false defaults.
 "$compose" -f "$tmp/service.yml" config --format json >"$tmp/service-runtime.json"
