@@ -375,7 +375,7 @@ async function expectTouchLayout(page: Page, state: string): Promise<void> {
       "a[href], button, input, select, textarea, summary, [role=tab], [role=radio]",
     );
     for (const control of controls) {
-      if (control.getAttribute("aria-hidden") === "true" || !control.checkVisibility()) {
+      if (control.getAttribute("aria-hidden") === "true" || !control.checkVisibility({ visibilityProperty: true })) {
         continue;
       }
       const sentence = control.closest("p");
@@ -2285,6 +2285,57 @@ test("the mint buttons stay in place through wallet confirmation and the receipt
   expect(await positions()).toEqual(before);
 });
 
+test("a payment's details move nothing as they arrive, however late", async ({ page }) => {
+  await installWallet(page);
+  // The quote, then the backend's view of it, then the checkout's details, each held until released.
+  const held = (matches: (url: URL, method: string) => boolean) => {
+    let release: () => void = () => undefined;
+    const released = new Promise<void>((resolve) => { release = resolve; });
+    return { matches, released, release };
+  };
+  const at = (origin: string, url: URL) => url.origin === new URL(env(origin)).origin && url.pathname.includes("/quotes");
+  let holds: ReturnType<typeof held>[] = [];
+  await page.route((url) => at("API_URL", url) || at("SERVICE_URL", url), async (route) => {
+    const request = route.request();
+    await holds.find(({ matches }) => matches(new URL(request.url()), request.method()))?.released;
+    await route.continue();
+  });
+  const product = page.getByRole("region", { name: "Customer view" });
+  const scenes = page.getByRole("complementary", { name: "Your backend" });
+  // Document coordinates of all that stays on the page: a click's half second hides none of it.
+  const positions = () => page.locator("#demo-root").evaluate((root) =>
+    Object.fromEntries([...root.querySelectorAll('[role=tab]:not(.pp-root *), [role=note], [data-step], [data-testid="meta-selected"]')].map((element) => {
+      const { left, top } = element.getBoundingClientRect();
+      return [element.getAttribute("data-step") ?? element.getAttribute("data-testid") ?? element.firstChild?.textContent ?? "", [left + window.scrollX, top + window.scrollY].map(Math.round)];
+    })));
+  await page.goto(new URL("#demo", env("SITE_URL")).href);
+  for (const [width, height] of [[1440, 900], [1024, 768], [768, 1024], [390, 844]] as const) {
+    const quote = held((url, method) => method === "POST" && at("API_URL", url));
+    const timeline = held((url, method) => method === "GET" && at("API_URL", url));
+    const checkout = held((url) => at("SERVICE_URL", url));
+    holds = [quote, timeline, checkout];
+    await page.context().clearCookies();
+    await page.setViewportSize({ width, height });
+    await page.reload();
+    await expect(product.getByTestId("balance")).toHaveText("$0.00");
+    await product.getByRole("button", { name: PAY }).click();
+    await expect(product.getByRole("button", { name: "Starting your payment…" })).toBeVisible();
+    const before = await positions();
+    expect(Object.keys(before).length, `what is measured at ${width}px`).toBeGreaterThan(14);
+    quote.release();
+    await expect(product.getByText("Loading payment details…")).toBeVisible();
+    await expect(scenes.getByRole("tabpanel").getByText("Awaiting payment")).toBeVisible();
+    const loading = await positions();
+    expect(loading, `the quote arrived at ${width}px`).toMatchObject(before);
+    timeline.release();
+    await expect(scenes.getByTestId("meta-order")).toBeVisible();
+    expect(await positions(), `the backend's view arrived at ${width}px`).toEqual(loading);
+    checkout.release();
+    await expect(product.locator(".pp-summary")).toContainText("80 PHA");
+    expect(await positions(), `the checkout arrived at ${width}px`).toEqual(loading);
+  }
+});
+
 test("the demo's states move nothing on the page: one height in each state and on each tab, no layout shift, nothing clipped", async ({ page }) => {
   test.setTimeout(1_200_000);
   await installWallet(page);
@@ -2295,12 +2346,20 @@ test("the demo's states move nothing on the page: one height in each state and o
   await page.addInitScript(() => {
     const live = '[aria-label="Your backend"] [role="tabpanel"], [aria-label="Your backend"] [aria-label="Payment timeline"]';
     Object.assign(window, { shifted: [] });
+    // The payment element's box holds one step at a time, the form or the checkout. As one replaces
+    // the other nothing it showed remains, so the box's first shift with a new step moves nothing a
+    // visitor saw; any later one does.
+    const steps = new WeakSet<Element>();
     new PerformanceObserver((list) => {
       for (const entry of list.getEntries()) {
-        if (!("hadRecentInput" in entry) || entry.hadRecentInput === true || !("sources" in entry) || !Array.isArray(entry.sources)) continue;
+        if (!("hadRecentInput" in entry) || !("sources" in entry) || !Array.isArray(entry.sources)) continue;
         for (const { node, previousRect, currentRect } of entry.sources as { node?: Node | null; previousRect: DOMRectReadOnly; currentRect: DOMRectReadOnly }[]) {
           const element = node instanceof Element ? node : node?.parentElement;
-          if (element?.closest(live) != null) continue;
+          const box = element?.querySelector(":scope > .pp-root > .pp-element__step");
+          const step = box?.querySelector("form, .pp-status");
+          const replaced = step != null && !steps.has(step);
+          if (replaced) steps.add(step);
+          if (replaced || entry.hadRecentInput === true || element?.closest(live) != null) continue;
           (window as unknown as { shifted: string[] }).shifted.push(element == null ? "?" : `${element.tagName.toLowerCase()}.${[...element.classList].slice(0, 4).join(".")}: ${element.textContent.slice(0, 40)} ${JSON.stringify([previousRect.x, previousRect.y, previousRect.width, currentRect.x, currentRect.y, currentRect.width])}`);
         }
       }
@@ -2374,8 +2433,16 @@ test("the demo's states move nothing on the page: one height in each state and o
   await product.getByRole("radio", { name: "$20", exact: true }).click();
   await testTokens.getByRole("button", { name: "Mint 1,000 test PHA" }).click();
   await expect(testTokens).toContainText("Minted:");
+  // Each answer later than the half second in which a shift counts as the click's, on any machine.
+  const quotes = (url: URL) => url.pathname.startsWith("/api/quotes");
+  await page.route(quotes, async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    await route.continue();
+  });
   await product.getByRole("button", { name: PAY }).click();
   await expect(product.locator(".pp-summary")).toContainText("80 PHA");
+  await expect(scenes.getByTestId("meta-order")).toBeVisible();
+  await page.unroute(quotes);
   await steady("paying");
   // The checkout's other ways to pay: a visitor without a wallet starts on the QR code.
   for (const tab of ["QR code", "Manual transfer"]) {

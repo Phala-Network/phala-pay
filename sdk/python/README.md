@@ -163,9 +163,10 @@ from `crates/topup/openapi.json`. Before you have pinned your webhook keys, `Pha
 `AddressPins`, the pins without them: `pay.attestation.retrieve(nonce)` then fetches the evidence that
 binds them, and webhook verification refuses every delivery until you use full `Pins`.
 
-`uv run phala-pay send-test-event --url … --seed-file test.seed --client-reference-id …` sends a
-signed test event, a duplicate, and a forged copy to a webhook receiver whose test instance pins
-that seed's public key. See `docs/integration.md` for the integration guide and the versioning
+`phala-pay listen --forward-to URL` forwards your account's test events to a server on your machine,
+with no endpoint or tunnel, and `phala-pay trigger deposit.credited --quote qt_… --forward-to URL`
+sends it a signed test credit without coins; `--check` also sends a duplicate and two forgeries. Both
+refuse live mode; `phala-pay COMMAND --help` says more. See `docs/integration.md` for the integration guide and the versioning
 and deprecation policy, `deploy/product/reference_product` for a complete product, and
 `deploy/sandbox/README.md` for the sandbox.
 

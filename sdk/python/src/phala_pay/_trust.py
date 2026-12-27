@@ -7,6 +7,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from ._generated.models import AccountObject, Deposit, DepositAddress, Quote
+from ._generated.types import Unset
 from ._pins import AddressPins
 from .addresses import deposit_address, same_address
 from .errors import AddressMismatchError, ResponseValidationError
@@ -35,10 +36,13 @@ class Trust:
             nested = getattr(value, name, None)
             for item in nested if isinstance(nested, list) else (nested,):
                 self.verify(item)
-        if isinstance(value, Quote) and value.status == "open":
-            self._verify_quote(value)
-        elif isinstance(value, DepositAddress) and value.status == "active":
-            self._verify_deposit_address(value)
+        try:
+            if isinstance(value, Quote) and value.status == "open":
+                self._verify_quote(value)
+            elif isinstance(value, DepositAddress) and value.status == "active":
+                self._verify_deposit_address(value)
+        except (AttributeError, TypeError, ValueError):  # a field of another type or form
+            raise ResponseValidationError("malformed response resource") from None
 
     def _verify_identity(self, value: object) -> None:
         if isinstance(value, Quote | Deposit | DepositAddress):
@@ -67,7 +71,7 @@ class Trust:
             raise ResponseValidationError("response mode does not match client")
         kind, status = fields.get("object"), fields.get("status")
         account = fields.get("id" if kind == "account" else "account")
-        if isinstance(account, str) and account != self.pins.account:
+        if account is not None and account != self.pins.account:
             raise ResponseValidationError("response account does not match pins")
         payable: type[Quote | DepositAddress]
         if kind == "quote" and status == "open":
@@ -94,6 +98,8 @@ class Trust:
     def _verify_deposit_address(self, address: DepositAddress) -> None:
         if not address.networks:
             raise AddressMismatchError("active deposit address has no networks")
+        if not isinstance(address.address, str | Unset | None):
+            raise TypeError("address")
         chains: set[int] = set()
         for network in address.networks:
             if network.chain_id in chains:
@@ -108,6 +114,8 @@ class Trust:
                 raise AddressMismatchError(f"{where} is not one the account can derive")
 
     def _derive(self, treasury: str, client_reference_id: str, version: int) -> str:
+        if type(version) is not int:
+            raise TypeError("version")
         return deposit_address(
             self.pins.factory,
             self.pins.implementation,
@@ -121,7 +129,11 @@ class Trust:
     def _treasury(self, chain_id: int, treasury: str, where: str) -> str:
         """The pinned treasury of `chain_id`, never the response's, which must name it: a
         compromised service could return another treasury with its matching address."""
+        if type(chain_id) is not int:
+            raise TypeError("chain_id")
         pinned = self.pins.treasuries.get(chain_id)
-        if pinned is None or not same_address(pinned, treasury):
+        if pinned is None:
+            raise AddressMismatchError(f"{where}: no treasury pinned for chain {chain_id}")
+        if not same_address(pinned, treasury):
             raise AddressMismatchError(f"{where} pays a treasury that is not the pinned one")
         return pinned
