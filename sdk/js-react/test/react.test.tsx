@@ -124,6 +124,14 @@ describe("Checkout", () => {
     expect(within(manual).getByText("100.502512562814070352 PHA")).toBeDefined();
   });
 
+  it("shows nothing to pay when only the quote's payment_uri names another recipient", async () => {
+    served = quote({ payment_uri: quote({ address: TOKEN }).payment_uri });
+    render(<Checkout clientSecret={CLIENT_SECRET} expectedAddress={ADDRESS} apiBase={API_BASE} />);
+    await screen.findByText(/This payment address could not be verified. Do not send funds/);
+    expect(screen.queryAllByRole("tab")).toHaveLength(0);
+    expect(screen.queryByLabelText(/^Payment request for/)).toBeNull();
+  });
+
   it("defaults to QR without a browser wallet and keeps the wallet tab available", async () => {
     const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
     await renderCheckout();
