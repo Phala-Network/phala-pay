@@ -7,6 +7,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import type { StatusTone } from "@/components/ui/status-badge";
 import { cn } from "@/lib/utils";
 import { ApiError } from "./api.js";
+import { reloadOnce } from "./reload-once.js";
 
 /** An inline text link, in the page's text colour. */
 export const LINK = "font-medium underline decoration-foreground/30 underline-offset-4 transition-colors hover:decoration-foreground";
@@ -26,15 +27,18 @@ export const TABLE =
 
 /**
  * The visitor's wallet helpers (./testTokens), loaded on first use: they carry the chain and wallet
- * libraries, which the page's first paint does not need.
+ * libraries, which the page's first paint does not need. A failure leaves the page, and any payment on
+ * it, as it is; some browsers remember a failed import, so only a reload is sure to load it.
  */
 export function wallet() {
-  return import("./testTokens.js");
+  return import("./testTokens.js").catch((cause: unknown) => {
+    throw new Error("The wallet code could not load. Try again, or reload the page.", { cause });
+  });
 }
 
 /** The SDK's components, loaded when a payment starts: they carry the chain and wallet libraries. */
 export function loadSdk() {
-  return import("./sdk.js");
+  return reloadOnce(import("./sdk.js"));
 }
 
 /**

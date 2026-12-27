@@ -622,6 +622,79 @@ test("a cold phone visit defers the demo until navigation and trust until its ta
   await expect(chip).toHaveAccessibleName("Attestation verified");
 });
 
+test("a built asset is cached for a year, a missing one is revalidated", async ({ page }) => {
+  const [asset] = (await (await page.request.get(env("SITE_URL"))).text()).match(/\/assets\/[^"]+\.js/) ?? [];
+  expect(asset).toBeDefined();
+  const built = await page.request.get(new URL(asset ?? "", env("SITE_URL")).href);
+  expect(built.status()).toBe(200);
+  expect(built.headers()["cache-control"]).toBe("public, max-age=31536000, immutable");
+  const missing = await page.request.get(new URL("/assets/missing-00000000.js", env("SITE_URL")).href);
+  expect(missing.status()).toBe(404);
+  expect(missing.headers()["cache-control"]).toBe("public, max-age=0, must-revalidate");
+});
+
+for (const chunk of ["Demo", "sdk"]) {
+  test(`a missing ${chunk} chunk reloads the page once: it recovers, or says so without a loop`, async ({ page }) => {
+    // Documents requested: the test's own navigation, then the page's reload of itself.
+    let documents = 0;
+    page.on("request", (request) => { if (request.isNavigationRequest()) documents += 1; });
+    let missing = 1;
+    let requests = 0;
+    await page.route(`**/assets/${chunk}-*.js`, async (route) => {
+      requests += 1;
+      if (requests > missing) await route.continue();
+      else await route.fulfill({ status: 404, contentType: "text/html", body: "" });
+    });
+    const demo = new URL("#demo", env("SITE_URL")).href;
+    // Missing once, as while a deployment spreads: the page reloads itself, and the demo works.
+    await page.goto(demo);
+    await expect.poll(() => documents).toBe(2);
+    await expect(page.getByTestId("balance")).toHaveText("$0.00");
+    await expect(page.getByRole("button", { name: PAY })).toBeVisible();
+    expect(requests).toBe(2);
+    // Missing for good, for a new visitor: one reload, then the message stays.
+    await page.evaluate(() => { sessionStorage.clear(); });
+    await page.goto("about:blank");
+    [missing, requests, documents] = [Infinity, 0, 0];
+    await page.goto(demo);
+    await expect.poll(() => documents).toBe(2);
+    await expect(page.getByRole("alert").filter({ hasText: "The demo could not load" })).toBeVisible();
+    await page.waitForTimeout(1_000);
+    expect({ documents, requests }).toEqual({ documents: 2, requests: 2 });
+  });
+}
+
+test("a missing wallet chunk keeps the deposit address on the page, and sending again loads it", async ({ page }) => {
+  await installWallet(page);
+  let documents = 0;
+  page.on("request", (request) => { if (request.isNavigationRequest()) documents += 1; });
+  let requests = 0;
+  await page.route("**/assets/testTokens-*.js", async (route) => {
+    requests += 1;
+    if (requests > 1) await route.continue();
+    else await route.fulfill({ status: 404, contentType: "text/html", body: "" });
+  });
+  await page.goto(new URL("#demo", env("SITE_URL")).href);
+  const product = page.getByRole("region", { name: "Customer view" });
+  await page.getByRole("tab", { name: "Deposit address" }).click();
+  await product.getByRole("button", { name: "Show my deposit address" }).click();
+  const form = product.getByRole("form", { name: "Pay to the deposit address from a browser wallet" });
+  const address = page.getByTestId("deposit-address-verified");
+  await expect(address).toContainText("Verified");
+  await form.getByRole("button", { name: "Send" }).click();
+  await expect(form).toContainText("The wallet code could not load. Try again, or reload the page.");
+  await page.waitForTimeout(1_000);
+  await expect(address).toBeVisible();
+  await expect(form).toBeVisible();
+  expect({ documents, requests }).toEqual({ documents: 1, requests: 1 });
+  // The chunk is back: this browser fetches a failed import again, so sending again works.
+  await form.getByRole("button", { name: "Send" }).click();
+  await expect(form).not.toContainText("could not load");
+  await expect.poll(() => requests).toBe(2);
+  await expect(form).toContainText(/Sent: 0x|Your wallet holds/);
+  expect(documents).toBe(1);
+});
+
 test("custom USD rejects invalid input and retries a lost quote response", async ({ page }) => {
   const attempts: { amount: number; idempotency_key: string }[] = [];
   const quotes: CreatedQuote[] = [];
@@ -1926,26 +1999,25 @@ test("sweeps from the last good data show their balances and age, without sweep 
   expect(problems).toEqual([]);
 });
 
-test("every page fits every width in either theme, with no accessibility violations", async ({ browser }) => {
-  // Each page is checked for sideways scrolling at every width, and with axe at the widths its
-  // layout changes the content: every width for the marketing pages, a desktop and a phone for the
-  // long docs, and phone, tablet and desktop layouts for the API reference.
-  test.setTimeout(900_000);
-  const all = [2560, 1920, 1440, 1280, 1024, 768, 390, 375];
-  const pages: [string, number[]][] = [
-    ["", all], ["security", all], ["compare", all], ["no-such-page/deeper", all], ["docs", all], ["docs/sdk/react", all],
-    ["docs/overview", [375, 768, 1280]], ["docs/integration", [1920, 1440, 1280, 768, 390, 375]], ["reference", [1440, 1280, 768, 375]],
-  ];
-  for (const colorScheme of ["light", "dark"] as const) {
-    const context = await browser.newContext({ colorScheme });
-    try {
-      const page = await context.newPage();
-      for (const [path, axeWidths] of pages) {
+// Each page is checked for sideways scrolling at every width, and with axe at the widths its layout
+// changes the content: every width for the marketing pages, a desktop and a phone for the long docs,
+// and phone, tablet and desktop layouts for the API reference. A test each, so CI's shards share them.
+const WIDTHS = [2560, 1920, 1440, 1280, 1024, 768, 390, 375];
+const PAGE_AXE_WIDTHS: [string, number[]][] = [
+  ["", WIDTHS], ["security", WIDTHS], ["compare", WIDTHS], ["no-such-page/deeper", WIDTHS], ["docs", WIDTHS], ["docs/sdk/react", WIDTHS],
+  ["docs/overview", [375, 768, 1280]], ["docs/integration", [1920, 1440, 1280, 768, 390, 375]], ["reference", [1440, 1280, 768, 375]],
+];
+for (const colorScheme of ["light", "dark"] as const) {
+  for (const [path, axeWidths] of PAGE_AXE_WIDTHS) {
+    test(`/${path} fits every width in the ${colorScheme} theme, with no accessibility violations`, async ({ browser }) => {
+      const context = await browser.newContext({ colorScheme });
+      try {
+        const page = await context.newPage();
         const response = await page.goto(new URL(path, env("SITE_URL")).href);
         expect(response?.status(), path).toBe(path.startsWith("no-such-page") ? 404 : 200);
         await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
         if (path === "") await activateDemo(page);
-        for (const width of all) {
+        for (const width of WIDTHS) {
           await page.setViewportSize({ width, height: 900 });
           const [scrollWidth, clientWidth] = await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]);
           expect(scrollWidth, `/${path} at ${width}px, ${colorScheme}`).toBe(clientWidth);
@@ -1954,12 +2026,12 @@ test("every page fits every width in either theme, with no accessibility violati
           const issues = violations.map((violation) => `${violation.id}: ${violation.nodes.map((node) => node.target.join(" ")).join(", ")}`);
           expect(issues, `/${path} at ${width}px, ${colorScheme}`).toEqual([]);
         }
+      } finally {
+        await context.close();
       }
-    } finally {
-      await context.close();
-    }
+    });
   }
-});
+}
 
 /**
  * Nothing in the demo is cut off sideways: no tab panel, and nothing that hides its overflow,

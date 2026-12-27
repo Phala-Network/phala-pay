@@ -7,6 +7,7 @@ import { DemoIsland } from "./DemoIsland.js";
 import { ISLAND_PREFIXES } from "./islands.js";
 import { CodeTabs } from "./home/CodeTabs.js";
 import { DeployCommand } from "./home/Closing.js";
+import { reloadOnce } from "./reload-once.js";
 import { playScenes } from "./vignettes/play.js";
 import "./index.css";
 
@@ -28,7 +29,7 @@ if (demo !== null) {
     if (intent.signal.aborted) return;
     intent.abort();
     observer.disconnect();
-    const Demo = lazy(() => import("./Demo.js"));
+    const Demo = lazy(() => reloadOnce(import("./Demo.js")));
     hydrateRoot(demo, <StrictMode><DemoIsland demo={Demo} /></StrictMode>, { identifierPrefix: ISLAND_PREFIXES.demo });
   };
   const onHash = () => {
