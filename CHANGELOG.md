@@ -14,12 +14,6 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
 
 ## [Unreleased]
 
-### Changed
-
-- PostgreSQL's WAL archiving sets WAL-G's `WALG_PREVENT_WAL_OVERWRITE`: pushing an archived segment
-  again succeeds without writing it, and different content under an archived name fails. The backup
-  prefix can therefore be protected with an object lock.
-
 ## [0.16.0] - 2026-12-26
 
 ### Upgrading from v0.15.0

@@ -277,18 +277,6 @@ test -z "$(aws s3 ls s3://phala-pay-production/production-okms1/ --recursive --e
 unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY
 ```
 
-**Bucket lock.** Add an R2 [bucket lock rule](https://developers.cloudflare.com/r2/buckets/bucket-locks/)
-on the prefix `production-okms1/` with an **Age of 6 days**, so that nobody, whatever token they hold,
-can delete or overwrite a backup object younger than that. Apply it only while the running release's
-rendered compose sets `WALG_PREVENT_WAL_OVERWRITE`: an older one uploads a WAL segment again when a
-push timed out after reaching storage, the lock refuses that, and archiving stops at that segment.
-
-Six days fits the retention: `walg-cron` keeps 7 daily full backups, so when the eighth completes it
-deletes the oldest, about 7 days old, and the WAL before the next one, 6 to 7 days old. An extra backup
-(after a restore, on a new timeline) makes it reach younger objects; the lock refuses those, and
-each following day's run tries again. The sealed read-write token can still delete objects older
-than the lock, and an administrator of the bucket can remove the rule.
-
 **Checks:** the bucket exists and the prefix lists nothing. PostgreSQL initializes only on an empty
 prefix ([RESTORE.md](../RESTORE.md#bootstrap-from-backup)). Neither token can reach staging's
 `crypto-topup-test` bucket. §5 exports the read-only token again for the backup and restore
