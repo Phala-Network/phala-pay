@@ -1313,6 +1313,7 @@ compatibility errors. Use a forward repair release if there is no safe recovery 
 Retain all application data for seven years, including append-only tables and undelivered events.
 Fund storage growth; no age-based deletion job is introduced. Seven retained full backups is a
 recovery rotation, not a seven-year data purge policy.
+A [bucket lock](runbooks/production-launch.md#14-r2-bucket-and-tokens) can protect the younger ones.
 
 The read-only `capacity` probe samples the filesystems containing `pgdata` and `observability`
 every 30 seconds. `/metrics` exposes `topup_disk_used_ratio{volume="pgdata|observability"}`,

@@ -14,6 +14,12 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
 
 ## [Unreleased]
 
+### Changed
+
+- PostgreSQL's WAL archiving sets WAL-G's `WALG_PREVENT_WAL_OVERWRITE`: pushing an archived segment
+  again succeeds without writing it, and different content under an archived name fails. The backup
+  prefix can therefore be protected with an object lock.
+
 ### Removed
 
 - The `20261228000000` migration drops the unused table `reconciliation_deposit_cursors`. The

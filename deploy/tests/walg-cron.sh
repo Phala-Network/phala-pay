@@ -108,6 +108,34 @@ fi
 [ ! -s /tmp/wal-g.call ] && [ ! -e "$marker" ]
 CASES
 
+# With compose.yaml's setting, the real WAL-G never writes an archived WAL name again: the bucket may
+# refuse overwrites. Encryption is randomized, so an unchanged object proves nothing was uploaded.
+prevent=$(sed -n 's/^ *\(WALG_PREVENT_WAL_OVERWRITE\): "\(.*\)"$/\1=\2/p' "$root/deploy/compose.yaml")
+docker run --rm -i --entrypoint sh -e "$prevent" -e WALG_FILE_PREFIX=/tmp/store \
+    -e WALG_LIBSODIUM_KEY_TRANSFORM=hex -e AWS_ACCESS_KEY_ID=test \
+    -e WALG_LIBSODIUM_KEY=0000000000000000000000000000000000000000000000000000000000000001 \
+    "$image" -s <<'CASES'
+set -eu
+mkdir -p /tmp/store /tmp/pg_wal/archive_status
+segment=/tmp/pg_wal/000000010000000000000001
+head -c 16777216 /dev/urandom >"$segment"
+walg-cron wal-push "$segment"
+object=$(find /tmp/store -type f)
+stored=$(sha256sum "$object")
+walg-cron wal-push "$segment"
+[ "$(sha256sum "$(find /tmp/store -type f)")" = "$stored" ] || {
+    echo "a repeated WAL push wrote the archived object again" >&2
+    exit 1
+}
+head -c 16777216 /dev/urandom >"$segment"
+if walg-cron wal-push "$segment"; then
+    echo "a different segment under an archived name unexpectedly succeeded" >&2
+    exit 1
+fi
+[ "$(sha256sum "$(find /tmp/store -type f)")" = "$stored" ]
+CASES
+echo 'an archived WAL segment is never overwritten'
+
 # walg-timeline-backup: a base backup is taken at start only when none is on the current timeline.
 mkdir -p "$tmp/timeline-bin"
 cat >"$tmp/timeline-bin/psql" <<'FAKE'

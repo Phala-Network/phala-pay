@@ -517,6 +517,10 @@ attempts ≤10. A deadline returns `124` (forced kill may return `137`);
 recovery. Only WAL-G's genuine archive-not-found `74` maps to `1`. Never treat timeout as an
 absent segment. Bootstrap refuses to initialize after a listing timeout.
 
+Archived WAL names are never written twice (`WALG_PREVENT_WAL_OVERWRITE`): repeating a push that already
+reached storage succeeds after comparing the contents, and different contents fail. This lets the
+backup prefix carry a [bucket lock](runbooks/production-launch.md#14-r2-bucket-and-tokens).
+
 The first base backup on the current timeline retries indefinitely with backoff from five seconds
 to five minutes. A daily backup failure preserves its old age and does not terminate the scheduler.
 Backup health requires an existing current-timeline base backup no older than 48 hours, segment
