@@ -1533,6 +1533,45 @@ async fn one_accounts_stalled_endpoints_do_not_delay_another_account() -> Result
     context.cleanup().await
 }
 
+/// An account with more endpoints due than one pass considers does not hide another account.
+#[tokio::test]
+async fn an_accounts_many_due_endpoints_do_not_hide_another_account() -> Result<()> {
+    let Some(context) = TestDatabase::create().await? else {
+        return Ok(());
+    };
+    let pool = &context.app_pool;
+    let signer = Arc::new(TestSigner::fixed());
+    let (crowded, waiting) = (Uuid::new_v4(), Uuid::new_v4());
+    let event = Uuid::new_v4();
+    let account_id = seed_event(pool, crowded, "http://127.0.0.1:9/", event).await?;
+    // Notices of deleted endpoints, all due before the other account's delivery.
+    sqlx::query(
+        "WITH endpoint AS (INSERT INTO webhook_endpoints (id, account_id, livemode, url) \
+         SELECT gen_random_uuid(), $1, true, 'http://127.0.0.1:9/' FROM generate_series(1, 1100) \
+         RETURNING id, url) \
+         INSERT INTO webhook_deliveries (event_id, endpoint_id, next_attempt_at, url) \
+         SELECT $2, id, now() - interval '1 hour', url FROM endpoint",
+    )
+    .bind(account_id)
+    .bind(event)
+    .execute(&context.owner_pool)
+    .await?;
+    let receiver = ReferenceReceiver::start(
+        signer.verifying_key(waiting),
+        StatusCode::OK,
+        StdDuration::ZERO,
+    )
+    .await?;
+    seed_event(pool, waiting, &receiver.url, Uuid::new_v4()).await?;
+    configured_worker(pool, signer, test_config())?
+        .run_once()
+        .await?;
+    ensure!(receiver.count().await == 1);
+
+    receiver.stop().await;
+    context.cleanup().await
+}
+
 /// A test event that no receiver acknowledges stops after its last attempt without touching the
 /// endpoint, while a security notice at the same count is still retried.
 #[tokio::test]

@@ -379,7 +379,13 @@ where
                    OR delivery.url IS NOT NULL)
               AND NOT (delivery.endpoint_id = ANY($3))
             GROUP BY delivery.endpoint_id, endpoint.account_id
-            ORDER BY min(delivery.next_attempt_at), delivery.endpoint_id
+            -- Every account's first endpoint, then every second one, so that no account fills
+            -- the page however many endpoints it has due.
+            ORDER BY row_number() OVER (
+                         PARTITION BY endpoint.account_id
+                         ORDER BY min(delivery.next_attempt_at), delivery.endpoint_id
+                     ),
+                     min(delivery.next_attempt_at), delivery.endpoint_id
             LIMIT $2
             "#,
         )
