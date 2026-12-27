@@ -1,6 +1,7 @@
 # Phala's instance
 
-Phala's instance serves its own products, RedPill and Phala Cloud, with no third-party merchants. Its
+Phala's instance serves its own products, with no third-party merchants: RedPill is live; Phala
+Cloud is integrated but has not taken a live payment yet. Its
 `staging` Environment (`https://pay-api-staging.phala.com`, on Sepolia and Base Sepolia) also runs
 a reference product whose API serves the live demo on Phala's website,
 [pay.phala.com](https://pay.phala.com/). This page records that setup and Phala's own policies.

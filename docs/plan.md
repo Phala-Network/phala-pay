@@ -1,7 +1,8 @@
 # Post-launch status
 
 Phala's production instance has been live since October 23, 2026 PDT and runs v0.15.0 on Base
-onchain KMS for RedPill and Phala Cloud. The instance takes no third-party merchants.
+onchain KMS for RedPill. Phala Cloud is integrated but has not taken a live payment yet; the
+instance takes no third-party merchants.
 [Phala's instance](../deploy/phala.md#production) is the source for the current routes, RPC
 providers, pilot caps, and [launch evidence](../deploy/phala.md#launch-evidence). The deterministic
 factory is [deployed and verified on Ethereum and Base](../deploy/CONTRACTS.md#mainnet), and
@@ -26,7 +27,10 @@ screening uses verified OFAC SDN snapshots with audited operator supplements.
   [admin alerts API](../deploy/runbooks/README.md#manage-alerts) and retain backup/restore evidence.
   Alert delivery is outside the service's ownership; operators manage generated alerts via that API.
 
-## Follow-ups
+## Phala Cloud and follow-ups
+
+Phala Cloud has its integration code, account and webhook endpoint. Its treasury proofs, payment
+settings, pinned webhook keys and live acceptance, with its first live payment, remain gates.
 
 The production PHA route uses on-chain TWAP and an explicitly opted-in PermissionRequired Kraken
 check; its live acceptance remains pending.
