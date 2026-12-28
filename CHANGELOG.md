@@ -14,6 +14,8 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
 
 ## [Unreleased]
 
+## [0.17.1] - 2026-12-28
+
 ### Fixed
 
 - `GET /v1/forwarders?sweepable=` no longer lists a forwarder holding a deposit that is not screened
@@ -3306,7 +3308,8 @@ happens only from two-provider finalized data.
   events were held for up to an hour at a time. A notice's outcome now neither cools nor clears
   the endpoint.
 
-[unreleased]: https://github.com/Phala-Network/phala-pay/compare/v0.17.0...HEAD
+[unreleased]: https://github.com/Phala-Network/phala-pay/compare/v0.17.1...HEAD
+[0.17.1]: https://github.com/Phala-Network/phala-pay/compare/v0.17.0...v0.17.1
 [0.17.0]: https://github.com/Phala-Network/phala-pay/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/Phala-Network/phala-pay/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/Phala-Network/phala-pay/releases/tag/v0.15.0
