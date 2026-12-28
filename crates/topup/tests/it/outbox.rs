@@ -1634,6 +1634,59 @@ async fn a_dead_endpoint_is_probed_one_delivery_at_a_time() -> Result<()> {
     .await
 }
 
+/// A test event is sent at once to an endpoint that is cooling down, so the merchant sees that a
+/// repaired receiver works, and its success releases the backlog.
+#[tokio::test]
+async fn a_test_event_ends_a_repaired_endpoints_cooldown() -> Result<()> {
+    support::with_database(async |context| {
+        let pool = &context.app_pool;
+        let signer = Arc::new(TestSigner::fixed());
+        let account = Uuid::new_v4();
+        // The first claim's four deliveries fail and ask for ten minutes; then it is repaired.
+        let mut plans = vec![ResponsePlan::retry_after(StatusCode::SERVICE_UNAVAILABLE, "600"); 4];
+        plans.push(ResponsePlan::ok());
+        let receiver =
+            ReferenceReceiver::start_with_plans(signer.verifying_key(account), plans).await?;
+        let account_id = seed_account(pool, account, &receiver.url).await?;
+        let endpoint = endpoint_id(pool, &receiver.url).await?;
+        for _ in 0..6 {
+            seed_account_event(pool, account_id, Uuid::new_v4()).await?;
+        }
+        let delivery = configured_worker(pool, signer, test_config())?;
+        let shutdown = tokio_util::sync::CancellationToken::new();
+        let running = {
+            let shutdown = shutdown.clone();
+            tokio::spawn(async move { delivery.run(shutdown).await })
+        };
+        wait_until_count(&receiver, 4, StdDuration::from_secs(15)).await?;
+        sleep(StdDuration::from_secs(1)).await;
+        ensure!(receiver.count().await == 4, "the cooldown held nothing");
+
+        let mut connection = pool.acquire().await?;
+        topup::webhook_endpoints::send_test(
+            &mut connection,
+            topup::tenancy::Scope::new(account_id, true),
+            endpoint,
+            &merchant_actor(),
+        )
+        .await?;
+        drop(connection);
+        wait_until_count(&receiver, 7, StdDuration::from_secs(15)).await?;
+        shutdown.cancel();
+        running.await?;
+        ensure!(
+            types(&receiver).await[4..]
+                == [
+                    "webhook_endpoint.test",
+                    "deposit.credited",
+                    "deposit.credited"
+                ]
+        );
+        Ok(())
+    })
+    .await
+}
+
 /// `410 Gone` disables the endpoint at once.
 #[tokio::test]
 async fn gone_disables_the_endpoint_at_once() -> Result<()> {

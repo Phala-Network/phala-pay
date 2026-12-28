@@ -644,7 +644,7 @@ async fn addresses_paid_over_a_treasury_change_lost_in_the_restore_are_reissued_
                 .into_iter()
                 .find(|scan| scan.address == early)
                 .context("the superseded network is scanned")?;
-            ensure!(watched.backfill_start() == 100);
+            ensure!(watched.created_block == 100 && watched.backfilled_through.is_none());
             // By its version alone, an address gets a network over every treasury in force since
             // the restore point: over A superseded, over B current.
             let mut by_version = address_request.clone();

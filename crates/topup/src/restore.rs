@@ -155,7 +155,7 @@ pub async fn check(
         .await
         .map_err(|error| format!("post-restore reconciliation failed: {}", error.code()))?;
     let post_restore_reconciliation = PostRestoreReconciliation {
-        status: if round.incomplete || !round.failed_checks.is_empty() {
+        status: if !round.failed_checks.is_empty() {
             "incomplete"
         } else {
             "complete"
@@ -178,19 +178,6 @@ pub async fn check(
             .failed_checks
             .iter()
             .map(|check| format!("critical post-restore check failed: {}", check.code())),
-    );
-    failures.extend(
-        post_restore_reconciliation
-            .findings
-            .iter()
-            .filter(|finding| finding.incomplete)
-            .map(|finding| {
-                let subject = finding
-                    .subjects
-                    .get("deposit_id")
-                    .map_or("unknown", String::as_str);
-                format!("post-restore reconciliation is incomplete for deposit {subject}")
-            }),
     );
     let status = if failures.is_empty() {
         "ok"

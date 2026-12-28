@@ -24,7 +24,7 @@ pub(crate) async fn persist_finding(
         r#"
         INSERT INTO reconciliation_findings
             (id, fingerprint, check_name, subjects, expected, observed, repair_applied, incomplete)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, false)
         ON CONFLICT (fingerprint) DO NOTHING
         "#,
     )
@@ -35,7 +35,6 @@ pub(crate) async fn persist_finding(
     .bind(&finding.expected)
     .bind(&finding.observed)
     .bind(finding.repair_applied)
-    .bind(finding.incomplete)
     .execute(&mut *transaction)
     .await?
     .rows_affected()

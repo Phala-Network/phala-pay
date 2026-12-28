@@ -184,11 +184,14 @@ curl -fsS -H "Authorization: Bearer $PHALA_PAY_SECRET_KEY" \
 # The official dstack verifier, pinned by digest (Docker): quote, TCB, event log, OS image.
 jq '{quote: null, attestation: .tdx_quote}' attestation.json |
   deploy/dstack-verifier.sh > verification.json
-# APP_ID and COMPOSE_HASH come from your operator, not from the response.
+# APP_ID and COMPOSE_HASH come from your operator, and the approved OS image from the verifier's own
+# pin; never from the response.
 jq -e --arg app "$APP_ID" --arg compose "$COMPOSE_HASH" \
+  --arg os "$(sed -n 's/^os_hash=//p' deploy/dstack-verifier.sh)" \
   --arg report_data "$(jq -r '.report_data' attestation.json)" '
-  .details.tcb_status == "UpToDate" and .details.app_info.app_id == $app
-  and .details.app_info.compose_hash == $compose
+  .is_valid == true and .details.tcb_status == "UpToDate"
+  and .details.app_info.os_image_hash == $os
+  and .details.app_info.app_id == $app and .details.app_info.compose_hash == $compose
   and .details.report_data == $report_data + ("0" * 64)' verification.json
 ```
 

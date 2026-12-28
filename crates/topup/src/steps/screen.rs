@@ -16,7 +16,7 @@ use serde_json::json;
 use sqlx::PgPool;
 use topup_adapters::risk::SanctionsSource;
 use topup_core::deposit::{DepositState, RejectReason, RetryError, StepOutcome};
-use topup_core::identity::{credited_event_id, event_id};
+use topup_core::identity::credited_event_id;
 use topup_core::money::AtomicAmount;
 use topup_core::route::RouteFile;
 use topup_core::screening::{Bounds, PauseScopes, SanctionsResult, screen};
@@ -25,6 +25,8 @@ use crate::db::{Deposit, EventObject, OutboxEvent};
 use crate::pause::{self, PauseScopeSources};
 use crate::pump::{Step, StepResult};
 use crate::routes::RouteSet;
+
+use super::rejected_event;
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 struct RouteKey {
@@ -311,20 +313,6 @@ fn screening_evidence(
     })
 }
 
-fn rejected_event(deposit: &Deposit) -> OutboxEvent {
-    OutboxEvent {
-        id: event_id("deposit.rejected", deposit.id),
-        event_type: "deposit.rejected".to_owned(),
-        account_id: deposit.account_id,
-        livemode: deposit.livemode,
-        object: EventObject::Deposit(deposit.id),
-        next_attempt_at: Utc::now(),
-        actor: crate::db::SYSTEM_ACTOR.to_owned(),
-        request: None,
-        signing_key_version: None,
-    }
-}
-
 fn invariant_result(error: &'static str, block_number: u64) -> StepResult {
     StepResult::new(
         StepOutcome::Retry {
@@ -467,7 +455,7 @@ mod tests {
                 assert_eq!(result.events[0].event_type, "deposit.rejected");
                 assert_eq!(
                     result.events[0].id,
-                    event_id("deposit.rejected", deposit.id)
+                    topup_core::identity::event_id("deposit.rejected", deposit.id)
                 );
                 assert_eq!(result.events[0].account_id, deposit.account_id);
                 assert_eq!(result.events[0].livemode, deposit.livemode);

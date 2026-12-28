@@ -136,7 +136,6 @@ impl Busy {
     }
 }
 
-/// What one attempt came to.
 /// What one attempt says about its endpoint.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Reach {
@@ -146,14 +145,16 @@ enum Reach {
     /// wait its `Retry-After` asked for.
     Failed { retry_after: Option<Duration> },
     /// Nothing about the endpoint as it is: the service failed before sending it, or it was a
-    /// notice to the endpoint's former URL.
+    /// notice other than an acknowledged test event.
     Unknown,
 }
 
 /// A failing endpoint's cooldown: while it runs the endpoint is not claimed, and after it the
 /// endpoint gets one probe delivery at a time until one succeeds. The cooldown is the delivery
 /// backoff over the endpoint's consecutive failures (full jitter, ceiling 30 s doubling to 1 h),
-/// so a dead endpoint costs about one attempt per hour, however many deliveries it has queued.
+/// so a dead endpoint costs about one attempt per hour, however many deliveries it has queued. An
+/// endpoint's own notices get their first attempt despite it, so that a test event shows a repaired
+/// receiver works; its success ends the cooldown.
 #[derive(Clone, Copy, Debug)]
 struct Cooldown {
     failures: u32,
@@ -358,7 +359,7 @@ where
     /// Reserves up to `free` due deliveries, sharing the slots out ([`share_slots`]) across
     /// endpoints in order of their oldest due delivery, each endpoint up to `endpoint_concurrency`
     /// including its deliveries already in flight (`busy`), a `probing` endpoint up to one, and a
-    /// `cooling` endpoint none.
+    /// `cooling` endpoint only an unattempted notice of its own.
     async fn claim(
         &self,
         busy: Busy,
@@ -377,7 +378,8 @@ where
               AND endpoint.livemode = $1
               AND ((endpoint.status = 'enabled' AND endpoint.deleted_at IS NULL)
                    OR delivery.url IS NOT NULL)
-              AND NOT (delivery.endpoint_id = ANY($3))
+              AND (NOT (delivery.endpoint_id = ANY($3))
+                   OR (delivery.url IS NOT NULL AND delivery.attempts = 0))
             GROUP BY delivery.endpoint_id, endpoint.account_id
             -- Every account's first endpoint, then every second one, so that no account fills
             -- the page however many endpoints it has due.
@@ -490,7 +492,7 @@ where
         );
         let result = async {
             let outcome = self.send(&event).await?;
-            let reach = reach(event.notice, &outcome);
+            let reach = reach(event.notice, &event.event_type, &outcome);
             self.record(&event, outcome).await.map(|()| reach)
         }
         .instrument(span)
@@ -930,9 +932,11 @@ fn request_error_code(error: &reqwest::Error) -> &'static str {
 /// What an attempt says about its endpoint, which the worker's cooldowns track. A notice goes to
 /// the URL the endpoint had before a change: whatever it meets there says nothing about the
 /// endpoint as it is, so it neither cools the endpoint nor clears it. Otherwise a former URL that
-/// was taken down would hold the endpoint to probes that always pick the failing notice first.
-fn reach(notice: bool, outcome: &Outcome) -> Reach {
+/// was taken down would hold the endpoint to probes that always pick the failing notice first. An
+/// acknowledged test event is the exception: the merchant sent it to show that the endpoint works.
+fn reach(notice: bool, event_type: &str, outcome: &Outcome) -> Reach {
     match outcome {
+        Outcome::Delivered(_) if event_type == webhook_endpoints::TEST_EVENT => Reach::Reached,
         _ if notice => Reach::Unknown,
         Outcome::Delivered(_) => Reach::Reached,
         Outcome::Failed {
@@ -1097,7 +1101,7 @@ mod tests {
     }
 
     #[test]
-    fn a_notice_neither_cools_nor_clears_its_endpoint() {
+    fn only_an_acknowledged_test_among_notices_clears_its_endpoint() {
         let failed = |endpoint_fault| Outcome::Failed {
             status: Some(404),
             body: None,
@@ -1106,19 +1110,35 @@ mod tests {
             retry_after: None,
         };
         assert_eq!(
-            reach(false, &Outcome::Delivered(Value::Null)),
+            reach(false, "deposit.credited", &Outcome::Delivered(Value::Null)),
             Reach::Reached
         );
         assert_eq!(
-            reach(false, &failed(true)),
+            reach(false, "deposit.credited", &failed(true)),
             Reach::Failed { retry_after: None }
         );
-        assert_eq!(reach(false, &failed(false)), Reach::Unknown);
         assert_eq!(
-            reach(true, &Outcome::Delivered(Value::Null)),
+            reach(false, "deposit.credited", &failed(false)),
             Reach::Unknown
         );
-        assert_eq!(reach(true, &failed(true)), Reach::Unknown);
+        assert_eq!(
+            reach(
+                true,
+                "webhook_endpoint.updated",
+                &Outcome::Delivered(Value::Null)
+            ),
+            Reach::Unknown
+        );
+        assert_eq!(
+            reach(true, "webhook_endpoint.updated", &failed(true)),
+            Reach::Unknown
+        );
+        let test = webhook_endpoints::TEST_EVENT;
+        assert_eq!(
+            reach(true, test, &Outcome::Delivered(Value::Null)),
+            Reach::Reached
+        );
+        assert_eq!(reach(true, test, &failed(true)), Reach::Unknown);
     }
 
     #[test]

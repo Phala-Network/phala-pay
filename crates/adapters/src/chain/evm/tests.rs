@@ -1229,9 +1229,9 @@ fn assert_redacted(error: &ChainError, client: &EvmClient) {
     }
 }
 
-async fn finalized_block_error(status: u16, error: &'static str) -> ChainError {
+async fn receipt_error(status: u16, error: &'static str) -> ChainError {
     let (client, server) = mock_node(status, error).await;
-    let result = client.finalized_block().await;
+    let result = client.receipt(B256::ZERO).await;
     server.abort();
     let error = result.expect_err("node rejects the request");
     assert_redacted(&error, &client);
@@ -1240,11 +1240,11 @@ async fn finalized_block_error(status: u16, error: &'static str) -> ChainError {
 
 #[tokio::test]
 async fn node_rejection_reason_reaches_the_operator_without_the_url() {
-    let error = finalized_block_error(200, r#"{"code":-32000,"message":"header not found"}"#).await;
+    let error = receipt_error(200, r#"{"code":-32000,"message":"header not found"}"#).await;
     let display = error.to_string();
     assert!(
         display.contains(
-            "finalized block failed for provider `provider-a` \
+            "transaction receipt failed for provider `provider-a` \
              (JSON-RPC error -32000: header not found)"
         ),
         "{display}"
@@ -1255,12 +1255,11 @@ async fn node_rejection_reason_reaches_the_operator_without_the_url() {
 // an HTTP error, so the classification must rest on the payload alone.
 #[tokio::test]
 async fn http_errors_with_a_json_rpc_body_keep_their_rate_limit_class() {
-    let error = finalized_block_error(502, r#"{"code":-32603,"message":"upstream failed"}"#).await;
+    let error = receipt_error(502, r#"{"code":-32603,"message":"upstream failed"}"#).await;
     assert!(matches!(error, ChainError::Transport(_)), "{error:?}");
     assert!(!error.is_rate_limited(), "{error:?}");
 
-    let error =
-        finalized_block_error(429, r#"{"code":-32005,"message":"request rate exceeded"}"#).await;
+    let error = receipt_error(429, r#"{"code":-32005,"message":"request rate exceeded"}"#).await;
     assert!(matches!(error, ChainError::Transport(_)), "{error:?}");
     // Alloy returns its bounded exhaustion error after the single retry layer stops.
     // Exact retries and HTTP classification are exercised by endpoint::tests.

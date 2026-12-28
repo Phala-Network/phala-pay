@@ -62,3 +62,33 @@ callback do not notify or restart polling. This callback is for your UI; fulfil 
 ```
 
 See the [component guide](../js/README.md#a-customers-deposit-address) for the other props.
+
+## Chain and token icons
+
+`PaymentElement`, `Checkout`, `DepositAddress`, and `PaymentOptionPicker` include compact inline icons for Ethereum, Base, USDC, USDT,
+PHA, and ETH. Testnets reuse their mainnet family artwork. Unknown chains
+and assets show a neutral first-letter monogram. Symbols are case-insensitive.
+
+```tsx
+import { NetworkIcon, AssetIcon } from "@phala/pay-react";
+
+<NetworkIcon chainId={8453} size={16} />; // decorative beside visible "Base" text
+<AssetIcon asset="usdc" size={20} decorative={false} />; // accessible when used alone
+```
+
+Import `@phala/pay-react/styles.css` for alignment. The default
+size is 18px. Icons use SVG width/height attributes and React elements, so they need no inline
+styles, including with `style-src 'self'`. Each logo is a PNG embedded as a `data:` URI in an SVG
+`<image>`, so the page requests nothing for it; allow it with `img-src data:` in your CSP.
+
+Framework-free hosts can call `networkIcon(chainId)` or `assetIcon(symbol)` from `@phala/pay`
+for decorative SVG markup. Keep the
+name visible alongside it; when used alone, supply an accessible label on the host wrapper. Some
+logos are square images; `NetworkIcon` and `AssetIcon` draw every logo round, as CoinMarketCap
+does, and so does `border-radius: 50%` on your wrapper's `svg`.
+
+The logos are CoinMarketCap's 64px images: each token's own, and for a network the asset
+CoinMarketCap shows for it (Ethereum's is ETH's). They are vendored, not fetched at runtime, and
+are trademarks of their owners (`THIRD_PARTY_NOTICES`). Regenerate the core and React modules with
+`npx -y pnpm@12.6.0 run icons:generate` in `sdk/js`; the script downloads each image, rejects one
+whose SHA-256 differs from its pin, and checks that it is a 64x64 PNG.

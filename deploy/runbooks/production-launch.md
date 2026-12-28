@@ -735,8 +735,10 @@ pin_live_webhook_keys() {
   report_data="$(jq -er '.report_data' "${prefix}-public-attestation.json")" || return 1
   jq -e --arg app "$ATTESTED_APP_ID" --arg compose "$COMPOSE_HASH" \
     --arg report_data "$report_data" \
-    '.details.tcb_status == "UpToDate" and .details.app_info.app_id == $app
-     and .details.app_info.compose_hash == $compose
+    --arg os "$(sed -n 's/^os_hash=//p' "$KIT_DIR/deploy/dstack-verifier.sh")" \
+    '.is_valid == true and .details.tcb_status == "UpToDate"
+     and .details.app_info.os_image_hash == $os
+     and .details.app_info.app_id == $app and .details.app_info.compose_hash == $compose
      and .details.report_data == $report_data + ("0" * 64)' \
     "${prefix}-public-verification.json" || return 1
   NONCE="$nonce" ACCOUNT_ID="$account_id" ATTESTATION_FILE="${prefix}-public-attestation.json" \
@@ -1079,8 +1081,10 @@ restore_drill() {
     | "$KIT_DIR/deploy/dstack-verifier.sh" > restore-public-verification.json || return 1
   jq -e --arg app "$ATTESTED_APP_ID" --arg compose "$RESTORE_COMPOSE_HASH" \
     --arg report_data "$RESTORE_PUBLIC_REPORT_DATA" \
-    '.details.tcb_status == "UpToDate" and .details.app_info.app_id == $app
-     and .details.app_info.compose_hash == $compose
+    --arg os "$(sed -n 's/^os_hash=//p' "$KIT_DIR/deploy/dstack-verifier.sh")" \
+    '.is_valid == true and .details.tcb_status == "UpToDate"
+     and .details.app_info.os_image_hash == $os
+     and .details.app_info.app_id == $app and .details.app_info.compose_hash == $compose
      and .details.report_data == $report_data + ("0" * 64)' \
     restore-public-verification.json || return 1
   NONCE="$NONCE" ACCOUNT_ID="$SMOKE_ACCOUNT_ID" ATTESTATION_FILE=restore-public-attestation.json \

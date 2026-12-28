@@ -344,13 +344,6 @@ async fn restore_check_rejects_failed_rpc_with_current_schema_and_fresh_heartbea
         ensure!(
             report.post_restore_reconciliation.failed_checks == vec![CheckName::CustodyBalance]
         );
-        ensure!(
-            !report
-                .post_restore_reconciliation
-                .findings
-                .iter()
-                .any(|finding| finding.incomplete)
-        );
         restore_pool.close().await;
         Ok(())
     })

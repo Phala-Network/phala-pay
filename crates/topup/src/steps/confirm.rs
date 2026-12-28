@@ -27,10 +27,7 @@ use topup_core::valuation::{
 };
 use uuid::Uuid;
 
-use crate::db::{
-    CanonicalEvidence, Deposit, EventObject, LockConsumption, OutboxEvent, StoredValuation,
-    TransitionEffects,
-};
+use crate::db::{CanonicalEvidence, Deposit, LockConsumption, StoredValuation, TransitionEffects};
 use crate::locks::pricing::{
     PricingRuntime, PricingRuntimes, ValidatedQuote, valuation_error_code,
 };
@@ -38,6 +35,8 @@ use crate::payment_config::{Binding, Resolution, Terms, required_confirmations};
 use crate::pump::{Step, StepResult};
 use crate::restore_mode::{DeliveredTransfer, ImportedCredit};
 use crate::routes::RouteSet;
+
+use super::rejected_event;
 
 #[async_trait]
 trait ConfirmationReader: Send + Sync {
@@ -1705,20 +1704,6 @@ fn rejected_result(
         evidence,
         events: vec![rejected_event(deposit)],
         effects,
-    }
-}
-
-fn rejected_event(deposit: &Deposit) -> OutboxEvent {
-    OutboxEvent {
-        id: event_id("deposit.rejected", deposit.id),
-        event_type: "deposit.rejected".to_owned(),
-        account_id: deposit.account_id,
-        livemode: deposit.livemode,
-        object: EventObject::Deposit(deposit.id),
-        next_attempt_at: Utc::now(),
-        actor: crate::db::SYSTEM_ACTOR.to_owned(),
-        request: None,
-        signing_key_version: None,
     }
 }
 

@@ -33,8 +33,9 @@ const SWEEPABLE_SCREENING_CONCURRENCY: usize = 4;
 
 /// Starts a query with `held`: per forwarder of the scope and token, every deposit not reversed
 /// plus finalized ignored amounts and what the address held when it was issued, minus the sweeps
-/// since (`unswept`), the final part (`final_unswept`), and whether it holds a deposit rejected as
-/// sanctioned. An address's `created_block` never changes once it is issued.
+/// since (`unswept`), the final part (`final_unswept`), and whether a deposit bars it from being
+/// swept (`barred`): one a sanctions list names, or one not screened yet, since a flush moves the
+/// whole balance. An address's `created_block` never changes once it is issued.
 fn with_held(scope: Scope) -> QueryBuilder<Postgres> {
     let mut builder = QueryBuilder::new(
         "WITH incoming AS ( \
@@ -42,8 +43,9 @@ fn with_held(scope: Scope) -> QueryBuilder<Postgres> {
                     SUM(deposit.amount_atomic) AS total, \
                     COALESCE(SUM(deposit.amount_atomic) \
                         FILTER (WHERE deposit.final_at IS NOT NULL), 0) AS final_total, \
-                    bool_or((deposit.state = 'rejected' AND deposit.reason = 'sanctioned') \
-                            OR deposit.sanctions_hit_at IS NOT NULL) AS sanctioned \
+                    bool_or(deposit.state IN ('detected', 'confirmed') \
+                            OR (deposit.state = 'rejected' AND deposit.reason = 'sanctioned') \
+                            OR deposit.sanctions_hit_at IS NOT NULL) AS barred \
              FROM deposits AS deposit \
              WHERE deposit.state <> 'reversed' AND deposit.account_id = ",
     );
@@ -69,7 +71,7 @@ fn with_held(scope: Scope) -> QueryBuilder<Postgres> {
             " GROUP BY other.address_id, other.token \
              ), deposited AS ( \
                  SELECT address_id, token, SUM(total) AS total, SUM(final_total) AS final_total, \
-                        bool_or(sanctioned) AS sanctioned \
+                        bool_or(barred) AS barred \
                  FROM incoming GROUP BY address_id, token \
              ), swept AS ( \
                  SELECT flushed.address_id, flushed.token, SUM(flushed.amount_atomic) AS total \
@@ -83,7 +85,7 @@ fn with_held(scope: Scope) -> QueryBuilder<Postgres> {
         .push(
             " GROUP BY flushed.address_id, flushed.token \
              ), held AS ( \
-                 SELECT deposited.address_id, deposited.token, deposited.sanctioned, \
+                 SELECT deposited.address_id, deposited.token, deposited.barred, \
                         GREATEST(deposited.total - COALESCE(swept.total, 0), 0) AS unswept, \
                         GREATEST(deposited.final_total - COALESCE(swept.total, 0), 0) \
                             AS final_unswept \
@@ -364,7 +366,7 @@ pub(crate) async fn list_forwarders(
         builder
             .push(
                 "JOIN held ON held.address_id = address.id AND held.final_unswept > 0 \
-                 AND NOT held.sanctioned AND held.token = ",
+                 AND NOT held.barred AND held.token = ",
             )
             .push_bind(token.clone())
             .push(" AND address.treasury = ANY(")
@@ -481,7 +483,7 @@ async fn sweepable_treasuries(
         .push(
             "SELECT DISTINCT address.chain_id, address.treasury \
              FROM held JOIN addresses AS address ON address.id = held.address_id \
-             WHERE held.final_unswept > 0 AND NOT held.sanctioned AND held.token = ",
+             WHERE held.final_unswept > 0 AND NOT held.barred AND held.token = ",
         )
         .push_bind(token.to_owned());
     if let Some(chain_id) = requested_chain {

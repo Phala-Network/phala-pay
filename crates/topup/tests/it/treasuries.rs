@@ -670,6 +670,49 @@ async fn crediting_pauses_per_treasury_and_resumes() -> Result<()> {
     .await
 }
 
+/// A crediting pause covers the address: proving a paused treasury again keeps it paused, and one
+/// resume lifts the pause from both.
+#[tokio::test]
+async fn proving_a_paused_treasury_again_keeps_it_paused() -> Result<()> {
+    with_database(async |database| {
+        let fixture = Fixture::new(&database.app_pool, Contracts::None).await?;
+        let paused = PrivateKeySigner::random();
+        let first = prove(&fixture.test, SEPOLIA, &paused).await?.ok()?;
+        let first_id = first["id"].as_str().context("id")?;
+        prove(&fixture.test, SEPOLIA, &PrivateKeySigner::random())
+            .await?
+            .ok()?;
+        fixture
+            .test
+            .post(&format!("/v1/treasuries/{first_id}/pause"), &Value::Null)
+            .await?
+            .ok()?;
+
+        let again = prove(&fixture.test, SEPOLIA, &paused).await?.ok()?;
+        ensure!(again["id"] != first["id"]);
+        ensure!(
+            again["crediting_paused_by"] == json!(["merchant"]),
+            "{again}"
+        );
+        let again_id = again["id"].as_str().context("id")?;
+        fixture
+            .test
+            .post(&format!("/v1/treasuries/{again_id}/resume"), &Value::Null)
+            .await?
+            .ok()?;
+        for id in [first_id, again_id] {
+            let treasury = fixture
+                .test
+                .get(&format!("/v1/treasuries/{id}"))
+                .await?
+                .ok()?;
+            ensure!(treasury["crediting_paused"] == false, "{treasury}");
+        }
+        Ok(())
+    })
+    .await
+}
+
 #[tokio::test]
 async fn test_mode_changes_apply_at_once() -> Result<()> {
     with_database(async |database| {

@@ -393,9 +393,14 @@ pub async fn submit<'c>(
         r#"
         INSERT INTO treasuries (
             id, account_id, livemode, chain_id, address, kind, proof_message, proof_signature,
-            verified_at, effective_at, screened_at, created_by, created_at
+            verified_at, effective_at, screened_at, created_by, created_at, crediting_paused_by
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $9, $11, $9)
+        -- A pause covers the address, whichever of its treasuries it was set on.
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $9, $11, $9,
+                COALESCE((SELECT crediting_paused_by FROM treasuries
+                          WHERE account_id = $2 AND livemode = $3 AND chain_id = $4
+                            AND address = $5
+                          LIMIT 1), '{}'))
         "#,
     )
     .bind(id)

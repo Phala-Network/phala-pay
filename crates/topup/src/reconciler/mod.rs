@@ -332,7 +332,6 @@ impl Reconciler {
             }
             report.findings.extend(findings);
         }
-        report.incomplete = report.findings.iter().any(|finding| finding.incomplete);
         if report.succeeded() {
             tracing::info!(
                 findings = report.findings.len(),
@@ -572,7 +571,6 @@ impl Reconciler {
                     json!({"address": format!("{observed:#x}")}),
                     json!({"address": format!("{:#x}", stored.address)}),
                     false,
-                    false,
                 )?);
             }
         }
@@ -642,7 +640,6 @@ impl Reconciler {
                         json!({"credit_minor": "recomputed"}),
                         json!({"error": error.code()}),
                         false,
-                        false,
                     )?);
                 }
             }
@@ -683,7 +680,6 @@ impl Reconciler {
                     "route_version": route_version,
                 }),
                 false,
-                false,
             )?));
         };
         let stored = deposit.credit_minor.ok_or(ReconciliationError::Invariant(
@@ -722,7 +718,6 @@ impl Reconciler {
             deposit_subjects(),
             json!({"credit_minor": expected.to_string()}),
             json!({"credit_minor": stored.value().to_string()}),
-            false,
             false,
         )?))
     }
@@ -764,7 +759,6 @@ impl Reconciler {
                 json!({"state": "swept"}),
                 json!({"state": "credited"}),
                 true,
-                false,
             )?);
         }
         store::save_work_cursor(&self.pool, "flush", 0, if more { last } else { None }).await?;
@@ -901,7 +895,6 @@ impl Reconciler {
                     "flushed_atomic": ledger.flushed.to_string(),
                 }),
                 json!({"balance_atomic": observed.to_string()}),
-                false,
                 false,
             )?);
         }
