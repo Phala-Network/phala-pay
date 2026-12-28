@@ -1,8 +1,7 @@
 //! The operator's reconciliation after a restore from backup (`crate::restore_mode`,
 //! `deploy/RESTORE.md`): the freeze's status, re-applying the security changes made after the
 //! restore point, restoring treasury changes that applied after it, re-issuing deposit addresses
-//! and quotes given out after it, importing the events
-//! the merchant received after it, and unfreezing. Every write needs an active freeze, except
+//! given out after it, importing the events the merchant received after it, and unfreezing. Every write needs an active freeze, except
 //! discarding a delivered credit the chain contradicts, and is audited.
 
 use std::collections::btree_map::Entry;

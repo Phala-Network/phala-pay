@@ -1,5 +1,5 @@
 import { addressUrl, transactionUrl } from "@phala/pay";
-import { ChevronRight, type LucideIcon } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 import { useState, useSyncExternalStore, type ComponentProps, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Hash } from "@/components/ui/hash";
@@ -123,22 +123,6 @@ export function Subsection({
       </div>
       {children}
     </section>
-  );
-}
-
-/** Secondary detail, collapsed until opened. */
-export function Disclosure({ summary, children }: { summary: ReactNode; children: ReactNode }) {
-  return (
-    <details className="group/disclosure">
-      <summary className="flex min-h-11 w-fit cursor-pointer list-none items-center gap-1.5 rounded-sm text-sm font-medium [&::-webkit-details-marker]:hidden">
-        <ChevronRight
-          className="size-4 shrink-0 text-muted-foreground transition-transform group-open/disclosure:rotate-90 motion-reduce:transition-none"
-          aria-hidden="true"
-        />
-        {summary}
-      </summary>
-      <div className="mt-1 flex flex-col gap-2">{children}</div>
-    </details>
   );
 }
 

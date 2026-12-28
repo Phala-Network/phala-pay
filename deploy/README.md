@@ -957,9 +957,11 @@ jq '{quote: null, attestation: .tdx_quote}' public-attestation.json |
   deploy/dstack-verifier.sh > public-verification.json
 jq -e --arg app "$(jq -r '.app_id | ltrimstr("0x") | ascii_downcase' cvm.json)" \
   --arg compose "$(jq -j '.compose_file' attestation.json | sha256sum | cut -d' ' -f1)" \
+  --arg os "$(sed -n 's/^os_hash=//p' deploy/dstack-verifier.sh)" \
   --arg report_data "$(jq -r '.report_data' public-attestation.json)" '
-  .details.tcb_status == "UpToDate" and .details.app_info.app_id == $app
-  and .details.app_info.compose_hash == $compose
+  .is_valid == true and .details.tcb_status == "UpToDate"
+  and .details.app_info.os_image_hash == $os
+  and .details.app_info.app_id == $app and .details.app_info.compose_hash == $compose
   and .details.report_data == $report_data + ("0" * 64)' public-verification.json
 ```
 

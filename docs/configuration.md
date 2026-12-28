@@ -369,7 +369,8 @@ change the registry verdict. Production always refuses Prohibited, Unclear and u
 Explicit non-production `staging`, `testnet`, `local`, `sandbox` plus this flag also permits
 noncommercial rehearsal. Coin Metrics remains disabled in every environment. Deploy's production
 target independently revalidates this gate, including configurations with a staging reporting label.
-`DEPLOY_ENVIRONMENT=staging` is required for a testnet rehearsal.
+A testnet rehearsal needs `DEPLOY_ENVIRONMENT=staging` only when a route uses a Prohibited or Unclear
+source.
 
 Production's `phala-cloud-ethereum-pha-usd` route uses the owner-accepted Kraken check (2026-11-13).
 It values PHA at min(Uniswap V2 PHA/WETH TWAP, current spot) × Chainlink ETH/USD and

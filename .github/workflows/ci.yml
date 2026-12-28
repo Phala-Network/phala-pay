@@ -442,8 +442,10 @@ jobs:
           run=true
           if [[ -n "$BASE" ]]; then
             [[ "$BASE" == HEAD^1 ]] || git fetch --quiet --depth=1 origin "$BASE"
-            files=$(git diff --name-only "$BASE" HEAD -- crates deploy/sandbox \
-              deploy/local deploy/product/reference_product sdk/python)
+            files=$(git diff --name-only "$BASE" HEAD -- crates Cargo.toml Cargo.lock \
+              Dockerfile deploy/Dockerfile.postgres-walg 'deploy/compose*' deploy/render.sh \
+              deploy/postgres-init deploy/scripts deploy/sandbox deploy/local \
+              deploy/product/reference_product sdk/python)
             [[ -n "$files" ]] || run=false
             echo "changed: ${files:-nothing}"
           fi
