@@ -23,18 +23,6 @@ pub struct ScanAddress {
     pub backfilled_through: Option<u64>,
 }
 
-impl ScanAddress {
-    /// First block the address's one-time backfill still has to read: its creation block, or the
-    /// block after the backfill's committed progress.
-    #[must_use]
-    pub fn backfill_start(&self) -> u64 {
-        self.backfilled_through
-            .map_or(self.created_block, |through| {
-                self.created_block.max(through.saturating_add(1))
-            })
-    }
-}
-
 #[derive(Debug, sqlx::FromRow)]
 struct ScanAddressRecord {
     id: Uuid,

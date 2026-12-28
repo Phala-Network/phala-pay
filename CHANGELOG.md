@@ -14,6 +14,14 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
 
 ## [Unreleased]
 
+### Fixed
+
+- `GET /v1/forwarders?sweepable=` no longer lists a forwarder holding a deposit that is not screened
+  yet: a flush moves the whole balance, that deposit included.
+- `POST /v1/webhook_endpoints/{id}/test` reaches an endpoint that is cooling down after failures at
+  once, and a `2xx` releases its backlog; the test event could wait up to an hour.
+- Proving a treasury address again keeps its crediting pause; the new treasury started unpaused.
+
 ## [0.17.0] - 2026-12-27
 
 ### Changed

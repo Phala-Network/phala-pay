@@ -2,8 +2,8 @@
 //! (`GET /v1/forwarders`) of docs/design/multi-tenant.md D4 and §13: balances come from deposits
 //! not reversed minus finalized `Flushed` events, a sweep is such an event, a deposit is `swept`
 //! once a sweep after it moved its forwarder's balance, and `sweepable` never lists a forwarder
-//! holding a sanctioned deposit or paying a sanctioned treasury. The operator's deposit view is
-//! the merchant's with `admin` internals.
+//! holding a sanctioned or unscreened deposit or paying a sanctioned treasury. The operator's
+//! deposit view is the merchant's with `admin` internals.
 
 use crate::support::atomic;
 use crate::support::fakes::Screening;
@@ -146,6 +146,44 @@ async fn balance_sweeps_and_sweepable_forwarders_follow_final_deposits_and_flush
             .get("/v1/forwarders?sweepable=nope")
             .await?
             .expect(StatusCode::BAD_REQUEST)?;
+        Ok(())
+    })
+    .await
+}
+
+/// A flush moves a forwarder's whole balance, so one holding a deposit not screened yet is not
+/// sweepable, whatever else it holds and whether or not that deposit is final.
+#[tokio::test]
+async fn a_forwarder_holding_an_unscreened_deposit_is_not_sweepable() -> Result<()> {
+    with_database(async |database| {
+        let fixture = Fixture::new(&database.app_pool).await?;
+        let clear = fixture.address(1).await?;
+        fixture.credited(&clear, 1, 100).await?;
+        let arriving = fixture.address(2).await?;
+        fixture.credited(&arriving, 2, 100).await?;
+        fixture
+            .deposit(&arriving, 3, 5, DepositState::Detected, None, false)
+            .await?;
+        let held = fixture.address(3).await?;
+        fixture
+            .deposit(&held, 4, 100, DepositState::Confirmed, None, true)
+            .await?;
+
+        let token = format!("{:#x}", fixture.route.asset.contract);
+        let page = fixture
+            .get(&format!("/v1/forwarders?sweepable={token}"))
+            .await?
+            .ok()?;
+        let listed: Vec<&Value> = page["data"]
+            .as_array()
+            .context("data")?
+            .iter()
+            .map(|forwarder| &forwarder["id"])
+            .collect();
+        ensure!(
+            listed == [&json!(format!("fwd_{}", clear.id.simple()))],
+            "{page}"
+        );
         Ok(())
     })
     .await

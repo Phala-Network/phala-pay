@@ -545,16 +545,6 @@ impl EvmClient {
         }
     }
 
-    /// Returns the finalized block number, or `None` when the node has none.
-    pub async fn finalized_block(&self) -> Result<Option<u64>, ChainError> {
-        self.bounded(
-            "finalized block",
-            self.provider
-                .get_block_number_by_id(BlockId::Number(BlockNumberOrTag::Finalized)),
-        )
-        .await
-    }
-
     /// Reads a transaction receipt by hash.
     pub async fn receipt(&self, hash: B256) -> Result<Option<TransactionReceipt>, ChainError> {
         self.bounded(

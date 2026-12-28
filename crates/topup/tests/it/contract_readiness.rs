@@ -143,7 +143,7 @@ async fn agreement_freezes_and_disagreement_or_unavailability_only_blocks_readin
         ensure!(!topup::reconciler::chain_is_blocked(pool, 8453).await?);
         let mut tx = pool.begin().await?;
         ensure!(
-            db::chain_reads::admit_address(&mut tx, 1, 1000)
+            db::chain_reads::admit_addresses(&mut tx, 1, 1, 1000)
                 .await
                 .is_err()
         );

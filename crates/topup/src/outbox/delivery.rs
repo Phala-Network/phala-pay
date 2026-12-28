@@ -153,7 +153,9 @@ enum Reach {
 /// A failing endpoint's cooldown: while it runs the endpoint is not claimed, and after it the
 /// endpoint gets one probe delivery at a time until one succeeds. The cooldown is the delivery
 /// backoff over the endpoint's consecutive failures (full jitter, ceiling 30 s doubling to 1 h),
-/// so a dead endpoint costs about one attempt per hour, however many deliveries it has queued.
+/// so a dead endpoint costs about one attempt per hour, however many deliveries it has queued. An
+/// endpoint's own notices get their first attempt despite it, so that a test event shows a repaired
+/// receiver works, and its success ends the cooldown.
 #[derive(Clone, Copy, Debug)]
 struct Cooldown {
     failures: u32,
@@ -358,7 +360,7 @@ where
     /// Reserves up to `free` due deliveries, sharing the slots out ([`share_slots`]) across
     /// endpoints in order of their oldest due delivery, each endpoint up to `endpoint_concurrency`
     /// including its deliveries already in flight (`busy`), a `probing` endpoint up to one, and a
-    /// `cooling` endpoint none.
+    /// `cooling` endpoint only an unattempted notice of its own.
     async fn claim(
         &self,
         busy: Busy,
@@ -377,7 +379,8 @@ where
               AND endpoint.livemode = $1
               AND ((endpoint.status = 'enabled' AND endpoint.deleted_at IS NULL)
                    OR delivery.url IS NOT NULL)
-              AND NOT (delivery.endpoint_id = ANY($3))
+              AND (NOT (delivery.endpoint_id = ANY($3))
+                   OR (delivery.url IS NOT NULL AND delivery.attempts = 0))
             GROUP BY delivery.endpoint_id, endpoint.account_id
             -- Every account's first endpoint, then every second one, so that no account fills
             -- the page however many endpoints it has due.

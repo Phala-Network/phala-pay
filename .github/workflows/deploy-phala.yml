@@ -40,8 +40,6 @@ on:
 permissions:
   contents: read
   attestations: read
-  # Deploy requests this in every release up to v0.16.0, and a caller must grant it.
-  actions: read
 
 jobs:
   deploy:

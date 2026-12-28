@@ -72,8 +72,8 @@ Response fields and future enums are retained; unsafe JSON integers are rejected
 
 | Resource | Methods |
 | --- | --- |
-| `quotes` | `create`, `retrieve`, `listPage`, `list`, `update`, `cancel` |
-| `depositAddresses` | `create`, `retrieve`, `listPage`, `list`, `update`, `rotate` |
+| `quotes` | `create`, `retrieve`, `listPage`, `list`, `update`, `cancel`, `check`, `submitTransaction` |
+| `depositAddresses` | `create`, `retrieve`, `listPage`, `list`, `update`, `rotate`, `submitTransaction` |
 | `deposits` | `retrieve`, `listPage`, `list`, `update` |
 | `refunds` | `create`, `retrieve`, `listPage`, `list`, `update`, `cancel`, `markPaid` |
 | `paymentSettings` | `retrieve`, `update` |
@@ -172,57 +172,16 @@ const batchFile = safeBatch(1, TREASURY_SAFE, calls); // Safe Transaction Builde
 `quoteAddress`, `depositAddress`, `forwarderAddress`, and `depositAddressSalt`
 recompute an address offline from a treasury you pass, as the Python SDK does.
 
-## Chain and token icons
-
-`PaymentElement`, `Checkout`, `DepositAddress`, and `PaymentOptionPicker` include compact inline icons for Ethereum, Base, USDC, USDT,
-PHA, and ETH. Testnets reuse their mainnet family artwork. Unknown chains
-and assets show a neutral first-letter monogram. Symbols are case-insensitive.
-
-```tsx
-import { NetworkIcon, AssetIcon } from "@phala/pay-react";
-
-<NetworkIcon chainId={8453} size={16} />; // decorative beside visible "Base" text
-<AssetIcon asset="usdc" size={20} decorative={false} />; // accessible when used alone
-```
-
-Import `@phala/pay-react/styles.css` for alignment. The default
-size is 18px. Icons use SVG width/height attributes and React elements, so they need no inline
-styles, including with `style-src 'self'`. Each logo is a PNG embedded as a `data:` URI in an SVG
-`<image>`, so the page requests nothing for it; allow it with `img-src data:` in your CSP.
-
-Framework-free hosts can call `networkIcon(chainId)` or `assetIcon(symbol)` from `@phala/pay`
-for decorative SVG markup. Keep the
-name visible alongside it; when used alone, supply an accessible label on the host wrapper. Some
-logos are square images; `NetworkIcon` and `AssetIcon` draw every logo round, as CoinMarketCap
-does, and so does `border-radius: 50%` on your wrapper's `svg`.
-
-The logos are CoinMarketCap's 64px images: each token's own, and for a network the asset
-CoinMarketCap shows for it (Ethereum's is ETH's). They are vendored, not fetched at runtime, and
-are trademarks of their owners (`THIRD_PARTY_NOTICES`). Regenerate the core and React modules with
-`npx -y pnpm@12.6.0 run icons:generate` in `sdk/js`; the script downloads each image, rejects one
-whose SHA-256 differs from its pin, and checks that it is a 64x64 PNG.
-
 ## Development
 
 ```sh
 pnpm install
 pnpm run check   # typecheck, lint, unit tests, build
-pnpm run e2e     # Playwright against Anvil; needs Foundry (anvil, forge) on PATH
-pnpm run e2e:docker  # the same, with Chromium from Playwright's image (as CI runs it)
 ```
 
-The end-to-end tests start Anvil as Sepolia, deploy a test token, and pay a quote from a mocked
-EIP-6963 wallet backed by the node (and again through a viem `WalletClient` passed as
-`walletClient`), then decode the QR code and exercise the manual details.
-
-## Releases
-
-`@phala/pay` is released with the service: the `v<version>` tag's Release workflow publishes it to
-npm (environment `npm`) with trusted publishing and provenance
-([CONTRIBUTING.md, "Releasing"](../../CONTRIBUTING.md#releasing)). Its changes are in the top-level
-[CHANGELOG.md](https://github.com/Phala-Network/phala-pay/blob/main/CHANGELOG.md), under "JS SDK";
-[its releases before v0.5.0](https://github.com/Phala-Network/phala-pay/blob/main/sdk/js/CHANGELOG.md),
-versioned on their own, stay in `sdk/js`.
+It is released with the service and the other SDKs
+([CONTRIBUTING.md, "Releasing"](../../CONTRIBUTING.md#releasing)); its changes are in the top-level
+[CHANGELOG.md](https://github.com/Phala-Network/phala-pay/blob/main/CHANGELOG.md), under "JS SDK".
 
 ## Requesting a quote check
 

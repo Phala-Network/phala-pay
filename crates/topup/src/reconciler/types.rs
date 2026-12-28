@@ -55,8 +55,6 @@ pub struct Finding {
     pub observed: Value,
     /// Whether the exact safe repair allowed by the specification was applied.
     pub repair_applied: bool,
-    /// Whether post-restore reconciliation must prevent service resumption.
-    pub incomplete: bool,
     pub(crate) fingerprint: String,
 }
 
@@ -67,15 +65,15 @@ impl Finding {
         expected: Value,
         observed: Value,
         repair_applied: bool,
-        incomplete: bool,
     ) -> Result<Self, serde_json::Error> {
+        // The trailing `false` keeps the fingerprints of findings already stored.
         let material = serde_json::to_vec(&(
             check,
             &subjects,
             &expected,
             &observed,
             repair_applied,
-            incomplete,
+            false,
         ))?;
         let fingerprint = hex::encode(Sha256::digest(material));
         let id = Uuid::new_v5(&Uuid::NAMESPACE_OID, fingerprint.as_bytes());
@@ -86,7 +84,6 @@ impl Finding {
             expected,
             observed,
             repair_applied,
-            incomplete,
             fingerprint,
         })
     }
@@ -101,10 +98,6 @@ pub struct ReconciliationReport {
     pub failed_checks: Vec<CheckName>,
     /// The error of each check in `failed_checks`, in the same order.
     pub check_errors: Vec<String>,
-    /// Whether a post-restore caller must keep the service stopped.
-    ///
-    /// Only the post-restore product lookups set this flag; alert-only findings never do.
-    pub incomplete: bool,
 }
 
 impl ReconciliationReport {

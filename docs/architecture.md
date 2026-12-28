@@ -995,7 +995,8 @@ webhook-signature: v1a,<base64 ed25519 by settlement/{acct}/{mode}/v{n} over
   never holds them all; after a
   failure an endpoint cools down on the same backoff and is then probed one delivery at a time
   until one succeeds, so a dead endpoint costs one slot and about one attempt an hour whatever
-  its queue; test and live events have separate delivery workers
+  its queue; an endpoint's own notices, such as a test event, get their first attempt despite the
+  cooldown, and a success ends it; test and live events have separate delivery workers
   (`topup-outbox-test`, `topup-outbox-live`), so test traffic cannot delay live deliveries
   (design §9). An undelivered event raises the outbox age warning after 24 hours. The daily
   report counts undelivered `deposit.credited` per route and lists every enabled endpoint whose
@@ -1359,9 +1360,10 @@ forwarders hold (opening balances, deposits not reversed, and ignored transfers,
 `GET /v1/sweeps` lists `flushed` rows as `sw_…` objects (the id is a UUID of the event's identity).
 `GET /v1/forwarders` exports every address row with its `(factory, salt, treasury)`; with
 `sweepable=<token>` only rows with a final unswept balance of it, none holding a `sanctioned`
-deposit, and none paying a treasury the active lists name at request time; sweepable listing
-queries the local lists at decision time (`503` if screening cannot answer), so an SDK-built `flush` never sweeps a sanctioned deposit
-or pays a sanctioned treasury.
+deposit or one not screened yet, and none paying a treasury the active lists name at request time;
+sweepable listing queries the local lists at decision time (`503` if screening cannot answer), so an
+SDK-built `flush` sweeps no known sanctioned deposit and pays no sanctioned treasury. A flush moves
+the whole balance, so a deposit that arrives after the listing goes with it.
 
 **Refund.** `{id, object: "refund", deposit, amount_atomic, destination_address, treasury, status,
 failure_reason, transaction_hash, receipt_log_index, created}`, Stripe's Refund statuses in BTCPay's

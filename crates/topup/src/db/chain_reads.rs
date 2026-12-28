@@ -132,15 +132,8 @@ pub enum AddressAdmission {
     /// The permanent pilot quota would be exceeded.
     CapacityReached,
 }
-/// Serialize issuance against coverage initialization and the per-chain pilot cap.
-pub async fn admit_address(
-    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-    chain: u64,
-    max_issued_addresses: u32,
-) -> Result<AddressAdmission, sqlx::Error> {
-    admit_addresses(tx, chain, 1, max_issued_addresses).await
-}
-/// Admit a batch atomically against the same chain boundary and pilot cap.
+/// Serialize issuance against coverage initialization and the per-chain pilot cap: admit a batch
+/// atomically against one chain boundary.
 pub async fn admit_addresses(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     chain: u64,

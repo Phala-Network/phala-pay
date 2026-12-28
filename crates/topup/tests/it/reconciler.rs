@@ -164,7 +164,6 @@ async fn post_restore_refuses_to_preempt_a_running_lease_owner() -> Result<()> {
         service.release().await?;
 
         let report = reconciler.post_restore_once().await?;
-        ensure!(!report.incomplete, "restore must complete: {report:?}");
         // The round asks the product nothing and leaves the deposit to its own lease.
         ensure!(deposit(&pool, deposit_id).await?.lease_token == Some(lease_token));
         hold_lease_owner_lock(&pool).await?.release().await?;
@@ -1199,7 +1198,6 @@ async fn only_chain_checks_freeze_and_findings_are_idempotent() -> Result<()> {
         let first = reconciler.run_once().await?;
         ensure!(has_check(&first, CheckName::CreditRecomputation));
         ensure!(has_check(&first, CheckName::AddressDerivation));
-        ensure!(!first.incomplete);
         let count_after_first =
             count(&pool, "SELECT count(*) FROM reconciliation_findings").await?;
         let audit_after_first = count(
@@ -1663,7 +1661,7 @@ fn has_check(report: &ReconciliationReport, check: CheckName) -> bool {
     report
         .findings
         .iter()
-        .any(|finding| finding.check == check && !finding.repair_applied && !finding.incomplete)
+        .any(|finding| finding.check == check && !finding.repair_applied)
 }
 
 /// Records that the scanner has backfilled every address and committed through `block`.
@@ -2075,7 +2073,7 @@ async fn post_restore_ignores_the_legacy_deposit_cursor() -> Result<()> {
         let report =
             tokio::time::timeout(StdDuration::from_secs(5), reconciler.post_restore_once())
                 .await??;
-        ensure!(report.succeeded() && !report.incomplete, "{report:?}");
+        ensure!(report.succeeded(), "{report:?}");
         Ok(())
     })
     .await
