@@ -996,7 +996,7 @@ webhook-signature: v1a,<base64 ed25519 by settlement/{acct}/{mode}/v{n} over
   failure an endpoint cools down on the same backoff and is then probed one delivery at a time
   until one succeeds, so a dead endpoint costs one slot and about one attempt an hour whatever
   its queue; an endpoint's own notices, such as a test event, get their first attempt despite the
-  cooldown, and a success ends it; test and live events have separate delivery workers
+  cooldown, and an acknowledged test event ends it; test and live events have separate delivery workers
   (`topup-outbox-test`, `topup-outbox-live`), so test traffic cannot delay live deliveries
   (design §9). An undelivered event raises the outbox age warning after 24 hours. The daily
   report counts undelivered `deposit.credited` per route and lists every enabled endpoint whose
