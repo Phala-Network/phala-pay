@@ -163,7 +163,7 @@ async fn post_restore_refuses_to_preempt_a_running_lease_owner() -> Result<()> {
         second_service.release().await?;
         service.release().await?;
 
-        let report = reconciler.post_restore_once().await?;
+        reconciler.post_restore_once().await?;
         // The round asks the product nothing and leaves the deposit to its own lease.
         ensure!(deposit(&pool, deposit_id).await?.lease_token == Some(lease_token));
         hold_lease_owner_lock(&pool).await?.release().await?;

@@ -1480,12 +1480,12 @@ fn now_seconds() -> u64 {
     u64::try_from(Utc::now().timestamp()).expect("current timestamp")
 }
 
-fn assert_rejected_event(event: &OutboxEvent, deposit: &Deposit) {
+fn assert_rejected_event(event: &crate::db::OutboxEvent, deposit: &Deposit) {
     assert_eq!(event.event_type, "deposit.rejected");
     assert_eq!(event.id, event_id("deposit.rejected", deposit.id));
     assert_eq!(event.account_id, deposit.account_id);
     assert_eq!(event.livemode, deposit.livemode);
-    assert_eq!(event.object, EventObject::Deposit(deposit.id));
+    assert_eq!(event.object, crate::db::EventObject::Deposit(deposit.id));
 }
 
 fn recipient() -> Address {
