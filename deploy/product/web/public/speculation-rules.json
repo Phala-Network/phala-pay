@@ -1,0 +1,15 @@
+{
+  "prerender": [
+    {
+      "where": {
+        "and": [
+          { "href_matches": "/*" },
+          { "not": { "href_matches": "/api/*" } },
+          { "not": { "href_matches": ["/assets/*", "/3ous/*", "/cdn-cgi/*", "/deploy.sh", "/deploy/*.sh"] } },
+          { "not": { "selector_matches": "[download], [rel~=external]" } }
+        ]
+      },
+      "eagerness": "moderate"
+    }
+  ]
+}

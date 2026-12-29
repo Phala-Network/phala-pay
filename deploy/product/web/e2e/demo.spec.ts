@@ -1971,7 +1971,7 @@ test("prerendered marketing works without JavaScript; comparison chrome stays in
     // The security page's status and its answers need no script either.
     await staticPage.goto(new URL("security", env("SITE_URL")).href);
     await expect(staticPage.getByRole("heading", { level: 1 })).toBeVisible();
-    await expect(staticPage.getByRole("heading", { name: /not yet audited/ })).toBeVisible();
+    await expect(staticPage.getByRole("heading", { name: "Pre-1.0" })).toBeVisible();
     await expect(staticPage.getByRole("table", { name: "What each party can do." })).toBeVisible();
     const compare = await staticPage.goto(new URL("compare", env("SITE_URL")).href);
     expect(compare?.status()).toBe(200);
@@ -2923,6 +2923,50 @@ test("moving between pages keeps their server HTML: no hydration error, and noth
       }
     }
   }
+});
+
+test("the site serves valid speculation rules", async ({ page }) => {
+  const root = new URL(env("SITE_URL"));
+  const response = await page.request.get(root.href);
+  expect(response.headers()["speculation-rules"], "page header").toMatch(/^"?\/speculation-rules\.json"?$/);
+  const rules = await page.request.get(new URL("/speculation-rules.json", root).href);
+  expect(rules.ok(), "built speculation rules").toBe(true);
+  expect(rules.headers()["content-type"]).toContain("application/speculationrules+json");
+  const json = await rules.json() as { prerender?: { eagerness?: string }[] };
+  expect(json).toMatchObject({ prerender: [{ eagerness: "moderate" }] });
+});
+
+test("security to compare has no cross-document view transition", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.addInitScript(() => {
+    window.addEventListener("pagereveal", (event) => {
+      const viewTransition: unknown = Reflect.get(event, "viewTransition");
+      Object.assign(window, { pageRevealViewTransitionNull: viewTransition === null });
+    });
+  });
+  await page.goto(new URL("security", env("SITE_URL")).href);
+  await Promise.all([
+    page.waitForURL(new URL("compare", env("SITE_URL")).href),
+    page.getByRole("navigation", { name: "Site" }).getByRole("link", { name: "Compare" }).click(),
+  ]);
+  await page.waitForFunction(() => Reflect.get(window, "pageRevealViewTransitionNull") !== undefined);
+  const viewTransitionNull: unknown = await page.evaluate(() => {
+    const value: unknown = Reflect.get(window, "pageRevealViewTransitionNull");
+    return value;
+  });
+  expect(viewTransitionNull).toBe(true);
+});
+
+test("theme store follows a changed preference when prerendering activates", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.goto(env("SITE_URL"));
+  await expect(page.getByRole("button", { name: "Dark theme" })).toHaveAttribute("aria-pressed", "false");
+  await page.evaluate(() => {
+    localStorage.setItem("demo-theme", "dark");
+    document.dispatchEvent(new Event("prerenderingchange"));
+  });
+  await expect(page.locator("html")).toHaveClass(/dark/);
+  await expect(page.getByRole("button", { name: "Dark theme" })).toHaveAttribute("aria-pressed", "true");
 });
 
 test("a link to a part of a page opens the page at that part from its first frame", async ({ browser }) => {

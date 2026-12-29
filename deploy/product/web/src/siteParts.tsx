@@ -1,9 +1,8 @@
 // What the site's sections, header, footer, and pages share: links, widths, type, and the brand.
-import { ArrowRight, ChevronRight } from "lucide-react";
+import { ArrowRight } from "lucide-react";
 import type { ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { HERO_META } from "./content/site.js";
 import { unbroken } from "./text.js";
 
 export const REPO = "https://github.com/Phala-Network/phala-pay";
@@ -43,6 +42,12 @@ export const H2 = "text-title-sm font-semibold text-balance sm:text-title 2xl:te
 export const LEAD = "max-w-measure text-lead text-balance text-body-foreground lg:text-lead-lg";
 /** One rhythm for every section: 64px above and below on phones, 112px from lg, 128px from 2xl. */
 export const SECTION = "py-16 sm:py-20 lg:py-28 2xl:py-32";
+/** The one distance from a section introduction to its content. */
+export const CONTENT_GAP = "mt-12 lg:mt-14";
+/** Shared top offset for the top-level pages. */
+export const PAGE_TOP = "pt-16 sm:pt-20 lg:pt-24 2xl:pt-28";
+/** Shared gap below a page heading before its lead or first content. */
+export const PAGE_LEAD_GAP = "mt-5";
 /**
  * A section in the dark theme whatever the page's: where the money goes, and the close. On the dark
  * page, its rules set it apart.
@@ -77,7 +82,7 @@ export function Intro({ id, title, tail, lead }: { id: string; title: string; ta
     <div className="max-w-3xl">
       <h2 id={id} className={H2}>
         {unbroken(title)}
-        {tail !== undefined && <>{" "}<span className="block text-muted-foreground">{unbroken(tail)}</span></>}
+        {tail !== undefined && <>{" "}<span className="block text-balance text-muted-foreground">{unbroken(tail)}</span></>}
       </h2>
       {lead !== undefined && <p className={cn(LEAD, "mt-5")}>{lead}</p>}
     </div>
@@ -127,14 +132,9 @@ export function DeployButton({ variant = "primary" }: { variant?: "primary" | "b
  * footer, linked to the security page's account of it.
  */
 export function ReleaseBadge({ className }: { className?: string }) {
-  const [stage, ...status] = HERO_META.split(" · ");
   return (
-    <a href={`${LINKS.security}#status`} className={cn("group inline-flex min-h-8 items-center gap-2.5 rounded-full border bg-card py-0.5 pr-3 pl-1 text-sm text-body-foreground shadow-card transition-colors hover:text-foreground", className)}>
-      <span className="inline-flex h-6 items-center rounded-full bg-muted px-2.5 mono-label text-foreground">{stage}</span>
-      <span className="sr-only"> · </span>
-      {status.join(" · ")}
-      <span className="sr-only">: what that means</span>
-      <ChevronRight {...ICON} className={cn("size-4 text-muted-foreground", NUDGE)} />
+    <a href={`${LINKS.security}#status`} className={cn("inline-flex min-h-8 items-center rounded-full border bg-card px-3 text-sm text-body-foreground shadow-card transition-colors hover:text-foreground", className)}>
+      <span className="mono-label text-foreground">Pre-1.0</span>
     </a>
   );
 }

@@ -9,8 +9,8 @@ export const SECURITY = {
 };
 
 export const STATUS = {
-  title: "Pre-1.0, not yet audited",
-  text: "Phala Pay has had no third-party security audit, of its service or its contracts. Decide with that in mind how much you route through it.",
+  title: "Pre-1.0",
+  text: "Interfaces may still change between releases.",
   done: [
     "All code is public: Apache-2.0, contracts MIT",
     "CodeQL and Slither check it on GitHub",

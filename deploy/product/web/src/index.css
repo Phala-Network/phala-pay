@@ -115,17 +115,6 @@
     line-gap-override: 0%;
 }
 
-/*
- * Moving between the site's pages (each its own document), the new page replaces the old in one
- * short cross-fade where the browser supports it, the header held in place; where motion is not
- * welcome, at once.
- */
-@media (prefers-reduced-motion: no-preference) {
-    @view-transition {
-        navigation: auto;
-    }
-}
-
 @theme inline {
     /* Geist and Geist Mono, bundled with the page's assets (the CSP's font-src 'self'): hashes and
        addresses are as wide on every platform. */
@@ -411,10 +400,10 @@
     .docs-prose :where(.code-whole) { white-space: nowrap; }
     .docs-prose :where(.code-whole wbr) { display: none; }
   }
-  .docs-prose :where(table.index td:first-child) { white-space: nowrap; }
-  /* The indexes of one page start their second columns on one line. */
+  /* Every index table on a page gives its first column the same measure and lets long names wrap. */
+  .docs-prose :where(table.index) { table-layout: fixed; }
   @media (width >= 40rem) {
-    .docs-prose :where(table.index th:first-child) { width: 10.25rem; }
+    .docs-prose :where(table.index th:first-child, table.index td:first-child) { width: 10.25rem; }
   }
   /* A document's own list of contents, for GitHub: not where the page's outline is shown. */
   @media (width >= 80rem) {

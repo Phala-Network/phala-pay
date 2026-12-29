@@ -11,7 +11,7 @@ export interface DocSummary { title: string; description: string }
 const origin = "https://pay.phala.com";
 const repo = "https://github.com/Phala-Network/phala-pay";
 export const SECURITY_TITLE = "Security | Phala Pay";
-export const SECURITY_DESCRIPTION = "Who can move the money in Phala Pay, what attestation proves, what happens if the service or its operator is compromised, and what has not been audited.";
+export const SECURITY_DESCRIPTION = "Who can move the money in Phala Pay, what attestation proves, what happens if the service or its operator is compromised.";
 export const REFERENCE_TITLE = "API reference | Phala Pay";
 export const REFERENCE_DESCRIPTION = "Every endpoint, parameter, and object of the Phala Pay API: quotes, deposit addresses, deposits, refunds, sweeps, treasuries, and webhooks.";
 

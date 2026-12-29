@@ -3,7 +3,7 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { ATTESTATION, PARTIES, POWERS, SCENARIOS, SECURITY, STATUS } from "./content/security.js";
 import { ASIDE, GRID, LEFT, MAIN, RIGHT } from "./layout.js";
-import { CONTAINER, DARK_SECTION, H1, H2, ICON, Intro, LEAD, LINKS, SECTION, TABLE_FRAME, TEXT_LINK } from "./siteParts.js";
+import { CONTAINER, DARK_SECTION, H1, H2, ICON, Intro, LEAD, LINKS, PAGE_LEAD_GAP, PAGE_TOP, SECTION, TABLE_FRAME, TEXT_LINK } from "./siteParts.js";
 import { unbroken } from "./text.js";
 import { AttestationScene } from "./vignettes/AttestationScene.js";
 
@@ -68,10 +68,10 @@ export function SecurityPage() {
   return (
     <main id="top" className="flex-1">
       <section aria-labelledby="security-title">
-        <div data-layout="split" data-align="center" className={cn(CONTAINER, GRID, "gap-y-12 pt-14 pb-20 sm:pt-20 lg:items-center lg:pb-28")}>
+        <div data-layout="split" data-align="center" className={cn(CONTAINER, GRID, PAGE_TOP, "gap-y-12 pb-20 lg:items-center lg:pb-28")}>
           <div data-column="left" className={LEFT}>
             <h1 id="security-title" className={H1}>{SECURITY.title} <span className="block text-muted-foreground">{SECURITY.tail}</span></h1>
-            <p className={cn(LEAD, "mt-6")}>{unbroken(SECURITY.lead)}</p>
+            <p className={cn(LEAD, PAGE_LEAD_GAP)}>{unbroken(SECURITY.lead)}</p>
           </div>
           <div data-column="right" className={RIGHT}><Status /></div>
           <div className="lg:col-span-12 lg:mt-6"><Powers /></div>

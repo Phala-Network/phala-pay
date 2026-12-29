@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import { DEMO_LEAD, DEMO_STATUS, DEMO_TAIL, DEMO_TITLE } from "../content/site.js";
-import { CONTAINER, Intro, SECTION } from "../siteParts.js";
+import { CONTAINER, CONTENT_GAP, Intro, SECTION } from "../siteParts.js";
 
 /**
  * The live demo on a band of its own: its heading and status, then the product itself, prerendered.
@@ -21,7 +21,7 @@ export function DemoSection({ island }: { island: ReactNode }) {
         {/* The demo, prerendered (its island, src/DemoIsland.tsx): both panels are in the page as it
             arrives, so nothing moves when the demo hydrates. Without script it cannot work, so it
             is not shown; a note says why. */}
-        <noscript><p className="mt-12 rounded-xl border border-dashed px-5 py-4 text-sm text-muted-foreground">The demo needs JavaScript.</p></noscript>
+        <noscript><p className={cn(CONTENT_GAP, "rounded-xl border border-dashed px-5 py-4 text-sm text-muted-foreground")}>The demo needs JavaScript.</p></noscript>
         {island}
       </div>
     </section>
@@ -29,4 +29,4 @@ export function DemoSection({ island }: { island: ReactNode }) {
 }
 
 /** The demo's island root: under the introduction, and not shown where script cannot run it. */
-export const DEMO_ROOT = "mt-12 noscript:hidden lg:mt-14";
+export const DEMO_ROOT = cn(CONTENT_GAP, "noscript:hidden");

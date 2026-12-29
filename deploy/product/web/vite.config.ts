@@ -29,6 +29,16 @@ export default defineConfig({
       if (page === undefined) throw new Error(`Unknown page template: ${context.filename}`);
       return renderPage(html, render(page), ROOT_MARKER);
     },
+    configurePreviewServer(server) {
+      server.middlewares.use((request, response, next) => {
+        const pathname = request.url?.split("?", 1)[0];
+        if (pathname === "/speculation-rules.json") response.setHeader("Content-Type", "application/speculationrules+json");
+        else if (pathname === "/" || pathname === "/compare" || pathname === "/security" || pathname === "/docs" || pathname?.startsWith("/docs/") || pathname === "/reference") {
+          response.setHeader("Speculation-Rules", "/speculation-rules.json");
+        }
+        next();
+      });
+    },
   }],
   resolve: { alias: { "@": resolve(import.meta.dirname, "src") } },
   build: {

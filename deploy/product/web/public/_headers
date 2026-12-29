@@ -23,20 +23,30 @@
 # The page may change.
 /
   Cache-Control: no-cache
+  Speculation-Rules: "/speculation-rules.json"
 
 /compare
   Cache-Control: no-cache
+  Speculation-Rules: "/speculation-rules.json"
 
 /security
   Cache-Control: no-cache
+  Speculation-Rules: "/speculation-rules.json"
 
 /docs
   Cache-Control: no-cache
+  Speculation-Rules: "/speculation-rules.json"
 
 /docs/*
   Cache-Control: no-cache
+  Speculation-Rules: "/speculation-rules.json"
 
 /reference
+  Cache-Control: no-cache
+  Speculation-Rules: "/speculation-rules.json"
+
+/speculation-rules.json
+  Content-Type: application/speculationrules+json
   Cache-Control: no-cache
 
 # No rule for /assets/*: a rule applies to a missing file's 404 too, which a browser would then keep.

@@ -78,7 +78,7 @@ staging instance ([staging reference product](deploy/phala.md#staging-reference-
   wallet or Safe; the service verifies refunds at finality.
 - **Stripe-style API**: test and live modes, secret and restricted keys, idempotency keys, events,
   cursor pagination, and Stripe's error object.
-- **Screening and pricing**: sanctions screening against verified OFAC SDN snapshots and audited
+- **Screening and pricing**: sanctions screening against verified OFAC SDN snapshots and operator
   operator supplements; dual-source Chainlink feed prices and Uniswap V2 TWAP prices with
   freshness and deviation checks.
 - **Operable in a CVM**: reproducible images, an attested compose, encrypted WAL-G backups,

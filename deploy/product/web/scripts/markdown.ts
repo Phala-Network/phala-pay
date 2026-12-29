@@ -236,7 +236,7 @@ function rehypeTables() {
       });
       const short = (cell: Element) => toString(cell).trim().length <= 24 &&
         cell.children.every((child) => (child.type === "text" && child.value.trim() === "") || (child.type === "element" && (child.tagName === "a" || child.tagName === "code")));
-      if (firsts.length > 0 && firsts.every(short)) {
+      if (firsts.length > 0 && (headers[0] === "Document" || firsts.every(short))) {
         table.properties.className = ["index"];
       }
       visit(table, "element", (row: Element) => {

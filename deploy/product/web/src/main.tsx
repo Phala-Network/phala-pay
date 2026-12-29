@@ -9,10 +9,12 @@ import { CodeTabs } from "./home/CodeTabs.js";
 import { DeployCommand } from "./home/Closing.js";
 import { reloadOnce } from "./reload-once.js";
 import { playScenes } from "./vignettes/play.js";
+import { isPrerendering } from "./prerendering.js";
 import "./index.css";
 
 mountChrome();
-playScenes();
+if (isPrerendering()) document.addEventListener("prerenderingchange", playScenes, { once: true });
+else playScenes();
 const codeTabs = document.getElementById("code-tabs");
 if (codeTabs !== null) hydrateRoot(codeTabs, <StrictMode><CodeTabs /></StrictMode>, { identifierPrefix: ISLAND_PREFIXES.code });
 const deployCommand = document.getElementById("deploy-command");
@@ -21,23 +23,32 @@ if (deployCommand !== null) hydrateRoot(deployCommand, <StrictMode><DeployComman
 // the checkout stays mounted even if the visitor scrolls away during settlement.
 const demo = document.getElementById("demo-root");
 if (demo !== null) {
+  let nearDemo = false;
+  let hashRequested = location.hash === "#demo";
   const observer = new IntersectionObserver((entries) => {
-    if (entries.some((entry) => entry.isIntersecting)) activate();
+    if (entries.some((entry) => entry.isIntersecting)) {
+      nearDemo = true;
+      activate();
+    }
   }, { rootMargin: "300px" });
   const intent = new AbortController();
   const activate = () => {
-    if (intent.signal.aborted) return;
+    if (intent.signal.aborted || isPrerendering()) return;
     intent.abort();
     observer.disconnect();
     const Demo = lazy(() => reloadOnce(import("./Demo.js")));
     hydrateRoot(demo, <StrictMode><DemoIsland demo={Demo} /></StrictMode>, { identifierPrefix: ISLAND_PREFIXES.demo });
   };
   const onHash = () => {
-    if (location.hash === "#demo") activate();
+    hashRequested = location.hash === "#demo";
+    if (hashRequested) activate();
   };
   observer.observe(demo);
   demo.addEventListener("focusin", activate, { signal: intent.signal });
   demo.addEventListener("pointerdown", activate, { signal: intent.signal });
   window.addEventListener("hashchange", onHash, { signal: intent.signal });
+  document.addEventListener("prerenderingchange", () => {
+    if (nearDemo || hashRequested) activate();
+  }, { signal: intent.signal });
   onHash();
 }

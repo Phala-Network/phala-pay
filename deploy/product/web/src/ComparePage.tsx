@@ -3,7 +3,7 @@ import { ComparisonCell } from "./ComparisonCell.js";
 import { COMPARE_ACCESSED, competitors, dimensions, phalaPay, sources } from "./content/compare.js";
 import { ASIDE, GRID, LEFT, MAIN, RIGHT } from "./layout.js";
 import { unbroken } from "./text.js";
-import { CONTAINER, DeployButton, H1, H2, LEAD, PHALA_CELL, PHALA_COLUMN, TABLE_FRAME, TEXT_LINK } from "./siteParts.js";
+import { CONTAINER, DeployButton, H1, H2, LEAD, PAGE_LEAD_GAP, PAGE_TOP, PHALA_CELL, PHALA_COLUMN, TABLE_FRAME, TEXT_LINK } from "./siteParts.js";
 import { Versus } from "./Versus.js";
 
 const vendors = [phalaPay, ...competitors];
@@ -61,19 +61,19 @@ const CONTENTS = [
 const FIT = [
   { title: "Hosted processors fit better", text: "Nothing to run; a fee per payment; they onboard you. They operate the payment infrastructure for you; settlement and payout options vary by provider." },
   { title: "BTCPay Server fits better", text: "Self-hosted and free; built for Bitcoin. Bitcoin on-chain and Lightning, with community altcoins via plugins." },
-  { title: "Phala Pay fits", text: "Self-hosted and free; built for ERC-20 tokens on Ethereum and Base, with verifiable attestation. You run your own Phala Cloud instance, RPC providers, and backups. There is no fiat settlement or dashboard; you own compliance." },
+  { title: "Phala Pay fits", text: "Self-hosted and free; built for ERC-20 tokens on Ethereum, Base, and other EVM networks, with verifiable attestation. You run your own Phala Cloud instance, RPC providers, and backups. There is no fiat settlement or dashboard; you own compliance." },
 ];
 
 export function ComparePage() {
   return (
-    <main id="top" className={`${CONTAINER} flex-1 pt-16 pb-24 sm:pt-24 lg:pb-32 2xl:pt-28`}>
+    <main id="top" className={cn(CONTAINER, "flex-1 pb-24 lg:pb-32", PAGE_TOP)}>
       {/* The split header (src/layout.ts): the title in the left half, the introduction in the
           right, their first lines on one baseline. */}
       <div data-layout="split" className={cn(GRID, "gap-y-6 lg:items-baseline")}>
         <h1 data-column="left" className={cn(H1, LEFT)}>{unbroken("How Phala Pay compares")}</h1>
         <div data-column="right" className={RIGHT}>
           <p className={LEAD}>Custody, fees, chains, speed, and refunds across six ways to accept crypto, each as its vendor states it, with a source for every value.</p>
-          <p className="mt-4 text-sm text-muted-foreground">
+          <p className={cn(PAGE_LEAD_GAP, "text-sm text-muted-foreground")}>
             Last checked {COMPARE_ACCESSED}. Competitor terms change; check their sites before deciding.
           </p>
         </div>
