@@ -83,7 +83,13 @@ export function Backend({
             Attestation{verified && <span className="max-[30rem]:sr-only"> verified</span>}
           </button>
         </div>
-        <div className="grid w-full grid-cols-1 items-start text-sm">
+        <div className={cn("grid w-full grid-cols-1 items-start text-sm", checkoutStarted && "*:col-start-1 *:row-start-1")}>
+          {checkoutStarted && (
+            <dl className={META} aria-hidden="true">
+              <MetaItem label="Order" value={UNSEEN_ORDER} unseen />
+              <MetaItem label="Quote" value={UNSEEN_QUOTE} unseen />
+            </dl>
+          )}
           <dl className={META}>
             {account !== null && selected === null && <MetaItem label="Workspace" value={account.account_id} testId="meta-workspace" />}
             {/* The workspace's line kept while the account loads (as the page is prerendered), so the
@@ -101,12 +107,6 @@ export function Backend({
             )}
             {selected !== null && (
               <MetaItem label={selected.kind === "quote" ? "Quote" : "Deposit"} value={selected.id} testId="meta-selected" />
-            )}
-            {checkoutStarted && selected === null && (
-              <>
-                <MetaItem label="Order" value={UNSEEN_ORDER} unseen />
-                <MetaItem label="Quote" value={UNSEEN_QUOTE} unseen />
-              </>
             )}
           </dl>
         </div>
