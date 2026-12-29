@@ -115,17 +115,6 @@
     line-gap-override: 0%;
 }
 
-/*
- * Moving between the site's pages (each its own document), the new page replaces the old in one
- * short cross-fade where the browser supports it, the header held in place; where motion is not
- * welcome, at once.
- */
-@media (prefers-reduced-motion: no-preference) {
-    @view-transition {
-        navigation: auto;
-    }
-}
-
 @theme inline {
     /* Geist and Geist Mono, bundled with the page's assets (the CSP's font-src 'self'): hashes and
        addresses are as wide on every platform. */

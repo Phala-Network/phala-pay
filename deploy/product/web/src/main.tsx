@@ -12,7 +12,26 @@ import { playScenes } from "./vignettes/play.js";
 import "./index.css";
 
 mountChrome();
-playScenes();
+if (document.prerendering) document.addEventListener("prerenderingchange", playScenes, { once: true });
+else playScenes();
+// Warm ordinary browsers that do not implement Speculation Rules. This runs only after the page
+// is interactive and never in a prerendered document, so speculative pages stay inert.
+if (!document.prerendering) {
+  const prefetch = () => {
+    const seen = new Set<string>();
+    for (const anchor of document.querySelectorAll<HTMLAnchorElement>("a[href]")) {
+      const url = new URL(anchor.href, location.href);
+      if (url.origin !== location.origin || url.hash !== "" || url.pathname === location.pathname || seen.has(url.href)) continue;
+      seen.add(url.href);
+      const link = document.createElement("link");
+      link.rel = "prefetch";
+      link.href = url.href;
+      document.head.append(link);
+    }
+  };
+  if ("requestIdleCallback" in window) window.requestIdleCallback(prefetch, { timeout: 2000 });
+  else window.setTimeout(prefetch, 1000);
+}
 const codeTabs = document.getElementById("code-tabs");
 if (codeTabs !== null) hydrateRoot(codeTabs, <StrictMode><CodeTabs /></StrictMode>, { identifierPrefix: ISLAND_PREFIXES.code });
 const deployCommand = document.getElementById("deploy-command");
@@ -26,7 +45,7 @@ if (demo !== null) {
   }, { rootMargin: "300px" });
   const intent = new AbortController();
   const activate = () => {
-    if (intent.signal.aborted) return;
+    if (intent.signal.aborted || document.prerendering) return;
     intent.abort();
     observer.disconnect();
     const Demo = lazy(() => reloadOnce(import("./Demo.js")));
@@ -39,5 +58,6 @@ if (demo !== null) {
   demo.addEventListener("focusin", activate, { signal: intent.signal });
   demo.addEventListener("pointerdown", activate, { signal: intent.signal });
   window.addEventListener("hashchange", onHash, { signal: intent.signal });
+  document.addEventListener("prerenderingchange", activate, { signal: intent.signal });
   onHash();
 }
