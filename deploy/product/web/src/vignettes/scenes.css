@@ -6,18 +6,6 @@
  */
 @media (prefers-reduced-motion: no-preference) {
   [data-playing] {
-    /* The hero, one payment in 12 seconds: swept (held), a new one waiting, received, credited, and
-       only then, as a step of its own, swept by the merchant. */
-    .scene-paid { animation: scene-paid 12s linear infinite; }
-    .scene-waiting { animation: scene-waiting 12s linear infinite; }
-    .scene-received { animation: scene-received 12s linear infinite; }
-    .scene-press { animation: scene-press 12s linear infinite; }
-    .scene-event { animation: scene-event 12s linear infinite; }
-    .scene-listening { animation: scene-listening 12s linear infinite; }
-    .scene-held { animation: scene-held 12s linear infinite; }
-    .scene-sweep { animation: scene-sweep 12s linear infinite; }
-    .scene-swept { animation: scene-swept 12s linear infinite; }
-    .scene-hop { animation: scene-hop 12s ease-in-out infinite; }
     /* The money path: squares run along the rails into the treasury, which fills. */
     .scene-run-x { animation: scene-run-x 3s linear infinite; }
     .scene-run-y { animation: scene-run-y 3s linear infinite; }
@@ -27,25 +15,62 @@
     .scene-later-2 { animation-delay: -2s; }
   }
 }
-@keyframes scene-paid { 0%, 24% { opacity: 1; } 26%, 54% { opacity: 0; } 56%, 100% { opacity: 1; } }
-@keyframes scene-waiting { 0%, 26% { opacity: 0; } 28%, 40% { opacity: 1; } 42%, 100% { opacity: 0; } }
-@keyframes scene-received { 0%, 42% { opacity: 0; } 44%, 53% { opacity: 1; } 55%, 100% { opacity: 0; } }
-@keyframes scene-press { 0%, 37% { transform: scale(1); } 38.5% { transform: scale(0.97); } 40%, 100% { transform: scale(1); } }
-@keyframes scene-event { 0%, 24% { opacity: 1; transform: none; } 26%, 56% { opacity: 0; transform: translateY(0.5rem); } 59%, 100% { opacity: 1; transform: none; } }
-@keyframes scene-listening { 0%, 26% { opacity: 0; } 28%, 55% { opacity: 1; } 57%, 100% { opacity: 0; } }
-@keyframes scene-held { 0%, 57% { opacity: 0; } 59%, 80% { opacity: 1; } 82%, 100% { opacity: 0; } }
-@keyframes scene-sweep { 0%, 78% { transform: scale(1); } 80% { transform: scale(0.92); } 82%, 100% { transform: scale(1); } }
-@keyframes scene-swept { 0%, 24% { opacity: 1; } 26%, 89% { opacity: 0; } 91%, 100% { opacity: 1; } }
-/* From the wallet to the deposit address as the payment is received; it stays there, credited, until the sweep. */
-@keyframes scene-hop {
-  0%, 24% { transform: translateX(100cqw); opacity: 1; }
-  25% { transform: translateX(100cqw); opacity: 0; }
-  27% { transform: translateX(0); opacity: 0; }
-  29%, 40% { transform: translateX(0); opacity: 1; }
-  45%, 81% { transform: translateX(50cqw); opacity: 1; }
-  89%, 100% { transform: translateX(100cqw); opacity: 1; }
-}
 @keyframes scene-run-x { from { transform: translateX(0); opacity: 0; } 10%, 90% { opacity: 1; } to { transform: translateX(100cqw); opacity: 0; } }
 @keyframes scene-run-y { from { transform: translateY(0); opacity: 0; } 15%, 85% { opacity: 1; } to { transform: translateY(100cqh); opacity: 0; } }
 @keyframes scene-dash { from { stroke-dashoffset: 0; } to { stroke-dashoffset: -100; } }
 @keyframes scene-fill { 0% { transform: scale(1.35); } 40%, 100% { transform: scale(1); } }
+
+/* The hero's drawing (src/vignettes/HeroDrawing.tsx): one line weight, neutral faces, lime for the
+   path and the treasury. */
+:root {
+  --art-line: #8b928c;
+  --art-top: #ffffff;
+  --art-side: #f4f6f3;
+  --art-front: #e6e9e5;
+  --art-lime-line: #7da31a;
+  --art-lime-top: #d8f684;
+  --art-lime-side: #c4f144;
+  --art-lime-front: #a9d62f;
+  --art-ink: #292e29;
+  --art-slot: #292e29;
+}
+.dark {
+  --art-line: #7d877f;
+  --art-top: #262b26;
+  --art-side: #1c201c;
+  --art-front: #141714;
+  --art-lime-line: #4f6420;
+  --art-lime-top: #d0ea85;
+  --art-lime-side: #bfe161;
+  --art-lime-front: #98b645;
+  --art-slot: #0a0c0a;
+}
+.hero-drawing { stroke-width: 1.1; stroke-linejoin: round; stroke-linecap: round; fill: none; }
+.art-solid { stroke: var(--art-line); }
+.art-solid > .art-top { fill: var(--art-top); }
+.art-solid > .art-side { fill: var(--art-side); }
+.art-solid > .art-front { fill: var(--art-front); }
+.art-lime { stroke: var(--art-lime-line); }
+.art-lime > .art-top { fill: var(--art-lime-top); }
+.art-lime > .art-side { fill: var(--art-lime-side); }
+.art-lime > .art-front { fill: var(--art-lime-front); }
+.art-path { stroke: var(--art-lime-side); stroke-width: 5; stroke-linecap: butt; }
+.art-glass { stroke: var(--art-lime-line); fill: color-mix(in oklch, var(--art-lime-side) 16%, transparent); }
+.art-slot { fill: var(--art-slot); stroke: var(--art-line); }
+.art-clasp { stroke: var(--foreground); stroke-width: 1.5; }
+.art-ink { stroke: var(--art-ink); stroke-width: 2.25; }
+.art-seam { stroke: var(--art-lime-line); }
+.art-stitch { stroke: var(--art-line); stroke-dasharray: 4 4; }
+.art-code { fill: var(--foreground); font: 500 30px var(--font-mono); }
+/* At least 12px on the page at every width: the drawing is scaled to its column. */
+.art-label { fill: var(--foreground); font-size: 21px; }
+@media (width < 40rem) { .art-label { font-size: 28px; } .art-code { font-size: 36px; } }
+@media (width < 24rem) { .art-label { font-size: 31px; } }
+@media (width < 22rem) { .art-label { font-size: 35px; letter-spacing: -0.04em; } }
+/* On arrival, once: each coin moves a step along the path to where it rests. */
+@media (prefers-reduced-motion: no-preference) {
+  .art-coin { animation: art-step 1.8s cubic-bezier(0.3, 0, 0.2, 1) 0.4s backwards; }
+  .art-coin-last { animation-name: art-step-short; }
+}
+@keyframes art-step { from { transform: translate(-95px, 55px); } }
+@keyframes art-step-short { from { transform: translate(-46.8px, 27px); } }

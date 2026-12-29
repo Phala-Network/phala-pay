@@ -13,7 +13,7 @@ export function DemoSection({ island }: { island: ReactNode }) {
       <div className={cn(CONTAINER, SECTION)}>
         <div id="demo" className="flex scroll-mt-24 flex-wrap items-end justify-between gap-x-8 gap-y-6">
           <Intro id="demo-title" title={DEMO_TITLE} tail={DEMO_TAIL} lead={DEMO_LEAD} />
-          <p className="inline-flex h-8 items-center gap-2 rounded-full border bg-card px-3 text-sm font-medium text-body-foreground shadow-card">
+          <p className="inline-flex h-8 items-center gap-2 rounded-full border bg-card px-3 text-sm font-medium text-body-foreground">
             <span aria-hidden="true" className="size-2 rounded-full bg-brand ring-1 ring-foreground/25" />
             {DEMO_STATUS}
           </p>

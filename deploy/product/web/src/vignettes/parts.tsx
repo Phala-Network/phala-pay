@@ -66,7 +66,7 @@ export function Slots({ count, filled, className }: { count: number; filled: num
 /** A window of the product: a title row over its content. */
 export function Window({ title, aside, className, children }: { title: ReactNode; aside?: ReactNode; className?: string; children: ReactNode }) {
   return (
-    <div className={cn("min-w-0 overflow-hidden rounded-xl border bg-card text-sm text-card-foreground shadow-frame", className)}>
+    <div className={cn("min-w-0 overflow-hidden rounded-xl border bg-card text-sm text-card-foreground", className)}>
       <div className="flex min-h-12 items-center justify-between gap-3 border-b px-4 py-2 sm:px-5">
         <span className="min-w-0 truncate font-medium">{title}</span>
         {aside !== undefined && <span className="shrink-0 text-muted-foreground tabular-nums">{aside}</span>}

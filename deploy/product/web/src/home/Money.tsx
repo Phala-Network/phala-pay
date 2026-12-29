@@ -1,12 +1,12 @@
 import { cn } from "@/lib/utils";
 import { MONEY, PAYMENT_STEPS } from "../content/site.js";
-import { CONTAINER, CONTENT_GAP, DARK_SECTION, Intro, SECTION } from "../siteParts.js";
+import { CONTAINER, CONTENT_GAP, Intro, SECTION } from "../siteParts.js";
 import { MoneyPath } from "../vignettes/MoneyPath.js";
 
 /** How a payment works: the path the money takes, and the four steps along it. */
 export function Money() {
   return (
-    <section aria-labelledby="money-title" className={DARK_SECTION}>
+    <section aria-labelledby="money-title">
       <div className={cn(CONTAINER, SECTION)}>
         <Intro id="money-title" {...MONEY} />
         <div className={CONTENT_GAP}><MoneyPath /></div>

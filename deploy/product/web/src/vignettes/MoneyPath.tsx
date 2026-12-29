@@ -62,9 +62,9 @@ export function MoneyPath() {
           ))}
         </svg>
         <span className="flex items-center lg:hidden"><Rail later={undefined} /></span>
-        <div className="flex flex-col rounded-xl border border-brand/60 bg-card p-5 text-sm lg:col-start-5 lg:row-span-3 lg:row-start-2">
+        <div className="flex flex-col rounded-xl border border-brand-ink/60 bg-card p-5 text-sm lg:col-start-5 lg:row-span-3 lg:row-start-2">
           <div className="flex items-center gap-3">
-            <Landmark aria-hidden="true" strokeWidth={1.75} className="size-5 text-brand" />
+            <Landmark aria-hidden="true" strokeWidth={1.75} className="size-5 text-brand-ink" />
             <span className="text-base font-semibold">Your treasury</span>
           </div>
           <span className="mt-1 text-muted-foreground">A wallet or Safe you control</span>

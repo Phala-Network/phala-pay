@@ -6,18 +6,18 @@ import { cn } from "@/lib/utils";
 import { CLOSING_LEAD, CLOSING_TAIL, CLOSING_TITLE, DEPLOY_COMMAND } from "../content/site.js";
 import { useHydrated } from "../islands.js";
 import { GRID, LEFT, RIGHT } from "../layout.js";
-import { CONTAINER, DARK_SECTION, DeployButton, Intro, LINKS, SECTION, TEXT_LINK } from "../siteParts.js";
+import { CONTAINER, DeployButton, Intro, LINKS, SECTION, TEXT_LINK } from "../siteParts.js";
 import { divided } from "../text.js";
 
 /** The close: the call to deploy in the brand's colour, beside the one command that does. */
 export function Closing({ command }: { command: ReactNode }) {
   return (
-    <section aria-labelledby="closing-title" className={DARK_SECTION}>
+    <section aria-labelledby="closing-title">
       <div data-layout="split" data-align="center" className={cn(CONTAINER, SECTION, GRID, "gap-y-12 lg:items-center")}>
         <div data-column="left" className={LEFT}>
           <Intro id="closing-title" title={CLOSING_TITLE} tail={CLOSING_TAIL} lead={CLOSING_LEAD} />
           <div className="mt-9 flex flex-col gap-3 sm:flex-row">
-            <DeployButton variant="brand" />
+            <DeployButton />
             <Button asChild size="lg" variant="secondary"><a href={LINKS.repo}>View on GitHub</a></Button>
           </div>
         </div>

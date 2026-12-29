@@ -11,7 +11,7 @@ const CHECKS = [
 export function AttestationScene() {
   return (
     <Scene label="Example. The service runs inside an Intel TDX confidential VM. Its attestation is compared with the values you expect: the app, the code, and the webhook key all match.">
-      <div className="rounded-xl border bg-card text-sm shadow-frame">
+      <div className="rounded-xl border bg-card text-sm">
         <div className="p-4 sm:p-5">
           <div className="rounded-lg border border-dashed border-brand-ink p-4">
             <span className="flex items-center gap-2 text-muted-foreground"><Cpu strokeWidth={1.75} className="size-4 text-brand-ink" /> Intel TDX confidential VM</span>
