@@ -169,7 +169,7 @@ GitHub-hosted `ubuntu-latest` runners.
    [deploy/environments/phala-network/staging/topup-okms](environments/phala-network/staging/topup-okms)), copied
    from the kit's [deploy/environments/example](environments/example/topup) ([Attested settings](#attested-settings)):
    the domain, the object store's endpoint and backup prefix, the admin public key (from
-   `phala-pay keygen --keyid admin/<Environment>-v1`, a separate key per Environment; the seed stays
+   `phala-pay keygen --keyid admin/<Environment>-v1 --seed-out admin.seed`, a separate key per Environment; the seed stays
    with the admin), the RPC providers, and the routes. Deploy renders that directory and nothing
    else, so a setting changes only through a reviewed commit and a Deploy `upgrade`.
    The example ships production-eligible Chainlink USDC/USDT routes on Sepolia. A PHA route's Kraken
@@ -1026,11 +1026,11 @@ start without the proxy unless its own origin is `http` (local stacks).
 The forwarder factory is permissionless and deterministic (design D3): the committed build deploys,
 through the Arachnid proxy, the factory `0x45466D37587E6E46DC35eB96b74ba3D3b1E5b747` and its
 implementation `0x49F2F1F1a25269Ea0C6FF2AB1C7B09dCBE9c5bA9` at the same addresses on every chain
-(`contracts/local-test-vectors.json`; the build since the per-target gas bounds of #202). A route
-names only the factory; `topup run` refuses to start unless the chain holds exactly that build's
-code there, so the factory is deployed on a chain before any compose with a route on it.
+(`deploy/contracts/local-test-vectors.json`; the build since the per-target gas bounds of #202). A route
+can name just the factory. Deploy it before adding a route. If its code fails the startup
+check, the API starts with the affected chain unavailable.
 
-An operator reuses the factory wherever it is deployed (it is on Sepolia and Base Sepolia;
+An operator reuses the factory wherever it is deployed (it is on Ethereum, Base, Sepolia and Base Sepolia;
 `verify-deployment.sh` below checks a chain read-only) and deploys it only on a chain where it is
 missing.
 **HUMAN-ONLY, deployer with a funded throwaway EOA**, once per chain, from a clone of Phala Pay at

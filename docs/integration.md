@@ -347,8 +347,8 @@ the quote closes, your own submit button and wallet connection, and
 ## Give a customer an address
 
 A deposit address is the customer's own, for all the tokens and networks you accept. It never expires,
-and every eligible transfer is credited at the market price after confirmation, with the same
-`deposit.credited` webhook. Quotes use the same address.
+and eligible transfers are credited at the market price after confirmation unless they complete a
+quote at its locked price. Both send the same `deposit.credited` webhook.
 
 ```python
 address = pay.deposit_addresses.create(client_reference_id="team-42",
