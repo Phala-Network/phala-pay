@@ -34,6 +34,7 @@ export function DepositAddressPanel({
   appearance,
   created,
   onCreated,
+  onCheckoutStart,
   sendAmount,
   onSendAmountChange,
 }: {
@@ -49,6 +50,7 @@ export function DepositAddressPanel({
   appearance: Appearance;
   created: DepositAddressResponse | null;
   onCreated: (created: DepositAddressResponse) => void;
+  onCheckoutStart: () => void;
   /** The amount to send from the browser wallet, as typed. */
   sendAmount: string;
   onSendAmountChange: (amount: string) => void;
@@ -66,6 +68,7 @@ export function DepositAddressPanel({
             size="lg"
             className="w-full"
             onClick={() => {
+              onCheckoutStart();
               loadSdk().catch(() => undefined);
               show.mutate(undefined, { onSuccess: onCreated });
             }}

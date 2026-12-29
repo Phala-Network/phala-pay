@@ -1,7 +1,7 @@
 import { assetSymbol, samePaymentOption, type CheckoutStatus, type PaymentOption } from "@phala/pay";
 import type { Appearance, PaymentElementStep } from "@phala/pay-react";
 import { useQueryClient } from "@tanstack/react-query";
-import { CircleCheck, Info } from "lucide-react";
+import { CircleCheck, Info, QrCode } from "lucide-react";
 import { Suspense, lazy, useId, useState } from "react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -43,6 +43,8 @@ export function QuotePayment({
   session,
   appearance,
   onQuote,
+  onCheckoutStart,
+  checkoutStarted,
   onCredited,
   onNewTopUp,
 }: {
@@ -54,6 +56,8 @@ export function QuotePayment({
   session: CreatedQuote | null;
   appearance: Appearance;
   onQuote: (created: CreatedQuote) => void;
+  onCheckoutStart: () => void;
+  checkoutStarted: boolean;
   onCredited: () => void;
   onNewTopUp: () => void;
 }) {
@@ -216,6 +220,7 @@ export function QuotePayment({
               // An amount out of range stops the submit here, before a quote is asked for.
               setInvalid(valid ? null : `Enter an amount between ${dollars(min)} and ${dollars(max)} with up to two decimal places.`);
               if (!valid) event.preventDefault();
+              else onCheckoutStart();
             }}
           >
             {step === "creating" ? "Starting your payment…" : submitText}
@@ -223,6 +228,13 @@ export function QuotePayment({
           <p className="text-sm text-pretty text-muted-foreground">
             Price locked for {minutes} minutes; other amounts at the market rate.
           </p>
+        </div>
+      )}
+      {checkoutStarted && choosing && (
+        <div data-testid="checkout-placeholder"
+          className="hidden flex-1 flex-col items-center justify-center gap-3 rounded-lg border border-dashed px-6 py-4 text-center text-sm text-pretty text-muted-foreground sm:flex">
+          <QrCode aria-hidden="true" strokeWidth={1.5} className="size-8" />
+          <p className="max-w-64">Your checkout opens here: pay from a browser wallet, by QR code, or by manual transfer.</p>
         </div>
       )}
       {short !== null && status === "waiting" && session !== null && paying !== undefined && (

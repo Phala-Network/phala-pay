@@ -23,6 +23,7 @@ function DemoContent() {
   const networks = useNetworks();
   const [method, setMethod] = useState<Method>("quote");
   const [session, setSession] = useState<CreatedQuote | null>(null);
+  const [checkoutStarted, setCheckoutStarted] = useState(false);
   const [selected, setSelected] = useState<Selection | null>(null);
   const timeline = useTimeline(selected);
   // The deposit address as created, with the client secret the product's UI needs; the backend
@@ -91,8 +92,8 @@ function DemoContent() {
           backend sees: product windows of one height, the shorter one's tab panel taking the rest.
           From sm, each layout keeps the height of the demo's tallest state (src/index.css), so
           nothing on the page moves as a payment goes through. */}
-      <div data-layout="split" className={cn(GRID, "gap-y-6 lg:min-h-demo-lg lg:items-stretch xl:min-h-demo-xl")}>
-        <div data-column="left" className={cn(LEFT, "flex flex-col sm:min-h-demo-view-sm lg:min-h-0")}>
+      <div data-layout="split" className={cn(GRID, "gap-y-6 lg:items-stretch", checkoutStarted && "sm:min-h-demo-view-sm lg:min-h-demo-lg xl:min-h-demo-xl")}>
+        <div data-column="left" className={cn(LEFT, "flex flex-col lg:min-h-0", checkoutStarted && "sm:min-h-demo-view-sm")}>
           <Product
             account={views.account}
             networks={views.networks}
@@ -103,7 +104,9 @@ function DemoContent() {
               setSession(created);
               setSelected({ kind: "quote", id: created.quote });
             }}
-            onNewTopUp={() => setSession(null)}
+            onCheckoutStart={() => setCheckoutStarted(true)}
+            checkoutStarted={checkoutStarted}
+            onNewTopUp={() => { setSession(null); setCheckoutStarted(false); }}
             onCredited={() => void queryClient.invalidateQueries({ queryKey: keys.account })}
             address={address}
             onAddress={setAddress}
