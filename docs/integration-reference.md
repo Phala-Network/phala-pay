@@ -99,10 +99,13 @@ Add the confirmation to each. These hold while the RPC providers work and scanni
 only speeds up discovery: it never binds a transaction to a quote or credits anything.
 
 ```ts
-await pay.submitTransaction(clientSecret, transactionHash); // browser, @phala/pay
-await pay.submitTransaction(addressClientSecret, transactionHash, { chainId: 84532 });
-await pay.quotes.submitTransaction(quoteId, { transaction_hash: transactionHash }); // server
-await pay.depositAddresses.submitTransaction(addressId, { transaction_hash: transactionHash, chain_id: 84532 });
+// Browser (@phala/pay): use the secret of the quote or deposit address.
+await browser.submitTransaction(clientSecret, transactionHash);
+await browser.submitTransaction(addressClientSecret, transactionHash, { chainId: 84532 });
+
+// Server (@phala/pay-server): use the corresponding id.
+await server.quotes.submitTransaction(quoteId, { transaction_hash: transactionHash });
+await server.depositAddresses.submitTransaction(addressId, { transaction_hash: transactionHash, chain_id: 84532 });
 ```
 
 Python has `pay.quotes.submit_transaction` and `pay.deposit_addresses.submit_transaction`. A quote takes
@@ -136,7 +139,7 @@ keep polling, and credit from webhooks. What a hint or check misses, the scan fi
 
 - An address has one version per rotation. A customer rotates at most 10 times an hour
   (`429 customer_rate_limit`); rotating a retired address is `400 deposit_address_retired`.
-- An account has at most 100 000 active addresses in live mode and 1 000 in test mode
+- By default, an account has at most 100 000 active addresses in live mode and 1 000 in test mode
   (`400 deposit_address_cap_exceeded`); ask the operator to raise it. The operator also limits all
   addresses ever issued per chain: at that limit, a first quote or a rotation is
   `422 address_capacity_reached`, which a retry does not solve.
@@ -202,7 +205,7 @@ attacker's.
 
 ## Events
 
-Every change is an event, in the shape of [Stripe's](https://docs.stripe.com/api/events/object):
+Events have the shape of [Stripe's](https://docs.stripe.com/api/events/object):
 
 ```json
 {"id": "evt_26a20351ab10595a852f9c1aa0372d73", "object": "event", "account": "acct_…",
@@ -242,8 +245,8 @@ Every change is an event, in the shape of [Stripe's](https://docs.stripe.com/api
 | `webhook_endpoint.created`, `webhook_endpoint.updated`, `webhook_endpoint.deleted` | An endpoint changed. |
 | `webhook_endpoint.test` | You asked for it; sent to that endpoint only. |
 
-`account.*`, `api_key.*`, `payment_settings.*`, `treasury.*` and `webhook_endpoint.*` are security
-notices: every enabled endpoint of the mode gets them, whatever its `enabled_events`.
+`account.*`, `api_key.*`, `payment_settings.*`, `treasury.*` and `webhook_endpoint.*` (except `webhook_endpoint.test`) are
+security notices: every enabled endpoint of the mode gets them, whatever its `enabled_events`.
 
 ## Webhook delivery
 
@@ -259,11 +262,12 @@ webhook-signature: v1a,<base64 Ed25519 over "{webhook-id}.{webhook-timestamp}.{r
 - Verify over the raw body bytes. During a key rotation the header holds several signatures separated by
   spaces: accept when one verifies. The SDKs allow five minutes of clock difference.
 - Delivery is at least once and in no order. Deduplicate by `webhook-id`.
-- Anything but `2xx` within 20 seconds, a redirect included, is retried until it is delivered, with random
-  backoff that grows from 30 seconds to 1 hour. A `429` or `503` with `Retry-After` waits at least that
+- While the endpoint is enabled, a timeout (20 seconds), redirect or other non-`2xx` response
+  triggers a retry, except for `410 Gone` (below). The random delay has a ceiling that doubles
+  from 30 seconds to 1 hour. A `429` or `503` with `Retry-After` waits at least that
   long, up to 1 hour. Only `webhook_endpoint.test` stops, after 8 attempts.
-- A failing endpoint is probed about once an hour, one event at a time. After its first `2xx` the backlog
-  follows. Once you have repaired it, send a test event: it goes out at once, and its `2xx` releases the
+- A failing endpoint is probed one event at a time with the same backoff. After its first `2xx`
+  the backlog follows. Once you have repaired it, send a test event: it goes out at once, and its `2xx` releases the
   backlog.
 - `410 Gone` disables the endpoint (`disabled_reason: "gone"`), unless you changed its `url` meanwhile:
   the event is then retried at the new one. No other answer disables it.
@@ -332,15 +336,15 @@ expire cannot be revoked.
 
 - **Authentication:** `Authorization: Bearer ppay_rk_…`. The key selects the account and mode; objects of
   others answer `404`.
-- **Rate limits:** 100 requests a second per account in live mode and 25 in test mode. A `429` says when
-  to retry in `Retry-After`.
+- **Rate limits:** 100 requests a second per account in live mode and 25 in test mode, with a
+  shared limit of 500 a second across test accounts. A `429` says when to retry in `Retry-After`.
 - **Request ids:** every response has a `Request-Id`; quote it to support.
 - **Idempotency:** every `POST` but transaction hints and checks accepts an `Idempotency-Key` of up to
   255 characters, kept for 24 hours per account and mode. Once a request has started, its outcome is saved, an error included, and a repeat
   returns it with `Idempotent-Replayed: true`. A request that was refused before it started
-  (authentication, permissions, validation, `429`, `503`) runs again. A replayed key creation has no
+  (authentication, permissions, validation, `429`, `503`) runs again. A replayed key creation or roll has no
   `secret`.
-- **Errors** have Stripe's shape: `{"error": {"type", "code", "message", "param", "doc_url"}}`. Branch on
+- **Errors** have Stripe's shape: an `error` object with `type`, `code`, `message`, `param` and `doc_url`. Branch on
   `code`; messages change. `400` cannot succeed as sent, or in the object's current state. `409` is only
   `idempotency_key_in_use`.
 - **Retry** transport errors, `429`, `500`, `502` to `504` and `409` with the same key and backoff, as

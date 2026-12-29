@@ -1,7 +1,7 @@
 # Quickstart
 
 From your operator's first key to a credited test payment, in Node or Python, without coins. You
-need [uv](https://docs.astral.sh/uv/), Docker, `jq` and `curl`.
+need [uv](https://docs.astral.sh/uv/), Docker, `jq`, `curl`, `tar` and `sha256sum`.
 
 **1. Set up.** Your operator sends a test key and the first line, with its [version](integration-reference.md#compatibility)
 for `X.Y.Z`. You add your treasury, the only address your payments can go to, and what you accept:
@@ -12,9 +12,11 @@ uvx phala-pay@X.Y.Z setup --api-base https://… --app-id … --compose-hash …
 ```
 
 Paste the key at the prompt, sign the message it saves with your treasury, and run the same command
-again whenever it stops. It writes `.env` with your server's key: keep it out of Git.
+again with `--signature 11155111:0x…` if you did not paste the signature at the prompt.
+Keep both `.env` and `.phala-pay/` out of Git. They hold your server and administration keys.
 
-**2. Run a server**, with its ledger in memory ([a durable one](integration.md#fulfill)). In Node:
+**2. Run a server**, with its ledger in memory ([a durable one](integration.md#fulfill)). For Node, save the following
+as `server.mjs` and run it with Node 20.6 or later (`--env-file`):
 `npm install express @phala/pay-server@X.Y.Z`, then `node --env-file=.env server.mjs`.
 
 ```js
@@ -61,7 +63,8 @@ app.use((error, _req, res, _next) => {
 export const server = app.listen(process.env.PORT ?? 3000);
 ```
 
-In Python: `uv init --bare`, `uv add fastapi uvicorn phala-pay==X.Y.Z`, then
+For Python, save the following as `server.py`. Run `uv init --bare --python 3.12`,
+`uv add fastapi uvicorn phala-pay==X.Y.Z`, then
 `uv run --env-file .env uvicorn server:app --port 3000`.
 
 ```python

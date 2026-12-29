@@ -1,4 +1,3 @@
-// Access date for all sources: 2026-10-05
 export type CellStatus = "verified" | "partially" | "not-stated";
 export interface Cell { text: string; source: string; status: CellStatus }
 export interface Competitor {
@@ -6,7 +5,7 @@ export interface Competitor {
   custody: Cell; selfHosted: Cell; verifiability: Cell; fees: Cell; chains: Cell;
   speed: Cell; refunds: Cell; api: Cell; onboarding: Cell; payoutToOwnWallet: Cell;
 }
-export const COMPARE_ACCESSED = "2026-10-05";
+export const COMPARE_ACCESSED = "2026-12-29";
 
 export const competitors: Competitor[] = [
   {
@@ -24,16 +23,16 @@ export const competitors: Competitor[] = [
   },
   {
     id: "coinbase-business", name: "Coinbase Business (Checkouts API)",
-    custody: { text: "Custodial; funds credited to your Coinbase Business account", source: "https://help.coinbase.com/en/transitioning-from-coinbase-commerce-to-coinbase-business", status: "verified" },
+    custody: { text: "Custodial; funds credited to your Coinbase Business account", source: "https://docs.cdp.coinbase.com/coinbase-business/checkout-apis/overview", status: "verified" },
     selfHosted: { text: "No (hosted service)", source: "https://docs.cdp.coinbase.com/coinbase-business/checkout-apis/overview", status: "verified" },
     verifiability: { text: "N/A (hosted service)", source: "https://docs.cdp.coinbase.com/coinbase-business/checkout-apis/overview", status: "verified" },
-    fees: { text: "Per-payment fee; current rate shown in app (1% announced Oct 2025)", source: "https://docs.cdp.coinbase.com/coinbase-business/checkout-apis/overview", status: "partially" },
-    chains: { text: "USDC on Base; more networks planned", source: "https://docs.cdp.coinbase.com/coinbase-business/checkout-apis/migrate-from-commerce/faq", status: "verified" },
-    speed: { text: "\"Settle in under a second on Base\" (payment links)", source: "https://www.coinbase.com/blog/introducing-a-powerful-suite-of-business-payment-tools-on-coinbase-business", status: "partially" },
-    refunds: { text: "Full or partial refunds via API, paid in USDC", source: "https://docs.cdp.coinbase.com/api-reference/business-api/rest-api/checkouts-spec.yaml", status: "verified" },
-    api: { text: "REST Checkouts and Payment Links APIs, webhooks, JWT auth", source: "https://docs.cdp.coinbase.com/coinbase-business/checkout-apis/overview", status: "verified" },
-    onboarding: { text: "Business account; registered entity in US or Singapore", source: "https://help.coinbase.com/en/transitioning-from-coinbase-commerce-to-coinbase-business", status: "verified" },
-    payoutToOwnWallet: { text: "Withdraw to bank; USDC payouts to onchain addresses", source: "https://www.coinbase.com/blog/introducing-a-powerful-suite-of-business-payment-tools-on-coinbase-business", status: "partially" },
+    fees: { text: "Fee on processed volume; rate shown when creating a Payment Link", source: "https://docs.cdp.coinbase.com/coinbase-business/checkout-apis/overview", status: "verified" },
+    chains: { text: "USDC on Ethereum, Base, Polygon, Optimism, Arbitrum and Solana", source: "https://docs.cdp.coinbase.com/coinbase-business/checkout-apis/migrate-from-commerce/faq", status: "verified" },
+    speed: { text: "Real-time payment notifications, settlement time unspecified", source: "https://docs.cdp.coinbase.com/coinbase-business/checkout-apis/overview", status: "partially" },
+    refunds: { text: "Full or partial refunds via API, with fiat or USDC amounts", source: "https://docs.cdp.coinbase.com/api-reference/business-api/rest-api/checkouts-spec.yaml", status: "verified" },
+    api: { text: "REST Checkouts API, webhooks, JWT auth", source: "https://docs.cdp.coinbase.com/coinbase-business/checkout-apis/overview", status: "verified" },
+    onboarding: { text: "Coinbase Business account required", source: "https://docs.cdp.coinbase.com/coinbase-business/checkout-apis/overview", status: "verified" },
+    payoutToOwnWallet: { text: "Send crypto to a blockchain address", source: "https://docs.cdp.coinbase.com/coinbase-business/transfer-apis/send-crypto", status: "verified" },
   },
   {
     id: "btcpay", name: "BTCPay Server",
@@ -53,7 +52,7 @@ export const competitors: Competitor[] = [
     custody: { text: "Direct to merchant wallet by default; optional custody", source: "https://nowpayments.io/blog/how-secure-is-the-nowpayments-custodial-solution", status: "verified" },
     selfHosted: { text: "No (hosted service)", source: "https://nowpayments.io/api", status: "verified" },
     verifiability: { text: "N/A (hosted service)", source: "https://nowpayments.io/api", status: "verified" },
-    fees: { text: "1% service fee; auto-conversion adds a 1% fee", source: "https://nowpayments.io/pricing", status: "partially" },
+    fees: { text: "1% service fee", source: "https://nowpayments.io/pricing", status: "partially" },
     chains: { text: "350+ currencies", source: "https://nowpayments.io/pricing", status: "verified" },
     speed: { text: "\"5 min\" average transaction time", source: "https://nowpayments.io/pricing", status: "verified" },
     refunds: { text: "Merchant sends refund from own wallet", source: "https://nowpayments.io/help/payments/common/refund-policy", status: "verified" },
@@ -89,7 +88,7 @@ export const phalaPay: Competitor = {
   selfHosted: { text: "Yes, Apache-2.0 (contracts MIT), on your Phala Cloud workspace", source: readme, status: "verified" },
   verifiability: { text: "Intel TDX attestation; webhook key pinned from it", source: integration, status: "verified" },
   fees: { text: "No per-payment fee; you pay hosting, RPC, sweep gas", source: architecture, status: "verified" },
-  chains: { text: "ERC-20 tokens on Ethereum and Base, including USDC and USDT", source: architecture, status: "verified" },
+  chains: { text: "ERC-20 tokens on Ethereum and Base (live), and other EVM networks by configuration", source: overview, status: "verified" },
   speed: { text: "Wallet checkout: about 7 s (Base) / 30 s (Ethereum); plain transfer: about 5 min plus confirmation, up to 70 min if the address is idle", source: overview, status: "verified" },
   refunds: { text: "From your wallet or Safe; verified on-chain; webhook updates ledger", source: integration, status: "verified" },
   api: { text: "Stripe-style REST; JS (browser, React, server), Python", source: readme, status: "verified" },
@@ -110,19 +109,12 @@ export const dimensions: { key: keyof Omit<Competitor, "id" | "name">; label: st
   { key: "payoutToOwnWallet", label: "Payout to your own wallet" },
 ];
 
-const archived = new Set([
-  "https://help.coinbase.com/en/transitioning-from-coinbase-commerce-to-coinbase-business",
-  "https://www.coinbase.com/blog/introducing-a-powerful-suite-of-business-payment-tools-on-coinbase-business",
-]);
-// Each source's page title, without the site's name that the host beside it already gives; the two
-// pages read via archive snapshot are named by their URLs' slugs.
 const titles: Record<string, string> = {
   "https://docs.stripe.com/crypto/stablecoin-payments": "Stablecoin payments",
   "https://stripe.com/pricing": "Pricing & fees",
-  "https://help.coinbase.com/en/transitioning-from-coinbase-commerce-to-coinbase-business": "Transitioning from Coinbase Commerce to Coinbase Business",
   "https://docs.cdp.coinbase.com/coinbase-business/checkout-apis/overview": "Welcome to Checkout APIs",
   "https://docs.cdp.coinbase.com/coinbase-business/checkout-apis/migrate-from-commerce/faq": "Checkout APIs: FAQ & resources",
-  "https://www.coinbase.com/blog/introducing-a-powerful-suite-of-business-payment-tools-on-coinbase-business": "Introducing a powerful suite of business payment tools on Coinbase Business",
+  "https://docs.cdp.coinbase.com/coinbase-business/transfer-apis/send-crypto": "Send Crypto",
   "https://docs.cdp.coinbase.com/api-reference/business-api/rest-api/checkouts-spec.yaml": "Checkouts API specification (OpenAPI)",
   "https://docs.btcpayserver.org/FAQ/General/": "General FAQ",
   "https://docs.btcpayserver.org/FAQ/Altcoin/": "Altcoins FAQ",
@@ -146,7 +138,7 @@ const titles: Record<string, string> = {
 export const sources = [...new Set([phalaPay, ...competitors].flatMap((vendor) => dimensions.map(({ key }) => vendor[key].source)))].map((url) => {
   const title = titles[url];
   if (title === undefined) throw new Error(`Comparison source without a title: ${url}`);
-  return { url, title, host: new URL(url).host, archived: archived.has(url) };
+  return { url, title, host: new URL(url).host, archived: false };
 });
 
 export type DimensionKey = keyof Omit<Competitor, "id" | "name">;
