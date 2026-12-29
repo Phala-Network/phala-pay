@@ -14,6 +14,8 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-29
+
 ### Added
 
 - Self-hosted routes for OP Mainnet, Arbitrum One, Polygon PoS, Avalanche C-Chain, BNB Smart
@@ -25,12 +27,16 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
   ignored custody totals. Eligible amounts alert operators for manual recovery.
 - Deployment preflight checks token decimals on both read and verify endpoints.
 
-### JS SDK
+### JS SDK (`@phala/pay`, `@phala/pay-react`, `@phala/pay-server`)
+
+#### Added
 
 - Add wallet network setup, names, testnet flags and explorer links for operator networks. React
   uses the shared registry and monograms. Server helpers export `isTestnet` and `networkName`.
 
-### Python SDK
+### Python SDK (`phala-pay`)
+
+#### Added
 
 - Add matching network names, explorer links and `is_testnet`.
 
@@ -3328,7 +3334,8 @@ happens only from two-provider finalized data.
   events were held for up to an hour at a time. A notice's outcome now neither cools nor clears
   the endpoint.
 
-[unreleased]: https://github.com/Phala-Network/phala-pay/compare/v0.17.1...HEAD
+[unreleased]: https://github.com/Phala-Network/phala-pay/compare/v0.18.0...HEAD
+[0.18.0]: https://github.com/Phala-Network/phala-pay/compare/v0.17.1...v0.18.0
 [0.17.1]: https://github.com/Phala-Network/phala-pay/compare/v0.17.0...v0.17.1
 [0.17.0]: https://github.com/Phala-Network/phala-pay/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/Phala-Network/phala-pay/compare/v0.15.0...v0.16.0

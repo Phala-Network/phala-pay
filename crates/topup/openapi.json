@@ -4789,7 +4789,7 @@
       "name": "Apache-2.0"
     },
     "title": "Phala Pay API",
-    "version": "0.17.1"
+    "version": "0.18.0"
   },
   "openapi": "3.1.0",
   "paths": {
