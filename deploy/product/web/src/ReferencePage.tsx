@@ -151,7 +151,7 @@ function OperationSection({ operation, examples }: { operation: OperationModel; 
         {/* The request, and folded under it the object the response returns (its example, as under
             Objects). From xl the column stays in view beside a long operation, as Stripe's API
             reference keeps its examples. */}
-        <div data-column="right" className="flex min-w-0 flex-col gap-3 xl:sticky xl:top-20 xl:col-span-5">
+        <div data-column="right" className="flex min-w-0 flex-col gap-3 xl:sticky xl:top-24 xl:col-span-5">
           <Example title="Request" label={`${operation.summary}: request`} lines={operation.request} />
           {success?.type !== undefined && (response === undefined ? (
             <p className="text-sm text-muted-foreground">
@@ -223,7 +223,7 @@ export function ReferencePage({ model }: { model: ReferenceModel }) {
           <div className={cn(PROSE, PAGE_LEAD_GAP, "text-lead")} dangerouslySetInnerHTML={{ __html: model.lead }} />
           <dl className="mt-8 grid gap-4 text-sm sm:grid-cols-2">
             {model.servers.map(({ url, description }) => (
-              <div key={url} className="rounded-xl border bg-card px-6 py-5 shadow-card">
+              <div key={url} className="rounded-xl border bg-card px-6 py-5">
                 <dt className="text-muted-foreground">{description}</dt>
                 <dd className="mt-1 font-mono text-mono">{divided(url)}</dd>
               </div>

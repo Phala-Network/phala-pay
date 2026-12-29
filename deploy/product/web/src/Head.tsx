@@ -15,8 +15,8 @@ export function renderHead(metadata: PageMetadata, graph: Record<string, unknown
     {metadata.keywords !== null && <meta name="keywords" content={metadata.keywords} />}
     {metadata.url === null ? <meta name="robots" content="noindex" /> : <link rel="canonical" href={metadata.url} />}
     <meta name="color-scheme" content="light dark" />
-    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#fafafa" />
-    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0a0a0a" />
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff" />
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0a0c0a" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="icon" href="/favicon-32.png" type="image/png" sizes="32x32" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />

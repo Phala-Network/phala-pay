@@ -1,17 +1,17 @@
-import { Check, ShieldAlert } from "lucide-react";
+import { Check } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { ATTESTATION, PARTIES, POWERS, SCENARIOS, SECURITY, STATUS } from "./content/security.js";
 import { ASIDE, GRID, LEFT, MAIN, RIGHT } from "./layout.js";
-import { CONTAINER, DARK_SECTION, H1, H2, ICON, Intro, LEAD, LINKS, PAGE_LEAD_GAP, PAGE_TOP, SECTION, TABLE_FRAME, TEXT_LINK } from "./siteParts.js";
+import { CONTAINER, H1, H2, Intro, LEAD, LINKS, PAGE_LEAD_GAP, PAGE_TOP, SECTION, TABLE_FRAME, TEXT_LINK } from "./siteParts.js";
 import { unbroken } from "./text.js";
 import { AttestationScene } from "./vignettes/AttestationScene.js";
 
-/** The product's status, first and plain. */
+/** How releases work, and what checks them. */
 function Status() {
   return (
     <div id="status" className="scroll-mt-24 rounded-2xl border border-border-strong bg-surface p-6 sm:p-8">
-      <h2 className="flex items-center gap-3 text-heading font-semibold"><ShieldAlert {...ICON} className="size-5 shrink-0 text-warning" /><span>{unbroken(STATUS.title)}</span></h2>
+      <h2 className="text-heading font-medium">{STATUS.title}</h2>
       <p className="mt-3 max-w-measure text-body-foreground">{unbroken(STATUS.text)}</p>
       <ul className="mt-5 grid gap-2.5 border-t pt-5 text-sm">
         {STATUS.done.map((item) => <li key={item} className="flex gap-2.5"><Check aria-hidden="true" strokeWidth={2.25} className="mt-0.5 size-4 shrink-0 text-brand-ink" /><span>{unbroken(item)}</span></li>)}
@@ -70,7 +70,7 @@ export function SecurityPage() {
       <section aria-labelledby="security-title">
         <div data-layout="split" data-align="center" className={cn(CONTAINER, GRID, PAGE_TOP, "gap-y-12 pb-20 lg:items-center lg:pb-28")}>
           <div data-column="left" className={LEFT}>
-            <h1 id="security-title" className={H1}>{SECURITY.title} <span className="block text-muted-foreground">{SECURITY.tail}</span></h1>
+            <h1 id="security-title" className={H1}><span className="sm:inline-block">{SECURITY.title}</span>{" "}<span className="sm:inline-block">{SECURITY.tail}</span></h1>
             <p className={cn(LEAD, PAGE_LEAD_GAP)}>{unbroken(SECURITY.lead)}</p>
           </div>
           <div data-column="right" className={RIGHT}><Status /></div>
@@ -78,7 +78,7 @@ export function SecurityPage() {
         </div>
       </section>
 
-      <section id="attestation" aria-labelledby="attestation-title" className={DARK_SECTION}>
+      <section id="attestation" aria-labelledby="attestation-title">
         <div className={cn(CONTAINER, SECTION)}>
           <Intro id="attestation-title" title={ATTESTATION.title} tail={ATTESTATION.tail} lead={ATTESTATION.lead} />
           <div data-layout="split" data-align="center" className={cn(GRID, "mt-12 gap-y-12 lg:mt-16 lg:items-center")}>

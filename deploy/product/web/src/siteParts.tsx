@@ -35,9 +35,9 @@ export const LINKS = {
  */
 export const CONTAINER = "mx-auto w-full max-w-[calc(var(--container-page)+2*var(--spacing-gutter))] px-gutter";
 /** Every page's H1 but the home page's. */
-export const H1 = "text-title font-semibold text-balance sm:text-display-sm 2xl:text-display";
+export const H1 = "font-heading text-title font-normal text-balance sm:text-display-sm 2xl:text-display";
 /** Every H2: a step larger on a wide screen. */
-export const H2 = "text-title-sm font-semibold text-balance sm:text-title 2xl:text-title-lg";
+export const H2 = "font-heading text-title-sm font-normal text-balance sm:text-title 2xl:text-title-lg";
 /** A section's introduction under its heading, at a reading measure, its lines balanced; a step larger from lg. */
 export const LEAD = "max-w-measure text-lead text-balance text-body-foreground lg:text-lead-lg";
 /** One rhythm for every section: 64px above and below on phones, 112px from lg, 128px from 2xl. */
@@ -48,11 +48,6 @@ export const CONTENT_GAP = "mt-12 lg:mt-14";
 export const PAGE_TOP = "pt-16 sm:pt-20 lg:pt-24 2xl:pt-28";
 /** Shared gap below a page heading before its lead or first content. */
 export const PAGE_LEAD_GAP = "mt-5";
-/**
- * A section in the dark theme whatever the page's: where the money goes, and the close. On the dark
- * page, its rules set it apart.
- */
-export const DARK_SECTION = "dark border-y bg-background text-foreground";
 export const ICON = { "aria-hidden": true, strokeWidth: 1.75 } as const;
 /** An inline text link, in the text's colour. */
 export const TEXT_LINK = "font-medium text-foreground underline decoration-foreground/30 underline-offset-4 transition-colors hover:decoration-foreground";
@@ -73,16 +68,14 @@ export function Eyebrow({ children, className }: { children: ReactNode; classNam
   );
 }
 
-/**
- * A section's heading and introduction: the claim, and its second half in the muted colour, as one
- * heading.
- */
+/** A section's heading and introduction: the claim and its second half, as one heading. */
 export function Intro({ id, title, tail, lead }: { id: string; title: string; tail?: string; lead?: ReactNode }) {
   return (
     <div className="max-w-3xl">
       <h2 id={id} className={H2}>
-        {unbroken(title)}
-        {tail !== undefined && <>{" "}<span className="block text-balance text-muted-foreground">{unbroken(tail)}</span></>}
+        {/* Two sentences, from sm on one line where they fit, else one under the other. */}
+        <span className="sm:inline-block">{unbroken(title)}</span>
+        {tail !== undefined && <>{" "}<span className="sm:inline-block">{unbroken(tail)}</span></>}
       </h2>
       {lead !== undefined && <p className={cn(LEAD, "mt-5")}>{lead}</p>}
     </div>
@@ -113,29 +106,17 @@ export function Mark({ className }: { className?: string }) {
         d="M8 0H24A8 8 0 0 1 32 8V24A8 8 0 0 1 24 32H8A8 8 0 0 1 0 24V8A8 8 0 0 1 8 0ZM8 1.33A6.67 6.67 0 0 0 1.33 8V24A6.67 6.67 0 0 0 8 30.67H24A6.67 6.67 0 0 0 30.67 24V8A6.67 6.67 0 0 0 24 1.33Z"
         className="hidden fill-white/15 dark:block"
       />
-      <rect x="10" y="10" width="12" height="12" rx="3" className="fill-brand" />
+      <rect x="10" y="10" width="12" height="12" rx="3" fill="#cefc5d" />
     </svg>
   );
 }
 
 /** The arrowed primary action: deploying a testnet instance. */
-export function DeployButton({ variant = "primary" }: { variant?: "primary" | "brand" }) {
+export function DeployButton() {
   return (
-    <Button asChild size="lg" variant={variant} className="group">
+    <Button asChild size="lg" className="group">
       <a href={LINKS.deploy}>Start a testnet instance<ArrowRight {...ICON} className={NUDGE} /></a>
     </Button>
-  );
-}
-
-/**
- * The release's status, a neutral badge (a status, not the brand's accent) in the hero and the
- * footer, linked to the security page's account of it.
- */
-export function ReleaseBadge({ className }: { className?: string }) {
-  return (
-    <a href={`${LINKS.security}#status`} className={cn("inline-flex min-h-8 items-center rounded-full border bg-card px-3 text-sm text-body-foreground shadow-card transition-colors hover:text-foreground", className)}>
-      <span className="mono-label text-foreground">Pre-1.0</span>
-    </a>
   );
 }
 
@@ -148,4 +129,4 @@ export const PHALA_COLUMN = "border-t-2 border-t-brand-ink bg-brand/10 text-fore
 /** A cell of Phala Pay's column. */
 export const PHALA_CELL = "bg-brand/10 text-foreground";
 /** A comparison table in its frame: the window's radius, the card's edge and shadow. */
-export const TABLE_FRAME = "overflow-hidden rounded-xl border bg-card shadow-card";
+export const TABLE_FRAME = "overflow-hidden rounded-xl border bg-card";

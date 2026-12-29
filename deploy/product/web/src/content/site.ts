@@ -1,6 +1,6 @@
 // Approved copy; facts checked against README.md and docs/overview.md, architecture.md, integration.md.
 export const TAGLINE = "Crypto payments, without a custodian";
-export const HERO_SUBHEAD = "Self-host an open-source payments API. Customers pay in USDC, USDT, or other ERC-20 tokens on Ethereum, Base, and other EVM networks, to addresses that can only pay your treasury.";
+export const HERO_SUBHEAD = "An open-source payments API you host. Customers pay in USDC, USDT, and other ERC-20 tokens, to addresses that can only pay your treasury.";
 // The hinted path's times (README.md, "Fast credit"; docs/integration.md, `typical_credit_seconds`):
 // a payment from the wallet checkout, whose transaction hash reaches the service; a manual transfer
 // waits for the five-minute scan, as the FAQ says.

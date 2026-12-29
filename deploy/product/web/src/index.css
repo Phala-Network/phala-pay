@@ -18,33 +18,25 @@
  * (`max-w-measure`, below) however wide the page.
  */
 @theme {
-    /* The home page's H1 from xl: its two lines fit five of the twelve columns. */
-    --text-display-lg: clamp(3.25rem, 4.2vw, 4.5rem);
-    --text-display-lg--line-height: 1;
-    --text-display-lg--letter-spacing: -0.04em;
+    /* The home page's H1 beside its drawing: its two lines fit six of the twelve columns. */
+    --text-display-lg: clamp(3rem, 5vw, 5rem);
+    --text-display-lg--line-height: 1.04;
     --text-display: 4rem;
-    --text-display--line-height: 1.02;
-    --text-display--letter-spacing: -0.035em;
-    --text-display-sm: 2.75rem;
-    --text-display-sm--line-height: 1.06;
-    --text-display-sm--letter-spacing: -0.03em;
+    --text-display--line-height: 1.06;
+    --text-display-sm: 3rem;
+    --text-display-sm--line-height: 1.08;
     /* On a phone, sized to the width, so the claim's second line ("without a custodian") stays
-       whole from 320px: 36px from 390px, 29px at 320px. */
-    --text-display-xs: clamp(1.75rem, 10.5vw - 0.3rem, 2.25rem);
-    --text-display-xs--line-height: 1.08;
-    --text-display-xs--letter-spacing: -0.03em;
-    --text-title-lg: 3rem;
-    --text-title-lg--line-height: 1.08;
-    --text-title-lg--letter-spacing: -0.03em;
+       whole from 320px. */
+    --text-display-xs: clamp(1.75rem, 10vw, 2.5rem);
+    --text-display-xs--line-height: 1.1;
+    --text-title-lg: 2.75rem;
+    --text-title-lg--line-height: 1.1;
     --text-title: 2.5rem;
     --text-title--line-height: 1.1;
-    --text-title--letter-spacing: -0.028em;
-    --text-title-sm: 2rem;
+    --text-title-sm: 1.75rem;
     --text-title-sm--line-height: 1.15;
-    --text-title-sm--letter-spacing: -0.025em;
     --text-title-xs: 1.5rem;
     --text-title-xs--line-height: 1.25;
-    --text-title-xs--letter-spacing: -0.02em;
     --text-heading: 1.25rem;
     --text-heading--line-height: 1.4;
     --text-heading--letter-spacing: -0.015em;
@@ -115,7 +107,19 @@
     line-gap-override: 0%;
 }
 
+/* Marcellus, the headings' face, by the same method, over Arial. */
+@font-face {
+    font-family: "Marcellus Fallback";
+    src: local("Arial"), local("ArialMT"), local("Liberation Sans"), local("LiberationSans");
+    size-adjust: 101.71%;
+    ascent-override: 95.77%;
+    descent-override: 27.51%;
+    line-gap-override: 0%;
+}
+
 @theme inline {
+    /* Titles only (H1, H2, a feature's H3), at its one weight, 400. */
+    --font-heading: "Marcellus", "Marcellus Fallback", Georgia, serif;
     /* Geist and Geist Mono, bundled with the page's assets (the CSP's font-src 'self'): hashes and
        addresses are as wide on every platform. */
     --font-sans: "Geist Variable", "Geist Fallback", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
@@ -140,6 +144,12 @@
     --color-surface: var(--surface);
     --color-primary-foreground: var(--primary-foreground);
     --color-primary: var(--primary);
+    --color-primary-hover: var(--primary-hover);
+    --color-primary-edge: var(--primary-edge);
+    --color-control-edge: var(--control-edge);
+    /* A button's foot: the darker edge it stands on. */
+    --shadow-primary: 0 2px 0 var(--primary-foot);
+    --shadow-control: 0 2px 0 var(--control-foot);
     --color-popover-foreground: var(--popover-foreground);
     --color-popover: var(--popover);
     --color-card-foreground: var(--card-foreground);
@@ -150,19 +160,15 @@
     --color-code-foreground: var(--code-foreground);
     --color-code-muted: var(--code-muted);
     --color-code-border: var(--code-border);
-    --color-stage: var(--stage);
-    --color-stage-line: var(--stage-line);
+    --color-footer: var(--footer);
+    --color-footer-border: var(--footer-border);
     --color-brand-ink: var(--brand-ink);
-    --shadow-card: var(--elevation-card);
-    --shadow-frame: var(--elevation-frame);
-    /* Radii: 6px for controls, 10px for cards, 14px for windows (code and product frames), 20px for
-       the panels that hold them; 4px only for a mark inside a control or a line (a segmented item, a
-       method badge, inline code). */
-    --radius-sm: 0.25rem;
-    --radius-md: 0.375rem;
-    --radius-lg: var(--radius);
-    --radius-xl: 0.875rem;
-    --radius-2xl: 1.25rem;
+    /* Square corners everywhere; only dots and coins are round (`rounded-full`). */
+    --radius-sm: 0;
+    --radius-md: 0;
+    --radius-lg: 0;
+    --radius-xl: 0;
+    --radius-2xl: 0;
 }
 
 /*
@@ -170,20 +176,27 @@
  * headings and values, body-foreground for running text, muted-foreground for labels and meta.
  */
 :root {
-    --background: oklch(1 0 0);
-    /* A full-width band set apart from the page (the demo's stage, the comparison's summary). */
-    --surface: oklch(0.982 0 0);
-    --foreground: oklch(0.17 0 0);
-    --body-foreground: oklch(0.38 0 0);
-    --card: oklch(1 0 0);
-    --card-foreground: oklch(0.17 0 0);
-    --popover: oklch(1 0 0);
-    --popover-foreground: oklch(0.17 0 0);
-    --primary: oklch(0.2 0 0);
-    --primary-foreground: oklch(0.985 0 0);
-    --muted: oklch(0.965 0 0);
-    --muted-foreground: oklch(0.5 0 0);
-    --accent: oklch(0.965 0 0);
+    --background: #ffffff;
+    /* A part of a section (a table's head, a media frame), never a band of its own. */
+    --surface: #f8faf8;
+    --foreground: #292e29;
+    --body-foreground: #474c48;
+    --card: #ffffff;
+    --card-foreground: #292e29;
+    --popover: #ffffff;
+    --popover-foreground: #292e29;
+    /* The one primary action: Phala's lime behind the dark ink (10:1), on a darker edge and foot. */
+    --primary: #c4f144;
+    --primary-hover: #a8e300;
+    --primary-foreground: #292e29;
+    --primary-edge: oklch(0.74 0.19 126);
+    --primary-foot: oklch(0.62 0.17 128);
+    /* The secondary action's edge and foot. */
+    --control-edge: #dddedd;
+    --control-foot: #d6d8d3;
+    --muted: #f3f5f3;
+    --muted-foreground: #5a5f5b;
+    --accent: #f3f5f3;
     --destructive: oklch(0.55 0.22 27);
     /* Success holds 4.5:1 as text on the page and on its muted surface; warning, for icons and
        status dots only, 3:1. */
@@ -194,81 +207,73 @@
     --success-muted: oklch(0.982 0.018 155.826);
     --warning-muted: oklch(0.987 0.022 95.277);
     --destructive-muted: oklch(0.971 0.013 17.38);
-    /* Dividers and card edges; border-strong for edges that must read on the surface band. A form
-       control's edge is --input, at 3:1 or more against the page, cards, and muted surfaces, as
-       WCAG 1.4.11 asks of the boundary that identifies a control. */
-    --border: oklch(0.92 0 0);
-    --border-strong: oklch(0.87 0 0);
-    --input: oklch(0.64 0 0);
-    /* Keyboard focus: Phala's lime darkened to an olive, over 6:1 against the page, cards, and
-       muted surfaces. Always opaque. */
+    /* Hairlines; border-strong for the edge of a frame. A form control's edge is --input, at 3:1 or
+       more against the page, cards, and muted surfaces, as WCAG 1.4.11 asks of the boundary that
+       identifies a control. */
+    --border: #e4e7e5;
+    --border-strong: #d4d8d5;
+    --input: #858985;
+    /* Keyboard focus: the lime darkened to an olive, over 6:1 against the page, cards, and muted
+       surfaces. Always opaque. */
     --focus: oklch(0.45 0.13 128);
     --ring: var(--focus);
-    /* Phala's lime, the one accent, for the money and its path: the mark, the live dot, the current
-       step, the custody rail. As a fill, only behind dark text (--brand-foreground, about 15:1):
-       the release chip, a check, the close's one button. Lime text never sits on a light surface;
-       on one, the brand's lines and icons take --brand-ink. Never focus. */
-    --brand: oklch(0.93 0.19 124);
-    --brand-foreground: oklch(0.2 0.02 125);
+    /* Phala's lime as a mark: the money and its path. As a fill, only behind dark text; lime text
+       never sits on a light surface, where the brand's lines and icons take --brand-ink. */
+    --brand: #c4f144;
+    --brand-foreground: #292e29;
+    --brand-ink: oklch(0.45 0.13 128);
     /* Code: one dark window in either theme, so the page has one syntax palette. */
     --code: oklch(0.2 0 0);
     --code-foreground: oklch(0.93 0 0);
     --code-muted: oklch(0.7 0 0);
     --code-border: oklch(1 0 0 / 8%);
-    /* The hero's stage: the lime itself, behind product windows; its pattern in the dark ink. */
-    --stage: var(--brand);
-    --stage-line: oklch(0.2 0.02 125 / 12%);
-    /* The brand as a line or an icon on the page: the lime darkened to an olive (6:1 on white). */
-    --brand-ink: oklch(0.45 0.13 128);
-    /* Elevation: a card sits on the page; a window (code, the demo) floats above it. */
-    --elevation-card: 0 1px 2px oklch(0 0 0 / 4%);
-    --elevation-frame: 0 1px 2px oklch(0 0 0 / 5%), 0 8px 24px -8px oklch(0 0 0 / 10%), 0 28px 56px -28px oklch(0 0 0 / 18%);
-    --radius: 0.625rem;
+    /* The one dark band, in either theme. */
+    --footer: #191e1b;
+    --footer-border: #414b43;
 }
 
 /*
- * The dark theme's layers, each a clear step lighter than the one under it: the page (0.145), the
- * surface band (0.18), a card (0.24), a muted fill inside a card (0.29). Code windows sit under the
- * band (0.17), so they read on the page and on a band. A section set in the dark theme on a light
- * page (`.dark` on the section) takes the same tokens.
+ * The dark theme: one night page. A card is the page's colour in an edge, a floating layer and a
+ * muted fill each a step lighter. The footer takes these tokens in either theme (`.dark` on it).
  */
 .dark {
-    --background: oklch(0.145 0 0);
-    --surface: oklch(0.18 0 0);
-    --foreground: oklch(0.97 0 0);
-    --body-foreground: oklch(0.82 0 0);
-    --card: oklch(0.24 0 0);
-    --card-foreground: oklch(0.97 0 0);
-    --popover: oklch(0.25 0 0);
-    --popover-foreground: oklch(0.97 0 0);
-    --primary: oklch(0.96 0 0);
-    --primary-foreground: oklch(0.17 0 0);
-    --muted: oklch(0.29 0 0);
-    --muted-foreground: oklch(0.7 0 0);
-    --accent: oklch(0.29 0 0);
+    --background: #0a0c0a;
+    --surface: #131613;
+    --foreground: #f2f5ee;
+    --body-foreground: #cdd2cc;
+    --card: #0a0c0a;
+    --card-foreground: #f2f5ee;
+    --popover: #131613;
+    --popover-foreground: #f2f5ee;
+    /* A softer lime: the light theme's glares on near-black. */
+    --primary: #bfe161;
+    --primary-hover: #abd14a;
+    --primary-edge: oklch(0.72 0.14 125);
+    --primary-foot: oklch(0.62 0.14 126);
+    --control-edge: #383b38;
+    --control-foot: #383b38;
+    --muted: #1c201c;
+    --muted-foreground: #b0b7b0;
+    --accent: #1c201c;
     --destructive: oklch(0.704 0.191 22.216);
     --success: oklch(0.792 0.209 151.711);
     --warning: oklch(0.828 0.189 84.429);
     --success-muted: oklch(0.266 0.035 152.934);
     --warning-muted: oklch(0.279 0.04 45.635);
     --destructive-muted: oklch(0.258 0.04 26.042);
-    --border: oklch(1 0 0 / 9%);
-    --border-strong: oklch(1 0 0 / 14%);
-    /* Over 3:1 against the page, the bands, cards, and muted fills. */
-    --input: oklch(1 0 0 / 38%);
-    /* Phala's lime itself: over 12:1 against the dark page and its surfaces. */
-    --focus: oklch(0.93 0.19 124);
-    --ring: var(--focus);
-    --code: oklch(0.17 0 0);
+    --border: #262b26;
+    --border-strong: #3a413b;
+    --input: #6b726c;
+    --focus: #bfe161;
+    --brand: #bfe161;
+    --brand-ink: #bfe161;
+    --code: #131613;
     /* A clear edge where the code window meets the dark page. */
     --code-border: oklch(1 0 0 / 14%);
-    --brand-ink: oklch(0.93 0.19 124);
-    /* A dark stage in the lime's hue: a full lime panel would glare on the dark page. */
-    --stage: oklch(0.29 0.055 124);
-    --stage-line: oklch(0.93 0.19 124 / 14%);
-    /* On a dark page, elevation is a lighter edge on top rather than a shadow. */
-    --elevation-card: inset 0 1px 0 oklch(1 0 0 / 4%);
-    --elevation-frame: inset 0 1px 0 oklch(1 0 0 / 6%), 0 24px 48px -24px oklch(0 0 0 / 60%);
+}
+html.dark {
+    --footer: #131613;
+    --footer-border: #262b26;
 }
 
 /*
@@ -341,13 +346,14 @@
   --pp-color-input: var(--input);
   --pp-color-primary: var(--primary);
   --pp-color-primary-foreground: var(--primary-foreground);
+  --pp-color-selected: var(--foreground);
   --pp-color-focus: var(--focus);
   --pp-color-success: var(--success);
   --pp-color-danger: var(--destructive);
   /* --pp-color-warning keeps the SDK default: --warning is not yet safe as text color. */
   --pp-font-family-mono: var(--font-mono);
   --pp-font-size: var(--text-sm);
-  --pp-radius: var(--radius);
+  --pp-radius: 0;
 }
 /*
  * Rendered markdown (/docs, /reference): the site's type scale and colours applied to plain
@@ -360,7 +366,7 @@
   /* A long URL or identifier breaks rather than widening the page. */
   .docs-prose { @apply text-base/7 text-body-foreground; overflow-wrap: break-word; }
   .docs-prose > :first-child { margin-top: 0; }
-  .docs-prose :where(h2) { @apply mt-16 mb-5 scroll-mt-20 border-t pt-12 text-title-sm font-semibold text-foreground; }
+  .docs-prose :where(h2) { @apply mt-16 mb-5 scroll-mt-20 border-t pt-12 text-title-xs font-medium text-foreground; }
   .docs-prose :where(h3) { @apply mt-12 mb-4 scroll-mt-20 text-heading font-semibold text-foreground; }
   .docs-prose :where(h4) { @apply mt-9 mb-2 scroll-mt-20 text-base font-semibold text-foreground; }
   .docs-prose :where(p, ul, ol, table, pre, blockquote) { @apply my-6; }
@@ -378,7 +384,7 @@
   .docs-prose :where(blockquote > :last-child) { margin-bottom: 0; }
   .docs-prose :where(:not(pre) > code) { @apply rounded-sm bg-muted px-1 py-0.5 font-mono text-[0.875em] text-foreground; overflow-wrap: anywhere; }
   /* A code block (scripts/markdown.ts): a dark frame with its language and copy button above. */
-  .docs-prose :where(.code-block) { @apply my-8 overflow-hidden rounded-xl border border-code-border bg-code shadow-card; }
+  .docs-prose :where(.code-block) { @apply my-8 overflow-hidden rounded-xl border border-code-border bg-code; }
   .docs-prose :where(.code-block-header) { @apply flex h-9 items-center justify-between border-b border-code-border pr-1.5 pl-4 font-mono text-xs text-code-muted; }
   .docs-prose :where(.code-block-copy) { @apply inline-flex h-7 items-center rounded-md px-2 font-sans text-sm font-medium text-code-muted transition-colors hover:bg-white/10 hover:text-code-foreground; }
   .docs-prose :where(.code-block pre) { @apply m-0 overflow-x-auto px-5 py-4 font-mono text-mono text-code-foreground; }
@@ -436,19 +442,19 @@
   .docs-prose :where(.changelog-date) { @apply mb-2 block mono-label text-muted-foreground; }
   /* The changelog's earlier versions, folded under one native disclosure. */
   .docs-prose :where(.changelog-earlier) { @apply mt-16 border-t pt-8; }
-  .docs-prose :where(.changelog-earlier > summary) { @apply inline-flex min-h-11 cursor-pointer items-center rounded-md border bg-card px-4 text-sm font-medium text-foreground shadow-card hover:bg-muted; }
+  .docs-prose :where(.changelog-earlier > summary) { @apply inline-flex min-h-11 cursor-pointer items-center rounded-md border bg-card px-4 text-sm font-medium text-foreground hover:bg-muted; }
   /* A heading that is a link (a changelog's version) keeps the heading's look. */
   .docs-prose :where(h2, h3, h4) :where(a:not(.heading-anchor)) { color: inherit; font-weight: inherit; text-decoration: none; }
   .docs-prose :where(.heading-anchor) { @apply ml-2 text-muted-foreground no-underline opacity-0 transition-opacity; }
   .docs-prose :where(h2, h3, h4):hover .heading-anchor { @apply opacity-100; }
 }
 
-/* The stage's slots: whole tiles only, so none is cut at an edge, at any width. */
-.stage-slots {
-  background: var(--stage-line);
-  mask: url("./icons/slot.svg") 0 0 / 20px 20px round;
+/* The header's rule appears as the page scrolls under it; where scroll timelines are not supported, it
+   is always there. */
+@supports (animation-timeline: scroll()) {
+  .site-header { animation: site-header-rule linear both; animation-timeline: scroll(); animation-range: 0 1rem; }
+  @keyframes site-header-rule { from { border-color: transparent; } }
 }
-@media (width >= 48rem) { .stage-slots { mask-size: 40px 40px; } }
 .github-icon { mask: url("./icons/github.svg") center / contain no-repeat; }
 /* A still of the SDK's checkout (src/vignettes/checkout.tsx): its selected tab, a drawing without the
    tab's role. */

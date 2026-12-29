@@ -8,7 +8,7 @@ export function NotFoundPage() {
   return (
     <main id="top" className={`${CONTAINER} flex flex-1 flex-col justify-center py-28 lg:py-40`}>
       <Slots count={16} filled={0} className="w-44 grid-cols-8" />
-      <h1 className={cn(H1, "mt-10")}>404. <span className="text-muted-foreground">Nothing at this address.</span></h1>
+      <h1 className={cn(H1, "mt-10")}>404. Nothing at this address.</h1>
       <p className={cn(LEAD, "mt-6 max-w-lg")}>
         The address may have a typo, or the page has moved. Start from the home page or the documentation.
       </p>

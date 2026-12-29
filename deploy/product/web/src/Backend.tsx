@@ -53,7 +53,7 @@ export function Backend({
       document.getElementById(tabsId)?.querySelector('[data-state="active"]')?.scrollIntoView({ block: "nearest", inline: "nearest" }));
   };
   return (
-    <Card role="complementary" aria-label="Your backend" className="flex-1 rounded-xl shadow-frame">
+    <Card role="complementary" aria-label="Your backend" className="flex-1 rounded-xl">
       {/* The title and the stream's status, and under them the ids: where an id arrives, or grows,
           nothing before it moves. On a phone the rows sit apart, so the attestation chip's 44px
           target and the ids' copy buttons' do not meet. */}
@@ -75,7 +75,7 @@ export function Backend({
           {/* The strongest proof the demo has, on its surface: the service's attestation, its
               details on the Trust tab. Verified only once that tab has checked it. */}
           <button type="button" onClick={() => openTab("trust")} data-testid="attestation-chip"
-            className={cn("ml-auto inline-flex h-7 shrink-0 items-center gap-1.5 self-center rounded-full border bg-card px-2.5 text-sm font-medium text-body-foreground shadow-card transition-colors hover:text-foreground", TOUCH)}>
+            className={cn("ml-auto inline-flex h-7 shrink-0 items-center gap-1.5 self-center rounded-full border bg-card px-2.5 text-sm font-medium text-body-foreground transition-colors hover:text-foreground", TOUCH)}>
             <ShieldCheck className={cn("size-3.5", verified ? "text-success" : "text-muted-foreground")} aria-hidden="true" />
             {/* On a phone the word is left to the icon's colour and to speech, so the row stays one line. */}
             Attestation{verified && <span className="max-[30rem]:sr-only"> verified</span>}

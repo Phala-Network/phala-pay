@@ -1,5 +1,6 @@
 import "@fontsource-variable/geist";
 import "@fontsource-variable/geist-mono";
+import "@fontsource/marcellus/latin.css";
 import { mountChrome } from "./chrome.js";
 import { mountScrollSpy } from "./scroll-spy.js";
 import "./index.css";

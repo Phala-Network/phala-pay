@@ -18,7 +18,7 @@ export function HighlightedLines({ lines }: { lines: Token[][] }): ReactNode {
  */
 export function CodeWindow({ header, footer, children, className }: { header: ReactNode; footer?: ReactNode; children: ReactNode; className?: string }) {
   return (
-    <div className={cn("dark overflow-hidden rounded-xl border border-code-border bg-code text-code-foreground shadow-frame", className)}>
+    <div className={cn("dark overflow-hidden rounded-xl border border-code-border bg-code text-code-foreground", className)}>
       <div className="flex h-12 items-center gap-3 border-b border-code-border pr-2 pl-4">{header}</div>
       {children}
       {footer !== undefined && (

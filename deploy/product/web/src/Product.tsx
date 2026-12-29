@@ -79,7 +79,7 @@ export function Product({
   const choose = (chosen: PaymentOption) => setChoice({ chain_id: chosen.chain_id, asset: chosen.asset });
   const picker = <PaymentOptions networks={networksView} options={options} option={option} onChange={choose} appearance={appearance} />;
   return (
-    <Card role="region" aria-labelledby="product-title" className="flex-1 rounded-xl shadow-frame">
+    <Card role="region" aria-labelledby="product-title" className="flex-1 rounded-xl">
       {/* Whose page this is over the merchant's name, and the balance the payment moves, its label
           beside it. */}
       <CardHeader className="items-center rounded-t-xl bg-muted/40">

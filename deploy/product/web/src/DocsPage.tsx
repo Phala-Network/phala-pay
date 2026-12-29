@@ -15,7 +15,7 @@ import { divided, unbroken } from "./text.js";
  */
 export const SIDEBAR_LAYOUT = cn(CONTAINER, "grid flex-1 lg:grid-cols-[15rem_minmax(0,1fr)] lg:gap-x-10 xl:grid-cols-[16rem_minmax(0,1fr)] xl:gap-x-12 2xl:grid-cols-[18rem_minmax(0,1fr)] 2xl:gap-x-12");
 export const NAV_COLUMN = "hidden lg:block";
-export const NAV_SCROLL = "sticky top-16 max-h-[calc(100svh-4rem)] overflow-y-auto pt-24 pb-12 pr-2 2xl:pt-28";
+export const NAV_SCROLL = "sticky top-18 max-h-[calc(100svh-4.5rem)] overflow-y-auto pt-24 pb-12 pr-2 2xl:pt-28";
 export const PAGE_COLUMN = cn("min-w-0 pb-28", PAGE_TOP);
 /** A small label (src/index.css, `mono-label`), muted: the one kind of text under 14px. */
 export const LABEL = "mono-label text-muted-foreground";
@@ -83,7 +83,7 @@ function DocsNav({ current, toc = [] }: { current: string | null; toc?: TocEntry
  */
 export function DocsMobileNav({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <details className="group mb-8 rounded-xl border bg-card shadow-card lg:hidden">
+    <details className="group mb-8 rounded-xl border bg-card lg:hidden">
       <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between px-4 text-sm font-medium [&::-webkit-details-marker]:hidden">
         {label}
         <ChevronDown aria-hidden="true" strokeWidth={1.75} className="size-4 text-muted-foreground group-open:rotate-180 motion-safe:transition-transform" />
@@ -97,7 +97,7 @@ function Neighbour({ entry, direction }: { entry: DocEntry | undefined; directio
   if (entry === undefined) return <span />;
   return (
     <a href={docPath(entry.slug)} rel={direction === "previous" ? "prev" : "next"}
-      className={cn("group flex flex-col gap-1.5 rounded-xl border bg-card px-6 py-5 shadow-card transition-colors hover:border-border-strong", direction === "next" && "items-end text-right")}>
+      className={cn("group flex flex-col gap-1.5 rounded-xl border bg-card px-6 py-5 transition-colors hover:border-border-strong", direction === "next" && "items-end text-right")}>
       <span className={cn(LABEL, "flex items-center gap-1.5")}>
         {direction === "previous" && <ArrowLeft aria-hidden="true" className="size-3.5" />}
         {direction === "previous" ? "Previous" : "Next"}
@@ -119,7 +119,7 @@ function Outline({ toc }: { toc: TocEntry[] }) {
   if (sections.length === 0) return null;
   return (
     <aside aria-label="Page outline" className="hidden xl:col-start-2 xl:row-start-1 xl:block">
-      <div className="sticky top-16 max-h-[calc(100svh-4rem)] overflow-y-auto pb-10">
+      <div className="sticky top-18 max-h-[calc(100svh-4.5rem)] overflow-y-auto pb-10">
         <nav aria-label="On this page" className="text-sm">
           <p className={cn(LABEL, "pb-2")}>On this page</p>
           <ul data-scroll-spy className="border-l">
