@@ -476,7 +476,10 @@ Re-seal the complete secret set the same way whenever a secret changes, includin
 names. A partial update can unset another chain's credentials. Never change an attested setting
 with `envs update`.
 
-**A new sealed name** (a new keyed provider's `TOPUP_RPC_<ID>_KEY`) is not among the CVM's allowed
+**Base KMS** requires a separately approved name change before resealing. Follow the
+[production transition](runbooks/production-launch.md#existing-base-kms-service) for BlockPI.
+
+**A new sealed name on non-Base KMS** (a new keyed provider's `TOPUP_RPC_<ID>_KEY`) is not among the CVM's allowed
 names, which Deploy `upgrade` keeps, so after the upgrade it would be unset and topup would refuse
 to start (a `{key}` without a key). Once, before that upgrade, run only the `envs update` above with
 `.env.ENV` holding the new compose's sealed names: the running compose ignores the new name, and

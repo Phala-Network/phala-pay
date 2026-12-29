@@ -3,7 +3,7 @@
 Use this procedure for an endpoint unavailable for five minutes, dual evidence disagreement,
 coverage lag over two hours, or provider quota pressure. [RPC operations](../RPC.md) lists the
 fixed cadences and per-account quotas: shared Ankr read, staging Infura verify and production
-BlockPI verify. Stop adding load at 40,000 Ankr calls/day (seven-day run rate), 1,500,000 Infura
+BlockPI verify. Stop adding load at 55,000 Ankr calls/day (seven-day run rate), 1,500,000 Infura
 credits/day or 1,250,000 BlockPI RU/day (seven-day run rate). Compare BlockPI with its account
 dashboard too: log responses above 200 KB incur surcharges that method counters cannot measure.
 
@@ -80,6 +80,22 @@ recovery reserve, and waiting for rolling usage to fit before resuming. Continue
 capture and all funded verification. These are operational allowances with alerts, not atomic
 admission limits. D is separately capped at 132 production/10 staging per UTC day, including
 recovery work. Check the [shared-account budget](../RPC.md#worst-case-pilot-budget).
+
+## Discovery during a stall
+
+If the latest-to-confirmed gap exceeds the [discovery allowance](../RPC.md#worst-case-pilot-budget),
+pause new quotes on the affected chain and stop optional checks. Check both finalized heads,
+checkpoint, coverage and hot scan progress. Keep scanning issued addresses. Pausing intake
+cannot cap the cost of reading the growing range for existing hot addresses.
+
+For example, with Arbitrum latest advancing every 250 ms from a stationary cursor initially
+at tip, one hot page over 24 hours costs `sum(i=1..288, ceil(300×i/750)) = 16,762` Ankr
+log calls plus 288 headers. The last pass needs 116 windows. Include any initial gap, fresh
+passes and checks at their actual widths, retries and eventual dual coverage catch-up.
+At each five-minute round, compare projected spend through recovery with the remaining
+reserve, stop lines and funded balance. Escalate to Operations for funding before exhaustion
+and stop adding load account-wide if the projection crosses a stop line. Resume intake only
+once the cursor catches up, both providers agree and the revised forecast fits.
 
 ## Confirmation provider lag
 
@@ -231,8 +247,8 @@ At warning, reconcile both environments with the provider dashboard and stop add
 tests, factory/Safe proofs or recovery load until the remaining allocation is understood. At
 the stop line, pause new quotes on affected chains using the existing route-pause procedure;
 continue handling received funds. Do not reset tallies, add accounts, or speed up polling.
-Ankr's production/staging allocations are 34,950/5,050 calls; the combined account has 40,000.
-The local warning boundaries are 27,960/4,040. The dashboard remains authoritative for combined
+Ankr's production/staging allocations are 49,950/5,050 calls; the combined account has 55,000.
+The local warning boundaries are 39,960/4,040. The dashboard remains authoritative for combined
 monthly billing and surcharges. See the [budget model](../RPC.md#worst-case-pilot-budget).
 
 `TopupDepositDailyLimit` warns at D (production 132, staging 10). Count newly observed deposit

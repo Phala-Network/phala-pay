@@ -366,7 +366,7 @@ Staging uses Ankr and Infura. Keep the shared account limits in [RPC operations]
    every chain. Confirm the candidate app allows every sealed name in the production compose.
 2. Verify all seven BlockPI endpoint mappings and account entitlements. Complete the service
    and restore-check preflights before activation. Keep the staging credentials separate.
-3. Accept the [provider-account budget](../RPC.md#worst-case-pilot-budget): 33,625 shared Ankr
+3. Accept the [provider-account budget](../RPC.md#worst-case-pilot-budget): 43,296 shared Ankr
    calls/day, 506,641 staging-only Infura credits/day and 691,975 production-only BlockPI RU/day.
    Compare both environments' counters with the dashboards. Coordinate any Ankr key rotation
    across both environments. No staging re-seal or upgrade is required by this allocation.
@@ -379,6 +379,35 @@ approved budget.
 **Checks:** the production RPC allocation PR is merged and its configuration, sealed mappings
 and preflight pass before §2. Record its PR and Operations owner. Operations accepts the resulting
 budget and approved caps. Staging remains Ankr + Infura.
+
+#### Existing Base KMS service
+
+**Hold the seven-network upgrade at step 1.** Initial provisioning follows §§3–4. For an
+existing six-name service, complete these steps in order before opening any new route.
+
+1. Obtain the [separate Safe-approved allowlist change](onchain-kms-upgrade.md#upgrades-and-rollback)
+   and verify the stored ordered names match the candidate production `provision.json`,
+   including `TOPUP_RPC_BLOCKPI_KEY`. The current tools cannot complete this transition.
+   [Ordinary prepare](../phala-onchain.sh) rejects the six-name baseline before requesting
+   approval and [its update payload](../tools/onchain-kms.mjs) omits name changes. The
+   [pinned envs command](https://github.com/Phala-Network/phala-cloud/blob/cli-v1.3.1/cli/src/commands/envs/update/index.ts)
+   requests a private-key signer when registration is required. It provides no Safe prepare
+   and resume flow. Adding the name alone to the old app's allowlist also fails
+   [attestation policy](../compose-policy.jq) because the old compose never references it.
+   Stop until a separately reviewed transition satisfies all gates.
+2. Once the change is verified, the owner reseals the complete seven values in §4 together
+   using its `envs update` step. Wait for the update to settle. An empty RPC key prevents
+   the entire service from starting, including Ethereum and Base.
+3. Run Deploy prepare for the candidate. The owner runs the online §4 `preflight.sh` command
+   with the same complete local file used for resealing, the candidate release kit, image,
+   environment directory and the rendered compose from that prepare record in place of
+   `COMPOSE_PROVISION`. Require `--require-sentry` and all seven RPC pairs to pass. Deploy's
+   `--unsealed` check skips RPC credentials. Local preflight checks the supplied values,
+   so repeat sealing and verification if they change.
+4. Review and approve the exact candidate hash via Safe, then run Deploy commit and verify
+   attestation, health and scanning under the normal upgrade procedure.
+
+Apply the [post-issuance rollback rule](#12-rollback) as soon as a new chain issues an address.
 
 ### 1.9 Sentry
 
@@ -536,7 +565,7 @@ Production does not seal an Infura key. Write it with the editor, never with a h
 `printf`, or shell history.
 
 **Checks:** preflight ends with `preflight: all checks passed`. That includes "both RPC endpoints
-passed the typed self-test through compose", `verify-deployment.sh` on chains 1 and 8453, and the
+passed the typed self-test through compose", `verify-deployment.sh` on all seven chains, and the
 workspace offering `dstack-0.6.7`. `envs update` succeeds.
 
 ## 5. Acceptance deployment
@@ -1326,7 +1355,7 @@ seven-day RU run rate. BlockPI payload surcharges are visible in its dashboard. 
 |---|---|---|
 | S or L stock above 1, or S or L entries in rolling 24 h above 1 | Pause `quotes` on every route of the affected chain (below) and escalate. Keep verifying funded work and keep its reservations. Resume only when stock, entries and the day's work all fit | [Deposit reversed](deposit-reversed.md), [RPC health](rpc-health.md) |
 | D reaches 132 in a UTC day, factory 150/day, or Safe 10/day | Pause `quotes` on every production route (`pause_quotes all`, below) until 00:00 UTC (5:00 PM PDT) and coordinate merchant intake. Start no proof batch | [RPC operations](../RPC.md#monitoring-and-stop-actions) |
-| Shared Ankr seven-day run rate ≥ 40,000 calls/day, staging Infura ≥ 1,500,000 credits/day, or production BlockPI seven-day run rate ≥ 1,250,000 RU/day | Add no merchant, route or test load. Investigate retry or range growth. Never add a second free account | [RPC health](rpc-health.md) |
+| Shared Ankr seven-day run rate ≥ 55,000 calls/day, staging Infura ≥ 1,500,000 credits/day, or production BlockPI seven-day run rate ≥ 1,250,000 RU/day | Add no merchant, route or test load. Investigate retry or range growth. Never add a second free account | [RPC health](rpc-health.md) |
 | Staging Infura `402`, or production BlockPI quota/throughput exhaustion | Infura verify halts until UTC midnight; BlockPI verify waits for provider recovery. Preserve pending work and do not switch endpoints | [RPC health](rpc-health.md) |
 | `TopupAddressCapacity` or 70% of a chain's configured address cap; 90% is critical | Plan the capacity upgrade and stop growth before the configured cap | [Address capacity](address-capacity.md) |
 | `422 refund_attachment_limit_exceeded` (R=10 attached pending, N=10 per 24 h, per-account 3) | Enforced by the service. The merchant contacts the operator before another payout. Never cancel an attached refund to make room | [RPC operations](../RPC.md#pilot-limits-and-operating-modes) |
@@ -1368,6 +1397,12 @@ the public origin.
 action taken is recorded with its alert, time (PT), and the resume decision.
 
 ## 12. Rollback
+
+**After address issuance on any new chain**, keep all seven RPC pairs, thirteen routes and
+sealed credentials. The four-route configuration would stop scanning issued addresses even
+after quotes expire. Use v0.18.0 with the expanded configuration only if that combination
+meets the approval and rehearsal requirements below. Otherwise fix forward. This rule takes
+precedence over restoring a prior configuration throughout this section.
 
 The rollback target is the **previously deployed production release recorded at launch** (§1.1),
 with its own verified kit, image digests, configuration commit and deployment record. Never infer
@@ -1445,7 +1480,7 @@ recovery store, with non-secret run links in the deployment record.
       `headSha == APPROVED_COMMIT`; `TOPUP_CVM_ID` set; missing
       CVM/attestation documents fetched before DNS setup.
 - [ ] §3 CNAME and TXT resolve publicly.
-- [ ] §4 Online preflight passed with `rpc check` on all four endpoints; secrets sealed.
+- [ ] §4 Online preflight passed with `rpc check` on all fourteen endpoints; secrets sealed.
 - [ ] §5 Acceptance commit run `<id>` passed with `headSha == APPROVED_COMMIT`; WAL
       archiving confirmed; unavailability recorded.
 - [ ] §6 Attestation, OS hash `e6cd2f2d…`, ingress evidence, `/healthz`, endpoint readiness,

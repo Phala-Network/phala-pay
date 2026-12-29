@@ -30,14 +30,14 @@ maintenance_keys:
 # At most 2,000 hot addresses on Ethereum and 50 new issuances/chain/day; see deploy/RPC.md. Base
 # allows 1,000 issued addresses: its 200 ms blocks take 7 times Ethereum's coverage requests.
 # BlockPI log requests use its measured free-tier range limit; see deploy/RPC.md for the budget.
-# Daily monitoring allocations; shared Ankr allocations total 40,000 calls (deploy/RPC.md).
+# Daily monitoring allocations; shared Ankr allocations total 55,000 calls (deploy/RPC.md).
 quota_alerts:
   deposits_per_day: 132
   rpc:
     - name: ankr
       providers: [ankr-mainnet, ankr-base-mainnet, ankr-bsc-mainnet, ankr-arbitrum-mainnet, ankr-polygon-mainnet, ankr-avalanche-mainnet, ankr-optimism-mainnet]
       unit: calls
-      stop_line: 34950
+      stop_line: 49950
     - name: blockpi
       providers: [blockpi-mainnet, blockpi-base-mainnet, blockpi-bsc-mainnet, blockpi-arbitrum-mainnet, blockpi-polygon-mainnet, blockpi-avalanche-mainnet, blockpi-optimism-mainnet]
       unit: blockpi_ru

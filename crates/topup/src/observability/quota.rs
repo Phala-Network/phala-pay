@@ -166,7 +166,7 @@ mod tests {
         );
         let config = crate::config::Config::parse(configured).unwrap();
         let again = crate::config::Config::parse(&config.resolved_json().unwrap()).unwrap();
-        assert_eq!(again.quota_alerts.rpc[0].stop_line.get(), 34_950);
+        assert_eq!(again.quota_alerts.rpc[0].stop_line.get(), 49_950);
         let verify_keys: std::collections::BTreeMap<_, _> = again
             .rpc
             .iter()
@@ -178,7 +178,7 @@ mod tests {
             assert_eq!(verify_keys[&chain], "TOPUP_RPC_BLOCKPI_KEY");
         }
         assert!(
-            crate::config::Config::parse(&configured.replace("stop_line: 34950", "stop_line: 0"))
+            crate::config::Config::parse(&configured.replace("stop_line: 49950", "stop_line: 0"))
                 .is_err()
         );
         assert!(
@@ -208,7 +208,7 @@ mod tests {
         assert_eq!(
             staging.quota_alerts.rpc[0].stop_line.get()
                 + config.quota_alerts.rpc[0].stop_line.get(),
-            40_000
+            55_000
         );
         assert_eq!(staging.quota_alerts.rpc[0].providers.len(), 4);
         let mut disabled = config;
