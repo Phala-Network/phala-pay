@@ -27,10 +27,10 @@ export function Proof() {
             <a href={CUSTOMER.href} className="text-base font-medium underline-offset-4 hover:underline">{CUSTOMER.name}</a>
           </Fact>
           <Fact label="Fee per payment">0%</Fact>
-          <Fact label="Networks" wide><Marks marks={[{ coin: "ethereum", name: "Ethereum" }, { coin: "base", name: "Base" }]} /><span className="font-normal text-muted-foreground">+ other EVM</span></Fact>
+          <Fact label="Networks" wide><Marks marks={[{ coin: "ethereum", name: "Ethereum" }, { coin: "base", name: "Base" }]} /><span className="whitespace-nowrap font-normal text-muted-foreground">+ other EVM</span></Fact>
           <Fact label="Tokens" wide>
             <Marks marks={[{ coin: "usdc", name: "USDC" }, { coin: "usdt", name: "USDT" }, { coin: "pha", name: "PHA" }]} />
-            <span className="font-normal text-muted-foreground">+ other ERC-20s</span>
+            <span className="whitespace-nowrap font-normal text-muted-foreground">+ other ERC-20s</span>
           </Fact>
           <Fact label="Wallet payment to credit" wide>
             {CREDIT_TIMES.map(({ value, network }) => <span key={network} className="whitespace-nowrap">{value} <span className="font-normal text-muted-foreground">on {network}</span></span>)}
