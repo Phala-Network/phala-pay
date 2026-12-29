@@ -173,9 +173,8 @@ mod tests {
             .map(|rpc| (rpc.chain_id, rpc.verify.sealed_key.as_str()))
             .collect();
         assert_eq!(verify_keys[&1], "TOPUP_RPC_BLOCKPI_ETHEREUM_KEY");
-        assert_eq!(verify_keys[&8_453], "TOPUP_RPC_BLOCKPI_BASE_KEY");
-        for chain in [56, 42_161, 137, 43_114, 10] {
-            assert_eq!(verify_keys[&chain], "TOPUP_RPC_BLOCKPI_KEY");
+        for chain in [8_453, 56, 42_161, 137, 43_114, 10] {
+            assert_eq!(verify_keys[&chain], "TOPUP_RPC_BLOCKPI_BASE_KEY");
         }
         assert!(
             crate::config::Config::parse(&configured.replace("stop_line: 49950", "stop_line: 0"))

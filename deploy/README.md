@@ -440,9 +440,8 @@ hash. The sealed names are:
   [compose.yaml](compose.yaml));
 - `SENTRY_DSN`, required for production; staging and templates may leave it empty to turn Sentry off;
 - `TOPUP_RPC_ANKR_KEY`, shared by production and staging; `TOPUP_RPC_INFURA_KEY` in staging
-  only (including its mainnet price chains); `TOPUP_RPC_BLOCKPI_ETHEREUM_KEY`,
-  `TOPUP_RPC_BLOCKPI_BASE_KEY` and the [shared five-network key](RPC.md#configuration-and-preflight)
-  `TOPUP_RPC_BLOCKPI_KEY` in production only. Each replaces `{key}` in its endpoint's
+  only (including its mainnet price chains); `TOPUP_RPC_BLOCKPI_ETHEREUM_KEY` and
+  `TOPUP_RPC_BLOCKPI_BASE_KEY` in production only. Each replaces `{key}` in its endpoint's
   attested URL and is declared in that environment's `compose.yaml` and restore-check mapping.
 
 Each line is `NAME=VALUE`, the value as is. The Phala Cloud CLI reads the file as dotenv does, which
@@ -476,10 +475,7 @@ Re-seal the complete secret set the same way whenever a secret changes, includin
 names. A partial update can unset another chain's credentials. Never change an attested setting
 with `envs update`.
 
-**Base KMS** requires a separately approved name change before resealing. Follow the
-[production transition](runbooks/production-launch.md#existing-base-kms-service) for BlockPI.
-
-**A new sealed name on non-Base KMS** (a new keyed provider's `TOPUP_RPC_<ID>_KEY`) is not among the CVM's allowed
+**A new sealed name** (a new keyed provider's `TOPUP_RPC_<ID>_KEY`) is not among the CVM's allowed
 names, which Deploy `upgrade` keeps, so after the upgrade it would be unset and topup would refuse
 to start (a `{key}` without a key). Once, before that upgrade, run only the `envs update` above with
 `.env.ENV` holding the new compose's sealed names: the running compose ignores the new name, and

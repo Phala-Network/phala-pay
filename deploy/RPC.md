@@ -14,7 +14,7 @@ and positive `max_log_blocks`. Read and verify hosts must differ. Configure obse
 Ethereum and Base price chains too. Both environments share `TOPUP_RPC_ANKR_KEY`. Staging keeps
 `TOPUP_RPC_INFURA_KEY` for its payment chains and mainnet price observations. Production uses
 `TOPUP_RPC_BLOCKPI_ETHEREUM_KEY` for Ethereum and `TOPUP_RPC_BLOCKPI_BASE_KEY` for Base.
-Enable all five networks on the shared `TOPUP_RPC_BLOCKPI_KEY` in the
+Enable the five additional networks on that same Base key in the
 [BlockPI dashboard](https://docs.blockpi.io/basic-tutorials/api-key/generate-an-api-key):
 BNB Smart Chain (56), Arbitrum One (42161), Polygon PoS (137), Avalanche C-Chain (43114)
 and OP Mainnet (10).
@@ -407,7 +407,7 @@ before each send, retries included, in arrival order. The budget holds over any 
 | BlockPI | [20 requests/s and 400 RU/s](https://docs.blockpi.io/pricing/pricing-and-rate-limit) | production and its preflight | 200 RU, each request at least 20 | 400 RU, 20 requests |
 | Infura | [500 credits/s](https://www.infura.io/pricing) | staging and its preflight | 255 credits | 510 |
 
-All seven BlockPI endpoints share one account budget across the three keys. Each process uses
+All seven BlockPI endpoints share one account budget across both keys. Each process uses
 one 200 RU limiter for that account, including retries. Four Ankr processes share at most
 28 requests per 1.1 s. Both BlockPI processes together
 can send at most 400 RU per 1.1 s, including at most eight 50-RU log requests. One process can

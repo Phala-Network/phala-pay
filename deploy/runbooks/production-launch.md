@@ -362,10 +362,16 @@ and fallback handler match Finance's approval.
 The candidate configuration uses Ankr PAYG and BlockPI across seven production networks.
 Staging uses Ankr and Infura. Keep the shared account limits in [RPC operations](../RPC.md).
 
-1. Verify factory and implementation code, treasury Safe ownership and both RPC endpoints on
-   every chain. Confirm the candidate app allows every sealed name in the production compose.
-2. Verify all seven BlockPI endpoint mappings and account entitlements. Complete the service
-   and restore-check preflights before activation. Keep the staging credentials separate.
+1. Verify factory and implementation code and treasury Safe ownership on every chain.
+2. **Before preparing the upgrade**, enable BNB, Arbitrum, Polygon, Avalanche and OP Mainnet
+   on the existing `TOPUP_RPC_BLOCKPI_BASE_KEY` in the BlockPI dashboard and enable Optimism
+   on `TOPUP_RPC_ANKR_KEY`. Run the [read-only RPC check](../RPC.md#configuration-and-preflight)
+   with the live production keys and candidate configuration. Require all fourteen endpoint
+   IDs across seven chains before Deploy prepare. Stop on any failure, including BlockPI
+   `Apikey not found` or Ankr HTTP 403. If skipped, a valid key without access to a new
+   network lets the [service start](../../crates/topup/src/service.rs#L127), but
+   [initialization waits](../../crates/topup/src/scanner/mod.rs#L299) on each affected chain.
+   Other chains continue serving. Complete service and restore-check preflights before activation.
 3. Accept the [provider-account budget](../RPC.md#worst-case-pilot-budget): 43,296 shared Ankr
    calls/day, 506,641 staging-only Infura credits/day and 691,975 production-only BlockPI RU/day.
    Compare both environments' counters with the dashboards. Coordinate any Ankr key rotation
@@ -379,35 +385,6 @@ approved budget.
 **Checks:** the production RPC allocation PR is merged and its configuration, sealed mappings
 and preflight pass before §2. Record its PR and Operations owner. Operations accepts the resulting
 budget and approved caps. Staging remains Ankr + Infura.
-
-#### Existing Base KMS service
-
-**Hold the seven-network upgrade at step 1.** Initial provisioning follows §§3–4. For an
-existing six-name service, complete these steps in order before opening any new route.
-
-1. Obtain the [separate Safe-approved allowlist change](onchain-kms-upgrade.md#upgrades-and-rollback)
-   and verify the stored ordered names match the candidate production `provision.json`,
-   including `TOPUP_RPC_BLOCKPI_KEY`. The current tools cannot complete this transition.
-   [Ordinary prepare](../phala-onchain.sh) rejects the six-name baseline before requesting
-   approval and [its update payload](../tools/onchain-kms.mjs) omits name changes. The
-   [pinned envs command](https://github.com/Phala-Network/phala-cloud/blob/cli-v1.3.1/cli/src/commands/envs/update/index.ts)
-   requests a private-key signer when registration is required. It provides no Safe prepare
-   and resume flow. Adding the name alone to the old app's allowlist also fails
-   [attestation policy](../compose-policy.jq) because the old compose never references it.
-   Stop until a separately reviewed transition satisfies all gates.
-2. Once the change is verified, the owner reseals the complete seven values in §4 together
-   using its `envs update` step. Wait for the update to settle. An empty RPC key prevents
-   the entire service from starting, including Ethereum and Base.
-3. Run Deploy prepare for the candidate. The owner runs the online §4 `preflight.sh` command
-   with the same complete local file used for resealing, the candidate release kit, image,
-   environment directory and the rendered compose from that prepare record in place of
-   `COMPOSE_PROVISION`. Require `--require-sentry` and all seven RPC pairs to pass. Deploy's
-   `--unsealed` check skips RPC credentials. Local preflight checks the supplied values,
-   so repeat sealing and verification if they change.
-4. Review and approve the exact candidate hash via Safe, then run Deploy commit and verify
-   attestation, health and scanning under the normal upgrade procedure.
-
-Apply the [post-issuance rollback rule](#12-rollback) as soon as a new chain issues an address.
 
 ### 1.9 Sentry
 
@@ -560,7 +537,7 @@ ${EDITOR:-vi} .env.production
 
 `.env.production` holds exactly these sealed names, one `NAME=VALUE` per line:
 `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` (the read-write token), `SENTRY_DSN`,
-`TOPUP_RPC_ANKR_KEY` and the three [BlockPI keys](../RPC.md#configuration-and-preflight).
+`TOPUP_RPC_ANKR_KEY` and the two [BlockPI keys](../RPC.md#configuration-and-preflight).
 Production does not seal an Infura key. Write it with the editor, never with a heredoc,
 `printf`, or shell history.
 
@@ -1013,7 +990,7 @@ restore_drill() {
   : > "$RESTORE_ENV_DIR/restore.env"
   ${EDITOR:-vi} "$RESTORE_ENV_DIR/restore.env" || return 1
   # Exactly AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY (the new read-only token, never the live values), SENTRY_DSN,
-  # TOPUP_RPC_ANKR_KEY, TOPUP_RPC_BLOCKPI_ETHEREUM_KEY, TOPUP_RPC_BLOCKPI_BASE_KEY and TOPUP_RPC_BLOCKPI_KEY.
+  # TOPUP_RPC_ANKR_KEY, TOPUP_RPC_BLOCKPI_ETHEREUM_KEY and TOPUP_RPC_BLOCKPI_BASE_KEY.
   docker pull "$(jq -er '.["phala-pay"]' release/images.json)" || return 1
   "$KIT_DIR/deploy/preflight.sh" --env "$RESTORE_ENV_DIR/restore.env" --compose restore-check.yml \
     --environment-dir "$ENV_DIR" --restore-check --workspace "$PHALA_WORKSPACE" \
