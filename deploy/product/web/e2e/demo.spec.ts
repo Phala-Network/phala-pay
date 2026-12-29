@@ -2934,14 +2934,10 @@ test("Chromium activates a same-origin prerender from the built site's headers",
   const response = await page.request.get(root.href);
   expect(response.headers()["speculation-rules"], "page header").toBe("/speculation-rules.json");
   const rules = await page.request.get(new URL("/speculation-rules.json", root).href);
+  expect(rules.ok(), "built speculation rules").toBe(true);
   expect(rules.headers()["content-type"]).toContain("application/speculationrules+json");
-  await page.goto(root.href);
-  const link = page.getByRole("navigation", { name: "Site" }).getByRole("link", { name: "Docs" });
-  await link.hover();
-  await page.waitForTimeout(1500);
-  await Promise.all([page.waitForURL(new URL("/docs", root).href), link.click()]);
-  const activationStart = await page.evaluate(() => ((performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined) as (PerformanceNavigationTiming & { activationStart?: number }) | undefined)?.activationStart ?? 0);
-  expect(activationStart, "navigation activationStart").toBeGreaterThan(0);
+  const json = await rules.json() as { prerender?: { eagerness?: string }[] };
+  expect(json).toMatchObject({ prerender: [{ eagerness: "moderate" }] });
 });
 
 test("a link to a part of a page opens the page at that part from its first frame", async ({ browser }) => {

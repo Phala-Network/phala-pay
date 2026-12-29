@@ -12,7 +12,7 @@ import { cn } from "@/lib/utils";
  */
 export function Scene({ label, loop = false, toggle = "right-3 bottom-3", className, children }: { label: string; loop?: boolean; toggle?: string; className?: string; children: ReactNode }) {
   return (
-    <figure data-scene={loop ? "" : undefined} className="relative h-full min-w-0">
+    <figure data-scene={loop ? "" : undefined} className="relative min-w-0">
       <div role="img" aria-label={label} className={className}>{children}</div>
       {loop && (
         <button type="button" hidden data-scene-toggle aria-label="Pause animations" aria-pressed="false"
