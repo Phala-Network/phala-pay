@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { createWalletClient, custom, decodeFunctionData, encodeFunctionResult, erc20Abi } from "viem";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -111,6 +112,25 @@ describe("payWithWallet", () => {
     expect(methods.indexOf("wallet_addEthereumChain")).toBeGreaterThan(
       methods.indexOf("wallet_switchEthereumChain"),
     );
+    expect(methods.at(-1)).toBe("eth_sendTransaction");
+  });
+
+  const networks = JSON.parse(readFileSync("../fixtures/explorers.json", "utf8")) as {
+    chain_id: number; name: string; explorer: string;
+  }[];
+  it.each(networks)("adds $name and switches before paying", async ({ chain_id, name, explorer }) => {
+    const { provider, calls } = mockProvider(31337, [31337]);
+    await payWithWallet(provider, quote({ chain_id }));
+    const added = calls.find((call) => call.method === "wallet_addEthereumChain");
+    expect(added?.params).toMatchObject([{
+      chainId: `0x${chain_id.toString(16)}`,
+      chainName: name,
+      nativeCurrency: { decimals: 18 },
+      rpcUrls: [expect.stringMatching(/^https:\/\//)],
+      blockExplorerUrls: [explorer],
+    }]);
+    const methods = calls.map((call) => call.method);
+    expect(methods.lastIndexOf("wallet_switchEthereumChain")).toBeGreaterThan(methods.indexOf("wallet_addEthereumChain"));
     expect(methods.at(-1)).toBe("eth_sendTransaction");
   });
 

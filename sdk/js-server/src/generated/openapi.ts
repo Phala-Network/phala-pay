@@ -2875,7 +2875,7 @@ export interface components {
             readonly deposit: string;
             /**
              * Format: int64
-             * @description Estimated finality time, Unix seconds: block time plus 15 minutes; `seen` only.
+             * @description Estimated finality time, Unix seconds: block time plus the network’s typical finality delay; `seen` only.
              */
             readonly estimated_final_at?: number | null;
             /**
@@ -2935,7 +2935,7 @@ export interface components {
             /**
              * @description The confirmation you require on the chain: a depth (`"12"`: the block and eleven more),
              *     `"safe"`, or `"finalized"`, never weaker than the chain's floor and of the chain's kind (a
-             *     depth or `finalized` on Ethereum; a depth, `safe`, or `finalized` on an OP-stack chain).
+             *     depth or `finalized` on Ethereum, also `safe` on Base and OP, only `finalized` elsewhere).
              *     `null` for the floor.
              */
             readonly confirmations?: string | null;

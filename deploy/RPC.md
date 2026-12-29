@@ -261,7 +261,13 @@ Not-ready endpoint recovery costs at most `86,400 / 300 = 288` head probes/day p
 Its five-minute alert threshold is unchanged; recovery can take up to the next probe plus
 request time.
 
-Catch-up is adaptive at 19,200 blocks (57,600 on Base) for either the main cursor or a lagging range, retaining
+On [operator networks](../docs/self-hosting.md#adding-another-evm-network), size the hourly
+range from 3,600,000 divided by the block interval in milliseconds. Each endpoint splits by
+its own measured block cap and by groups of up to 1,000 recipients. Recalculate quotas for the
+whole provider account, including factory queries, discovery, hints and pricing.
+
+Catch-up allows the larger of 19,200 blocks and 3.2 hours of blocks rounded up (57,600 on Base)
+for either the main cursor or a lagging range, retaining
 per-provider splitting. Recovery reserves **9,000 logical methods/provider account/month**
 (300/day averaged over 30 days), priced at 255 credits for Infura and 50 RU for BlockPI. Ankr's
 reserve is shared once by both environments. It covers extra range queries, intermediate coverage-boundary
@@ -329,7 +335,7 @@ receipts. Normal logical bounds per endpoint are:
 Finalized confirmation records finality without a duplicate first watcher check. Depth sets a
 fixed estimated-depth anchor `a` and probes immediately, then at `a + 4, 12, 28, 60, 124 s`.
 Safe probes immediately and every 384 s, at most three probes in a 768 s window; Finalized
-allows seven in a 2,304 s window. Missed slots are skipped, deadlines do not extend, and
+allows seven in a [network-specific window](../docs/design/chain-reads.md) (2,304 s on Ethereum and Base). Missed slots are skipped, deadlines do not extend, and
 normal/L together permit only one full confirmation-evidence read per endpoint. See the
 [confirmation schedule](../docs/design/chain-reads.md#confirmation-waits-and-slow-lane-l).
 
@@ -835,7 +841,7 @@ can extend them. Time measured from inclusion also includes chain confirmation/f
 | Manual transfer without a hint | Discovery in 0–5 min, average about 2.5 min, then confirmation and processing |
 | Checkout with an admitted hint | Instant processing path: credit in seconds at route confirmation, independent of scan ticks |
 | Depth confirmation | About 4 s after expected depth when healthy; under lag, up to the current probe interval (maximum 64 s in the normal window), then L |
-| Safe / Finalized confirmation | One 384 s epoch interval after the corresponding head satisfies the requirement, within the normal window |
+| Safe / Finalized confirmation | One scheduled probe interval after the corresponding head satisfies the requirement, within the normal window |
 | L confirmation after heads recover | Current L interval: 60 s / ten minutes / one hour by age, then RPC and processing; no checkpoint wait |
 | Quote expiry, cancel completion and unpaid reservation release | ≤ about 70 min after finality: checkpoint ≤10 min + coverage ≤60 min + expiry worker ≤5 s |
 | Known-deposit reversal and checkpoint-conflict freeze | ≤10 min checkpoint scheduling delay, then watch/RPC processing |

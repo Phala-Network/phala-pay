@@ -9,6 +9,13 @@ builders use its ABI, hashing, and checksum primitives.
 npm install @phala/pay-server
 ```
 
+## Networks
+
+Phala's live networks are Ethereum and Base. Self-hosted routes can also use OP Mainnet,
+Arbitrum One, Polygon PoS, Avalanche C-Chain, BNB Smart Chain, Unichain, World Chain, Ink,
+Celo, Sonic and Monad. See the [network list](../../docs/self-hosting.md#adding-another-evm-network)
+for testnets and confirmation timing. Use `networkName` and `isTestnet` alongside `transactionUrl` and `addressUrl` for receipts.
+
 ## Merchant server client
 
 Import `PhalaPay` from `@phala/pay-server` on Node.js >=20.3, Bun or Deno. Server runtimes

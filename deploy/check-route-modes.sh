@@ -24,10 +24,9 @@ case "$environment" in
     *) echo "unknown Deploy environment: $environment" >&2; exit 64 ;;
 esac
 
-# Ethereum, OP, Base, Arbitrum One.
-mainnets=" 1 10 8453 42161 "
-# Sepolia, Holesky, Hoodi, Base Sepolia, OP Sepolia.
-testnets=" 11155111 17000 560048 84532 11155420 "
+# Public deployment targets in contracts/networks.json plus legacy mode checks.
+mainnets=" 1 10 56 130 137 143 146 480 8453 42161 42220 43114 57073 "
+testnets=" 97 1301 4801 10143 17000 43113 80002 84532 560048 763373 11142220 11155111 11155420 "
 # Anvil and Hardhat, Geth dev: never deployed.
 devnets=" 31337 1337 "
 

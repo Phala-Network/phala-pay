@@ -256,17 +256,19 @@ else
             fail "route $name contract addresses differ from the verified deployment"
         fi
         for id in "${ids[@]}"; do
-            for address in "$contract" "$oracle"; do
+            addresses=("$contract")
+            if [[ "$oracle" != - ]]; then
+                addresses+=("$oracle")
+            fi
+            for address in "${addresses[@]}"; do
                 code=$(rpc "${provider_url[$id]}" code "$address")
                 [[ "$code" =~ ^0x[0-9a-fA-F]+$ && "$code" != 0x ]] ||
                     fail "route $name: $address has no code on provider $id (${code:0:300})"
             done
         done
-        reported=$(rpc "${provider_url[${ids[0]}]}" call "$contract" 'decimals()(uint8)')
-        [[ "$reported" == "$decimals" ]] ||
-            fail "route $name: asset decimals() is $reported, the route says $decimals"
+        check_asset_decimals "$name" "$contract" "$decimals" "${ids[@]}"
     done < <(jq -r '. as $config | .routes[] | [.route, .chain.chain_id, .chain.forwarder_factory,
-        .chain.implementation, .asset.contract, .chain.sanctions_oracle, .asset.decimals,
+        .chain.implementation, .asset.contract, (.chain.sanctions_oracle // "-"), .asset.decimals,
         (.chain.chain_id as $chain | [$config.rpc[] | select(.chain_id == $chain) | .read.id,.verify.id] | join(" "))] | @tsv' "$tmp/config.json")
 fi
 

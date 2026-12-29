@@ -534,7 +534,7 @@ async fn published_image_round_trip() -> Result<()> {
         let mut route:RouteFile=routes::pha();
         route.livemode=true;route.route="rollback-ethereum-usdc-usd".into();route.chain.contracts.forwarder_factory=factory;
         route.chain.contracts.implementation=topup_core::route::factory_implementation(factory);
-        route.screening.sanctions_oracle=oracle;route.chain.confirmations=Confirmations::Depth(2);route.asset.contract=token;route.asset.symbol="usdc".into();
+        route.screening.sanctions_oracle = Some(oracle);route.chain.confirmations=Confirmations::Depth(2);route.asset.contract=token;route.asset.symbol="usdc".into();
         route.pricing.mode=topup_core::route::PricingMode::Stablecoin;route.pricing.primary.clear();route.pricing.check.clear();route.pricing.fx.clear();
         route.pricing.sources=vec![topup_core::price::Source::Chainlink {feed:"USDC_USD".into(),chain_id:1,observation_chain_id:None}];
         route.merchant.min_amount=Bounded::at(1);route.merchant.min_deposit_atomic=Bounded::at(AtomicAmount::new(alloy_primitives::U256::ZERO));

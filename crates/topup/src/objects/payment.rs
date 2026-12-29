@@ -37,7 +37,7 @@ pub struct Payment {
     pub amount_atomic: String,
     /// Blocks on top of and including the transfer's block at the last head scan; `seen` only.
     pub confirmations: Option<u64>,
-    /// Estimated finality time, Unix seconds: block time plus 15 minutes; `seen` only.
+    /// Estimated finality time, Unix seconds: block time plus the network’s typical finality delay; `seen` only.
     pub estimated_final_at: Option<i64>,
     /// On a quote: whether the payment is the quote's asset, in time, and within tolerance, so
     /// it is credited at the quoted price (otherwise at spot). `null` on a deposit address, whose
@@ -46,11 +46,6 @@ pub struct Payment {
     /// `dep_` id the deposit has, or will have once recorded.
     pub deposit: String,
 }
-
-/// Typical Ethereum delay from inclusion to the `finalized` tag: a block in epoch `n` is final
-/// once the checkpoint of epoch `n + 1` finalizes, 64 to 95 slots of 12 s (12.8 to 19 minutes).
-/// This is an estimate for display; it is not tied to a chain's beacon genesis.
-const ESTIMATED_FINALITY_DELAY: TimeDelta = TimeDelta::minutes(15);
 
 /// The payment the quote page shows, following the consumption rule of §9: the deposit that
 /// consumed the quote; otherwise the first transfer that would consume it (recorded deposits
@@ -199,7 +194,7 @@ fn payment(route: &RouteFile, lock: &RateLock, observed: &Observed) -> Payment {
         amount_atomic: observed.amount_atomic.value().to_string(),
         confirmations: observed.confirmations,
         estimated_final_at: (observed.status == "seen")
-            .then(|| estimated_final_at(observed.block_time).timestamp()),
+            .then(|| estimated_final_at(observed.chain_id, observed.block_time).timestamp()),
         matches_quote: Some(terms(route, lock, observed).consumes_lock()),
         deposit: crate::ids::format(crate::ids::DEPOSIT, observed.deposit_id),
     }
@@ -268,8 +263,9 @@ async fn address_deposits(
         })
 }
 
-pub(crate) fn estimated_final_at(block_time: DateTime<Utc>) -> DateTime<Utc> {
-    block_time
-        .checked_add_signed(ESTIMATED_FINALITY_DELAY)
-        .unwrap_or(block_time)
+pub(crate) fn estimated_final_at(chain_id: u64, block_time: DateTime<Utc>) -> DateTime<Utc> {
+    let seconds = topup_core::route::typical_finality_seconds(chain_id);
+    let delay =
+        TimeDelta::seconds(i64::try_from(seconds).expect("bounded network finality estimate"));
+    block_time.checked_add_signed(delay).unwrap_or(block_time)
 }

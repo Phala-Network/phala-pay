@@ -49,6 +49,12 @@ built from [openapi.json](../crates/topup/openapi.json); every SDK method and op
 
 ## Payment outcomes
 
+Bridge to your own wallet first, then send a signed ERC-20 transfer to the deposit address.
+A direct bridge withdrawal delivered by Arbitrum system messages or Polygon state sync lacks
+a user transaction nonce. Phala Pay records the funds in custody without creating a deposit,
+credit, webhook or automatic refund. For manual recovery, give the operator the network,
+destination address and destination transaction hash.
+
 A deposit is `pending` from the required confirmation until it is valued and screened, or while it is
 held; then `credited`, or `rejected` with a `rejection_reason`; and `reversed` if the payment is
 replaced before finality. `final` turns true about 15 minutes after paying on Ethereum: a final deposit
@@ -122,8 +128,10 @@ keep polling, and credit from webhooks. What a hint or check misses, the scan fi
 ## Confirmations and caps
 
 - **Confirmation.** Each chain has a floor, by default two blocks on Ethereum (the payment's and one
-  more) and 21 blocks of 200 ms on Base. `confirmations` in your payment settings can only be stricter:
-  from weaker to stricter, a depth such as `"12"`, `"safe"` (OP-stack chains such as Base, about 5
+  more) and 21 blocks of 200 ms on Base. OP Mainnet defaults to three blocks. The other
+  [operator networks](self-hosting.md#adding-another-evm-network) require `finalized`.
+  `confirmations` in your payment settings can only be stricter:
+  from weaker to stricter, a depth such as `"12"`, `"safe"` (Base and OP Mainnet, about 5
   minutes), `"finalized"` (about 15 minutes on Ethereum). A payment waits for the settings it is bound
   to or the operator's current floor, whichever is stricter. A change applies to payments recorded after
   it; to hold those already recorded, pause crediting of the treasury.

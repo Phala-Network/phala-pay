@@ -13,6 +13,15 @@ The service evaluates readiness/backfill/coverage and S/L/H/Q in its existing bu
 [rpc-alerts.yaml](../rpc-alerts.yaml) are the optional Prometheus equivalents. Rolling provider
 quotas still require a time-series collector or daily provider-dashboard checks.
 
+## System transfers
+
+`TopupSystemTransfer` flags an otherwise eligible transfer in a finalized Arbitrum system
+transaction, Polygon state sync or type 0x7e outside OP networks. Record the transaction hash,
+log index, token, recipient and amount from the warning. Follow the manual recovery procedure
+below, using both endpoints to verify the receipt. The sample reason `previously_ignored`
+also covers these transactions. The bridge or mint address may have no relationship to the
+payer, so establish ownership independently before returning funds.
+
 ## Ignored transfer volume
 
 `TopupIgnoredTransferVolume` fires at 100 ignored events for any one address on a chain in the
@@ -77,7 +86,7 @@ recovery work. Check the [shared-account budget](../RPC.md#worst-case-pilot-budg
 Compare each endpoint's corresponding latest, safe or finalized head with the deposit's
 applicable requirement; unequal heights alone are not conflicting evidence. Depth normally
 confirms about four seconds after expected depth, with lag bounded by the current normal
-probe interval (up to 64 seconds). Safe/Finalized target one 384-second epoch interval.
+probe interval (up to 64 seconds). Safe/Finalized target one [scheduled probe interval](../../docs/design/chain-reads.md).
 If the fixed normal window expires only because of height lag, use
 [slow lane L](../RPC.md#slow-confirmation-lane-l), not S. L probes heads every 60 seconds until
 ten minutes, every ten minutes until six hours, then hourly, anchored to `first_slow_at`.

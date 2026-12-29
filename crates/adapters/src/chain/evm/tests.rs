@@ -87,6 +87,18 @@ async fn replay_counted_node(
     tokio::task::JoinHandle<std::io::Result<()>>,
     Arc<Mutex<Vec<String>>>,
 ) {
+    replay_chain(84_532, answers, finalized).await
+}
+
+async fn replay_chain(
+    chain_id: u64,
+    answers: Vec<(&'static str, Value)>,
+    finalized: Vec<Value>,
+) -> (
+    FinalizedReader,
+    tokio::task::JoinHandle<std::io::Result<()>>,
+    Arc<Mutex<Vec<String>>>,
+) {
     use axum::routing::post;
     use axum::{Json, Router};
 
@@ -126,8 +138,104 @@ async fn replay_counted_node(
     let client = EvmClient::new(&format!("http://{address}/rpc"))
         .expect("production adapter accepts URL")
         .with_provider("base-sepolia-a")
-        .with_chain_id(84532);
+        .with_chain_id(chain_id);
     (FinalizedReader::new(Arc::new(client)), server, methods)
+}
+
+// Recorded from arb1.arbitrum.io, Polygon PublicNode and forno.celo.org. Each
+// receipt includes the transaction hash and canonical block for independent replay.
+#[tokio::test]
+async fn synthetic_receipts_never_fall_back_to_a_transaction_nonce() {
+    let mut receipts: Vec<AnyTransactionReceipt> = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/arbitrum-synthetic.json"
+    ))
+    .unwrap();
+    assert_eq!(
+        receipts
+            .iter()
+            .map(|r| r.inner.inner.r#type)
+            .collect::<Vec<_>>(),
+        [0x64, 0x65, 0x66, 0x68, 0x69, 0x6a]
+    );
+    receipts.push(serde_json::from_value(base_sepolia("bridge-mint-receipt")).unwrap());
+    let (reader, server, calls) = replay_chain(42_161, vec![], vec![]).await;
+    for receipt in receipts {
+        assert!(matches!(
+            reader.special_origin(&receipt).await,
+            Err(ChainError::InvalidResponse(_))
+        ));
+    }
+    assert!(calls.lock().unwrap().is_empty());
+    server.abort();
+
+    let receipt: Value = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/polygon-state-sync.json"
+    ))
+    .unwrap();
+    let (reader, server, calls) = replay_chain(
+        137,
+        vec![("eth_getTransactionReceipt", receipt.clone())],
+        vec![],
+    )
+    .await;
+    let receipt: AnyTransactionReceipt = serde_json::from_value(receipt).unwrap();
+    assert!(reader.is_system(&receipt));
+    assert!(matches!(
+        reader.special_origin(&receipt).await,
+        Err(ChainError::InvalidResponse(_))
+    ));
+    assert!(calls.lock().unwrap().is_empty());
+    server.abort();
+}
+
+#[tokio::test]
+async fn signed_transfers_use_rpc_height_and_exclude_celo_fee_legs() {
+    for (id, fixture, position, nonce) in [
+        (
+            42_161,
+            include_str!("../../../tests/fixtures/arbitrum-signed.json"),
+            0,
+            0x2bf5,
+        ),
+        (
+            42_220,
+            include_str!("../../../tests/fixtures/celo-fee-currency.json"),
+            1,
+            0xc7,
+        ),
+    ] {
+        let [receipt, transaction, block]: [Value; 3] = serde_json::from_str(fixture).unwrap();
+        let (reader, server, _) = replay_chain(
+            id,
+            vec![
+                ("eth_getTransactionByHash", transaction),
+                ("eth_getBlockByNumber", block),
+            ],
+            vec![],
+        )
+        .await;
+        let receipt: AnyTransactionReceipt = serde_json::from_value(receipt).unwrap();
+        let log = decode_transfer_log(&receipt.logs()[position])
+            .unwrap()
+            .unwrap();
+        let rules = TransferRules {
+            minimums: BTreeMap::from([(log.token, AtomicAmount::new(U256::ZERO))]),
+            ignored_blocks: BTreeSet::new(),
+        };
+        let evidence = reader
+            .complete_hint(&receipt, log.to, &rules)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(evidence.transfers.len(), 1);
+        assert_eq!(
+            evidence.transfers[0].receipt_log_index,
+            u64::try_from(position).unwrap()
+        );
+        assert_eq!(evidence.origin, (receipt.from(), nonce));
+        assert_eq!(Some(evidence.block_number), receipt.block_number);
+        server.abort();
+    }
 }
 
 #[tokio::test]
@@ -452,14 +560,15 @@ async fn warm_immutable_caches_never_hide_a_canonical_header_mismatch() {
         1
     );
     let before = methods.lock().unwrap().len();
+    let mut changed = RawTransfer::from(&log);
+    changed.block_hash = B256::ZERO;
     assert!(matches!(
-        pump.receipt_position(log.tx_hash, B256::ZERO, log.log_index)
-            .await,
+        pump.complete(changed).await,
         Err(ChainError::Reorganized("receipt fetch"))
     ));
     assert_eq!(
         methods.lock().unwrap().len(),
-        before + 1,
+        before + 2,
         "a changed inclusion hash reused old receipt facts"
     );
     server.abort();
@@ -767,6 +876,49 @@ fn bridge_mint_transfer() -> TransferLog {
         from: Address::ZERO,
         to: address!("0x3c0fe91b38c2f708d360f5724208fa7ecaa6ed34"),
         amount: AtomicAmount::new(U256::from(500)),
+    }
+}
+
+#[tokio::test]
+async fn deposit_type_requires_chain_specific_and_complete_receipt_evidence() {
+    let receipt = base_sepolia("bridge-mint-receipt");
+    let mut missing_nonce = receipt.clone();
+    missing_nonce
+        .as_object_mut()
+        .unwrap()
+        .remove("depositNonce");
+    let mut changed = receipt.clone();
+    changed["logs"][0]["data"] = serde_json::json!(B256::ZERO);
+    let mut missing_index = receipt.clone();
+    missing_index["logs"][0]["logIndex"] = Value::Null;
+    for (chain, answer) in [
+        (137, receipt.clone()),
+        (42_220, receipt),
+        (42_220, missing_nonce),
+        (137, changed),
+        (137, missing_index),
+        (137, Value::Null),
+    ] {
+        let (reader, server, _) = replay_chain(
+            chain,
+            vec![
+                ("eth_getTransactionReceipt", answer.clone()),
+                ("eth_getBlockByHash", base_sepolia("block-47297199")),
+            ],
+            vec![],
+        )
+        .await;
+        let expected = bridge_mint_transfer();
+        let result = reader.complete(RawTransfer::from(&expected)).await;
+        if answer == base_sepolia("bridge-mint-receipt") {
+            match chain {
+                137 => assert!(matches!(result, Ok(Completion::System(_)))),
+                _ => assert!(matches!(result, Ok(Completion::Payment(log)) if log == expected)),
+            }
+        } else {
+            assert!(result.is_err());
+        }
+        server.abort();
     }
 }
 
