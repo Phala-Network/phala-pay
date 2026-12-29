@@ -83,8 +83,8 @@ refuses staging json "route mainnet-json: staging serves test mode only"
 refuses production json "production refuses prohibited or unapproved price sources"
 
 # A chain on neither list, and a local development chain, are refused everywhere.
-environment unknown "$(flow "$(route_json polygon 137 true)")"
-refuses production unknown "route polygon: chain 137 is not a known mainnet or test network"
+environment unknown "$(flow "$(route_json unknown 7777777 true)")"
+refuses production unknown "route unknown: chain 7777777 is not a known mainnet or test network"
 environment devnet "$(route_json anvil 31337 false)"
 refuses production devnet "route anvil: chain 31337 is a local development chain"
 refuses staging devnet "route anvil: chain 31337 is a local development chain"

@@ -30,8 +30,8 @@ class Payment:
             asset (None | str | Unset): Asset code; `null` for a token without a route.
             confirmations (int | None | Unset): Blocks on top of and including the transfer's block at the last head scan;
                 `seen` only.
-            estimated_final_at (int | None | Unset): Estimated finality time, Unix seconds: block time plus 15 minutes;
-                `seen` only.
+            estimated_final_at (int | None | Unset): Estimated finality time, Unix seconds: block time plus the network’s
+                typical finality delay; `seen` only.
             matches_quote (bool | None | Unset): On a quote: whether the payment is the quote's asset, in time, and within
                 tolerance, so
                 it is credited at the quoted price (otherwise at spot). `null` on a deposit address, whose

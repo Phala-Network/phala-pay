@@ -24,10 +24,15 @@ type Position = (B256, u64);
 const fn round_limit(chain: u64, backlog: u64) -> u64 {
     if backlog <= COVERAGE_LIMIT {
         COVERAGE_LIMIT
-    } else if topup_core::route::block_millis(chain) == topup_core::route::BASE_BLOCK_MILLIS {
-        BASE_CATCHUP_LIMIT
     } else {
-        CATCHUP_LIMIT
+        // Preserve at least Base's 3.2 hours of recovery capacity on fast chains.
+        let recovery_ms = BASE_CATCHUP_LIMIT * topup_core::route::BASE_BLOCK_MILLIS;
+        let recovery_blocks = recovery_ms.div_ceil(topup_core::route::block_millis(chain));
+        if recovery_blocks > CATCHUP_LIMIT {
+            recovery_blocks
+        } else {
+            CATCHUP_LIMIT
+        }
     }
 }
 
@@ -942,4 +947,15 @@ pub async fn coverage_round<R: ChainReader, V: ChainReader>(
         Err(ScannerError::SnapshotChanged) => coverage_once(pool, read, verify, routes).await,
         result => result,
     }
+}
+
+#[test]
+fn recovery_round_covers_three_hours_even_on_subsecond_networks() {
+    for chain in [8_453, 42_161, 143, 56] {
+        let blocks = round_limit(chain, u64::MAX);
+        assert!(blocks * topup_core::route::block_millis(chain) >= 10_800_000);
+        assert_eq!(round_limit(chain, COVERAGE_LIMIT), COVERAGE_LIMIT);
+    }
+    assert_eq!(round_limit(1, u64::MAX), CATCHUP_LIMIT);
+    assert_eq!(round_limit(84_532, u64::MAX), BASE_CATCHUP_LIMIT);
 }

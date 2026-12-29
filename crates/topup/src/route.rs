@@ -301,6 +301,28 @@ mod tests {
     }
 
     #[test]
+    fn deployable_networks_match_wallet_modes_and_enforce_the_credit_floor() {
+        use topup_core::route::{Confirmations, default_confirmations, is_testnet};
+        let registry: serde_json::Value =
+            serde_json::from_str(include_str!("../../../deploy/contracts/networks.json")).unwrap();
+        let wallets: Vec<serde_json::Value> =
+            serde_json::from_str(include_str!("../../../sdk/fixtures/explorers.json")).unwrap();
+        let networks = registry["networks"].as_object().unwrap();
+        assert_eq!(networks.len(), wallets.len());
+        for network in networks.values() {
+            let id = network["chain_id"].as_u64().unwrap();
+            let wallet = wallets.iter().find(|w| w["chain_id"] == id).unwrap();
+            assert_eq!(is_testnet(id), wallet["testnet"].as_bool().unwrap());
+            if matches!(id, 1 | 11_155_111 | 8_453 | 84_532 | 10) {
+                continue;
+            }
+            assert_eq!(default_confirmations(id), Confirmations::Finalized);
+            assert!(Confirmations::Depth(100).validate_for_chain(id).is_err());
+            assert!(Confirmations::Safe.validate_for_chain(id).is_err());
+        }
+    }
+
+    #[test]
     fn chain_defaults_are_required_where_the_chain_has_none() {
         let without_chain_overrides = VALID.replace(
             "  sanctions_oracle: \"0x40C57923924B5c5c5455c48D93317139ADDaC8fb\"\n",
@@ -310,7 +332,19 @@ mod tests {
             parse_and_validate(&without_chain_overrides, false).expect("chain 1 defaults");
         assert_eq!(
             mainnet.screening.sanctions_oracle,
-            topup_core::route::default_sanctions_oracle(1).expect("mainnet oracle")
+            topup_core::route::default_sanctions_oracle(1)
+        );
+        let polygon = without_chain_overrides.replace("chain_id: 1\n", "chain_id: 137\n");
+        let route = parse_and_validate(&polygon, false).expect("no legacy oracle needed");
+        assert_eq!(route.screening.sanctions_oracle, None);
+        let rollback = VALID.replace("chain_id: 1\n", "chain_id: 137\n");
+        let explicit = parse_and_validate(&rollback, false).expect("explicit rollback oracle");
+        assert_eq!(
+            explicit.screening.sanctions_oracle,
+            parse_and_validate(VALID, false)
+                .unwrap()
+                .screening
+                .sanctions_oracle
         );
         let sepolia = without_chain_overrides.replace("  chain_id: 1\n", "  chain_id: 11155111\n");
         assert!(

@@ -62,7 +62,17 @@ impl RouteFile {
             validate_address("chain.implementation", self.chain.contracts.implementation)?;
         }
         validate_address("asset.contract", self.asset.contract)?;
-        validate_address("chain.sanctions_oracle", self.screening.sanctions_oracle)?;
+        if let Some(oracle) = self.screening.sanctions_oracle {
+            validate_address("chain.sanctions_oracle", oracle)?;
+        } else if finalized_network(self.chain.chain_id).is_none() {
+            return Err(RouteError::validation(
+                "chain.sanctions_oracle",
+                format!(
+                    "is required for chain {}, which has no Chainalysis oracle",
+                    self.chain.chain_id
+                ),
+            ));
+        }
         self.chain
             .confirmations
             .validate_for_chain(self.chain.chain_id)?;
@@ -148,15 +158,70 @@ pub const fn default_confirmations(chain_id: u64) -> Confirmations {
     }
 }
 
-/// The block time of `chain_id` in milliseconds. It is per chain, not per family: Base's Denim
-/// upgrade moved Base and Base Sepolia from 2 s to 200 ms blocks, while OP Mainnet kept 2 s. A
-/// chain outside every reviewed family counts as Ethereum's 12-second slot.
+/// Operator networks with finalized-only credit. Timing is for sizing and display only.
+/// OP receipt semantics are independent of permission to credit the sequencer's unsafe head.
+struct FinalizedNetwork {
+    block_ms: u64,
+    finality_s: u64,
+    testnet: bool,
+    op_deposits: bool,
+}
+
+// See docs/self-hosting.md for sources and the operator preflight requirements.
+const fn finalized_network(id: u64) -> Option<FinalizedNetwork> {
+    let (block_ms, finality_s, testnet, op_deposits) = match id {
+        42_161 => (250, 1_020, false, false), // Arbitrum One
+        137 => (1_500, 5, false, false),      // Polygon PoS
+        80_002 => (1_000, 5, true, false),    // Amoy
+        56 | 97 => (450, 2, id == 97, false), // BNB Smart Chain
+        43_114 | 43_113 => (1_300, 8, id == 43_113, false), // Avalanche C-Chain
+        130 | 1_301 => (1_000, 1_320, id == 1_301, true), // Unichain
+        480 => (2_000, 1_260, false, true),   // World Chain
+        4_801 => (2_000, 2_700, true, true),  // World Chain Sepolia
+        57_073 => (1_000, 1_800, false, true), // Ink
+        763_373 => (1_000, 2_700, true, true), // Ink Sepolia
+        42_220 | 11_142_220 => (1_000, 1_500, id == 11_142_220, true), // Celo
+        146 => (3_000, 8, false, false),      // Sonic
+        143 | 10_143 => (300, 5, id == 10_143, false), // Monad
+        _ => return None,
+    };
+    Some(FinalizedNetwork {
+        block_ms,
+        finality_s,
+        testnet,
+        op_deposits,
+    })
+}
+
+/// Whether a type 0x7e receipt has OP deposit semantics on this chain.
+#[must_use]
+pub const fn has_op_deposits(chain_id: u64) -> bool {
+    match finalized_network(chain_id) {
+        Some(network) => network.op_deposits,
+        None => matches!(ChainFamily::of(chain_id), Some(ChainFamily::OpStack)),
+    }
+}
+
+/// Estimated tag lag, never a substitute for reading the finalized header.
+#[must_use]
+pub const fn typical_finality_seconds(chain_id: u64) -> u64 {
+    match finalized_network(chain_id) {
+        Some(network) => network.finality_s,
+        None if chain_id == 10 => 1_200,
+        None => TYPICAL_FINALIZED_SECONDS,
+    }
+}
+
+/// The block time for scheduling. Unknown chains retain the Ethereum slot estimate.
 #[must_use]
 pub const fn block_millis(chain_id: u64) -> u64 {
     match chain_id {
         8_453 | 84_532 => BASE_BLOCK_MILLIS,
         10 | 11_155_420 => OP_BLOCK_MILLIS,
-        _ => ETHEREUM_BLOCK_MILLIS,
+        _ => match finalized_network(chain_id) {
+            Some(network) => network.block_ms,
+            None => ETHEREUM_BLOCK_MILLIS,
+        },
     }
 }
 
@@ -284,7 +349,7 @@ impl Confirmations {
                 .saturating_add(processing)
                 .div_ceil(1_000),
             Self::Safe => TYPICAL_SAFE_SECONDS,
-            Self::Finalized => TYPICAL_FINALIZED_SECONDS,
+            Self::Finalized => typical_finality_seconds(chain_id),
         }
     }
 
@@ -398,8 +463,8 @@ pub enum PricingMode {
 /// Screening thresholds and oracle address.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ScreeningConfig {
-    /// Sanctions oracle contract address.
-    pub sanctions_oracle: Address,
+    /// Legacy oracle for rollback. New finalized-only networks may omit it.
+    pub sanctions_oracle: Option<Address>,
 }
 
 /// An operator's default for one merchant parameter and the inclusive bounds an account's value
@@ -583,7 +648,7 @@ pub struct ChainSpec {
     /// Forwarder implementation; default the factory's first `CREATE` ([`factory_implementation`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub implementation: Option<Address>,
-    /// Deprecated in N: parsed for N-1 rollback only; unused for screening. Default [`default_sanctions_oracle`] for the chain.
+    /// Deprecated in N: parsed for N-1 rollback only; unused for screening. Only legacy routes use [`default_sanctions_oracle`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sanctions_oracle: Option<Address>,
 }
@@ -797,16 +862,13 @@ impl TryFrom<RouteSpec> for RouteFile {
 
     fn try_from(spec: RouteSpec) -> Result<Self, Self::Error> {
         let chain_id = spec.chain.chain_id;
-        let sanctions_oracle = spec
-            .chain
-            .sanctions_oracle
-            .or_else(|| default_sanctions_oracle(chain_id))
-            .ok_or_else(|| {
-                RouteError::validation(
-                    "chain.sanctions_oracle",
-                    format!("is required for chain {chain_id}, which has no Chainalysis oracle"),
-                )
-            })?;
+        let sanctions_oracle =
+            spec.chain
+                .sanctions_oracle
+                .or_else(|| match finalized_network(chain_id) {
+                    Some(_) => None,
+                    None => default_sanctions_oracle(chain_id),
+                });
         let stuck = spec.alerts.stuck_after_s;
         let confirmations = spec
             .chain
@@ -843,7 +905,10 @@ impl TryFrom<RouteSpec> for RouteFile {
             merchant: merchant_bounds(spec.merchant)?,
             alerts: AlertsConfig {
                 stuck_after_s: StuckAfterConfig {
-                    detected: stuck.detected.unwrap_or(DEFAULT_STUCK_AFTER_DETECTED_S),
+                    detected: stuck.detected.unwrap_or_else(|| {
+                        DEFAULT_STUCK_AFTER_DETECTED_S
+                            .max(typical_finality_seconds(chain_id).saturating_mul(2))
+                    }),
                     confirmed: stuck.confirmed.unwrap_or(DEFAULT_STUCK_AFTER_CONFIRMED_S),
                 },
             },
@@ -863,7 +928,7 @@ impl From<RouteFile> for RouteSpec {
                 forwarder_factory: route.chain.contracts.forwarder_factory,
                 confirmations: Some(route.chain.confirmations),
                 implementation: Some(route.chain.contracts.implementation),
-                sanctions_oracle: Some(route.screening.sanctions_oracle),
+                sanctions_oracle: route.screening.sanctions_oracle,
             },
             asset: AssetSpec {
                 symbol: route.asset.symbol,
@@ -982,10 +1047,12 @@ fn validate_address(field: &'static str, address: Address) -> Result<(), RouteEr
     Ok(())
 }
 
-/// Whether `chain_id` is a test network: Ethereum's testnets, the OP-stack testnets, and local
-/// development chains. A route on one is a test route; every other chain is live (design D9).
+/// Public testnets and local development chains use test routes (design D9).
 #[must_use]
 pub const fn is_testnet(chain_id: u64) -> bool {
+    if let Some(network) = finalized_network(chain_id) {
+        return network.testnet;
+    }
     matches!(
         chain_id,
         // Sepolia, Holesky, Hoodi, Base Sepolia, OP Sepolia, Anvil and Hardhat, and Geth dev.
@@ -1172,7 +1239,7 @@ mod tests {
             (11_155_420, 3, 7),
             (8_453, 3, 3),
             (84_532, 21, 7),
-            (137, 2, 30),
+            (999, 2, 30),
         ] {
             assert_eq!(
                 Confirmations::Depth(depth).typical_credit_seconds(chain_id),

@@ -631,34 +631,8 @@ const DEPOSIT_TX_TYPE: u8 = 0x7e;
 struct ReceiptFacts {
     /// Block-wide log indexes of the receipt's logs, in receipt order.
     log_indexes: Vec<u64>,
-    /// The transaction's sender and nonce when the receipt alone reports them: an OP-stack
-    /// deposit's ([`deposit_origin`]).
-    deposit_origin: Option<(Address, u64)>,
-}
-
-/// The sender and nonce of an OP-stack deposit transaction, from its receipt; `None` for any
-/// other transaction type.
-///
-/// A deposit (type `0x7e`, specs.optimism.io, "Deposits") is derived from an L1 event and carries
-/// no signature and no nonce. Its `from` is the L1 caller of `OptimismPortal.depositTransaction`,
-/// aliased by adding `0x1111000000000000000000000000000000001111` when that caller is a contract,
-/// as for every L1-to-L2 message and bridge mint; the node reports it as the receipt's `from`.
-/// "Despite the lack of signature validation, we still increment the nonce of the from account",
-/// and the receipt's `depositNonce` is "the nonce value of the from sender as registered before
-/// the EVM processing", present on every deposit receipt since Canyon. So `(from, depositNonce)`
-/// is the nonce the deposit consumed, as for a signed transaction. A deposit receipt without
-/// `depositNonce` is refused rather than given a nonce. Only an independently verified,
-/// service-known finalized replacement proves reversal; an account nonce change does not.
-fn deposit_origin(receipt: &AnyTransactionReceipt) -> Result<Option<(Address, u64)>, ChainError> {
-    if receipt.inner.inner.r#type != DEPOSIT_TX_TYPE {
-        return Ok(None);
-    }
-    let nonce = receipt
-        .other
-        .get_deserialized::<alloy::primitives::U64>("depositNonce")
-        .ok_or(ChainError::MissingField("receipt.depositNonce"))?
-        .map_err(|error| ChainError::InvalidResponse(format!("receipt.depositNonce: {error}")))?;
-    Ok(Some((receipt.from(), nonce.to())))
+    /// Origin for transactions outside the signed Ethereum envelope.
+    special_origin: Option<(Address, u64)>,
 }
 
 impl fmt::Debug for FinalizedReader {
@@ -767,6 +741,27 @@ impl RawTransfer {
     }
 }
 
+/// The sender and nonce of an OP-stack deposit transaction, from its receipt.
+///
+/// A deposit (type `0x7e`, specs.optimism.io, "Deposits") is derived from an L1 event and carries
+/// no signature and no nonce. Its `from` is the L1 caller of `OptimismPortal.depositTransaction`,
+/// aliased by adding `0x1111000000000000000000000000000000001111` when that caller is a contract,
+/// as for every L1-to-L2 message and bridge mint; the node reports it as the receipt's `from`.
+/// "Despite the lack of signature validation, we still increment the nonce of the from account",
+/// and the receipt's `depositNonce` is "the nonce value of the from sender as registered before
+/// the EVM processing", present on every deposit receipt since Canyon. So `(from, depositNonce)`
+/// is the nonce the deposit consumed, as for a signed transaction. A deposit receipt without
+/// `depositNonce` is refused rather than given a nonce. Only an independently verified,
+/// service-known finalized replacement proves reversal; an account nonce change does not.
+fn deposit_origin(receipt: &AnyTransactionReceipt) -> Result<(Address, u64), ChainError> {
+    let nonce = receipt
+        .other
+        .get_deserialized::<alloy::primitives::U64>("depositNonce")
+        .ok_or(ChainError::MissingField("receipt.depositNonce"))?
+        .map_err(|error| ChainError::InvalidResponse(format!("receipt.depositNonce: {error}")))?;
+    Ok((receipt.from(), nonce.to()))
+}
+
 impl FinalizedReader {
     /// Creates a reader with a fresh regression guard and the client’s endpoint-local fact cache.
     #[must_use]
@@ -831,6 +826,68 @@ impl FinalizedReader {
                 self.client.receipts.get_transaction_receipt(tx_hash),
             )
             .await
+    }
+
+    /// Nitro system messages and Bor state sync have no attributable replacement nonce.
+    /// Even an RPC response with a numeric nonce cannot establish one for these types.
+    async fn special_origin(
+        &self,
+        receipt: &AnyTransactionReceipt,
+    ) -> Result<Option<(Address, u64)>, ChainError> {
+        let chain = self.client.chain_id();
+        match (chain, receipt.inner.inner.r#type) {
+            (Some(42_161), 0x64..=0x6a) | (Some(137 | 80_002), 0x7f) => Err(
+                ChainError::InvalidResponse("system transaction has no user nonce".into()),
+            ),
+            (Some(id), DEPOSIT_TX_TYPE) if topup_core::route::has_op_deposits(id) => {
+                deposit_origin(receipt).map(Some)
+            }
+            (_, DEPOSIT_TX_TYPE) => {
+                Err(ChainError::InvalidResponse("unexpected OP deposit".into()))
+            }
+            (Some(id @ (42_220 | 11_142_220)), 0x7b) => {
+                // CIP-64 is a signed fee-currency transaction outside Ethereum's envelope.
+                // Require the actual nonce: Alloy's catch-all transaction defaults missing fields.
+                use alloy::primitives::{U64, U256};
+                #[derive(Debug, serde::Deserialize)]
+                #[serde(rename_all = "camelCase")]
+                struct FeeTransaction {
+                    hash: B256,
+                    chain_id: U64,
+                    r#type: U64,
+                    from: Address,
+                    nonce: U64,
+                    fee_currency: Address,
+                    r: U256,
+                    s: U256,
+                    v: U64,
+                }
+                let tx: Option<FeeTransaction> = self
+                    .client
+                    .bounded(
+                        "transaction fetch",
+                        self.client.provider.raw_request(
+                            "eth_getTransactionByHash".into(),
+                            (receipt.transaction_hash,),
+                        ),
+                    )
+                    .await?;
+                let tx = tx.ok_or(ChainError::Reorganized("transaction fetch"))?;
+                if tx.hash != receipt.transaction_hash
+                    || tx.chain_id != U64::from(id)
+                    || tx.from != receipt.from()
+                    || tx.r#type != U64::from(0x7b)
+                    || tx.fee_currency.is_zero()
+                    || tx.r.is_zero()
+                    || tx.s.is_zero()
+                    || tx.v > U64::from(1)
+                {
+                    return Err(ChainError::Reorganized("receipt transaction identity"));
+                }
+                Ok(Some((tx.from, tx.nonce.to())))
+            }
+            _ => Ok(None),
+        }
     }
 
     /// The sender and nonce of a signed transaction, read from the transaction; a deposit's come
@@ -912,7 +969,7 @@ impl FinalizedReader {
                     .collect::<Result<Vec<_>, _>>()?;
                 let facts = ReceiptFacts {
                     log_indexes,
-                    deposit_origin: deposit_origin(&receipt)?,
+                    special_origin: self.special_origin(&receipt).await?,
                 };
                 self.client
                     .facts
@@ -930,15 +987,15 @@ impl FinalizedReader {
             .ok_or(ChainError::MissingField("receipt log"))?;
         let position = u64::try_from(position)
             .map_err(|_| ChainError::MissingField("receipt log position"))?;
-        Ok((position, facts.deposit_origin))
+        Ok((position, facts.special_origin))
     }
 
     async fn complete(&self, decoded: RawTransfer) -> Result<TransferLog, ChainError> {
         let block_time = self.block_time(decoded.block_hash).await?;
-        let (position, deposit_origin) = self
+        let (position, special_origin) = self
             .receipt_position(decoded.tx_hash, decoded.block_hash, decoded.log_index)
             .await?;
-        let origin = match deposit_origin {
+        let origin = match special_origin {
             Some(origin) => origin,
             None => self.origin(decoded.tx_hash).await?,
         };
@@ -1251,7 +1308,7 @@ impl ChainReader for FinalizedReader {
             return Err(ChainError::Reorganized("factory header"));
         }
         // Read the transaction independently even for factory events with no token transfer.
-        let origin = match deposit_origin(&receipt)? {
+        let origin = match self.special_origin(&receipt).await? {
             Some(origin) => origin,
             None => self.origin(tx).await?,
         };
@@ -1577,7 +1634,7 @@ impl FinalizedReader {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .insert(block_hash, block_time);
-        let origin = match deposit_origin(receipt)? {
+        let origin = match self.special_origin(receipt).await? {
             Some(origin) => origin,
             None => {
                 let origin = self.origin(tx_hash).await?;

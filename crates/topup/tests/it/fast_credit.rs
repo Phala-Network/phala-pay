@@ -77,6 +77,31 @@ const OP_STACK: Network = Network {
 };
 
 #[tokio::test]
+async fn fuji_waits_for_finalized_even_with_an_active_quote() -> Result<()> {
+    let network = Network {
+        chain_id: 43_113,
+        confirmations: topup_core::route::default_confirmations(43_113),
+    };
+    run_on(network, &[], async |chain| {
+        let tx = chain.pay(AMOUNT)?;
+        chain.anvil.mine(8)?;
+        ensure!(chain.scan().await? == 0);
+        chain.settle().await?;
+        ensure!(chain.events("deposit.credited").await?.is_empty());
+        chain.anvil.mine(FINALITY_DEPTH + 2)?;
+        topup::checkpoint::advance(&chain.pool, chain.chain_id, &chain.reader, &chain.reader)
+            .await?;
+        coverage_once(&chain.pool, &chain.reader, &chain.reader, &chain.routes).await?;
+        chain.settle().await?;
+        let deposit = chain.deposit(tx).await?;
+        ensure!(deposit.state == DepositState::Credited && deposit.final_at.is_some());
+        ensure!(chain.events("deposit.credited").await?.len() == 1);
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
 async fn cold_payment_skips_fast_discovery_but_hourly_coverage_credits_it() -> Result<()> {
     run(&[], async |chain| {
         sql::execute_for(

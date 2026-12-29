@@ -11,6 +11,63 @@
     },
     "base": {
       "chain_id": 8453
+    },
+    "arbitrum": {
+      "chain_id": 42161
+    },
+    "optimism": {
+      "chain_id": 10
+    },
+    "polygon": {
+      "chain_id": 137
+    },
+    "polygon-amoy": {
+      "chain_id": 80002
+    },
+    "bsc": {
+      "chain_id": 56
+    },
+    "bsc-testnet": {
+      "chain_id": 97
+    },
+    "avalanche": {
+      "chain_id": 43114
+    },
+    "avalanche-fuji": {
+      "chain_id": 43113
+    },
+    "unichain": {
+      "chain_id": 130
+    },
+    "unichain-sepolia": {
+      "chain_id": 1301
+    },
+    "worldchain": {
+      "chain_id": 480
+    },
+    "worldchain-sepolia": {
+      "chain_id": 4801
+    },
+    "celo": {
+      "chain_id": 42220
+    },
+    "celo-sepolia": {
+      "chain_id": 11142220
+    },
+    "sonic": {
+      "chain_id": 146
+    },
+    "monad": {
+      "chain_id": 143
+    },
+    "monad-testnet": {
+      "chain_id": 10143
+    },
+    "ink": {
+      "chain_id": 57073
+    },
+    "ink-sepolia": {
+      "chain_id": 763373
     }
   }
 }
