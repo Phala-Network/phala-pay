@@ -1101,6 +1101,7 @@ mod tests {
             ..Default::default()
         };
         let mut raw = RawTransfer {
+            system: None,
             tx_hash: B256::ZERO,
             log_index: 0,
             block_number: 0,

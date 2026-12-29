@@ -5,6 +5,7 @@ mod checkpoints;
 mod coverage;
 mod revisions;
 mod spam;
+mod system;
 
 use crate::support;
 use crate::support::atomic;

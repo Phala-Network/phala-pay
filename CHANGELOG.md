@@ -21,7 +21,9 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
   for testnets, confirmation requirements and timing. Phala's live routes are Ethereum and Base.
 - Per-network finality estimates, recovery capacity and confirmation schedules. Nitro system
   transactions and Polygon state sync cannot supply user nonces. Only OP-derived networks accept
-  deposit receipts with a deposit nonce.
+  deposit receipts with a deposit nonce. Finalized system transfers without a user nonce enter
+  ignored custody totals. Eligible amounts alert operators for manual recovery.
+- Deployment preflight checks token decimals on both read and verify endpoints.
 
 ### JS SDK
 

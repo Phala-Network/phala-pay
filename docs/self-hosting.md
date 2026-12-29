@@ -335,8 +335,11 @@ allowance for variation. Where values differ the testnet comes second. Check you
   and its own RPC pair where needed. The SDK wallet endpoints are for adding networks.
 - On Arbitrum use [RPC heights](https://docs.arbitrum.io/build-decentralized-apps/arbitrum-vs-ethereum/block-numbers-and-time),
   since Solidity block numbers track L1. Use ordinary signed ERC-20 transfers. Nitro system messages
-  and Polygon state sync lack a reliable user nonce. A matching transfer holds verification and
-  can stall coverage. Only OP-derived networks use depositNonce for type 0x7e. On Celo, signed
+  and Polygon state sync lack a reliable user nonce, as do type 0x7e receipts outside OP networks.
+  After both endpoints agree at finality, coverage counts these transfers in ignored custody
+  totals and advances. Eligible amounts trigger [manual recovery](../deploy/runbooks/rpc-health.md#system-transfers)
+  with no merchant credit or automatic refund. Only OP-derived networks, including
+  [Celo](https://docs.celo.org/operate/specification/index.md), use depositNonce for type 0x7e. On Celo, signed
   [fee-currency payments](https://docs.celo.org/operate/specification/fee-abstraction) require the
   matching token and forwarder even when the receipt includes fee transfers.
 - BNB Smart Chain's common USDC and USDT are **Binance-Peg tokens with 18 decimals**. Binance

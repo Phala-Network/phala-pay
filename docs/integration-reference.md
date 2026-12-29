@@ -49,6 +49,12 @@ built from [openapi.json](../crates/topup/openapi.json); every SDK method and op
 
 ## Payment outcomes
 
+Bridge to your own wallet first, then send a signed ERC-20 transfer to the deposit address.
+A direct bridge withdrawal delivered by Arbitrum system messages or Polygon state sync lacks
+a user transaction nonce. Phala Pay records the funds in custody without creating a deposit,
+credit, webhook or automatic refund. For manual recovery, give the operator the network,
+destination address and destination transaction hash.
+
 A deposit is `pending` from the required confirmation until it is valued and screened, or while it is
 held; then `credited`, or `rejected` with a `rejection_reason`; and `reversed` if the payment is
 replaced before finality. `final` turns true about 15 minutes after paying on Ethereum: a final deposit

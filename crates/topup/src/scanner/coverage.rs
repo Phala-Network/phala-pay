@@ -148,6 +148,22 @@ pub async fn coverage_once<R: ChainReader, V: ChainReader>(
     match commit_round(&mut tx, routes, &round, &covered, &index, &evidence).await {
         Ok(stats) => {
             tx.commit().await?;
+            for log in evidence.ignored.values() {
+                if let Some(system) = &log.system {
+                    tracing::warn!(
+                        tags.alert = "TopupSystemTransfer",
+                        tags.chain_id = round.chain,
+                        tx_type = system.tx_type,
+                        tx_hash = %log.tx_hash,
+                        block_number = log.block_number,
+                        log_index = log.log_index,
+                        recipient = %log.to,
+                        token = %log.token,
+                        amount_atomic = %log.amount.value(),
+                        "finalized system transfer needs manual recovery"
+                    );
+                }
+            }
             Ok(stats)
         }
         Err(ScannerError::Disagreement) => {

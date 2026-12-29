@@ -113,6 +113,10 @@ Each round, staggered per chain:
    equality and become immutable per-address/token/block amount/count aggregates with bounded
    raw samples, not deposits or webhooks. The conservative stablecoin floor includes the maximum
    quote tolerance. See [RPC spam accounting](../../deploy/RPC.md#ignored-transfer-spam).
+   Arbitrum 0x64–0x6a, Polygon 0x7f and non-OP 0x7e transfers above the floor require matching
+   receipt type, sender, position, exact transfer and canonical header on both endpoints.
+   They enter the same custody aggregates and trigger `TopupSystemTransfer` after commit.
+   Discovery and hints skip them because they cannot prove a user nonce.
    **Union** both ordinary candidate sets (never equality, never intersection) and resolve:
    - new candidate → R1 by receipt, transaction and header on both: agreed present → record
      (`detected`, `flushed`, `flush_failures`, `deployed_block`;

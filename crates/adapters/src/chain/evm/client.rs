@@ -301,7 +301,8 @@ impl EvmClient {
                 let Some(receipt) = reader.receipt(hash).await? else {
                     return Err(ChainError::MissingField("self-test receipt"));
                 };
-                if receipt.block_number != Some(number)
+                if receipt.transaction_hash != hash
+                    || receipt.block_number != Some(number)
                     || receipt.block_hash != Some(block.header.hash)
                 {
                     return Err(ChainError::Reorganized("self-test receipt"));
@@ -312,10 +313,15 @@ impl EvmClient {
                     return Err(ChainError::MissingField("self-test receipt log"));
                 }
                 if let Some(log) = receipt.logs().first() {
-                    reader.receipt_lookup(hash, 0).await?;
                     if !logs.iter().any(|candidate| same_log(candidate, log)) {
                         return Err(ChainError::MissingField("self-test receipt log"));
                     }
+                    // A system receipt can prove log agreement but cannot exercise the
+                    // signed transaction reader. Keep looking for an attributable sample.
+                    if reader.is_system(&receipt) {
+                        continue;
+                    }
+                    reader.receipt_lookup(hash, 0).await?;
                     return Ok(());
                 }
             }
@@ -554,13 +560,22 @@ impl EvmClient {
         .await
     }
 
+    pub(super) fn is_system_type(&self, tx_type: u8) -> bool {
+        let chain = self.chain_id();
+        match (chain, tx_type) {
+            (Some(42_161), 0x64..=0x6a) | (Some(137 | 80_002), 0x7f) => true,
+            (_, super::DEPOSIT_TX_TYPE) => !chain.is_some_and(topup_core::route::has_op_deposits),
+            _ => false,
+        }
+    }
+
     /// Reads a transaction's sender and nonce by hash, pending or included; `None` when the
     /// provider does not know the transaction.
     pub async fn transaction_origin(
         &self,
         hash: B256,
     ) -> Result<Option<(Address, u64)>, ChainError> {
-        use alloy::consensus::Transaction as _;
+        use alloy::consensus::{Transaction as _, Typed2718 as _};
         use alloy::network::TransactionResponse as _;
 
         let transaction = self
@@ -568,7 +583,7 @@ impl EvmClient {
             .await?;
         transaction
             .map(|transaction| {
-                if transaction.tx_hash() != hash {
+                if transaction.tx_hash() != hash || self.is_system_type(transaction.ty()) {
                     return Err(ChainError::Reorganized("transaction origin identity"));
                 }
                 Ok((transaction.from(), transaction.nonce()))

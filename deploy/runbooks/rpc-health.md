@@ -13,6 +13,15 @@ The service evaluates readiness/backfill/coverage and S/L/H/Q in its existing bu
 [rpc-alerts.yaml](../rpc-alerts.yaml) are the optional Prometheus equivalents. Rolling provider
 quotas still require a time-series collector or daily provider-dashboard checks.
 
+## System transfers
+
+`TopupSystemTransfer` flags an otherwise eligible transfer in a finalized Arbitrum system
+transaction, Polygon state sync or type 0x7e outside OP networks. Record the transaction hash,
+log index, token, recipient and amount from the warning. Follow the manual recovery procedure
+below, using both endpoints to verify the receipt. The sample reason `previously_ignored`
+also covers these transactions. The bridge or mint address may have no relationship to the
+payer, so establish ownership independently before returning funds.
+
 ## Ignored transfer volume
 
 `TopupIgnoredTransferVolume` fires at 100 ignored events for any one address on a chain in the

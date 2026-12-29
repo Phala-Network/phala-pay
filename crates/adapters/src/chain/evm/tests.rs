@@ -178,17 +178,13 @@ async fn synthetic_receipts_never_fall_back_to_a_transaction_nonce() {
         vec![],
     )
     .await;
-    let hash = serde_json::from_value(receipt["transactionHash"].clone()).unwrap();
-    let block = serde_json::from_value(receipt["blockHash"].clone()).unwrap();
-    let log: Log = serde_json::from_value(receipt["logs"][4].clone()).unwrap();
-    assert!(is_transfer(&log));
+    let receipt: AnyTransactionReceipt = serde_json::from_value(receipt).unwrap();
+    assert!(reader.is_system(&receipt));
     assert!(matches!(
-        reader
-            .receipt_position(hash, block, log.log_index.unwrap())
-            .await,
+        reader.special_origin(&receipt).await,
         Err(ChainError::InvalidResponse(_))
     ));
-    assert_eq!(*calls.lock().unwrap(), ["eth_getTransactionReceipt"]);
+    assert!(calls.lock().unwrap().is_empty());
     server.abort();
 }
 
@@ -564,14 +560,15 @@ async fn warm_immutable_caches_never_hide_a_canonical_header_mismatch() {
         1
     );
     let before = methods.lock().unwrap().len();
+    let mut changed = RawTransfer::from(&log);
+    changed.block_hash = B256::ZERO;
     assert!(matches!(
-        pump.receipt_position(log.tx_hash, B256::ZERO, log.log_index)
-            .await,
+        pump.complete(changed).await,
         Err(ChainError::Reorganized("receipt fetch"))
     ));
     assert_eq!(
         methods.lock().unwrap().len(),
-        before + 1,
+        before + 2,
         "a changed inclusion hash reused old receipt facts"
     );
     server.abort();
@@ -879,6 +876,49 @@ fn bridge_mint_transfer() -> TransferLog {
         from: Address::ZERO,
         to: address!("0x3c0fe91b38c2f708d360f5724208fa7ecaa6ed34"),
         amount: AtomicAmount::new(U256::from(500)),
+    }
+}
+
+#[tokio::test]
+async fn deposit_type_requires_chain_specific_and_complete_receipt_evidence() {
+    let receipt = base_sepolia("bridge-mint-receipt");
+    let mut missing_nonce = receipt.clone();
+    missing_nonce
+        .as_object_mut()
+        .unwrap()
+        .remove("depositNonce");
+    let mut changed = receipt.clone();
+    changed["logs"][0]["data"] = serde_json::json!(B256::ZERO);
+    let mut missing_index = receipt.clone();
+    missing_index["logs"][0]["logIndex"] = Value::Null;
+    for (chain, answer) in [
+        (137, receipt.clone()),
+        (42_220, receipt),
+        (42_220, missing_nonce),
+        (137, changed),
+        (137, missing_index),
+        (137, Value::Null),
+    ] {
+        let (reader, server, _) = replay_chain(
+            chain,
+            vec![
+                ("eth_getTransactionReceipt", answer.clone()),
+                ("eth_getBlockByHash", base_sepolia("block-47297199")),
+            ],
+            vec![],
+        )
+        .await;
+        let expected = bridge_mint_transfer();
+        let result = reader.complete(RawTransfer::from(&expected)).await;
+        if answer == base_sepolia("bridge-mint-receipt") {
+            match chain {
+                137 => assert!(matches!(result, Ok(Completion::System(_)))),
+                _ => assert!(matches!(result, Ok(Completion::Payment(log)) if log == expected)),
+            }
+        } else {
+            assert!(result.is_err());
+        }
+        server.abort();
     }
 }
 

@@ -180,9 +180,10 @@ const fn finalized_network(id: u64) -> Option<FinalizedNetwork> {
         4_801 => (2_000, 2_700, true, true),  // World Chain Sepolia
         57_073 => (1_000, 1_800, false, true), // Ink
         763_373 => (1_000, 2_700, true, true), // Ink Sepolia
+        // Celo migrated to OP Stack in March 2025: https://docs.celo.org/operate/specification/index.md
         42_220 | 11_142_220 => (1_000, 1_500, id == 11_142_220, true), // Celo
-        146 => (3_000, 8, false, false),      // Sonic
-        143 | 10_143 => (300, 5, id == 10_143, false), // Monad
+        146 => (3_000, 8, false, false),                               // Sonic
+        143 | 10_143 => (300, 5, id == 10_143, false),                 // Monad
         _ => return None,
     };
     Some(FinalizedNetwork {
