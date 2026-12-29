@@ -12,6 +12,25 @@ function subscribe(listener: () => void) {
 function currentTheme(): Theme {
   return document.documentElement.classList.contains("dark") ? "dark" : "light";
 }
+function storedTheme(): Theme | null {
+  try {
+    const stored = localStorage.getItem("demo-theme");
+    return stored === "dark" || stored === "light" ? stored : null;
+  } catch {
+    return null;
+  }
+}
+function refreshTheme() {
+  const next = storedTheme() ?? (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+  document.documentElement.classList.toggle("dark", next === "dark");
+  for (const listener of listeners) listener();
+}
+if (typeof window !== "undefined") {
+  document.addEventListener("prerenderingchange", refreshTheme);
+  window.addEventListener("pageshow", (event) => {
+    if (event.persisted) refreshTheme();
+  });
+}
 function setTheme(next: Theme) {
   document.documentElement.classList.toggle("dark", next === "dark");
   try {

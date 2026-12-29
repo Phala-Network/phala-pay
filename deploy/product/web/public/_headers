@@ -47,7 +47,7 @@
 
 /speculation-rules.json
   Content-Type: application/speculationrules+json
-  Cache-Control: public, max-age=86400
+  Cache-Control: no-cache
 
 # No rule for /assets/*: a rule applies to a missing file's 404 too, which a browser would then keep.
 # scripts/prerender.ts appends a rule for each built asset, whose name carries its content hash; any

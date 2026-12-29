@@ -2936,6 +2936,33 @@ test("the site serves valid speculation rules", async ({ page }) => {
   expect(json).toMatchObject({ prerender: [{ eagerness: "moderate" }] });
 });
 
+test("security to compare has no cross-document view transition", async ({ page }) => {
+  await page.goto(new URL("security", env("SITE_URL")).href);
+  await Promise.all([
+    page.waitForURL(new URL("compare", env("SITE_URL")).href),
+    page.getByRole("navigation", { name: "Site" }).getByRole("link", { name: "Compare" }).click(),
+  ]);
+  const hasViewTransitionAnimation = await page.evaluate(() => document.getAnimations().some((animation) => {
+    const effect = animation.effect;
+    if (effect === null) return false;
+    const getPseudoElement = Reflect.get(effect, "getPseudoElement");
+    return typeof getPseudoElement === "function" && getPseudoElement.call(effect) !== null;
+  }));
+  expect(hasViewTransitionAnimation).toBe(false);
+});
+
+test("theme store follows a changed preference when prerendering activates", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.goto(env("SITE_URL"));
+  await expect(page.getByRole("button", { name: "Dark theme" })).toHaveAttribute("aria-pressed", "false");
+  await page.evaluate(() => {
+    localStorage.setItem("demo-theme", "dark");
+    document.dispatchEvent(new Event("prerenderingchange"));
+  });
+  await expect(page.locator("html")).toHaveClass(/dark/);
+  await expect(page.getByRole("button", { name: "Dark theme" })).toHaveAttribute("aria-pressed", "true");
+});
+
 test("a link to a part of a page opens the page at that part from its first frame", async ({ browser }) => {
   // The header's Demo link (/#demo) and the hero's call to deploy (a docs section): the new page's
   // first frame is already at the part, not at the page's top for a frame before it. The browser
