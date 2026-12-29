@@ -278,9 +278,7 @@ Deploy `upgrade`, never a runtime setting.
   `topup config show FILE` prints it resolved.
 - **What Deploy refuses:** a live route on a test network, a test route on a mainnet, any live
   route in `staging`, and a chain that [check-route-modes.sh](../deploy/check-route-modes.sh) does
-  not list. A chain is added there, and to [networks.json](../deploy/contracts/networks.json) for
-  the contract scripts, by a pull request to Phala Pay and ships in its next release. `chain.sanctions_oracle` remains
-  parsed for rollback. Screening uses verified OFAC SDN snapshots and operator supplements.
+  not list. `chain.sanctions_oracle` remains parsed for rollback. Screening uses verified OFAC SDN snapshots and operator supplements.
 - **Its RPC providers.** Require explicit `rpc` read/verify pairs and
   distinct endpoint hosts. Configure each endpoint URL, `sealed_key` and measured `max_log_blocks`
   in the attested public configuration; keep credentials sealed under their explicit key names. See [RPC configuration](../deploy/README.md#rpc-providers) and
@@ -302,7 +300,12 @@ Deploy `upgrade`, never a runtime setting.
 
 ### Adding another EVM network
 
-Check the Deploy lists above first. Outside the reviewed chain families, the service requires
+Deploy accepts Ethereum and Base for live routes, Sepolia and Base Sepolia for test routes.
+To add another network, submit a pull request to Phala Pay to include it in both
+[check-route-modes.sh](../deploy/check-route-modes.sh) and [networks.json](../deploy/contracts/networks.json).
+Use a release that includes the change.
+
+Outside the reviewed chain families, the service requires
 `finalized` for credit and assumes 12-second blocks for timing. Both RPC endpoints must support
 the `finalized` tag. The network needs Cancun-compatible execution, the Arachnid CREATE2 proxy,
 the matching forwarder contracts and canonical Multicall3. Set `chain.sanctions_oracle` where

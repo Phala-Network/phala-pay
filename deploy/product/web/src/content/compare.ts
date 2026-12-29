@@ -27,7 +27,7 @@ export const competitors: Competitor[] = [
     selfHosted: { text: "No (hosted service)", source: "https://docs.cdp.coinbase.com/coinbase-business/checkout-apis/overview", status: "verified" },
     verifiability: { text: "N/A (hosted service)", source: "https://docs.cdp.coinbase.com/coinbase-business/checkout-apis/overview", status: "verified" },
     fees: { text: "Fee on processed volume; rate shown when creating a Payment Link", source: "https://docs.cdp.coinbase.com/coinbase-business/checkout-apis/overview", status: "verified" },
-    chains: { text: "USDC on Ethereum, Base, Polygon, Optimism, Arbitrum and Solana", source: "https://docs.cdp.coinbase.com/coinbase-business/checkout-apis/migrate-from-commerce/faq", status: "verified" },
+    chains: { text: "USDC on Ethereum, Base, Polygon, Optimism, Arbitrum and Solana. USDT on Ethereum.", source: "https://docs.cdp.coinbase.com/coinbase-business/checkout-apis/migrate-from-commerce/faq", status: "verified" },
     speed: { text: "Real-time payment notifications, settlement time unspecified", source: "https://docs.cdp.coinbase.com/coinbase-business/checkout-apis/overview", status: "partially" },
     refunds: { text: "Full or partial refunds via API, with fiat or USDC amounts", source: "https://docs.cdp.coinbase.com/api-reference/business-api/rest-api/checkouts-spec.yaml", status: "verified" },
     api: { text: "REST Checkouts API, webhooks, JWT auth", source: "https://docs.cdp.coinbase.com/coinbase-business/checkout-apis/overview", status: "verified" },
@@ -43,7 +43,7 @@ export const competitors: Competitor[] = [
     chains: { text: "Bitcoin, Lightning; community altcoins incl. USDt (Tron, Liquid) via plugins", source: "https://docs.btcpayserver.org/FAQ/Altcoin/", status: "verified" },
     speed: { text: "Merchant-set confirmations; Lightning settles instantly", source: "https://docs.btcpayserver.org/FAQ/Stores/", status: "verified" },
     refunds: { text: "Built-in refunds via pull payments; merchant signs payout", source: "https://docs.btcpayserver.org/Refund/", status: "verified" },
-    api: { text: "Greenfield REST API; many e-commerce plugins", source: "https://docs.btcpayserver.org/API/Greenfield/v1/", status: "verified" },
+    api: { text: "Greenfield REST API", source: "https://docs.btcpayserver.org/API/Greenfield/v1/", status: "verified" },
     onboarding: { text: "None; self-run, no third party", source: "https://docs.btcpayserver.org/FAQ/General/", status: "verified" },
     payoutToOwnWallet: { text: "Yes, directly to your wallet", source: "https://docs.btcpayserver.org/FAQ/General/", status: "verified" },
   },
@@ -70,7 +70,7 @@ export const competitors: Competitor[] = [
     speed: { text: "Vendor states merchants are paid \"instantly\"", source: "https://docs.hel.io/docs/faq", status: "verified" },
     refunds: { text: "Merchant issues refunds via dashboard", source: "https://docs.hel.io/docs/verification", status: "partially" },
     api: { text: "REST API, @heliofi SDKs, signed webhooks, checkout widget", source: "https://docs.hel.io/llms.txt", status: "verified" },
-    onboarding: { text: "Self-serve; KYC/KYB merchant verification via Sumsub", source: "https://docs.hel.io/docs/verification", status: "partially" },
+    onboarding: { text: "Creator and business verification via Sumsub", source: "https://docs.hel.io/docs/verification", status: "partially" },
     payoutToOwnWallet: { text: "Yes, paid directly to merchant wallets", source: "https://docs.hel.io/docs/faq", status: "verified" },
   },
 ];
@@ -79,20 +79,21 @@ export const competitors: Competitor[] = [
 const repo = "https://github.com/Phala-Network/phala-pay";
 // The docs as this site renders them (/docs); the specification, which it does not, on GitHub.
 const overview = "https://pay.phala.com/docs/overview";
+const selfHosting = "https://pay.phala.com/docs/self-hosting#adding-another-evm-network";
 const architecture = `${repo}/blob/main/docs/architecture.md`;
 const integration = "https://pay.phala.com/docs/integration";
 const readme = `${repo}/blob/main/README.md`;
 export const phalaPay: Competitor = {
   id: "phala-pay", name: "Phala Pay",
   custody: { text: "Non-custodial: contracts that can only pay your treasury", source: overview, status: "verified" },
-  selfHosted: { text: "Yes, Apache-2.0 (contracts MIT), on your Phala Cloud workspace", source: readme, status: "verified" },
+  selfHosted: { text: "Yes, Apache-2.0, on Phala Cloud", source: readme, status: "verified" },
   verifiability: { text: "Intel TDX attestation; webhook key pinned from it", source: integration, status: "verified" },
-  fees: { text: "No per-payment fee; you pay hosting, RPC, sweep gas", source: architecture, status: "verified" },
-  chains: { text: "ERC-20 tokens on Ethereum and Base (live), and other EVM networks by configuration", source: overview, status: "verified" },
-  speed: { text: "Wallet checkout: about 7 s (Base) / 30 s (Ethereum); plain transfer: about 5 min plus confirmation, up to 70 min if the address is idle", source: overview, status: "verified" },
+  fees: { text: "No per-payment fee. Merchant pays sweep and refund gas.", source: architecture, status: "verified" },
+  chains: { text: "Ethereum and Base are live. Adding another EVM network requires a release.", source: selfHosting, status: "verified" },
+  speed: { text: "Wallet checkout: about 7 s (Base) / 30 s (Ethereum); plain transfer: about 5 min plus confirmation, up to 70 min if the address is idle", source: readme, status: "verified" },
   refunds: { text: "From your wallet or Safe; verified on-chain; webhook updates ledger", source: integration, status: "verified" },
   api: { text: "Stripe-style REST; JS (browser, React, server), Python", source: readme, status: "verified" },
-  onboarding: { text: "No signup; operator onboards accounts and owns compliance; verified OFAC SDN and operator-supplement address screening built in", source: overview, status: "verified" },
+  onboarding: { text: "Operator onboards accounts and owns compliance; verified OFAC SDN and operator-supplement address screening built in", source: overview, status: "verified" },
   payoutToOwnWallet: { text: "Yes, the only destination of a deposit address; you sweep", source: integration, status: "verified" },
 };
 
@@ -132,13 +133,14 @@ const titles: Record<string, string> = {
   "https://docs.hel.io/docs/verification": "Verification",
   [readme]: "README",
   [overview]: "How it works",
+  [selfHosting]: "Adding another EVM network",
   [architecture]: "Architecture",
   [integration]: "Integration guide",
 };
 export const sources = [...new Set([phalaPay, ...competitors].flatMap((vendor) => dimensions.map(({ key }) => vendor[key].source)))].map((url) => {
   const title = titles[url];
   if (title === undefined) throw new Error(`Comparison source without a title: ${url}`);
-  return { url, title, host: new URL(url).host, archived: false };
+  return { url, title, host: new URL(url).host };
 });
 
 export type DimensionKey = keyof Omit<Competitor, "id" | "name">;

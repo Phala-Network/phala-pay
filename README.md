@@ -8,8 +8,8 @@
 # Phala Pay
 
 Self-hosted, non-custodial crypto payments API for merchants: quotes, deposit addresses, signed
-webhooks, and refunds, running in an attested confidential VM. Operators can configure ERC-20
-payments on Ethereum, Base, and [other EVM networks](docs/self-hosting.md#adding-another-evm-network).
+webhooks, and refunds, running in an attested confidential VM. Ethereum and Base are live. The design
+extends to [other EVM networks](docs/self-hosting.md#adding-another-evm-network).
 
 [![CI](https://github.com/Phala-Network/phala-pay/actions/workflows/ci.yml/badge.svg?event=merge_group)](https://github.com/Phala-Network/phala-pay/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/Phala-Network/phala-pay?filter=v*)](https://github.com/Phala-Network/phala-pay/releases)

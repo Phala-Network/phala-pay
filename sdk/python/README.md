@@ -140,7 +140,8 @@ offline; pass the treasury of the network, since a chain whose treasury differs 
 from phala_pay import flush_transactions, safe_batch, write_safe_batch
 
 forwarders = list(pay.forwarders.list(chain_id=1, sweepable=PHA))  # never a sanctioned one
-calls = flush_transactions(forwarders, PHA)  # offline: up to 200 forwarders per factory and treasury per call
+# Offline: up to 200 forwarders per call, grouped by factory and treasury.
+calls = flush_transactions(forwarders, PHA)
 write_safe_batch("sweep.json", safe_batch(1, TREASURY_SAFE, calls))  # for the Transaction Builder
 ```
 

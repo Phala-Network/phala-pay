@@ -1,8 +1,8 @@
 # Phala Pay
 
-> Self-hosted, open-source, non-custodial crypto payments API for ERC-20 tokens on Ethereum, Base, and other EVM networks.
+> Self-hosted, open-source, non-custodial crypto payments API for ERC-20 tokens.
 
-Phala's live networks are Ethereum and Base. Operators can configure other EVM networks. Phala Pay accepts ERC-20 tokens: stablecoins such as USDC and USDT, and volatile tokens priced on-chain, such as PHA via TWAP. Each customer can reuse their deposit address. A quote locks a USD price for the first payment in its window that matches its amount, within a small tolerance. Other transfers within the limits use the market price at confirmation; one below the minimum or above the maximum is not credited. Production accepts price sources classified as Allowed, or PermissionRequired with the operator's explicit opt-in. The live demo uses test PHA, USDC and USDT on Sepolia, and only test USDC on Base Sepolia.
+Phala's live networks are Ethereum and Base. The design extends to [other EVM networks](https://pay.phala.com/docs/self-hosting#adding-another-evm-network). Phala Pay accepts ERC-20 tokens: stablecoins such as USDC and USDT, and volatile tokens priced on-chain, such as PHA via TWAP. Each customer can reuse their deposit address. A quote locks a USD price for the first payment in its window that matches its amount, within a small tolerance. Other transfers within the limits use the market price at confirmation; one below the minimum or above the maximum is not credited. Production accepts price sources classified as Allowed, or PermissionRequired with the operator's explicit opt-in. The live demo uses test PHA, USDC and USDT on Sepolia, and only test USDC on Base Sepolia.
 
 The software is free under Apache-2.0 (the forwarder contracts are MIT) and takes no per-payment fee. Operators pay for their own Phala Cloud instance, two RPC providers per chain, backup storage, and sweep gas. Payers pay network fees.
 
