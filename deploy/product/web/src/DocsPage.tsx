@@ -15,7 +15,7 @@ import { divided, unbroken } from "./text.js";
  */
 export const SIDEBAR_LAYOUT = cn(CONTAINER, "grid flex-1 lg:grid-cols-[15rem_minmax(0,1fr)] lg:gap-x-10 xl:grid-cols-[16rem_minmax(0,1fr)] xl:gap-x-12 2xl:grid-cols-[18rem_minmax(0,1fr)] 2xl:gap-x-12");
 export const NAV_COLUMN = "hidden lg:block";
-export const NAV_SCROLL = "sticky top-16 max-h-[calc(100svh-4rem)] overflow-y-auto pt-14 pb-12 pr-2";
+export const NAV_SCROLL = "sticky top-16 max-h-[calc(100svh-4rem)] overflow-y-auto pt-24 pb-12 pr-2 2xl:pt-28";
 export const PAGE_COLUMN = cn("min-w-0 pb-28", PAGE_TOP);
 /** A small label (src/index.css, `mono-label`), muted: the one kind of text under 14px. */
 export const LABEL = "mono-label text-muted-foreground";

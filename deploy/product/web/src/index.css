@@ -394,8 +394,8 @@
     .docs-prose :where(.code-whole) { white-space: nowrap; }
     .docs-prose :where(.code-whole wbr) { display: none; }
   }
-  .docs-prose :where(table.index td:first-child) { white-space: nowrap; }
-  /* The indexes of one page start their second columns on one line. */
+  /* Every index table on a page gives its first column the same measure and lets long names wrap. */
+  .docs-prose :where(table.index) { table-layout: fixed; }
   @media (width >= 40rem) {
   .docs-prose :where(table.index th:first-child, table.index td:first-child) { width: 10.25rem; }
   }
