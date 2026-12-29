@@ -4,7 +4,7 @@ Phala's production instance has been live since October 23, 2026 PDT and runs v0
 onchain KMS for RedPill. Phala Cloud is integrated but has not taken a live payment yet; the
 instance takes no third-party merchants.
 [Phala's instance](../deploy/phala.md#production) is the source for the current routes, RPC
-providers, pilot caps, and [launch evidence](../deploy/phala.md#launch-evidence). The deterministic
+providers, limits, and [launch evidence](../deploy/phala.md#launch-evidence). The deterministic
 factory is [deployed and verified on Ethereum and Base](../deploy/CONTRACTS.md#mainnet), and
 screening uses verified OFAC SDN snapshots with audited operator supplements.
 
@@ -21,7 +21,7 @@ screening uses verified OFAC SDN snapshots with audited operator supplements.
 - Bound daily quote creation per organization and user. Production permits 600 fresh price
   snapshots per price chain per UTC day, shared by all customers; exhausted snapshots return
   `503 price_unavailable`. Confirm the account's open-quote and amount caps with `GET /v1/config`.
-- Agree the [pilot monitoring cadence and stop actions](../deploy/runbooks/production-launch.md#11-pilot-caps-monitoring-and-stop-actions).
+- Agree the [production monitoring cadence and stop actions](../deploy/runbooks/production-launch.md#11-pilot-caps-monitoring-and-stop-actions).
   Production has no metrics collector; D=132 deposits/day is operational, and pausing quotes
   does not stop transfers to existing addresses. Verify generated alerts through the
   [admin alerts API](../deploy/runbooks/README.md#manage-alerts) and retain backup/restore evidence.
@@ -38,4 +38,4 @@ check; its live acceptance remains pending.
 Resolve or re-review each vulnerability exception in
 [Trivy's policy](../.github/security/trivy-ignore.yaml) before its `expired_at`. Account closure
 (design PR 13) and the Phala Cloud self-hosting template remain follow-ups, rather than
-prerequisites for the existing RedPill pilot.
+prerequisites for RedPill's existing production use.

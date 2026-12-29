@@ -277,7 +277,7 @@ serializers.
   unknown fields/event types; this does not authorize unknown deposit statuses to credit.
 - Announce deprecation in CHANGELOG/docs; retain behaviour at least 12 months. Removals and semantic
   changes ship only in /v2, after that window; never remove behaviour from /v1.
-- Until 1.0, 0.x retains exact SDK/service pairing (integration reference, "Compatibility"). Pins
+- Until 1.0, every release retains exact SDK/service pairing (integration reference, "Compatibility"). Pins
   format version stays independent of API/service version.
 
 ## 9. Phased delivery and gates

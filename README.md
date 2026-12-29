@@ -119,10 +119,14 @@ from [crates/topup/openapi.json](crates/topup/openapi.json), the API's OpenAPI d
 
 ## Status
 
-Phala Pay is pre-1.0. Phala's production instance,
+The service and its SDKs are released together under one version: pin the SDK version equal to the
+service's. Breaking changes are marked **Breaking** in the [changelog](CHANGELOG.md) and can come in a
+minor release.
+
+Phala's production instance,
 `https://pay-api.phala.com`, runs v0.18.0 for RedPill with Ethereum USDC, USDT and PHA routes and a Base USDC route.
 Staging (`https://pay-api-staging.phala.com`) serves test routes on Sepolia and Base Sepolia.
-[Post-launch status](docs/plan.md) records the remaining onboarding and pilot gates.
+[Post-launch status](docs/plan.md) records the remaining onboarding and production gates.
 
 ## Contributing
 

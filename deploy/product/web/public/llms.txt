@@ -12,7 +12,7 @@ At the default confirmations, a payment from the wallet checkout is credited in 
 
 Examples include top-ups and credits for apps and platforms, such as AI APIs, cloud, and compute. There is no public hosted service: each operator runs its own instance on its own Phala Cloud workspace. Phala runs an instance only for its own products; RedPill (redpill.ai) takes live payments through it.
 
-Phala Pay is pre-1.0. The live demo uses test tokens on Sepolia and Base Sepolia.
+The service and its SDKs are released together under one version; pin the SDK version equal to the service's. Breaking changes are marked Breaking in the changelog and can come in a minor release. The live demo uses test tokens on Sepolia and Base Sepolia.
 
 ## Documentation
 

@@ -175,7 +175,7 @@ release's budget; a rollback never clears rolling attachment history.
   fresh snapshot return retryable `503 price_unavailable`. Sampler and deposit-confirmation
   snapshots are independent. Production sets 300/600, staging 20/30; example and template keep the defaults. `topup config show` includes both resolved values.
   These limits do not enforce the operational deposit, factory or Safe tallies; see
-  [pilot limits](../deploy/RPC.md#pilot-limits-and-operating-modes).
+  [production limits](../deploy/RPC.md#pilot-limits-and-operating-modes).
   **Rollback:** releases before these keys reject them as unknown fields. Render an older kit
   with that release's verified configuration and operating allocation, never the newer
   production file or `config show` output. Keep the release's compose-update path and the
@@ -408,7 +408,7 @@ CoinGecko is dropped. See the
 [on-chain plan](design/price-failover.md#pha-on-chain-follow-up). `topup config check` prints ordered
 sources, verdicts, pinned feed metadata and testnet markers; `config show` emits resolved `price`.
 
-The production PHA pilot caps each deposit at 15,000 PHA (about $480 at $0.032/PHA;
+The production PHA route caps each deposit at 15,000 PHA (about $480 at $0.032/PHA;
 the token cap does not track USD), with a $5 minimum sale, a 50 PHA minimum refund,
 the default 50 bps quote spread and two confirmations. Production and staging lower this
 pool's `min_weth_reserve_usd` to $50,000; the code default remains $100,000.
@@ -422,7 +422,7 @@ and staging PHA); startup and gaps require a continuous
 window before prices become available. `config show` includes the resolved guard rails.
 
 Production PHA sets `twap_sample_interval_s: 300` with `max_sample_age_s: 600`; the sample jump
-limit keeps its 500 bps default. Its D132 pilot preserves the reviewed RPC headroom with the
+limit keeps its 500 bps default. Its limit of 132 deposits a day (D) preserves the reviewed RPC headroom with the
 existing 600 fresh quote snapshots per chain per day; see [RPC budget](../deploy/RPC.md).
 
 The staging PHA routes use 300 s TWAP samples with `max_sample_age_s: 900` and

@@ -362,8 +362,8 @@ expire cannot be revoked.
 ## Versioning
 
 The service, the Python package and the three JavaScript packages share one version and are released
-together. They are pre-1.0: a minor release may break the API (under the same `/v1`) or the SDKs without
-a deprecation window; a patch release only fixes or adds. Any release may add fields, error codes and
+together. A minor release may break the API (under the same `/v1`) or the SDKs without a deprecation
+window; a patch release only fixes or adds. Any release may add fields, error codes and
 event types, so ignore what you do not know. [CHANGELOG.md](../CHANGELOG.md) marks what is **Breaking**;
 your operator tells your contact when it deploys a new minor release.
 

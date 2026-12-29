@@ -32,7 +32,7 @@ For the operator who runs an instance, onboards merchants, and handles incidents
 | [Contract deployment](../deploy/CONTRACTS.md) | Deploying and verifying the deterministic forwarder factory on a chain. |
 | [Backup and restore](../deploy/RESTORE.md) | WAL-G backups, the restore-check variant, restores, and drills. |
 | [Runbooks](../deploy/runbooks/README.md) | One runbook per alert or incident, and the alert index. |
-| [Phala's instance](../deploy/phala.md) | Production and staging, live routes and pilot limits, launch evidence, the reference product behind the demo, and onboarding policy. |
+| [Phala's instance](../deploy/phala.md) | Production and staging, live routes and limits, launch evidence, the reference product behind the demo, and onboarding policy. |
 
 ## Reference
 
@@ -54,7 +54,7 @@ For the operator who runs an instance, onboards merchants, and handles incidents
 | [Design: chain reads](design/chain-reads.md) | Read/verify endpoints, dual coverage, checkpoints and operator compatibility; current operations are in the [RPC runbook](../deploy/RPC.md). |
 | [Design: SDK ergonomics](design/sdk-ergonomics.md) | Implemented: server client, pins, setup, checkout handoff, ledger recipes, and the owner’s compatibility decision. |
 | [Plan: Go SDK](design/go-sdk.md) | Proposed backend scope, security parity, generation and release decisions, and acceptance gates; not implemented. |
-| [Post-launch status](plan.md) | RedPill live, Phala Cloud integrated without a live payment yet, and gates before widening the pilot. |
+| [Post-launch status](plan.md) | RedPill live, Phala Cloud integrated without a live payment yet, and gates before widening production access. |
 
 ## Contributing
 

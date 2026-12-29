@@ -9,8 +9,8 @@ export const SECURITY = {
 };
 
 export const STATUS = {
-  title: "Pre-1.0",
-  text: "Interfaces may still change between releases.",
+  title: "Releases",
+  text: "The service and its SDKs are released together under one version: pin the SDK version equal to your service's. A minor release can break the API or the SDKs; the changelog marks each such change Breaking.",
   done: [
     "All code is public: Apache-2.0, contracts MIT",
     "CodeQL and Slither check it on GitHub",
