@@ -27,7 +27,7 @@ export function Proof() {
             <a href={CUSTOMER.href} className="text-xl font-semibold tracking-tight underline-offset-4 hover:underline">{CUSTOMER.name}</a>
           </Fact>
           <Fact label="Fee per payment">0%</Fact>
-          <Fact label="Networks" wide><Marks marks={[{ coin: "ethereum", name: "Ethereum" }, { coin: "base", name: "Base" }]} /></Fact>
+          <Fact label="Networks" wide><Marks marks={[{ coin: "ethereum", name: "Ethereum" }, { coin: "base", name: "Base" }]} /><span className="font-normal text-muted-foreground">and other EVM networks</span></Fact>
           <Fact label="Tokens" wide>
             <Marks marks={[{ coin: "usdc", name: "USDC" }, { coin: "usdt", name: "USDT" }, { coin: "pha", name: "PHA" }]} />
             <span className="font-normal text-muted-foreground">and other ERC-20s</span>

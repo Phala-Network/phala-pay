@@ -1971,7 +1971,7 @@ test("prerendered marketing works without JavaScript; comparison chrome stays in
     // The security page's status and its answers need no script either.
     await staticPage.goto(new URL("security", env("SITE_URL")).href);
     await expect(staticPage.getByRole("heading", { level: 1 })).toBeVisible();
-    await expect(staticPage.getByRole("heading", { name: /not yet audited/ })).toBeVisible();
+    await expect(staticPage.getByRole("heading", { name: "Pre-1.0" })).toBeVisible();
     await expect(staticPage.getByRole("table", { name: "What each party can do." })).toBeVisible();
     const compare = await staticPage.goto(new URL("compare", env("SITE_URL")).href);
     expect(compare?.status()).toBe(200);

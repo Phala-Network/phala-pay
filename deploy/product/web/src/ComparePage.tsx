@@ -61,7 +61,7 @@ const CONTENTS = [
 const FIT = [
   { title: "Hosted processors fit better", text: "Nothing to run; a fee per payment; they onboard you. They operate the payment infrastructure for you; settlement and payout options vary by provider." },
   { title: "BTCPay Server fits better", text: "Self-hosted and free; built for Bitcoin. Bitcoin on-chain and Lightning, with community altcoins via plugins." },
-  { title: "Phala Pay fits", text: "Self-hosted and free; built for ERC-20 tokens on Ethereum and Base, with verifiable attestation. You run your own Phala Cloud instance, RPC providers, and backups. There is no fiat settlement or dashboard; you own compliance." },
+  { title: "Phala Pay fits", text: "Self-hosted and free; built for ERC-20 tokens on Ethereum, Base, and other EVM networks, with verifiable attestation. You run your own Phala Cloud instance, RPC providers, and backups. There is no fiat settlement or dashboard; you own compliance." },
 ];
 
 export function ComparePage() {

@@ -3,7 +3,6 @@ import { ArrowRight, ChevronRight } from "lucide-react";
 import type { ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { HERO_META } from "./content/site.js";
 import { unbroken } from "./text.js";
 
 export const REPO = "https://github.com/Phala-Network/phala-pay";
@@ -127,13 +126,9 @@ export function DeployButton({ variant = "primary" }: { variant?: "primary" | "b
  * footer, linked to the security page's account of it.
  */
 export function ReleaseBadge({ className }: { className?: string }) {
-  const [stage, ...status] = HERO_META.split(" · ");
   return (
     <a href={`${LINKS.security}#status`} className={cn("group inline-flex min-h-8 items-center gap-2.5 rounded-full border bg-card py-0.5 pr-3 pl-1 text-sm text-body-foreground shadow-card transition-colors hover:text-foreground", className)}>
-      <span className="inline-flex h-6 items-center rounded-full bg-muted px-2.5 mono-label text-foreground">{stage}</span>
-      <span className="sr-only"> · </span>
-      {status.join(" · ")}
-      <span className="sr-only">: what that means</span>
+      <span className="inline-flex h-6 items-center rounded-full bg-muted px-2.5 mono-label text-foreground">Pre-1.0</span>
       <ChevronRight {...ICON} className={cn("size-4 text-muted-foreground", NUDGE)} />
     </a>
   );

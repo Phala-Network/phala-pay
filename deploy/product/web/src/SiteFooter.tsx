@@ -69,7 +69,7 @@ export function SiteFooter() {
       <div data-layout="aside" className={cn(CONTAINER, GRID, "gap-y-14 pt-20 pb-12 text-sm lg:items-baseline lg:pt-24")}>
         <div data-column="left" className={ASIDE}>
           <Lockup />
-          <p className="mt-4 max-w-xs text-pretty text-body-foreground">{TAGLINE}. Open source, self-hosted, on Ethereum and Base.</p>
+          <p className="mt-4 max-w-xs text-pretty text-body-foreground">{TAGLINE}. Open source, self-hosted, on Ethereum, Base, and other EVM networks.</p>
           <ReleaseBadge className="mt-6" />
         </div>
         {/* Four columns of links where they fit (from sm), two by two on a phone, one under another
