@@ -9,7 +9,7 @@ import { isPrerendering } from "./prerendering.js";
 /** Mount shared interactions without replacing the static page body. */
 export function mountChrome() {
   const supports = Reflect.get(HTMLScriptElement, "supports");
-  const supportsSpeculation = typeof supports === "function" && Boolean(supports.call(HTMLScriptElement, "speculationrules"));
+  const supportsSpeculation = typeof supports === "function" && supports.call(HTMLScriptElement, "speculationrules");
   if (!isPrerendering() && !supportsSpeculation) {
     const prefetch = (event: Event) => {
       const target = event.target;
