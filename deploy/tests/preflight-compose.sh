@@ -22,10 +22,15 @@ docker image inspect "$probe" >/dev/null 2>&1 || docker pull "$probe" >/dev/null
 jq -n --arg image "$probe" '{"phala-pay":$image,"postgres-walg":$image}' >"$tmp/images.json"
 # These must never override the candidate, including a name omitted from the candidate.
 export TOPUP_RPC_ANKR_KEY=ambient-read TOPUP_RPC_INFURA_KEY=ambient-verify SENTRY_DSN=ambient-sentry
-export TOPUP_RPC_BLOCKPI_ETHEREUM_KEY=ambient-verify TOPUP_RPC_BLOCKPI_BASE_KEY=ambient-verify
+production_keys=(TOPUP_RPC_BLOCKPI_ETHEREUM_KEY TOPUP_RPC_BLOCKPI_BASE_KEY
+    TOPUP_RPC_BLOCKPI_ARBITRUM_KEY TOPUP_RPC_BLOCKPI_AVALANCHE_KEY TOPUP_RPC_BLOCKPI_BSC_KEY
+    TOPUP_RPC_BLOCKPI_OPTIMISM_KEY TOPUP_RPC_BLOCKPI_POLYGON_KEY)
+for key in "${production_keys[@]}"; do
+    export "$key=ambient-verify"
+done
 for environment in staging production; do
     verify_keys=(TOPUP_RPC_INFURA_KEY)
-    [[ "$environment" != production ]] || verify_keys=(TOPUP_RPC_BLOCKPI_ETHEREUM_KEY TOPUP_RPC_BLOCKPI_BASE_KEY)
+    [[ "$environment" != production ]] || verify_keys=("${production_keys[@]}")
     printf '%s\n' TOPUP_RPC_ANKR_KEY "${verify_keys[@]}" SENTRY_DSN >"$tmp/sealed"
     printf '%s\n' TOPUP_RPC_ANKR_KEY=candidate-read >"$tmp/candidate.env"
     probe_command='test "$1 $2 $3 $4 $5" = "topup rpc check --config /etc/topup/topup.yaml" && test "$TOPUP_RPC_ANKR_KEY" = candidate-read && test -z "$SENTRY_DSN" && test -r /etc/topup/topup.yaml'

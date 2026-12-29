@@ -165,22 +165,20 @@ mod tests {
         );
         let config = crate::config::Config::parse(configured).unwrap();
         let again = crate::config::Config::parse(&config.resolved_json().unwrap()).unwrap();
-        assert_eq!(again.quota_alerts.rpc[0].stop_line.get(), 19_950);
+        assert_eq!(again.quota_alerts.rpc[0].stop_line.get(), 34_950);
         assert!(
-            crate::config::Config::parse(&configured.replace("stop_line: 19950", "stop_line: 0"))
+            crate::config::Config::parse(&configured.replace("stop_line: 34950", "stop_line: 0"))
                 .is_err()
         );
         assert!(
-            crate::config::Config::parse(&configured.replace(
-                "providers: [ankr-mainnet, ankr-base-mainnet]",
-                "providers: [unknown]"
-            ))
-            .is_err()
+            crate::config::Config::parse(&configured.replacen("ankr-base-mainnet", "unknown", 1))
+                .is_err()
         );
         assert!(
-            crate::config::Config::parse(&configured.replace(
-                "providers: [ankr-mainnet, ankr-base-mainnet]",
-                "providers: [ankr-mainnet, ankr-mainnet]"
+            crate::config::Config::parse(&configured.replacen(
+                "ankr-base-mainnet",
+                "ankr-mainnet",
+                1
             ))
             .is_err()
         );
@@ -199,7 +197,7 @@ mod tests {
         assert_eq!(
             staging.quota_alerts.rpc[0].stop_line.get()
                 + config.quota_alerts.rpc[0].stop_line.get(),
-            25_000
+            40_000
         );
         assert_eq!(staging.quota_alerts.rpc[0].providers.len(), 4);
         let mut disabled = config;

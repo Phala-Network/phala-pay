@@ -608,7 +608,7 @@ mod tests {
                     "../../../deploy/environments/phala-network/production/topup-okms/topup.yaml"
                 ),
                 10,
-                [12_000, 1_000].as_slice(),
+                [12_000, 1_000, 1_000, 1_000, 1_000, 1_000, 1_000].as_slice(),
             ),
             (
                 include_str!(

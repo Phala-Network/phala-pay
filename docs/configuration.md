@@ -10,8 +10,8 @@ compose. A change is therefore a pull request and a Deploy `upgrade`
 regular service compose, the environment variables are the database login's and the two kinds
 of secret the owner seals into
 the CVM's encrypted environment: `SENTRY_DSN` and the configured RPC keys. Production uses
-Ankr read + BlockPI verify and seals `TOPUP_RPC_ANKR_KEY`, `TOPUP_RPC_BLOCKPI_ETHEREUM_KEY` and
-`TOPUP_RPC_BLOCKPI_BASE_KEY`; staging uses Ankr read + Infura verify and seals
+Ankr read + BlockPI verify and seals `TOPUP_RPC_ANKR_KEY` and the per-chain
+`TOPUP_RPC_BLOCKPI_<CHAIN>_KEY` names in [RPC operations](../deploy/RPC.md#configuration-and-preflight); staging uses Ankr read + Infura verify and seals
 `TOPUP_RPC_ANKR_KEY` and `TOPUP_RPC_INFURA_KEY`
 ([deploy/README.md, "Sealing the secrets"](../deploy/README.md#sealing-the-secrets)). The design
 is in [design/deploy-config.md](design/deploy-config.md).

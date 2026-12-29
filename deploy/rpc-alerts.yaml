@@ -149,8 +149,8 @@ groups:
           summary: "Production BlockPI seven-day run rate exceeds 1,250,000 RU/day; stop adding load"
           runbook: "deploy/runbooks/rpc-health.md"
       - alert: RpcAnkrQuotaPressure
-        expr: sum(sum by (provider) (increase(topup_rpc_calls_total{provider=~"ankr-.*"}[7d]))) / 7 > 25000
+        expr: sum(sum by (provider) (increase(topup_rpc_calls_total{provider=~"ankr-.*"}[7d]))) / 7 > 40000
         labels: { severity: warning }
         annotations:
-          summary: "Ankr seven-day run rate exceeds 25,000 calls/day; stop adding load"
+          summary: "Ankr seven-day run rate exceeds 40,000 calls/day; stop adding load"
           runbook: "deploy/runbooks/rpc-health.md"

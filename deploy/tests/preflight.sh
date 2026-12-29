@@ -30,7 +30,8 @@ env_file() {
     "$("$root/deploy/pinned-compose.sh")" -f "$2" config --variables |
         awk 'NR > 1 && NF > 0 { print $1 }' | sort | while read -r name; do
         case "$name" in
-            *AWS_ACCESS_KEY_ID | *AWS_SECRET_ACCESS_KEY | TOPUP_RPC_ANKR_KEY | TOPUP_RPC_INFURA_KEY | TOPUP_RPC_BLOCKPI_ETHEREUM_KEY | TOPUP_RPC_BLOCKPI_BASE_KEY) echo "$name=staging-value" ;;
+            *AWS_ACCESS_KEY_ID | *AWS_SECRET_ACCESS_KEY | TOPUP_RPC_ANKR_KEY | TOPUP_RPC_INFURA_KEY | TOPUP_RPC_BLOCKPI_ETHEREUM_KEY | TOPUP_RPC_BLOCKPI_BASE_KEY | \
+                TOPUP_RPC_BLOCKPI_ARBITRUM_KEY | TOPUP_RPC_BLOCKPI_AVALANCHE_KEY | TOPUP_RPC_BLOCKPI_BSC_KEY | TOPUP_RPC_BLOCKPI_OPTIMISM_KEY | TOPUP_RPC_BLOCKPI_POLYGON_KEY) echo "$name=staging-value" ;;
             *) echo "$name=" ;;
         esac
     done >"$file"
@@ -80,7 +81,8 @@ for variant in service restore-check; do
     env_file "production-$variant" "$tmp/production-$variant.yml"
     passes --env "$tmp/production-$variant.env" --compose "$tmp/production-$variant.yml" \
         --environment-dir "$production" "${inputs[@]}"
-    for key in TOPUP_RPC_BLOCKPI_ETHEREUM_KEY TOPUP_RPC_BLOCKPI_BASE_KEY; do
+    for key in TOPUP_RPC_BLOCKPI_ETHEREUM_KEY TOPUP_RPC_BLOCKPI_BASE_KEY \
+        TOPUP_RPC_BLOCKPI_ARBITRUM_KEY TOPUP_RPC_BLOCKPI_AVALANCHE_KEY TOPUP_RPC_BLOCKPI_BSC_KEY TOPUP_RPC_BLOCKPI_OPTIMISM_KEY TOPUP_RPC_BLOCKPI_POLYGON_KEY; do
         grep -v "^$key=" "$tmp/production-$variant.env" >"$tmp/production-missing-$key.env"
         expect_failure "production-$variant-missing-$key" "$key" \
             --env "$tmp/production-missing-$key.env" --compose "$tmp/production-$variant.yml" \
@@ -155,7 +157,7 @@ expect_failure example "still holds values of deploy/environments/example" \
 # edited_environment NAME SED_SCRIPT [KEY_NAME]: staging's environment with its topup.yaml edited,
 # its overlay declaring the sealed provider key KEY_NAME to topup, as a keyed provider's does.
 edited_environment() {
-    cp -r "$staging" "$tmp/$1"
+    cp -R "$staging" "$tmp/$1"
     sed -i "$2" "$tmp/$1/topup.yaml"
     if [[ -n "${3:-}" ]]; then
         printf '  topup:\n    environment:\n      %s: ${%s:-}\n' "$3" "$3" >>"$tmp/$1/compose.yaml"

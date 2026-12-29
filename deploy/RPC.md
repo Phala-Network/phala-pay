@@ -13,9 +13,12 @@ Configure `rpc` entries with `chain_id`, `read` and `verify`. Each endpoint requ
 and positive `max_log_blocks`. Read and verify hosts must differ. Configure observation-only
 Ethereum and Base price chains too. Both environments share `TOPUP_RPC_ANKR_KEY`. Staging keeps
 `TOPUP_RPC_INFURA_KEY` for its payment chains and mainnet price observations. Production uses
-`TOPUP_RPC_BLOCKPI_ETHEREUM_KEY` and `TOPUP_RPC_BLOCKPI_BASE_KEY` from one BlockPI free account,
-with archive mode off and a separate key for each mainnet. Production verifies with BlockPI
-before provisioning; staging stays on Ankr + Infura. No dRPC adoption is required.
+one sealed variable per verify endpoint: `TOPUP_RPC_BLOCKPI_<CHAIN>_KEY` with `ETHEREUM`, `BASE`,
+`BSC`, `ARBITRUM`, `POLYGON`, `AVALANCHE` or `OPTIMISM`. [BlockPI's dashboard](https://docs.blockpi.io/basic-tutorials/api-key/generate-an-api-key)
+supports multiple networks per project and lists one active project on Free. Its pricing table
+lists three keys. Neither promises seven separate projects. Confirm entitlements, network access
+and [legacy key coverage](https://docs.blockpi.io/basic-tutorials/api-key/legacy-endpoints)
+before provisioning.
 The environment-wide caps below use the reviewed steady-state and recovery budget
 ([launch procedure](runbooks/production-launch.md#18-rpc-accounts-and-production-allocation)).
 
@@ -24,7 +27,7 @@ The environment-wide caps below use the reviewed steady-state and recovery budge
 attachment allowance includes resolved refunds. Optional
 `max_attached_pending_refunds_per_account` defaults to 1 across modes; production sets 3.
 Each `rpc` entry requires `max_issued_addresses`: production uses 12,000 on Ethereum and 1,000 on
-Base, staging 1,000 on every chain. Address and daily attachment limits accept integers from 1 to 1,000,000 and
+each other network, staging 1,000 on every chain. Address and daily attachment limits accept integers from 1 to 1,000,000 and
 appear in `topup config show`; invalid or missing values fail validation. Retirement and expiry
 do not free historical capacity. Capacity increases need a reviewed budget and attested upgrade.
 Older rollback targets require their retained configuration and compatible inventory limits.
@@ -162,9 +165,9 @@ Both environments use Ankr read; production uses BlockPI verify, staging uses In
 | Safe challenge/proof sets/day | 10 | 2 | Operational |
 | Extra RPC calls/endpoint/day | 150 | 150 | Operational reserve |
 | New address issuances/chain/rolling 24 h, I | 50 | 10 | Operational; DB-derived alert above the allowance |
-| Hot discovery addresses/chain | 2,000 Ethereum; ≤1,000 Base (address cap) | ≤1,000 (address cap) | Operational; alert above 2,000 |
+| Hot discovery addresses/chain | 2,000 Ethereum; ≤1,000 elsewhere (address cap) | ≤1,000 (address cap) | Operational; alert above 2,000 |
 | Recovery methods/account/month | 9,000 | 9,000 | Monthly reserve; shared once on Ankr |
-| Historical issued addresses/payment chain | 12,000 Ethereum; 1,000 Base | 1,000 | Atomic admission (`rpc[].max_issued_addresses`) |
+| Historical issued addresses/payment chain | 12,000 Ethereum; 1,000 elsewhere | 1,000 | Atomic admission (`rpc[].max_issued_addresses`) |
 
 D includes recovery work, not just payments made that day. Factory counts include historical
 re-verification, not only distinct transactions or newly committed events. Safe counts include
@@ -186,9 +189,9 @@ caps require a reviewed budget before adding load.
 
 ### Worst-case pilot budget
 
-Stop lines are **25,000 Ankr calls/day** (75% of 1,000,000 monthly calls divided by 30),
+Stop lines are **40,000 shared Ankr calls/day** (proposed $24 per 30 days on PAYG),
 **1,500,000 staging-only Infura credits/day** (50% of the daily quota), and
-**1,250,000 production-only BlockPI RU/day** (75% of 50M monthly RU divided by 30).
+**1,250,000 production-only BlockPI RU/day** (80% of 50M RU over 32 days).
 Charge one Ankr call per method, 80 Infura credits per non-log method and 255 per `eth_getLogs`.
 BlockPI charges `eth_chainId` 5; `eth_blockNumber` 10; `eth_getCode`/receipt 15;
 headers/`eth_call` 20; transaction 35; logs 50 RU
@@ -197,9 +200,9 @@ headers/`eth_call` 20; transaction 35; logs 50 RU
 excluded; reconcile billed usage and debit the reserve before adding load.
 
 This is a steady-state model with an explicit monthly recovery allowance, not a daily full
-catch-up model. All four payment chains run continuously. Let `k = ceil(N/1,000)` for historical
+catch-up model. All nine payment chains across both environments run continuously. Let `k = ceil(N/1,000)` for historical
 addresses and `h = ceil(N_hot/1,000)`. Production uses `k=12, h≤2` on
-Ethereum and `k=h=1` on Base; staging uses `k=h=1`. The hot set is distinct addresses quoted in
+Ethereum and `k=h=1` on the other six mainnets; staging uses `k=h=1`. The hot set is distinct addresses quoted in
 the last 24 hours or with a deposit in the
 last seven days, across every state. It is not bounded by snapshot Q:
 quotes can reuse snapshots. `TopupRpcHotAddressBudget` alerts above 2,000/chain. Lower the
@@ -235,12 +238,28 @@ The fixed daily formulas per payment chain and endpoint are:
 Fast read only:     288 × (1 head + h recipient-log queries)
 Fresh quotes only:  F × (1 head + h_fresh recipient-log queries), h_fresh ≤ h
 Checkpoint:        144 × (2 headers + up to 1 ahead-provider pin) ≤ 432
-Coverage:          24 × (k recipient-log queries + 1 factory query) on Ankr/Infura
+Coverage:          24 × windows × (k recipient-log queries + 1 factory query)
 Base coverage:     168 × (k+1) on Ankr/Infura (7 windows); 456 × (k+1) on BlockPI (19)
 BlockPI coverage:  24 × (k+1) on Ethereum
 Six-hour custody:  4 × C × ceil(N/1,000) aggregates, including expected-zero forwarders
 Opening captures:  2 × C × I methods (header + aggregate, unbatched bound)
 ```
+
+[Ankr PAYG](https://www.ankr.com/docs/rpc-service/service-plans/) allows 10,000 blocks,
+temporarily 1,000 on Polygon. Use 3,000 except 1,000 on Polygon. Keep BlockPI at 1,000 below
+its [1,024 unfiltered / 5,000 filtered limits](https://docs.blockpi.io/basic-tutorials/best-practices).
+[BlockPI hosts](https://docs.blockpi.io/basic-tutorials/wallet-set-up/manually-add-network-in-metamask)
+use the same slugs as Ankr's HTTPS paths. For the five additions, reserve
+`ceil(3,600,000 / block_ms / max_log_blocks) + 1` windows per hour, including one for jitter.
+Use the intervals from [the chain table](../crates/core/src/route.rs).
+
+| Network and Ankr API | Slug | Block ms | Ankr windows | BlockPI windows |
+|---|---|---:|---:|---:|
+| [BNB](https://www.ankr.com/docs/rpc-service/chains/chains-api/bnb-smart-chain/web3/) | bsc | 450 | 4 | 9 |
+| [Arbitrum](https://www.ankr.com/docs/rpc-service/chains/chains-api/arbitrum/web3/) | arbitrum | 250 | 6 | 16 |
+| [Polygon](https://www.ankr.com/docs/rpc-service/chains/chains-api/polygon/web3/) | polygon | 1,500 | 4 | 4 |
+| [Avalanche](https://www.ankr.com/docs/rpc-service/chains/chains-api/avalanche/evm-methods/) | avalanche | 1,300 | 2 | 4 |
+| [OP Mainnet](https://www.ankr.com/docs/rpc-service/chains/chains-api/optimism/web3/) | optimism | 2,000 | 2 | 3 |
 
 An hourly Ethereum window is about 300 blocks, one request. An hourly Base window is about 18,000
 blocks since the 200 ms Denim upgrade: Ankr/Infura split it into six 3,000-block requests and
@@ -273,9 +292,10 @@ per-provider splitting. Recovery reserves **9,000 logical methods/provider accou
 reserve is shared once by both environments. It covers extra range queries, intermediate coverage-boundary
 reads, five-minute not-ready probes, and first-finality fallbacks. A 24-hour backlog adds about
 `3·(k+1)` Ethereum and `144·(k+1)` Base log queries on 3,000-block providers, once, rather than
-four catch-up rounds every day. Including staging, that is about 621 Ankr queries before range
-boundary overhead. Nine thousand also covers a day of five-minute recovery probes on all six
-Ankr endpoints (1,728 methods) with room for those ranges. It does not authorize an indefinite
+four catch-up rounds every day. Including staging, the original four payment chains require about
+621 Ankr queries before boundary overhead. Add 552 queries for the five new chains: twice
+(64+116+58+23+15) windows. A day of five-minute recovery probes on all eleven Ankr endpoints
+consumes 3,168 methods. The reserve does not authorize an indefinite
 outage/restart loop. Maintain a monthly reserve ledger and pause new load if the remaining
 reserve cannot cover the next operation; provider stop lines remain independently binding.
 The separate daily 150-call/endpoint/environment allowance covers planned preflights, manual
@@ -284,7 +304,7 @@ reconciliation and operator recovery (refund candidates reserve all three transp
 Custody reads the full vector in 1,000-call aggregates every six hours. Immutable opening
 balances at `created_block-1` are captured asynchronously in same-pin batches of at most 1,000;
 new issuance at checkpoint `c+1` uses recent pin `c`. Charge the full unbatched bound above:
-production `2·(2+1)·50=300` calls/endpoint/day and staging `2·(3+1)·10=80`.
+production `2·(3+1+2+2+2+2+1)·50=1,300` calls/endpoint/day and staging `2·(3+1)·10=80`.
 The worker claims up to 1,000 jobs/route/minute; shared pins can reduce the actual cost but do
 not raise the allowance. Missing historical/opening proof fails custody closed for the affected
 forwarder and alerts `TopupCustodyOpeningUnavailable`. Never substitute latest state.
@@ -293,9 +313,17 @@ forwarder and alerts `TopupCustodyOpeningUnavailable`. Never substitute latest s
 |---|---:|---:|---:|---:|
 | Staging Sepolia | 3 | 1 | 1,068 | 47,760 Infura credits |
 | Staging Base Sepolia | 1 | 1 | 1,348 | 120,560 Infura credits |
-| Production Ethereum | 2 | 2 | 1,704 | 26,160 BlockPI RU |
+| Production Ethereum | 3 | 2 | 1,752 | 27,120 BlockPI RU |
 | Production Base | 1 | 1 | 1,348 | 54,320 BlockPI RU |
-| **Total (openings separate)** | **7** | | **5,468 shared** | **168,320 Infura; 80,480 BlockPI** |
+| Production BNB | 2 | 1 | 1,208 | 30,400 BlockPI RU |
+| Production Arbitrum | 2 | 1 | 1,304 | 47,200 BlockPI RU |
+| Production Polygon | 2 | 1 | 1,208 | 18,400 BlockPI RU |
+| Production Avalanche | 2 | 1 | 1,112 | 18,400 BlockPI RU |
+| Production OP Mainnet | 1 | 1 | 1,108 | 15,920 BlockPI RU |
+| **Total (openings separate)** | **17** | | **11,456 shared** | **168,320 Infura; 211,760 BlockPI** |
+
+C counts all configured tokens, including Ethereum USDT, omitted from the previous table.
+The new routes price on Ethereum, so the two production price-chain budgets still suffice.
 
 Variable allowances before retries (Infura serves only staging):
 
@@ -347,22 +375,15 @@ before each send, retries included, in arrival order. The budget holds over any 
 
 | Account | Published limit | Processes on one key at once | Budget per process | Sum |
 |---|---|---|---:|---:|
-| Ankr | [≈1,800 requests/min guaranteed, all endpoints](https://www.ankr.com/docs/rpc-service/service-plans/), 30/s | production, staging, and a deploy preflight of each | 7 requests | 28 |
+| Ankr | [PAYG up to ≈1,500 requests/s per endpoint](https://www.ankr.com/docs/rpc-service/service-plans/) | production, staging and one preflight each | 7 requests | 28 |
 | BlockPI | [20 requests/s and 400 RU/s](https://docs.blockpi.io/pricing/pricing-and-rate-limit) | production and its preflight | 200 RU, each request at least 20 | 400 RU, 20 requests |
 | Infura | [500 credits/s](https://www.infura.io/pricing) | staging and its preflight | 255 credits | 510 |
 
-BlockPI's page says its limit is "effective on a single endpoint", which is one key per chain. The
-budget takes the stricter reading, one limit for both keys, and so meets both.
-
-Without the budget these limits can be exceeded. One production process has about 20 independent
-callers on Ankr: discovery, checkpoint and coverage on two chains, the pump, finality watch, refund
-worker, custody, opening captures, two price snapshots, four hint tasks and four quote checks. Their
-timers can meet, for example at startup, and each sends its next request as soon as the last one
-returns. At 100 ms a reply, 20 callers send up to 200 requests/s.
-
-A queued request spends its caller's 10-second timeout. If every caller queues once, the last waits
-about 4 s on Ankr and BlockPI and 8 s on staging's Infura. A request that also needs a retry can time
-out there, and its loop runs again later.
+The service shares its existing per-process limiter across all seven production pairs, including
+retries. Four Ankr processes share at most 28 requests per 1.1 s. Both BlockPI processes together
+can send at most 400 RU per 1.1 s, including at most eight 50-RU log requests. One process can
+send four such requests per window. Queue time counts toward each caller's 10-second timeout.
+Check bursts at startup and during catch-up before enabling traffic on additional chains.
 
 Not covered:
 
@@ -377,12 +398,16 @@ The model above, at every cap and with its ×1.1 retry allowance:
 
 | Account | Provider limit | Stop line | At the caps |
 |---|---|---|---|
-| Ankr, both environments | 1,000,000 requests/month | 25,000/day | 22,198/day; 665,940 in 30 days (67% of the limit) |
-| BlockPI, production | 50M RU/32 days | 1,250,000/day | 525,567/day; 16.8M in 32 days (34%) |
+| Ankr, both environments | PAYG | 40,000/day | 33,625/day; 1,008,750 in 30 days ($20.18) |
+| BlockPI, production | 50M RU/32 days | 1,250,000/day | 691,975/day; 22.14M in 32 days (44%) |
 | Infura, staging | 3M credits/day | 1,500,000/day | 506,641/day (17%) |
 
-If every request used all three sends all month, Ankr would need 55,296/day, 1.66M a month, and
-exceed its quota. BlockPI (1.27M/day, 81% of 32 days' quota) and Infura (1.34M/day, 45%) would not.
+At [Ankr PAYG pricing](https://www.ankr.com/docs/rpc-service/pricing/) each HTTPS EVM call
+costs 200 credits at $0.10 per million credits. Budget $20.18 per 30 days at the workload caps,
+with a $10 minimum initial top-up. [BlockPI Free](https://docs.blockpi.io/pricing/pricing-and-rate-limit)
+covers 20,759,250 RU per 30 days ($0), conditional on endpoint access and response sizes.
+If every method takes all three sends, allow 86,460 Ankr calls, 1,720,350 BlockPI RU and
+1,343,610 Infura credits per day. Both production providers would exceed their stop lines.
 
 What is enforced by code, and what only alerts:
 
@@ -589,13 +614,13 @@ attempts; non-refund work uses ×1.1. The exact daily equations are:
 
 ```text
 Shared Ankr non-refund:
-5,468 fixed + 1,836 prices + 15×(132+10) D + 12×(300+20) H
-+ 3×(150+20) factory + 3×12 Safe + 300 extra + 380 openings
+11,456 fixed + 1,836 prices + 15×(132+10) D + 12×(300+20) H
++ 3×(150+20) factory + 3×12 Safe + 300 extra + 1,380 openings
 + 688 S + 172 L + 300 monthly-recovery average
-+ 240×3 Ethereum fresh + 240×2 Base fresh + 2×30×2 staging fresh
-+ 2×100×2 production checks + 2×10×2 staging checks = 17,420
++ 240×3 Ethereum fresh + 6×240×2 other production fresh + 2×30×2 staging fresh
++ 7×100×2 production checks + 2×10×2 staging checks = 27,808
 Refunds: 3×(80×11 + 12×11) = 3,036
-Total: ceil(17,420×1.1 + 3,036) = 22,198 calls/day
+Total: ceil(27,808×1.1 + 3,036) = 33,625 calls/day
 
 Staging-only Infura non-refund:
 168,320 fixed + 240×348 prices + 1,520×10 D + 640×20 H
@@ -605,39 +630,34 @@ Refunds: 3×(6,400×1 + 960×1) = 22,080
 Total: 440,510×1.1 + 22,080 = 506,641 credits/day
 
 Production-only BlockPI non-refund:
-80,480 fixed + 60×1,488 prices + 665×132 D + 280×300 H
-+ 70×150 factory + 40×10 Safe + 50×150 extra + 20×300 openings
-+ 85×86 S + 20×86 L + 50×300 recovery = 389,970
+211,760 fixed + 60×1,488 prices + 665×132 D + 280×300 H
++ 70×150 factory + 40×10 Safe + 50×150 extra + 20×1,300 openings
++ 85×86 S + 20×86 L + 50×300 recovery = 541,250
 Refunds: 3×(2,800×10 + 420×10) = 96,600
-Total: ceil(389,970×1.1 + 96,600) = 525,567 RU/day
+Total: ceil(541,250×1.1 + 96,600) = 691,975 RU/day
 ```
 
 Staging's share of shared Ankr is `ceil(4,040×1.1+276)=4,720` calls/day before the shared
 monthly reserve: fixed 2,416; prices 348; D 150; H 240; factory 60; Safe 6; extra 150; openings
 80; S 344; L 86; fresh 120; on-demand checks 40. The shared recovery allowance adds 330 after ×1.1. Production and staging do
-not receive separate Ankr quotas; BlockPI's two chain keys also share one account.
+not receive separate Ankr quotas; BlockPI's seven endpoints also share one account.
 
 | Provider account | Modeled daily usage | Stop line/day | Usage of stop line | Headroom |
 |---|---:|---:|---:|---:|
-| Ankr (production + staging read) | 22,198 calls | 25,000 calls | **88.79%** | **11.21%** |
+| Ankr (production + staging read) | 33,625 calls | 40,000 calls | **84.06%** | **15.94%** |
 | Infura (staging verify) | 506,641 credits | 1,500,000 credits | **33.78%** | **66.22%** |
-| BlockPI (production verify) | 525,567 RU | 1,250,000 RU | **42.05%** | **57.95%** |
+| BlockPI (production verify) | 691,975 RU | 1,250,000 RU | **55.36%** | **44.64%** |
 
 At all other stated allowances, including the 300 s production PHA sampler, automatic F240/F30
-and on-demand checks100/10 per chain/day, shared Ankr is `ceil(20,020 + 16.5·D_production)`.
-The highest D retaining at least ten-percent headroom is 150 (22,495/day); production stays at
-**D=132**. Base's address cap keeps that headroom: each further 1,000 historical addresses adds
-172 calls/day before ×1.1, and each further 1,000 hot ones 528. At the former 12,000 addresses and
-2,000 hot recipients, Base's 200 ms blocks would take the total to 24,860/day, 0.6% headroom; even
-2,000 addresses, all of which may be hot, would use 22,968 (8.1%). Raising the cap needs a paid
-plan or a larger read log window. Automatic rounds add
-`(240×3 + 240×2 + 2×30×2)×1.1 = 1,452` calls/day; one-address on-demand checks add
-`(2×100×2 + 2×10×2)×1.1 = 484` calls/day. Each on-demand check is one latest header plus one
+and on-demand checks100/10 per chain/day, shared Ankr is `ceil(31,446.8 + 16.5·D_production)`.
+Production keeps **D=132**. Automatic rounds add
+`(240×3 + 6×240×2 + 2×30×2)×1.1 = 4,092` calls/day; one-address on-demand checks add
+`(7×100×2 + 2×10×2)×1.1 = 1,584` calls/day. Each on-demand check is one latest header plus one
 recipient-topic log query (not the hot set's two-page bound). Cold completion remains in D's
 three discovery methods, with shared immutable endpoint caches eliminating repeated completion;
 cache churn, reorgs and unusually wide ranges use recovery.
 D is an operational allowance and early-warning threshold, not a new payment admission gate.
-**Production: D132/H300/Q600/F240 per chain, refunds N10/R10, per-account R3, 12,000 Ethereum and 1,000 Base addresses.**
+**Production: D132/H300/Q600/F240 per chain, refunds N10/R10, per-account R3, 12,000 Ethereum and 1,000 addresses on each other chain.**
 **Staging: D10/H20/Q30/F30 per chain, refunds N1/R1, 1,000 addresses/chain.** Factory remains 150/20 and Safe
 10/2. These are modeled allowances, not measured seven-day run rates. Watch the hot set,
 issuance, monthly recovery ledger and provider dashboards; stop lines bind even within the
@@ -661,7 +681,11 @@ maximum quote tolerance; see [merchant behavior](../docs/integration.md).
 Transaction hints apply the same floor and historical ignored-group checks before header/origin
 completion; explicit hint polling still consumes its existing bounded H allowance.
 
-Ignored logs add **zero per-log completion or price methods** to either provider. They still
+Unsupported, zero and sub-floor logs add **zero per-log completion or price methods**.
+For otherwise eligible system transfers reserve up to three methods per endpoint per coverage
+log (block time, receipt and canonical header) from extra operations. Also charge repeated
+discovery reads to that reserve and monitor [system alerts](runbooks/rpc-health.md#system-transfers).
+Ignored logs still
 increase `eth_getLogs` response bytes and database work; BlockPI's response-size surcharge and
 provider result-size limits remain relevant. The `16.5 × D` marginal Ankr model above applies to
 normal deposited payments, not ignored spam; this change does not raise D/H/Q or other caps.
@@ -738,9 +762,9 @@ configured `quota_alerts.rpc[].stop_line`), critical at the stop line, and
 `TopupDepositDailyLimit` at `quota_alerts.deposits_per_day`. These are managed through the
 existing admin alerts API; no collector or new delivery setup is required.
 
-Ankr's local allocations are **19,950 production + 5,050 staging = 25,000 calls/day**. Staging
+Ankr's local allocations are **34,950 production + 5,050 staging = 40,000 calls/day**. Staging
 gets its modeled 4,720 plus 330 for shared monthly recovery; production gets the remainder.
-The 80% warning boundaries are 15,960 and 4,040 calls respectively. These allocations do not
+The 80% warning boundaries are 27,960 and 4,040 calls respectively. These allocations do not
 create separate provider quotas. BlockPI is 1,250,000 RU/day and Infura 1,500,000 credits/day,
 warning at 1,000,000 RU and 1,200,000 credits. Configure exact endpoint ids, including staging's
 mainnet price endpoints; a provider label is never inferred from a URL.
@@ -815,7 +839,7 @@ Observe `topup_checkpoint_failures_total`, `topup_rpc_calls_total`, `topup_rpc_e
 `topup_daily_budget_limit`. Exhaustion alerts compare usage with the configured H/Q limits,
 matching all deployment scrape labels as well as the budget name.
 Import [rpc-alerts.yaml](rpc-alerts.yaml) and compare both environments' counters with provider
-dashboards. Stop adding load at shared Ankr's 25,000/day seven-day run rate, staging-only
+dashboards. Stop adding load at shared Ankr's 40,000/day seven-day run rate, staging-only
 Infura's 1,500,000 credits/day, or production-only BlockPI's 1,250,000 RU/day seven-day run rate.
 BlockPI's counter estimate uses the RU table (unknown methods cost 35) and excludes payload
 surcharges; its account dashboard is authoritative. Its free rate limits are 20 requests/s
@@ -826,7 +850,7 @@ adding load. Alerts do not authorize exceeding stop lines or adding another free
 At hard caps, the admission/budget paths refuse new refund attachments, hint tasks, price
 snapshots or address issuance. Hints fall back to scanning; quotes needing exhausted price
 budgets return retryable `price_unavailable`. Infura 402 halts verify until UTC midnight;
-Ankr exhaustion makes read unavailable until its quota resets. BlockPI exhaustion or persistent
+Ankr exhaustion makes read unavailable until PAYG credit is restored. BlockPI exhaustion or persistent
 throughput errors pause production verification until its account recovers. Preserve pending
 work and let bounded loops recover; never advance cursors or release reservations manually.
 

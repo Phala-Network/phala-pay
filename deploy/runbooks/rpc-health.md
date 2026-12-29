@@ -3,7 +3,7 @@
 Use this procedure for an endpoint unavailable for five minutes, dual evidence disagreement,
 coverage lag over two hours, or provider quota pressure. [RPC operations](../RPC.md) lists the
 fixed cadences and per-account quotas: shared Ankr read, staging Infura verify and production
-BlockPI verify. Stop adding load at 25,000 Ankr calls/day (seven-day run rate), 1,500,000 Infura
+BlockPI verify. Stop adding load at 40,000 Ankr calls/day (seven-day run rate), 1,500,000 Infura
 credits/day or 1,250,000 BlockPI RU/day (seven-day run rate). Compare BlockPI with its account
 dashboard too: log responses above 200 KB incur surcharges that method counters cannot measure.
 
@@ -231,8 +231,8 @@ At warning, reconcile both environments with the provider dashboard and stop add
 tests, factory/Safe proofs or recovery load until the remaining allocation is understood. At
 the stop line, pause new quotes on affected chains using the existing route-pause procedure;
 continue handling received funds. Do not reset tallies, add accounts, or speed up polling.
-Ankr's production/staging allocations are 19,950/5,050 calls; the combined account has 25,000.
-The local warning boundaries are 15,960/4,040. The dashboard remains authoritative for combined
+Ankr's production/staging allocations are 34,950/5,050 calls; the combined account has 40,000.
+The local warning boundaries are 27,960/4,040. The dashboard remains authoritative for combined
 monthly billing and surcharges. See the [budget model](../RPC.md#worst-case-pilot-budget).
 
 `TopupDepositDailyLimit` warns at D (production 132, staging 10). Count newly observed deposit

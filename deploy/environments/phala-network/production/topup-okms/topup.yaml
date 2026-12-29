@@ -23,22 +23,22 @@ maintenance_keys:
   - id: maintenance/production-v1
     public_key: 3Gnbo5Er8uURAOH1OON7mNZWpghmbJTeyelV7HsLjhE=
 # Independent Ankr read and BlockPI verify endpoints (deploy/RPC.md). Ankr is shared with staging;
-# BlockPI uses one mainnet key per chain from one free account. Staging retains Ankr + Infura.
+# BlockPI has a separate sealed variable for each chain. Staging retains Ankr + Infura.
 # Fast discovery uses read; coverage and money decisions require read/verify agreement.
 # Operational pilot caps: D=132 deposits/day, 150 factory verifications/day, 10 Safe proof sets/day.
 # At most 2,000 hot addresses on Ethereum and 50 new issuances/chain/day; see deploy/RPC.md. Base
 # allows 1,000 issued addresses: its 200 ms blocks take 7 times Ethereum's coverage requests.
 # BlockPI log requests use its measured free-tier range limit; see deploy/RPC.md for the budget.
-# Daily monitoring allocations; shared Ankr allocations total 25,000 calls (deploy/RPC.md).
+# Daily monitoring allocations; shared Ankr allocations total 40,000 calls (deploy/RPC.md).
 quota_alerts:
   deposits_per_day: 132
   rpc:
     - name: ankr
-      providers: [ankr-mainnet, ankr-base-mainnet]
+      providers: [ankr-mainnet, ankr-base-mainnet, ankr-bsc-mainnet, ankr-arbitrum-mainnet, ankr-polygon-mainnet, ankr-avalanche-mainnet, ankr-optimism-mainnet]
       unit: calls
-      stop_line: 19950
+      stop_line: 34950
     - name: blockpi
-      providers: [blockpi-mainnet, blockpi-base-mainnet]
+      providers: [blockpi-mainnet, blockpi-base-mainnet, blockpi-bsc-mainnet, blockpi-arbitrum-mainnet, blockpi-polygon-mainnet, blockpi-avalanche-mainnet, blockpi-optimism-mainnet]
       unit: blockpi_ru
       stop_line: 1250000
 rpc:
@@ -66,10 +66,70 @@ rpc:
       url: "https://base.blockpi.network/v1/rpc/{key}"
       sealed_key: TOPUP_RPC_BLOCKPI_BASE_KEY
       max_log_blocks: 1000
+  - chain_id: 56
+    max_issued_addresses: 1000
+    read:
+      id: ankr-bsc-mainnet
+      url: "https://rpc.ankr.com/bsc/{key}"
+      sealed_key: TOPUP_RPC_ANKR_KEY
+      max_log_blocks: 3000
+    verify:
+      id: blockpi-bsc-mainnet
+      url: "https://bsc.blockpi.network/v1/rpc/{key}"
+      sealed_key: TOPUP_RPC_BLOCKPI_BSC_KEY
+      max_log_blocks: 1000
+  - chain_id: 42161
+    max_issued_addresses: 1000
+    read:
+      id: ankr-arbitrum-mainnet
+      url: "https://rpc.ankr.com/arbitrum/{key}"
+      sealed_key: TOPUP_RPC_ANKR_KEY
+      max_log_blocks: 3000
+    verify:
+      id: blockpi-arbitrum-mainnet
+      url: "https://arbitrum.blockpi.network/v1/rpc/{key}"
+      sealed_key: TOPUP_RPC_BLOCKPI_ARBITRUM_KEY
+      max_log_blocks: 1000
+  - chain_id: 137
+    max_issued_addresses: 1000
+    read:
+      id: ankr-polygon-mainnet
+      url: "https://rpc.ankr.com/polygon/{key}"
+      sealed_key: TOPUP_RPC_ANKR_KEY
+      max_log_blocks: 1000
+    verify:
+      id: blockpi-polygon-mainnet
+      url: "https://polygon.blockpi.network/v1/rpc/{key}"
+      sealed_key: TOPUP_RPC_BLOCKPI_POLYGON_KEY
+      max_log_blocks: 1000
+  - chain_id: 43114
+    max_issued_addresses: 1000
+    read:
+      id: ankr-avalanche-mainnet
+      url: "https://rpc.ankr.com/avalanche/{key}"
+      sealed_key: TOPUP_RPC_ANKR_KEY
+      max_log_blocks: 3000
+    verify:
+      id: blockpi-avalanche-mainnet
+      url: "https://avalanche.blockpi.network/v1/rpc/{key}"
+      sealed_key: TOPUP_RPC_BLOCKPI_AVALANCHE_KEY
+      max_log_blocks: 1000
+  - chain_id: 10
+    max_issued_addresses: 1000
+    read:
+      id: ankr-optimism-mainnet
+      url: "https://rpc.ankr.com/optimism/{key}"
+      sealed_key: TOPUP_RPC_ANKR_KEY
+      max_log_blocks: 3000
+    verify:
+      id: blockpi-optimism-mainnet
+      url: "https://optimism.blockpi.network/v1/rpc/{key}"
+      sealed_key: TOPUP_RPC_BLOCKPI_OPTIMISM_KEY
+      max_log_blocks: 1000
 
 routes:
   # Owner-approved pilot amounts (2026-10-13): each sale is at least $5 (min_amount, in cents) and
-  # each deposit at most 10,100 tokens (max_deposit_atomic, 6 decimals): a $10,000 quote, the
+  # each deposit at most 10,100 tokens (max_deposit_atomic, token decimals): a $10,000 quote, the
   # largest one customer's open-quote cap allows, plus its default 1% quote tolerance. Refunds go
   # down to 1 token, with no quote spread. Each live account's max_unfinalized_credit is $10,000.
   # Ethereum mainnet USDC. The route uses Circle's canonical 6-decimal token and Chainlink's
@@ -180,6 +240,243 @@ routes:
       sources:
         - { source: chainlink, feed: USDC_USD, chain_id: 8453 }
         - { source: chainlink, feed: USDC_USD, chain_id: 1, observation_chain_id: 8453 }
+      peg_band_bps: 100
+
+    merchant:
+      min_amount: { default: 500 }
+      max_deposit_atomic: { default: "10100000000" }
+      min_refund_atomic: { default: "1000000" }
+      quote_spread_bps: { default: 0 }
+
+  # Binance backs both Binance-Peg tokens independently of Circle and Tether.
+  - route: phala-cloud-bsc-usdt-usd
+    version: 1
+    livemode: true
+
+    chain:
+      chain_id: 56
+      forwarder_factory: "0x45466D37587E6E46DC35eB96b74ba3D3b1E5b747"
+      confirmations: finalized
+
+    asset:
+      symbol: usdt
+      contract: "0x55d398326f99059fF775485246999027B3197955"
+      decimals: 18
+
+    price:
+      mode: stablecoin
+      sources:
+        - { source: chainlink, feed: USDT_USD, chain_id: 1, observation_chain_id: 56 }
+      peg_band_bps: 100
+
+    merchant:
+      min_amount: { default: 500 }
+      max_deposit_atomic: { default: "10100000000000000000000" }
+      min_refund_atomic: { default: "1000000000000000000" }
+      quote_spread_bps: { default: 0 }
+
+  - route: phala-cloud-bsc-usdc-usd
+    version: 1
+    livemode: true
+
+    chain:
+      chain_id: 56
+      forwarder_factory: "0x45466D37587E6E46DC35eB96b74ba3D3b1E5b747"
+      confirmations: finalized
+
+    asset:
+      symbol: usdc
+      contract: "0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d"
+      decimals: 18
+
+    price:
+      mode: stablecoin
+      sources:
+        - { source: chainlink, feed: USDC_USD, chain_id: 1, observation_chain_id: 56 }
+      peg_band_bps: 100
+
+    merchant:
+      min_amount: { default: 500 }
+      max_deposit_atomic: { default: "10100000000000000000000" }
+      min_refund_atomic: { default: "1000000000000000000" }
+      quote_spread_bps: { default: 0 }
+
+  - route: phala-cloud-arbitrum-usdc-usd
+    version: 1
+    livemode: true
+
+    chain:
+      chain_id: 42161
+      forwarder_factory: "0x45466D37587E6E46DC35eB96b74ba3D3b1E5b747"
+      confirmations: finalized
+
+    asset:
+      symbol: usdc
+      contract: "0xaf88d065e77c8cC2239327C5EDb3A432268e5831"
+      decimals: 6
+
+    price:
+      mode: stablecoin
+      sources:
+        - { source: chainlink, feed: USDC_USD, chain_id: 1, observation_chain_id: 42161 }
+      peg_band_bps: 100
+
+    merchant:
+      min_amount: { default: 500 }
+      max_deposit_atomic: { default: "10100000000" }
+      min_refund_atomic: { default: "1000000" }
+      quote_spread_bps: { default: 0 }
+
+  # USDT0 contract priced as USDT using the Ethereum feed.
+  - route: phala-cloud-arbitrum-usdt0-usd
+    version: 1
+    livemode: true
+
+    chain:
+      chain_id: 42161
+      forwarder_factory: "0x45466D37587E6E46DC35eB96b74ba3D3b1E5b747"
+      confirmations: finalized
+
+    asset:
+      symbol: usdt
+      contract: "0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9"
+      decimals: 6
+
+    price:
+      mode: stablecoin
+      sources:
+        - { source: chainlink, feed: USDT_USD, chain_id: 1, observation_chain_id: 42161 }
+      peg_band_bps: 100
+
+    merchant:
+      min_amount: { default: 500 }
+      max_deposit_atomic: { default: "10100000000" }
+      min_refund_atomic: { default: "1000000" }
+      quote_spread_bps: { default: 0 }
+
+  - route: phala-cloud-polygon-usdc-usd
+    version: 1
+    livemode: true
+
+    chain:
+      chain_id: 137
+      forwarder_factory: "0x45466D37587E6E46DC35eB96b74ba3D3b1E5b747"
+      confirmations: finalized
+
+    asset:
+      symbol: usdc
+      contract: "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359"
+      decimals: 6
+
+    price:
+      mode: stablecoin
+      sources:
+        - { source: chainlink, feed: USDC_USD, chain_id: 1, observation_chain_id: 137 }
+      peg_band_bps: 100
+
+    merchant:
+      min_amount: { default: 500 }
+      max_deposit_atomic: { default: "10100000000" }
+      min_refund_atomic: { default: "1000000" }
+      quote_spread_bps: { default: 0 }
+
+  # USDT0 contract priced as USDT using the Ethereum feed.
+  - route: phala-cloud-polygon-usdt0-usd
+    version: 1
+    livemode: true
+
+    chain:
+      chain_id: 137
+      forwarder_factory: "0x45466D37587E6E46DC35eB96b74ba3D3b1E5b747"
+      confirmations: finalized
+
+    asset:
+      symbol: usdt
+      contract: "0xc2132D05D31c914a87C6611C10748AEb04B58e8F"
+      decimals: 6
+
+    price:
+      mode: stablecoin
+      sources:
+        - { source: chainlink, feed: USDT_USD, chain_id: 1, observation_chain_id: 137 }
+      peg_band_bps: 100
+
+    merchant:
+      min_amount: { default: 500 }
+      max_deposit_atomic: { default: "10100000000" }
+      min_refund_atomic: { default: "1000000" }
+      quote_spread_bps: { default: 0 }
+
+  - route: phala-cloud-avalanche-usdc-usd
+    version: 1
+    livemode: true
+
+    chain:
+      chain_id: 43114
+      forwarder_factory: "0x45466D37587E6E46DC35eB96b74ba3D3b1E5b747"
+      confirmations: finalized
+
+    asset:
+      symbol: usdc
+      contract: "0xB97EF9Ef8734C71904D8002F8b6Bc66Dd9c48a6E"
+      decimals: 6
+
+    price:
+      mode: stablecoin
+      sources:
+        - { source: chainlink, feed: USDC_USD, chain_id: 1, observation_chain_id: 43114 }
+      peg_band_bps: 100
+
+    merchant:
+      min_amount: { default: 500 }
+      max_deposit_atomic: { default: "10100000000" }
+      min_refund_atomic: { default: "1000000" }
+      quote_spread_bps: { default: 0 }
+
+  - route: phala-cloud-avalanche-usdt-usd
+    version: 1
+    livemode: true
+
+    chain:
+      chain_id: 43114
+      forwarder_factory: "0x45466D37587E6E46DC35eB96b74ba3D3b1E5b747"
+      confirmations: finalized
+
+    asset:
+      symbol: usdt
+      contract: "0x9702230a8ea53601f5cd2dc00fdbc13d4df4a8c7"
+      decimals: 6
+
+    price:
+      mode: stablecoin
+      sources:
+        - { source: chainlink, feed: USDT_USD, chain_id: 1, observation_chain_id: 43114 }
+      peg_band_bps: 100
+
+    merchant:
+      min_amount: { default: 500 }
+      max_deposit_atomic: { default: "10100000000" }
+      min_refund_atomic: { default: "1000000" }
+      quote_spread_bps: { default: 0 }
+
+  - route: phala-cloud-optimism-usdc-usd
+    version: 1
+    livemode: true
+
+    chain:
+      chain_id: 10
+      forwarder_factory: "0x45466D37587E6E46DC35eB96b74ba3D3b1E5b747"
+      confirmations: 3
+
+    asset:
+      symbol: usdc
+      contract: "0x0b2C639c533813f4Aa9D7837CAf62653d097Ff85"
+      decimals: 6
+
+    price:
+      mode: stablecoin
+      sources:
+        - { source: chainlink, feed: USDC_USD, chain_id: 1, observation_chain_id: 10 }
       peg_band_bps: 100
 
     merchant:

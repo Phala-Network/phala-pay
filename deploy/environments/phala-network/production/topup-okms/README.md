@@ -50,14 +50,27 @@ TOPUP_RPC_BLOCKPI_ETHEREUM_KEY
 SENTRY_DSN
 ```
 
-`topup.yaml` is copied unchanged from production, including its PHA route, public origin,
-admin and maintenance public keys. `compose.yaml` changes only WAL-G's prefix, for postgres
+The proposed seven-chain configuration adds these names to the source set in
+`compose.yaml` and the provisioning allowlist:
+
+```text
+TOPUP_RPC_BLOCKPI_ARBITRUM_KEY
+TOPUP_RPC_BLOCKPI_AVALANCHE_KEY
+TOPUP_RPC_BLOCKPI_BSC_KEY
+TOPUP_RPC_BLOCKPI_OPTIMISM_KEY
+TOPUP_RPC_BLOCKPI_POLYGON_KEY
+```
+
+Before activation, confirm all names are allowed on the target app, verify BlockPI network
+access and the Ankr PAYG budget, and check the factory, implementation and treasury Safe on
+every chain. See [RPC operations](../../../../RPC.md#configuration-and-preflight).
+The migration changed WAL-G's prefix, for postgres
 and backup, from `s3://phala-pay-production/production-v1` to
 **`s3://phala-pay-production/production-okms1`**. The R2 endpoint and `auto` region are unchanged.
 Preserve `production-v1`: only the old app can read it, and this app must never point at it.
 
 `provision.json` is the full reviewed request and sole app-compose baseline. Its non-render
-fields come from the source's verified app-compose: the exact `allowed_envs` list above,
+fields come from the source's verified app-compose: the source `allowed_envs` plus the five additions above,
 `features: [kms, tproxy-net]`, `manifest_version: "3"`, empty `name`, empty `init_script`,
 `runner: docker-compose`, `storage_fs: ext4`, `kms_enabled`, `secure_time`, `gateway_enabled`,
 `tproxy_enabled` and `public_tcbinfo` true, with `local_key_provider_enabled`, `no_instance_id`,
@@ -87,7 +100,8 @@ and [Base provisioning rules](../../../../runbooks/onchain-kms-upgrade.md#initia
 
 The baseline's two render fields use the **v0.13.13** release's verified `images.json` and
 kit `deploy/phala-cloud-pre-launch.sh`, with the Base gateway above. Verify the downloaded
-release assets against its `SHA256SUMS` and use that kit's scripts:
+release assets against its `SHA256SUMS`. Use the historical configuration and compose from
+the migration for the seed render. Deploy replaces those render fields for each release:
 
 ```sh
 NEW_ENV=deploy/environments/phala-network/production/topup-okms

@@ -6,11 +6,10 @@ records and the limits of the available sign-off evidence are in
 checklist for a merchant account.
 
 This is the ordered, **HUMAN-ONLY** go-live procedure for Phala's production stablecoin pilot on
-the **approved release** selected in §1.1. Agents and CI run none of it. The committed live routes
-are USDC, USDT and PHA on Ethereum (chain 1) and USDC on Base (chain 8453), in
+the **approved release** selected in §1.1. Agents and CI run none of it. Check the candidate routes in
 [production/topup-okms](../environments/phala-network/production/topup-okms). Base USDC adds a one-hour
-sequencer uptime grace period. Both chains use the same deterministic factory, deployed on each chain
-separately. Production reads with Ankr and verifies with BlockPI on both mainnets. Before §2,
+sequencer uptime grace period. All chains use the same deterministic factory, deployed on each chain
+separately. Production reads with Ankr and verifies with BlockPI on each mainnet. Before §2,
 the reviewed production RPC allocation and complete sealed mappings must be merged and
 pass preflight (§1.8). Staging uses Ankr + Infura.
 
@@ -360,22 +359,15 @@ and fallback handler match Finance's approval.
 
 ### 1.8 RPC accounts and production allocation
 
-Production uses Ankr read and BlockPI verify on Ethereum and Base, with
-`max_log_blocks: 1000` for BlockPI's measured 1,024-block free-tier cap. Staging retains Ankr
-read and Infura verify on every configured chain, including mainnet price observations.
-Never register extra free accounts to stack quotas. The two BlockPI chain keys share one account.
+The candidate configuration uses Ankr PAYG and BlockPI across seven production networks.
+Staging uses Ankr and Infura. Keep the shared account limits in [RPC operations](../RPC.md).
 
-1. Merge the reviewed production allocation PR before §2. Its `topup.yaml` selects
-   `blockpi-mainnet` and `blockpi-base-mainnet`; production and restore-check map
-   `TOPUP_RPC_ANKR_KEY`, `TOPUP_RPC_BLOCKPI_ETHEREUM_KEY` and `TOPUP_RPC_BLOCKPI_BASE_KEY`, with
-   no `TOPUP_RPC_INFURA_KEY`. Record the PR, Operations owner and passing configuration,
-   compose-path and consecutive RPC checks. Staging configuration stays unchanged.
-2. Keep BlockPI archive mode off and create one key for each mainnet in the same free account.
-   Store these values in the owner's secret store. §4 seals them with the complete production
-   secret set. Production-attested comments are updated before first provisioning; later
-   configuration changes require a reviewed upgrade.
-3. Accept the [provider-account budget](../RPC.md#worst-case-pilot-budget): 22,198 shared Ankr
-   calls/day, 506,641 staging-only Infura credits/day and 525,567 production-only BlockPI RU/day.
+1. Verify factory and implementation code, treasury Safe ownership and both RPC endpoints on
+   every chain. Confirm the candidate app allows every sealed name in the production compose.
+2. Verify all seven BlockPI endpoint mappings and account entitlements. Complete the service
+   and restore-check preflights before activation. Keep the staging credentials separate.
+3. Accept the [provider-account budget](../RPC.md#worst-case-pilot-budget): 33,625 shared Ankr
+   calls/day, 506,641 staging-only Infura credits/day and 691,975 production-only BlockPI RU/day.
    Compare both environments' counters with the dashboards. Coordinate any Ankr key rotation
    across both environments. No staging re-seal or upgrade is required by this allocation.
 
@@ -539,7 +531,7 @@ ${EDITOR:-vi} .env.production
 
 `.env.production` holds exactly these sealed names, one `NAME=VALUE` per line:
 `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` (the read-write token), `SENTRY_DSN`,
-`TOPUP_RPC_ANKR_KEY`, `TOPUP_RPC_BLOCKPI_ETHEREUM_KEY` and `TOPUP_RPC_BLOCKPI_BASE_KEY`.
+`TOPUP_RPC_ANKR_KEY` and all seven [BlockPI mappings](../RPC.md#configuration-and-preflight).
 Production does not seal an Infura key. Write it with the editor, never with a heredoc,
 `printf`, or shell history.
 
@@ -642,13 +634,12 @@ In Sentry, the `production` environment's Crons monitors connect within about an
 - The verifier reports `UpToDate` TCB, the app id, the compose hash of the upgrade record's compose,
   and OS image hash `e6cd2f2d…7ca5`.
 - The certificate evidence verifies for `$APP_ID`, and `/healthz` answers `200` with an empty body.
-- The four endpoints `ankr-mainnet`, `blockpi-mainnet`, `ankr-base-mainnet` and
-  `blockpi-base-mainnet` are ready (`1`). `topup_addresses_lagging` is `0`, and the address cap is
+- All configured read and verify endpoints are ready (`1`). `topup_addresses_lagging` is `0`, and the address cap is
   the value in the serving release's `rpc[].max_issued_addresses` on each chain.
 - The daily report's `sanctions_snapshot` is present, with a `publish_date` matching the
   [OFAC SLS page](https://sanctionslist.ofac.treas.gov/Home/SdnList) and a `verified_at` within the
   last hour. `topup_sanctions_list_verified_age_seconds` is below 3600.
-- `reconciliation_blocks` is empty, the three live routes are listed, and every Crons monitor
+- `reconciliation_blocks` is empty, all approved routes are listed, and every Crons monitor
   above is connected and `ok`.
 
 ## 7. Sanctions launch gates
@@ -993,7 +984,7 @@ restore_drill() {
   : > "$RESTORE_ENV_DIR/restore.env"
   ${EDITOR:-vi} "$RESTORE_ENV_DIR/restore.env" || return 1
   # Exactly AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY (the new read-only token, never the live values), SENTRY_DSN,
-  # TOPUP_RPC_ANKR_KEY, TOPUP_RPC_BLOCKPI_ETHEREUM_KEY and TOPUP_RPC_BLOCKPI_BASE_KEY.
+  # TOPUP_RPC_ANKR_KEY and every TOPUP_RPC_BLOCKPI_<CHAIN>_KEY in the production compose.
   docker pull "$(jq -er '.["phala-pay"]' release/images.json)" || return 1
   "$KIT_DIR/deploy/preflight.sh" --env "$RESTORE_ENV_DIR/restore.env" --compose restore-check.yml \
     --environment-dir "$ENV_DIR" --restore-check --workspace "$PHALA_WORKSPACE" \
@@ -1335,7 +1326,7 @@ seven-day RU run rate. BlockPI payload surcharges are visible in its dashboard. 
 |---|---|---|
 | S or L stock above 1, or S or L entries in rolling 24 h above 1 | Pause `quotes` on every route of the affected chain (below) and escalate. Keep verifying funded work and keep its reservations. Resume only when stock, entries and the day's work all fit | [Deposit reversed](deposit-reversed.md), [RPC health](rpc-health.md) |
 | D reaches 132 in a UTC day, factory 150/day, or Safe 10/day | Pause `quotes` on every production route (`pause_quotes all`, below) until 00:00 UTC (5:00 PM PDT) and coordinate merchant intake. Start no proof batch | [RPC operations](../RPC.md#monitoring-and-stop-actions) |
-| Shared Ankr seven-day run rate ≥ 25,000 calls/day, staging Infura ≥ 1,500,000 credits/day, or production BlockPI seven-day run rate ≥ 1,250,000 RU/day | Add no merchant, route or test load. Investigate retry or range growth. Never add a second free account | [RPC health](rpc-health.md) |
+| Shared Ankr seven-day run rate ≥ 40,000 calls/day, staging Infura ≥ 1,500,000 credits/day, or production BlockPI seven-day run rate ≥ 1,250,000 RU/day | Add no merchant, route or test load. Investigate retry or range growth. Never add a second free account | [RPC health](rpc-health.md) |
 | Staging Infura `402`, or production BlockPI quota/throughput exhaustion | Infura verify halts until UTC midnight; BlockPI verify waits for provider recovery. Preserve pending work and do not switch endpoints | [RPC health](rpc-health.md) |
 | `TopupAddressCapacity` or 70% of a chain's configured address cap; 90% is critical | Plan the capacity upgrade and stop growth before the configured cap | [Address capacity](address-capacity.md) |
 | `422 refund_attachment_limit_exceeded` (R=10 attached pending, N=10 per 24 h, per-account 3) | Enforced by the service. The merchant contacts the operator before another payout. Never cancel an attached refund to make room | [RPC operations](../RPC.md#pilot-limits-and-operating-modes) |
@@ -1444,7 +1435,7 @@ recovery store, with non-secret run links in the deployment record.
       sealed mappings and preflight passed before §2. PR `<link>` and Operations owner `<name>`
       recorded; staging stays Ankr + Infura; resulting budget and production
       D=132/H=300/Q=600/factory=150/Safe=10 caps accepted;
-      production-attested comments updated before provisioning; both BlockPI chain keys ready.
+      production-attested comments updated before provisioning; all seven BlockPI mappings ready.
 - [ ] §1.9 Sentry scrubbing and alert rule set; synthetic alert received; owner accepts the
       pilot's external-monitoring risk and no Sentry Uptime monitor.
 - [ ] §1.10 `pay-api.phala.com` records are DNS only with CAA compatible; owner's

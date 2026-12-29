@@ -68,7 +68,7 @@ for environment in staging production; do
     ) '(.allowed_envs | sort) == ($names[0] | sort)' \
         "$tmp/$environment-okms-baseline.json" >/dev/null || fail "$environment Base allowed_envs differ"
 done
-[[ "$(sealed production)" == "AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY SENTRY_DSN TOPUP_RPC_ANKR_KEY TOPUP_RPC_BLOCKPI_BASE_KEY TOPUP_RPC_BLOCKPI_ETHEREUM_KEY " ]] ||
+[[ "$(sealed production)" == "AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY SENTRY_DSN TOPUP_RPC_ANKR_KEY TOPUP_RPC_BLOCKPI_ARBITRUM_KEY TOPUP_RPC_BLOCKPI_AVALANCHE_KEY TOPUP_RPC_BLOCKPI_BASE_KEY TOPUP_RPC_BLOCKPI_BSC_KEY TOPUP_RPC_BLOCKPI_ETHEREUM_KEY TOPUP_RPC_BLOCKPI_OPTIMISM_KEY TOPUP_RPC_BLOCKPI_POLYGON_KEY " ]] ||
     fail "production's sealed names changed: $(sealed production)"
 [[ "$(sealed production-restore-check)" == "$(sealed production)" ]] ||
     fail "production's restore-check must use the service app's allowed names: $(sealed production-restore-check)"

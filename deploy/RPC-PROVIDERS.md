@@ -11,6 +11,9 @@ volumes. Use it to choose a `read` and `verify` pair for each environment.
 
 ## Summary
 
+The comparison below covers the historical two-mainnet pilot. For the proposed seven-mainnet
+configuration, use the [recomputed PAYG budget](RPC.md#daily-and-monthly-limits).
+
 | Volume | Deposits/day | Recommended pair (read + verify) | Monthly cost |
 |---|---:|---|---:|
 | Pilot (allocation B) | 132 production + 10 staging | Production Ankr + BlockPI; staging Ankr + Infura | **$0** |
