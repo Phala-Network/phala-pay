@@ -2,7 +2,7 @@ import { ArrowRight, Check } from "lucide-react";
 import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import { FEATURES } from "../content/site.js";
-import { CONTAINER, ICON, Intro, LINKS, NUDGE, SECTION } from "../siteParts.js";
+import { CONTAINER, CONTENT_GAP, ICON, Intro, LINKS, NUDGE, SECTION } from "../siteParts.js";
 import { unbroken } from "../text.js";
 import { AddressScene } from "../vignettes/AddressScene.js";
 import { AttestationScene } from "../vignettes/AttestationScene.js";
@@ -38,7 +38,7 @@ export function Features() {
     <section aria-labelledby="features-title">
       <div className={cn(CONTAINER, SECTION)}>
         <Intro id="features-title" title={FEATURES.title} tail={FEATURES.tail} />
-        <div className="mt-12 grid gap-5 lg:mt-14 lg:grid-cols-12 xl:gap-6">
+        <div className={cn(CONTENT_GAP, "grid gap-5 lg:grid-cols-12 xl:gap-6")}>
           <Feature wide className="lg:col-span-12" title={checkout.title} text={checkout.text} link={{ href: `${LINKS.docs}/sdk/react`, label: "React components" }} scene={<CheckoutScene />}>
             <ul className="mt-5 grid gap-2.5 text-sm">
               {checkout.points.map((point) => (
@@ -46,10 +46,10 @@ export function Features() {
               ))}
             </ul>
           </Feature>
-          <Feature className="lg:col-span-5" {...addresses} link={{ href: `${LINKS.integration}#15-deposit-addresses`, label: "Deposit addresses" }} scene={<AddressScene />} />
-          <Feature className="dark bg-background text-foreground lg:col-span-7" {...ledger} link={{ href: `${LINKS.integration}#2-webhooks-and-fulfillment`, label: "Webhooks and fulfillment" }} scene={<LedgerScene />} />
-          <Feature className="lg:col-span-7" {...reversals} link={{ href: `${LINKS.integration}#3-refunds`, label: "Refunds" }} scene={<ReversalScene />} />
-          <Feature className="lg:col-span-5" {...attestation} link={{ href: "/security#attestation", label: "How attestation works" }} scene={<AttestationScene />} />
+          <Feature className="lg:col-span-6" {...addresses} link={{ href: `${LINKS.integration}#15-deposit-addresses`, label: "Deposit addresses" }} scene={<AddressScene />} />
+          <Feature className="lg:col-span-6" {...ledger} link={{ href: `${LINKS.integration}#2-webhooks-and-fulfillment`, label: "Webhooks and fulfillment" }} scene={<LedgerScene />} />
+          <Feature className="lg:col-span-6" {...reversals} link={{ href: `${LINKS.integration}#3-refunds`, label: "Refunds" }} scene={<ReversalScene />} />
+          <Feature className="lg:col-span-6" {...attestation} link={{ href: "/security#attestation", label: "How attestation works" }} scene={<AttestationScene />} />
         </div>
       </div>
     </section>

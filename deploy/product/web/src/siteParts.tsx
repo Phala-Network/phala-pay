@@ -42,6 +42,8 @@ export const H2 = "text-title-sm font-semibold text-balance sm:text-title 2xl:te
 export const LEAD = "max-w-measure text-lead text-balance text-body-foreground lg:text-lead-lg";
 /** One rhythm for every section: 64px above and below on phones, 112px from lg, 128px from 2xl. */
 export const SECTION = "py-16 sm:py-20 lg:py-28 2xl:py-32";
+/** The one distance from a section introduction to its content. */
+export const CONTENT_GAP = "mt-12 lg:mt-14";
 /**
  * A section in the dark theme whatever the page's: where the money goes, and the close. On the dark
  * page, its rules set it apart.
@@ -76,7 +78,7 @@ export function Intro({ id, title, tail, lead }: { id: string; title: string; ta
     <div className="max-w-3xl">
       <h2 id={id} className={H2}>
         {unbroken(title)}
-        {tail !== undefined && <>{" "}<span className="block text-muted-foreground">{unbroken(tail)}</span></>}
+        {tail !== undefined && <>{" "}<span className="block text-balance text-muted-foreground">{unbroken(tail)}</span></>}
       </h2>
       {lead !== undefined && <p className={cn(LEAD, "mt-5")}>{lead}</p>}
     </div>
@@ -127,8 +129,8 @@ export function DeployButton({ variant = "primary" }: { variant?: "primary" | "b
  */
 export function ReleaseBadge({ className }: { className?: string }) {
   return (
-    <a href={`${LINKS.security}#status`} className={cn("group inline-flex min-h-8 items-center gap-2.5 rounded-full border bg-card py-0.5 pr-3 pl-1 text-sm text-body-foreground shadow-card transition-colors hover:text-foreground", className)}>
-      <span className="inline-flex h-6 items-center rounded-full bg-muted px-2.5 mono-label text-foreground">Pre-1.0</span>
+    <a href={`${LINKS.security}#status`} className={cn("group inline-flex min-h-8 items-center gap-2.5 rounded-full border bg-card px-3 text-sm text-body-foreground shadow-card transition-colors hover:text-foreground", className)}>
+      <span className="mono-label text-foreground">Pre-1.0</span>
       <ChevronRight {...ICON} className={cn("size-4 text-muted-foreground", NUDGE)} />
     </a>
   );

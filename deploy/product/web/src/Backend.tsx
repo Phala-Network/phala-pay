@@ -81,13 +81,7 @@ export function Backend({
             Attestation{verified && <span className="max-[30rem]:sr-only"> verified</span>}
           </button>
         </div>
-        {/* The ids' place from the start: as tall as a quote's two, unseen under what is shown, however
-            they wrap at this width. */}
-        <div className="grid w-full grid-cols-1 items-start text-sm *:col-start-1 *:row-start-1">
-          <dl className={META} aria-hidden="true">
-            <MetaItem label="Order" value={UNSEEN_ORDER} unseen />
-            <MetaItem label="Quote" value={UNSEEN_QUOTE} unseen />
-          </dl>
+        <div className="grid w-full grid-cols-1 items-start text-sm">
           <dl className={META}>
             {account !== null && selected === null && <MetaItem label="Workspace" value={account.account_id} testId="meta-workspace" />}
             {/* The workspace's line kept while the account loads (as the page is prerendered), so the
@@ -183,7 +177,6 @@ export function Backend({
 const META = "flex flex-wrap items-center gap-x-5 gap-y-1";
 /** Ids as long as the product's and the service's, for the place they take. */
 const UNSEEN_ORDER = `order_${"0".repeat(12)}`;
-const UNSEEN_QUOTE = `qt_${"0".repeat(32)}`;
 
 /** A key and its value in the card's header, with a copy button; `unseen`, only its place. */
 function MetaItem({ label, value, testId, unseen = false }: { label: string; value: string; testId?: string; unseen?: boolean }) {

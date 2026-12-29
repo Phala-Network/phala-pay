@@ -1,6 +1,6 @@
 import { cn } from "@/lib/utils";
 import { MONEY, PAYMENT_STEPS } from "../content/site.js";
-import { CONTAINER, DARK_SECTION, Intro, SECTION } from "../siteParts.js";
+import { CONTAINER, CONTENT_GAP, DARK_SECTION, Intro, SECTION } from "../siteParts.js";
 import { MoneyPath } from "../vignettes/MoneyPath.js";
 
 /** How a payment works: the path the money takes, and the four steps along it. */
@@ -9,8 +9,8 @@ export function Money() {
     <section aria-labelledby="money-title" className={DARK_SECTION}>
       <div className={cn(CONTAINER, SECTION)}>
         <Intro id="money-title" {...MONEY} />
-        <div className="mt-12 lg:mt-16"><MoneyPath /></div>
-        <ol className="mt-12 grid gap-x-8 gap-y-8 border-t pt-8 sm:grid-cols-2 lg:mt-16 lg:grid-cols-4 xl:gap-x-10">
+        <div className={CONTENT_GAP}><MoneyPath /></div>
+        <ol className={cn(CONTENT_GAP, "grid gap-x-8 gap-y-8 border-t pt-8 sm:grid-cols-2 lg:grid-cols-4 xl:gap-x-10")}>
           {PAYMENT_STEPS.map(({ title, text }, index) => (
             <li key={title}>
               <h3 className="flex items-center gap-3 text-base font-semibold">

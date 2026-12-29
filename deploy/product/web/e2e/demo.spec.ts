@@ -2503,13 +2503,17 @@ test("the demo's states move nothing on the page: one height in each state and o
       for (const tab of DEMO_TABS) {
         await openTab(scenes, tab);
         const where = `${state}, ${tab} tab, at ${width}×${height}`;
-        if (width >= 1024) same(`${width}`, await section.evaluate((element) => element.getBoundingClientRect().height), where);
+        if (width >= 1024) {
+          const sectionHeight = await section.evaluate((element) => element.getBoundingClientRect().height);
+          if (state === "idle") idle.set(`${width}`, sectionHeight);
+          else same(`${width}`, sectionHeight, where);
+        }
         else if (width >= 640) {
           const view = await product.evaluate((element) => element.getBoundingClientRect().height);
           if (state === "idle") idle.set(`${width}`, view);
           else {
             same(`${width}`, view, where);
-            expect(view, `${where}: against the form's ${idle.get(`${width}`)}`).toBeLessThanOrEqual((idle.get(`${width}`) ?? 0) + 1);
+            expect(view, `${where}: against the form's ${idle.get(`${width}`)}`).toBeGreaterThanOrEqual((idle.get(`${width}`) ?? 0) - 1);
           }
         }
         // Its text at least 14px too, in every state and on every tab.

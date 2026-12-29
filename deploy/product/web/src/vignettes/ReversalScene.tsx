@@ -18,7 +18,7 @@ export function ReversalScene() {
   return (
     <Scene label="Two examples. A refund: requested, paid from your Safe, verified when final, then the deposit.refunded event. A reorg: the block that held a payment is replaced, then the deposit.reversed event."
       className="grid h-full gap-4 text-sm sm:grid-cols-2">
-      <div className="flex flex-col rounded-xl border bg-card p-5 shadow-frame">
+      <div className="flex flex-col self-start rounded-xl border bg-card p-5 shadow-frame">
         <span className="font-medium">Refund, $10.00</span>
         <div className="mt-5 mb-6 flex flex-col">
           {REFUND.map((step, index) => (
@@ -33,7 +33,7 @@ export function ReversalScene() {
         </div>
         <span className="mt-auto border-t pt-4 font-mono text-mono">deposit.refunded</span>
       </div>
-      <div className="flex flex-col rounded-xl border bg-card p-5 shadow-frame">
+      <div className="flex flex-col self-start rounded-xl border bg-card p-5 shadow-frame">
         <span className="font-medium">Reorg before finality</span>
         <div className="mt-5 mb-6 grid grid-cols-4 gap-x-2 gap-y-2">
           <Block number={101} /><Block number={102} /><Block number={103} paid replaced /><Block number={104} replaced />

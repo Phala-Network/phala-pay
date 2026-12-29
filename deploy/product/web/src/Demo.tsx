@@ -91,8 +91,8 @@ function DemoContent() {
           backend sees: product windows of one height, the shorter one's tab panel taking the rest.
           From sm, each layout keeps the height of the demo's tallest state (src/index.css), so
           nothing on the page moves as a payment goes through. */}
-      <div data-layout="split" className={cn(GRID, "gap-y-6 lg:min-h-demo-lg lg:items-stretch xl:min-h-demo-xl")}>
-        <div data-column="left" className={cn(LEFT, "flex flex-col sm:min-h-demo-view-sm lg:min-h-0")}>
+      <div data-layout="split" className={cn(GRID, "gap-y-6 lg:items-stretch", session !== null && "sm:min-h-demo-view-sm lg:min-h-demo-lg xl:min-h-demo-xl")}>
+        <div data-column="left" className={cn(LEFT, "flex flex-col lg:min-h-0", session !== null && "sm:min-h-demo-view-sm")}>
           <Product
             account={views.account}
             networks={views.networks}

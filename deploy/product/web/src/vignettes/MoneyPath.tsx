@@ -26,7 +26,7 @@ function Rail({ later }: { later: string | undefined }) {
 }
 
 /** The three rails that become one, from lg: rows of 88px, 16px apart. */
-const MERGE = ["M0 44C80 44 80 148 160 148", "M0 148H160", "M0 252C80 252 80 148 160 148"];
+const MERGE = ["M0 44C56 44 56 148 112 148", "M0 148H112", "M0 252C56 252 56 148 112 148"];
 
 /**
  * Where the money goes: customers, their deposit addresses, and the one treasury every address pays;
@@ -35,7 +35,7 @@ const MERGE = ["M0 44C80 44 80 148 160 148", "M0 148H160", "M0 252C80 252 80 148
 export function MoneyPath() {
   return (
     <Scene loop label={LABEL} className="pb-14 lg:pb-0" toggle="right-3 bottom-3 lg:right-2 lg:bottom-1.5">
-      <div className="lg:grid lg:grid-cols-[minmax(0,1fr)_4rem_minmax(0,1.1fr)_160px_minmax(0,1.15fr)] lg:gap-y-4 xl:grid-cols-[minmax(0,1fr)_7rem_minmax(0,1fr)_160px_minmax(0,1.1fr)]">
+      <div className="lg:grid lg:grid-cols-[minmax(0,1fr)_7rem_minmax(0,1fr)_7rem_minmax(0,1fr)] lg:gap-y-4">
         <p className="mb-3 text-sm text-muted-foreground lg:mb-0">Your customers</p>
         <p className="col-start-3 row-start-1 hidden text-sm text-muted-foreground lg:block">Their deposit addresses</p>
         <p className="col-start-5 row-start-1 hidden text-sm text-muted-foreground lg:block">You</p>
@@ -52,7 +52,7 @@ export function MoneyPath() {
             </div>
           </div>
         ))}
-        <svg aria-hidden="true" width="160" height="296" viewBox="0 0 160 296" fill="none" className="col-start-4 row-span-3 row-start-2 hidden lg:block">
+        <svg aria-hidden="true" width="112" height="296" viewBox="0 0 112 296" fill="none" className="col-start-4 row-span-3 row-start-2 hidden lg:block">
           {MERGE.map((path, row) => (
             <g key={path}>
               <path d={path} className="stroke-border-strong" />
