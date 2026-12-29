@@ -12,8 +12,8 @@ The SDKs build the parameters; you make the calls with the official `stripe` lib
 | `stripe_receipt_credit_note` | `stripeReceiptCreditNote` | `CreditNote.create`; `None` or `null` when nothing grew |
 
 Amounts are in the deposit's currency. The invoice shows the network, token and transaction, with the
-explorer link in its footer, and its metadata names the deposit, the quote it completed if any, and the
-mode. The builders refuse a deposit that is not credited.
+explorer link in its footer (the transaction hash on an unknown network), and its metadata names the deposit, the quote it completed if any, and the
+mode. The builders require a positive amount and a `credited` or `reversed` deposit.
 
 ## Issue the invoice
 

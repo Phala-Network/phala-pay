@@ -19,7 +19,7 @@ uv add phala-pay        # or: pip install phala-pay
 (`None` for unknown chains or malformed hashes/addresses), plus `stripe_receipt_invoice`,
 `stripe_receipt_invoice_item`, and
 `stripe_receipt_credit_note`. These typed pure functions build Stripe parameters for a credited
-`Deposit`, including the transaction hash, explorer link and live/test metadata, without a
+`Deposit`, including the transaction hash, explorer link for known networks and live/test metadata, without a
 Stripe dependency. Amounts always use the deposit currency. Credit notes cover refund/reversal
 growth only. See [the receipt flow and examples](../../docs/receipts.md) for
 queue processing, durable resume, tax policy and official `stripe` library calls.
@@ -63,7 +63,7 @@ except SignatureVerificationError:
 if event.type in {"deposit.credited", "deposit.refunded", "deposit.reversed", "deposit.rejected"}:
     # Credit, refund, and reversal alike: in one transaction per deposit, `balance_delta` merges the
     # snapshot into the one you stored and returns the change of the balance.
-    apply_deposit(event.deposit)
+    apply_deposit(db, event.deposit)
 ```
 
 Events arrive in any order; the snapshot's cumulative `amount_refunded` and `amount_reversed`
@@ -109,7 +109,7 @@ Every request sends the API key as `Authorization: Bearer …`: a restricted key
 production servers (`pay.api_keys.create(permissions=[...])`, which never manages keys,
 treasuries, webhook endpoints, webhook keys, or account settings), or a secret key, `ppay_sk_…`,
 kept offline for administration. Transport errors, `429`
-(after its `Retry-After`), `5xx`, and `409 idempotency_key_in_use` are retried with backoff,
+(after its `Retry-After`), `500`, `502` to `504`, and `409 idempotency_key_in_use` are retried with backoff,
 reusing one `Idempotency-Key` per `POST`; a response the service saved for the key, even a `500`,
 comes back marked `Idempotent-Replayed` and is raised as it is, since the request already ran.
 Failures raise `ApiError` with the service's stable `code`, `error_type`, `param`, `doc_url`,
@@ -140,13 +140,14 @@ offline; pass the treasury of the network, since a chain whose treasury differs 
 from phala_pay import flush_transactions, safe_batch, write_safe_batch
 
 forwarders = list(pay.forwarders.list(chain_id=1, sweepable=PHA))  # never a sanctioned one
-calls = flush_transactions(forwarders, PHA)  # offline: one factory.flush per treasury
+# Offline: up to 200 forwarders per call, grouped by factory and treasury.
+calls = flush_transactions(forwarders, PHA)
 write_safe_batch("sweep.json", safe_batch(1, TREASURY_SAFE, calls))  # for the Transaction Builder
 ```
 
 `flush_transaction(factory, treasury, salts, token)` encodes one call offline from exported
 forwarders (`pay.export_account` writes them all), so funds stay sweepable without the service;
-`safe_batch` writes the Safe Transaction Builder's `BatchFile` JSON with its checksum.
+`safe_batch` builds the Safe Transaction Builder's `BatchFile` JSON with its checksum.
 
 **Treasuries.** An EOA proves itself with `pay.treasuries.set_eoa(chain_id=, address=,
 private_key=)` (install `phala-pay[eoa]`); a Safe's owners sign the challenge's `message` as a Safe
@@ -204,8 +205,8 @@ checkout = pay.checkout_params(quote)
 event = pay.webhooks.construct_event(raw_body, request.headers)
 ```
 
-Network resource methods accept `request_deadline` in seconds and `upgrade_tolerance`; every POST
-also accepts `idempotency_key`. `list()` returns an iterator, except the existing `api_keys.list()` and
+Network resource methods accept `request_deadline` in seconds and `upgrade_tolerance`; POSTs except
+transaction hints and quote checks also accept `idempotency_key`. `list()` returns an iterator, except the existing `api_keys.list()` and
 `treasuries.list()` which return lists. Every list resource has `list_page(limit=100,
 starting_after=None, request_deadline=None)` returning `{"data": [...], "has_more": bool}`.
 Empty continuing pages and repeated cursors raise `ResponseValidationError`.

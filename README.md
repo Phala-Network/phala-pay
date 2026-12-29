@@ -8,7 +8,8 @@
 # Phala Pay
 
 Self-hosted, non-custodial crypto payments API for merchants: quotes, deposit addresses, signed
-webhooks, and refunds, running in an attested confidential VM.
+webhooks, and refunds, running in an attested confidential VM. Ethereum and Base are live. The design
+extends to [other EVM networks](docs/self-hosting.md#adding-another-evm-network).
 
 [![CI](https://github.com/Phala-Network/phala-pay/actions/workflows/ci.yml/badge.svg?event=merge_group)](https://github.com/Phala-Network/phala-pay/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/Phala-Network/phala-pay?filter=v*)](https://github.com/Phala-Network/phala-pay/releases)
@@ -118,7 +119,7 @@ from [crates/topup/openapi.json](crates/topup/openapi.json), the API's OpenAPI d
 
 ## Status
 
-Phala Pay is pre-1.0 and has had no third-party security audit. Phala's production instance,
+Phala Pay is pre-1.0. Phala's production instance,
 `https://pay-api.phala.com`, runs v0.17.1 for RedPill with Ethereum USDC, USDT and PHA routes and a Base USDC route.
 Staging (`https://pay-api-staging.phala.com`) serves test routes on Sepolia and Base Sepolia.
 [Post-launch status](docs/plan.md) records the remaining onboarding and pilot gates.

@@ -10,8 +10,8 @@ pip install phala-pay
 # Then, in your server's environment:
 
 # A restricted key, for this server only
-PHALA_PAY_API_KEY="ppay_rk_test_..."
+export PHALA_PAY_API_KEY="ppay_rk_test_..."
 
 # Your account, treasuries, and webhook keys:
 # every address is checked against them
-PHALA_PAY_PINS="ppay_pins_v1..."
+export PHALA_PAY_PINS="ppay_pins_v1..."

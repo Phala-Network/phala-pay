@@ -83,8 +83,8 @@ mode; only the key selects the mode (design §9). Account creation is a human st
    and sends your contact, through an encrypted channel, the account id and its first test secret
    key (`ppay_sk_test_…`). Roll the key at once (`POST /v1/api_keys/{id}/roll {"expires_in": 3600}`,
    then revoke it with the new one), keep the new one in a mode-0600 file, and use it only for
-   test mode; run production with a restricted key
-   (`ppay_rk_test_…`) holding only the permissions it needs.
+   test mode. Run test servers with `ppay_rk_test_…` and live servers with `ppay_rk_live_…`,
+   granting each only the permissions it needs.
 3. With the key, and no further help from the operator: pin your account's test-mode webhook keys
    from the attestation (docs/integration.md, "Pin what you trust") and the forwarder factory and implementation
    (the deterministic addresses of [CONTRACTS.md](../CONTRACTS.md)); prove your testnet treasury (below); accept the test assets with
@@ -200,9 +200,9 @@ Write a configuration file; the fields are those of `ProductConfig` in
 - `unsupported_token` is any Sepolia token the route does not accept (for `unsupported_asset`,
   which is skipped without it).
 - `listen_host` and `listen_port` are where the reference endpoint listens; `public_url` is the
-  HTTPS URL of the webhook endpoint you register (`POST /v1/webhook_endpoints`), forwarded to it by
-  your tunnel or reverse proxy. The endpoint verifies signatures against `public_url`, never the
-  incoming `Host` header.
+  product's public HTTPS base URL. Forward it through your tunnel or reverse proxy and register
+  `https://acme.example/topup/webhooks` for this example (`POST /v1/webhook_endpoints`). The
+  receiver verifies the signed body, event id and timestamp with the pinned webhook keys.
 - `payer_account` is a Foundry keystore account (`cast wallet import sandbox-payer --interactive`)
   holding a throwaway test key with Sepolia ETH; instead of it, `ETH_KEYSTORE` may name the
   keystore file. Export `ETH_PASSWORD` as the path of a mode-0600 file holding its keystore

@@ -6,7 +6,7 @@ React components for Phala Pay. The framework-free checkout core is [`@phala/pay
 npm install @phala/pay-react @phala/pay react react-dom viem
 ```
 
-Import `PaymentElement`, `Checkout`, `DepositAddress`, `PaymentOptionPicker`, `NetworkIcon`, `AssetIcon`, and hooks from `@phala/pay-react`, and include `@phala/pay-react/styles.css` once. React 18 and 19 are supported; React is a peer dependency.
+Import `PaymentElement`, `Checkout`, `DepositAddress`, `PaymentOptionPicker`, `NetworkIcon`, `AssetIcon`, and hooks from `@phala/pay-react`, and include `@phala/pay-react/styles.css` once. React 18 (from 18.2) and 19 are supported; React is a peer dependency.
 
 `PaymentElement` is the whole payment, like Stripe's Payment Element with a deferred intent: the
 payer picks a token and network, and only on submit does your `createQuote(option, { idempotencyKey })`
@@ -16,6 +16,10 @@ checkout, with a way back to the options. `PaymentOptionPicker` is that choice o
 "Token" field, then a "Network" field of the networks that take it, each a select-only combobox.
 
 ```tsx
+import { paymentOptions } from "@phala/pay";
+import { PaymentElement } from "@phala/pay-react";
+import "@phala/pay-react/styles.css";
+
 <PaymentElement
   options={paymentOptions(config.assets)}
   amount={2500}

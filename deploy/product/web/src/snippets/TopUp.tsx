@@ -8,7 +8,7 @@ import {
 import "@phala/pay-react/styles.css";
 
 export function TopUp(props: {
-  options: Option[]; // GET /v1/config
+  options: Option[]; // GET /v1/config: assets
   quote: (option: Option, request: {
     idempotencyKey: string; // per quote
   }) => Promise<Params>;

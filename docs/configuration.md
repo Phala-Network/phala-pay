@@ -6,8 +6,9 @@ environment directory in the operator's environment repository, for example
 `production/topup/topup.yaml` (Phala's staging:
 `deploy/environments/phala-network/staging/topup-okms/topup.yaml`), and inlined into the attested
 compose. A change is therefore a pull request and a Deploy `upgrade`
-([deploy/README.md, "Attested settings"](../deploy/README.md#attested-settings)). The only
-environment variables are the database login's and the two kinds of secret the owner seals into
+([deploy/README.md, "Attested settings"](../deploy/README.md#attested-settings)). In Phala's
+regular service compose, the environment variables are the database login's and the two kinds
+of secret the owner seals into
 the CVM's encrypted environment: `SENTRY_DSN` and the configured RPC keys. Production uses
 Ankr read + BlockPI verify and seals `TOPUP_RPC_ANKR_KEY`, `TOPUP_RPC_BLOCKPI_ETHEREUM_KEY` and
 `TOPUP_RPC_BLOCKPI_BASE_KEY`; staging uses Ankr read + Infura verify and seals
@@ -89,12 +90,14 @@ client-supplied forwarding headers are not trusted.
 |---|---|
 | `topup run --config FILE` | The service: the HTTP API and every worker loop. |
 | `topup migrate` | Applies migrations as the database owner. Incomplete payment settings cutovers must be completed on 0.9.x before upgrading. |
-| `topup config check [--secrets] FILE`, `topup config show FILE` | Validates a configuration file without any secret; prints it resolved, as JSON with every route default written out and each keyed provider's URL still carrying its `{key}`. `--secrets` also checks each configured `sealed_key` against its URL and prints no value. |
+| `topup config check [--secrets] [--require-sentry] FILE`, `topup config show FILE` | Validates a configuration file without any secret; prints it resolved, as JSON with every route default written out and each keyed provider's URL still carrying its `{key}`. `--secrets` also checks each configured `sealed_key` against its URL and prints no value. `--require-sentry` checks `SENTRY_DSN`. |
 | `topup route validate FILE`, `topup route show FILE` | The same for one route file (`examples/`, the sandbox template). `--template` permits the zero factory and implementation placeholders of a deployment template. |
 | `topup rpc check --config FILE` | Checks both endpoints with typed production calls through their sealed credentials; prints endpoint ids. |
 | `topup reconcile --config FILE` | Runs one reconciliation pass and exits. |
 | `topup attest --nonce HEX --account acct_… [--live] [--version N]` | Prints the attestation evidence that `GET /v1/attestation` returns to that account. |
-| `topup keys` | Derives the backup key and the database credentials from dstack into tmpfs files. |
+| `topup guest-info` | Prints dstack guest info. `topup guest-info serve` serves only `GET /Info` on a private network. |
+| `topup alert-test --alert NAME` | Sends a synthetic alert to staging Sentry. Requires `SENTRY_DSN`. |
+| `topup keys --backup-dir DIR --owner-dir DIR --app-dir DIR` | Derives the backup key and the database credentials from dstack into tmpfs files. |
 | `topup heartbeat` | Records the RPO heartbeat every `--interval-s` seconds (60 by default). |
 | `topup healthcheck` | Exits zero only when the local API answers `GET /healthz` with `200`. |
 | `topup restore-check --config FILE [--report FILE]` | Validates a restored database and runs the post-restore reconciliation ([deploy/RESTORE.md](../deploy/RESTORE.md)). |
@@ -245,7 +248,7 @@ release's budget; a rollback never clears rolling attachment history.
   The same RFC 9421 origin, freshness, digest and single-use replay protections apply. The
   operator's admin key retains full access. For generation, CI configuration and overlapping
   rotation, see [planned upgrades](../deploy/README.md#planned-upgrade-admission-and-downtime).
-- **`rpc`** configures exactly one read/verify pair per route or price chain. Read is Ankr;
+- **`rpc`** configures exactly one read/verify pair per route or price chain. Phala uses Ankr for reads;
   verify is BlockPI in production and Infura in staging. IDs are globally unique `[a-z0-9-]{1,40}`
   labels, chain IDs are unique, both endpoints use HTTPS and their hosts differ. Each URL has one `{key}` as a whole path
   segment or query value; `sealed_key` names an explicit `TOPUP_RPC_[A-Z0-9_]+_KEY` variable.

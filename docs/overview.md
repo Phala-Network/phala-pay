@@ -45,6 +45,7 @@ A route is one chain and one token, in test or live mode. Routes are settings th
 commits to its environment repository, so they are part of the attested deployment; further
 merchants are accounts, not configuration.
 
+Adding [another EVM network](self-hosting.md#adding-another-evm-network) requires a Phala Pay release.
 Phala's committed [production routes](../deploy/phala.md#production) are live Ethereum USDC/USDT/PHA
 and Base USDC; its [staging routes](../deploy/phala.md#staging-routes) are test-only on Sepolia
 and Base Sepolia. Production-eligible examples use Chainlink-priced stablecoins
@@ -102,7 +103,7 @@ flowchart TB
    final, within the cap, and alerts the operator.
 10. The merchant (or anyone) flushes forwarders to its treasury; the service marks deposits swept
     from the finalized `Flushed` events.
-11. Hourly dual log coverage and custody reconciliation per forwarder.
+11. Hourly dual log coverage. By default, custody reconciliation runs every six hours per eligible forwarder.
 
 No payment needs an operator step, and there is no failure state: anything that cannot complete
 retries with backoff and raises an alert on age. Deterministic denials are recorded with evidence

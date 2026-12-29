@@ -130,10 +130,10 @@ export function ComparePage() {
             <p className="mt-4 max-w-measure text-sm text-muted-foreground">All accessed {COMPARE_ACCESSED}.</p>
           </div>
           <ol data-column="right" className={cn(MAIN, "list-decimal gap-12 pl-6 text-sm/6 marker:text-muted-foreground marker:tabular-nums md:columns-2")}>
-            {sources.map(({ url, title, host, archived }, index) => (
+            {sources.map(({ url, title, host }, index) => (
               <li key={url} id={`source-${index + 1}`} className="mb-4 scroll-mt-20 break-inside-avoid pl-1 text-balance">
                 <a href={url} className={TEXT_LINK}>{title}</a>
-                <span className="text-muted-foreground"> · {host}{archived && " · read via archive snapshot"}</span>
+                <span className="text-muted-foreground"> · {host}</span>
               </li>
             ))}
           </ol>
