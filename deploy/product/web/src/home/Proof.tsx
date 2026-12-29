@@ -6,7 +6,7 @@ import { Coin, type CoinName } from "../vignettes/parts.js";
 
 function Fact({ label, wide = false, children }: { label: string; wide?: boolean; children: ReactNode }) {
   return (
-    <div className={cn("flex flex-col gap-3 border-t py-5 sm:pr-6 sm:last:col-span-2 min-[90rem]:col-span-1! min-[90rem]:border-t-0 min-[90rem]:border-l min-[90rem]:py-1 min-[90rem]:pl-8 min-[90rem]:first:border-l-0 min-[90rem]:first:pl-0", wide && "max-sm:col-span-2")}>
+    <div className={cn("flex flex-col gap-3 border-t py-5 sm:pr-6 sm:last:col-span-2 min-[90rem]:col-span-1! min-[90rem]:border-t-0 min-[90rem]:border-l min-[90rem]:py-1 min-[90rem]:pr-2 min-[90rem]:pl-8 min-[90rem]:first:border-l-0 min-[90rem]:first:pl-0", wide && "max-sm:col-span-2")}>
       <dt className="text-sm text-muted-foreground min-[90rem]:whitespace-nowrap">{label}</dt>
       <dd className="flex flex-wrap items-start gap-x-4 gap-y-2 text-base font-medium min-[90rem]:flex-nowrap min-[90rem]:whitespace-nowrap">{children}</dd>
     </div>
