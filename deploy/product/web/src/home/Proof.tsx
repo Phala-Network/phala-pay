@@ -6,9 +6,9 @@ import { Coin, type CoinName } from "../vignettes/parts.js";
 
 function Fact({ label, wide = false, children }: { label: string; wide?: boolean; children: ReactNode }) {
   return (
-    <div className={cn("flex flex-col gap-3 border-t py-5 sm:pr-6 sm:last:col-span-2 xl:col-span-1! xl:border-t-0 xl:border-l xl:py-1 xl:pl-8 xl:first:border-l-0 xl:first:pl-0", wide && "max-sm:col-span-2")}>
-      <dt className="text-sm text-muted-foreground">{label}</dt>
-      <dd className="flex flex-wrap items-start gap-x-4 gap-y-2 text-base font-medium min-[90rem]:flex-nowrap">{children}</dd>
+    <div className={cn("flex flex-col gap-3 border-t py-5 sm:pr-6 sm:last:col-span-2 min-[90rem]:col-span-1! min-[90rem]:border-t-0 min-[90rem]:border-l min-[90rem]:py-1 min-[90rem]:pl-8 min-[90rem]:first:border-l-0 min-[90rem]:first:pl-0", wide && "max-sm:col-span-2")}>
+      <dt className="text-sm text-muted-foreground min-[90rem]:whitespace-nowrap">{label}</dt>
+      <dd className="flex flex-wrap items-start gap-x-4 gap-y-2 text-base font-medium min-[90rem]:flex-nowrap min-[90rem]:whitespace-nowrap">{children}</dd>
     </div>
   );
 }
@@ -22,7 +22,7 @@ export function Proof() {
   return (
     <section aria-label="At a glance" className="xl:border-y">
       <div className={CONTAINER}>
-        <dl className="grid grid-cols-2 xl:grid-cols-[auto_auto_auto_auto_auto] xl:justify-between xl:py-7">
+        <dl className="grid grid-cols-2 min-[90rem]:grid-cols-[max-content_max-content_max-content_max-content_max-content] min-[90rem]:justify-between min-[90rem]:py-7">
           <Fact label="In production at">
             <a href={CUSTOMER.href} className="text-base font-medium underline-offset-4 hover:underline">{CUSTOMER.name}</a>
           </Fact>
