@@ -6,7 +6,7 @@ export function CheckoutScene() {
   return (
     <Scene label="Example checkout. First the customer chooses USDC on Base and presses Pay $25.00 in USDC. Then the checkout shows a QR code, a countdown, and tabs for wallet, QR code, and manual payment."
       className="grid items-stretch gap-5 sm:grid-cols-2">
-      <Window title="Choose" className="max-sm:hidden sm:mt-14">
+      <Window title="Choose" className="max-sm:hidden">
         <CheckoutRoot className="p-4 sm:p-5">
           <OptionPicker />
           <span className="pp-button mt-5"><span>Pay $25.00 in USDC</span></span>

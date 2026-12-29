@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import type { Field, OperationModel, ReferenceModel, TypeNode } from "../scripts/reference.ts";
 import { CodeBody, CodeWindow, HighlightedLines } from "@/components/code";
 import { cn } from "@/lib/utils";
-import { Eyebrow } from "./siteParts.js";
+import { Eyebrow, PAGE_LEAD_GAP } from "./siteParts.js";
 import { divided } from "./text.js";
 import { LONGEST_UNBROKEN_CODE } from "@/lib/typesetting";
 import { DocsMobileNav, LABEL, NAV_LINK, NAV_COLUMN, NAV_SCROLL, PAGE_COLUMN, PROSE, SIDEBAR_LAYOUT } from "./DocsPage.js";
@@ -220,7 +220,7 @@ export function ReferencePage({ model }: { model: ReferenceModel }) {
         <h1 className="mt-4 text-title-sm font-semibold sm:text-title">{model.title}</h1>
         {/* The introduction to one width, the docs' (src/DocsPage.tsx); the operations below take the column's. */}
         <div className="max-w-3xl [--container-measure:none]">
-          <div className={cn(PROSE, "mt-6 text-lead")} dangerouslySetInnerHTML={{ __html: model.lead }} />
+          <div className={cn(PROSE, PAGE_LEAD_GAP, "text-lead")} dangerouslySetInnerHTML={{ __html: model.lead }} />
           <dl className="mt-8 grid gap-4 text-sm sm:grid-cols-2">
             {model.servers.map(({ url, description }) => (
               <div key={url} className="rounded-xl border bg-card px-6 py-5 shadow-card">

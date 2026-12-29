@@ -18,9 +18,9 @@ export function ReversalScene() {
   return (
     <Scene label="Two examples. A refund: requested, paid from your Safe, verified when final, then the deposit.refunded event. A reorg: the block that held a payment is replaced, then the deposit.reversed event."
       className="grid h-full gap-4 text-sm sm:grid-cols-2">
-      <div className="flex flex-col self-start rounded-xl border bg-card p-5 shadow-frame">
+      <div className="flex h-full flex-col justify-between gap-4 rounded-xl border bg-card p-5 shadow-frame">
         <span className="font-medium">Refund, $10.00</span>
-        <div className="mt-5 mb-6 flex flex-col">
+        <div className="flex flex-col">
           {REFUND.map((step, index) => (
             <div key={step} className="flex gap-3">
               <span className="flex flex-col items-center">
@@ -31,17 +31,17 @@ export function ReversalScene() {
             </div>
           ))}
         </div>
-        <span className="mt-auto border-t pt-4 font-mono text-mono">deposit.refunded</span>
+        <span className="border-t pt-4 font-mono text-mono">deposit.refunded</span>
       </div>
-      <div className="flex flex-col self-start rounded-xl border bg-card p-5 shadow-frame">
+      <div className="flex h-full flex-col justify-between gap-4 rounded-xl border bg-card p-5 shadow-frame">
         <span className="font-medium">Reorg before finality</span>
-        <div className="mt-5 mb-6 grid grid-cols-4 gap-x-2 gap-y-2">
+        <div className="grid grid-cols-4 gap-x-2 gap-y-2">
           <Block number={101} /><Block number={102} /><Block number={103} paid replaced /><Block number={104} replaced />
           <span className="col-start-2 row-span-2 row-start-2 -mt-2 -mr-2 mb-5.5 ml-[50%] rounded-bl-lg border-b border-l border-border-strong" />
           <span className="col-span-2 col-start-3 text-center text-sm/5 text-destructive">Replaced</span>
           <span className="col-start-3 grid"><Block number={103} /></span><Block number={104} />
         </div>
-        <span className="mt-auto border-t pt-4 font-mono text-mono">deposit.reversed</span>
+        <span className="border-t pt-4 font-mono text-mono">deposit.reversed</span>
       </div>
     </Scene>
   );

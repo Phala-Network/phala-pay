@@ -44,6 +44,10 @@ export const LEAD = "max-w-measure text-lead text-balance text-body-foreground l
 export const SECTION = "py-16 sm:py-20 lg:py-28 2xl:py-32";
 /** The one distance from a section introduction to its content. */
 export const CONTENT_GAP = "mt-12 lg:mt-14";
+/** Shared top offset for the top-level pages. */
+export const PAGE_TOP = "pt-16 sm:pt-20 lg:pt-24 2xl:pt-28";
+/** Shared gap below a page heading before its lead or first content. */
+export const PAGE_LEAD_GAP = "mt-5";
 /**
  * A section in the dark theme whatever the page's: where the money goes, and the close. On the dark
  * page, its rules set it apart.

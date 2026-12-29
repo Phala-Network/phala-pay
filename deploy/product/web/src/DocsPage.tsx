@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import { DOC_SECTIONS, DOCS, docPath, type DocEntry } from "./content/docs.js";
 import type { RenderedDoc, TocEntry } from "../scripts/markdown.ts";
-import { CONTAINER, Eyebrow, REPO } from "./siteParts.js";
+import { CONTAINER, Eyebrow, PAGE_TOP, REPO } from "./siteParts.js";
 import { divided, unbroken } from "./text.js";
 
 /**
@@ -13,10 +13,10 @@ import { divided, unbroken } from "./text.js";
  * the rest, its text at a reading measure. Both start their first line on one baseline: the
  * navigation's first label and the page's kicker share a style (LABEL).
  */
-export const SIDEBAR_LAYOUT = cn(CONTAINER, "grid flex-1 lg:grid-cols-[15rem_minmax(0,1fr)] lg:gap-x-12 xl:grid-cols-[16rem_minmax(0,1fr)] xl:gap-x-16 2xl:grid-cols-[18rem_minmax(0,1fr)] 2xl:gap-x-20");
+export const SIDEBAR_LAYOUT = cn(CONTAINER, "grid flex-1 lg:grid-cols-[15rem_minmax(0,1fr)] lg:gap-x-10 xl:grid-cols-[16rem_minmax(0,1fr)] xl:gap-x-12 2xl:grid-cols-[18rem_minmax(0,1fr)] 2xl:gap-x-12");
 export const NAV_COLUMN = "hidden lg:block";
 export const NAV_SCROLL = "sticky top-16 max-h-[calc(100svh-4rem)] overflow-y-auto pt-14 pb-12 pr-2";
-export const PAGE_COLUMN = "min-w-0 pt-12 pb-28 lg:pt-14";
+export const PAGE_COLUMN = cn("min-w-0 pb-28", PAGE_TOP);
 /** A small label (src/index.css, `mono-label`), muted: the one kind of text under 14px. */
 export const LABEL = "mono-label text-muted-foreground";
 /**
@@ -153,7 +153,7 @@ export function DocsPage({ doc }: { doc: DocContent }) {
         {/* From xl, the text and its outline: the text beside the navigation, its paragraphs, rules,
             code, and tables all to one width of up to 48rem; the outline a column of its own width at
             the page's right edge. */}
-        <div className="xl:grid xl:grid-cols-[minmax(0,1fr)_14rem] xl:gap-x-16 2xl:grid-cols-[minmax(0,1fr)_16rem] 2xl:gap-x-20">
+        <div className="xl:grid xl:grid-cols-[minmax(0,1fr)_14rem] xl:gap-x-12 2xl:grid-cols-[minmax(0,1fr)_16rem] 2xl:gap-x-12">
           <article className="w-full max-w-3xl min-w-0 [--container-measure:none] xl:col-start-1 xl:row-start-1">
             {section !== undefined && <Eyebrow>{section.title}</Eyebrow>}
             {/* A package's name (`@phala/pay-server`) breaks where it divides, on a phone. */}

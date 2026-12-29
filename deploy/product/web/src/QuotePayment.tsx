@@ -43,6 +43,7 @@ export function QuotePayment({
   session,
   appearance,
   onQuote,
+  onCheckoutStart,
   onCredited,
   onNewTopUp,
 }: {
@@ -54,6 +55,7 @@ export function QuotePayment({
   session: CreatedQuote | null;
   appearance: Appearance;
   onQuote: (created: CreatedQuote) => void;
+  onCheckoutStart: () => void;
   onCredited: () => void;
   onNewTopUp: () => void;
 }) {
@@ -216,6 +218,7 @@ export function QuotePayment({
               // An amount out of range stops the submit here, before a quote is asked for.
               setInvalid(valid ? null : `Enter an amount between ${dollars(min)} and ${dollars(max)} with up to two decimal places.`);
               if (!valid) event.preventDefault();
+              else onCheckoutStart();
             }}
           >
             {step === "creating" ? "Starting your payment…" : submitText}
