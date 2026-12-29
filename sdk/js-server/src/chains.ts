@@ -1,7 +1,16 @@
-import { mainnet, sepolia, base, baseSepolia, arbitrum, optimism, polygon, polygonAmoy, bsc, bscTestnet, avalanche, avalancheFuji, unichain, unichainSepolia, worldchain, worldchainSepolia, celo, celoSepolia, sonic, monad, monadTestnet, ink, inkSepolia } from "viem/chains";
+import {
+  mainnet, sepolia, base, baseSepolia, arbitrum, optimism, polygon, polygonAmoy, bsc, bscTestnet,
+  avalanche, avalancheFuji, unichain, unichainSepolia, worldchain, worldchainSepolia, celo,
+  celoSepolia, sonic, monad, monadTestnet, ink, inkSepolia,
+} from "viem/chains";
 
 // The same viem chains as @phala/pay, checked against the browser registry in tests.
-const chains = [mainnet, sepolia, base, baseSepolia, arbitrum, optimism, polygon, polygonAmoy, bsc, bscTestnet, avalanche, avalancheFuji, unichain, unichainSepolia, worldchain, worldchainSepolia, celo, celoSepolia, sonic, monad, monadTestnet, ink, inkSepolia];
+export const chains = [
+  mainnet, sepolia, base, baseSepolia, arbitrum, optimism, polygon, polygonAmoy, bsc, bscTestnet,
+  avalanche, avalancheFuji, unichain, unichainSepolia, worldchain, worldchainSepolia, celo,
+  celoSepolia, sonic, monad, monadTestnet, ink, inkSepolia,
+];
+
 export function networkName(chainId: number): string {
   return chains.find((chain) => chain.id === chainId)?.name ?? `Chain ${chainId}`;
 }

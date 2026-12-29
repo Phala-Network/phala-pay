@@ -1,3 +1,4 @@
+import { chains } from "../src/chains.js";
 import { describe, expect, it } from "vitest";
 import {
   addressUrl, transactionUrl, isTestnet, networkName, stripeReceiptInvoice, stripeReceiptInvoiceItem,
@@ -5,7 +6,7 @@ import {
 } from "../src/helpers.js";
 import {
   addressUrl as browserAddressUrl, transactionUrl as browserTransactionUrl,
-  networkName as browserNetworkName, isTestnet as browserIsTestnet,
+  knownChain, networkName as browserNetworkName, isTestnet as browserIsTestnet,
 } from "../../js/src/chains.js";
 import { fixture, quoteResponse } from "./merchant-fixtures.js";
 
@@ -26,6 +27,9 @@ describe("Stripe receipts", () => {
     const txHash = `0x${"aB".repeat(32)}`;
     const address = `0x${"aB".repeat(20)}`;
     for (const { chain_id: id, name, explorer, testnet } of networks) {
+      const chain = chains.find((entry) => entry.id === id);
+      expect(knownChain(id)?.nativeCurrency).toEqual(chain?.nativeCurrency);
+      expect(knownChain(id)?.rpcUrls.default.http[0]).toEqual(chain?.rpcUrls.default.http[0]);
       expect(isTestnet(id)).toBe(testnet);
       expect(browserIsTestnet(id)).toBe(testnet);
       expect(networkName(id)).toBe(name);
