@@ -8,7 +8,7 @@ function Fact({ label, wide = false, children }: { label: string; wide?: boolean
   return (
     <div className={cn("flex flex-col gap-3 border-t py-5 sm:pr-6 sm:last:col-span-2 xl:col-span-1! xl:border-t-0 xl:border-l xl:py-1 xl:pl-8 xl:first:border-l-0 xl:first:pl-0", wide && "max-sm:col-span-2")}>
       <dt className="text-sm text-muted-foreground">{label}</dt>
-      <dd className="flex flex-wrap items-start gap-x-4 gap-y-2 text-base font-medium">{children}</dd>
+      <dd className="flex flex-wrap items-start gap-x-4 gap-y-2 text-base font-medium xl:flex-nowrap">{children}</dd>
     </div>
   );
 }

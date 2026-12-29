@@ -35,8 +35,6 @@ export function Product({
   onMethodChange,
   session,
   onQuote,
-  onCheckoutStart,
-  checkoutStarted,
   onNewTopUp,
   onCredited,
   address,
@@ -49,8 +47,6 @@ export function Product({
   onMethodChange: (method: Method) => void;
   session: CreatedQuote | null;
   onQuote: (created: CreatedQuote) => void;
-  onCheckoutStart: () => void;
-  checkoutStarted: boolean;
   onNewTopUp: () => void;
   onCredited: () => void;
   address: DepositAddressResponse | null;
@@ -143,8 +139,6 @@ export function Product({
                   session={session}
                   appearance={appearance}
                   onQuote={onQuote}
-                  onCheckoutStart={onCheckoutStart}
-                  checkoutStarted={checkoutStarted}
                   onCredited={onCredited}
                   onNewTopUp={onNewTopUp}
                 />
@@ -163,7 +157,6 @@ export function Product({
                     appearance={appearance}
                     created={address}
                     onCreated={onAddress}
-                    onCheckoutStart={onCheckoutStart}
                     sendAmount={sendAmount}
                     onSendAmountChange={setSendAmount}
                   />

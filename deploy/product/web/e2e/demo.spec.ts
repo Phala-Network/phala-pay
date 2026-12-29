@@ -2925,7 +2925,7 @@ test("moving between pages keeps their server HTML: no hydration error, and noth
   }
 });
 
-test("Chromium activates a same-origin prerender from the built site's headers", async ({ page }) => {
+test("the site serves valid speculation rules", async ({ page }) => {
   const root = new URL(env("SITE_URL"));
   const response = await page.request.get(root.href);
   expect(response.headers()["speculation-rules"], "page header").toMatch(/^"?\/speculation-rules\.json"?$/);

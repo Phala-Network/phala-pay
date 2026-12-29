@@ -74,8 +74,14 @@
     /* The page's side margins, outside its content: 24px on a phone and a tablet, 32px at 1280,
        40px at 1440, and growing with the viewport until the content reaches its full width. */
     --spacing-gutter: clamp(1.5rem, 5vw - 2rem, 6rem);
-    /* Reserved only after a visitor opens checkout. Before that click both panels use their content
-       height, then these values keep every payment state stable. */
+    /* The demo's panels at the height of their tallest state and tab, so that nothing moves as a
+       payment goes through (e2e/demo.spec.ts measures every state and asserts the height holds):
+       where the panels stack (a tablet), the customer's view, which the payment changes; from lg,
+       where they sit side by side, their row. Each is measured at its layout's narrowest width
+       (sm, lg, xl; 2xl is no taller than xl), with about 1rem to spare: the tallest is the
+       checkout's QR code tab, once test tokens are minted. On a phone the view is as tall as its content: a fixed height would leave the form a screen of empty card, and the view
+       changes there only on the payer's action; the checkout alone, from the click that opens it,
+       takes its tallest tab's height at 320px. */
     --spacing-demo-checkout: 56.25rem;
     --spacing-demo-view-sm: 76.25rem;
     --spacing-demo-lg: 82.25rem;
@@ -107,6 +113,17 @@
     ascent-override: 100.52%;
     descent-override: 29.51%;
     line-gap-override: 0%;
+}
+
+/*
+ * Moving between the site's pages (each its own document), the new page replaces the old in one
+ * short cross-fade where the browser supports it, the header held in place; where motion is not
+ * welcome, at once.
+ */
+@media (prefers-reduced-motion: no-preference) {
+    @view-transition {
+        navigation: auto;
+    }
 }
 
 @theme inline {
@@ -394,10 +411,10 @@
     .docs-prose :where(.code-whole) { white-space: nowrap; }
     .docs-prose :where(.code-whole wbr) { display: none; }
   }
-  /* Every index table on a page gives its first column the same measure and lets long names wrap. */
-  .docs-prose :where(table.index) { table-layout: fixed; }
+  .docs-prose :where(table.index td:first-child) { white-space: nowrap; }
+  /* The indexes of one page start their second columns on one line. */
   @media (width >= 40rem) {
-  .docs-prose :where(table.index th:first-child, table.index td:first-child) { width: 10.25rem; }
+    .docs-prose :where(table.index th:first-child) { width: 10.25rem; }
   }
   /* A document's own list of contents, for GitHub: not where the page's outline is shown. */
   @media (width >= 80rem) {

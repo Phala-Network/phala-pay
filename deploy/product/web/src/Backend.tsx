@@ -26,7 +26,6 @@ export function Backend({
   timeline: timelineView,
   address: addressView,
   networks: networksView,
-  checkoutStarted,
   onSelect,
 }: {
   account: QueryView<Account>;
@@ -34,7 +33,6 @@ export function Backend({
   timeline: QueryView<Timeline>;
   address: QueryView<DepositAddressResponse>;
   networks: QueryView<Network[]>;
-  checkoutStarted: boolean;
   onSelect: (selection: Selection) => void;
 }) {
   const account = accountView.data ?? null;
@@ -83,13 +81,13 @@ export function Backend({
             Attestation{verified && <span className="max-[30rem]:sr-only"> verified</span>}
           </button>
         </div>
-        <div className={cn("grid w-full grid-cols-1 items-start text-sm", checkoutStarted && "*:col-start-1 *:row-start-1")}>
-          {checkoutStarted && (
-            <dl className={META} aria-hidden="true">
-              <MetaItem label="Order" value={UNSEEN_ORDER} unseen />
-              <MetaItem label="Quote" value={UNSEEN_QUOTE} unseen />
-            </dl>
-          )}
+        {/* The ids' place from the start: as tall as a quote's two, unseen under what is shown, however
+            they wrap at this width. */}
+        <div className="grid w-full grid-cols-1 items-start text-sm *:col-start-1 *:row-start-1">
+          <dl className={META} aria-hidden="true">
+            <MetaItem label="Order" value={UNSEEN_ORDER} unseen />
+            <MetaItem label="Quote" value={UNSEEN_QUOTE} unseen />
+          </dl>
           <dl className={META}>
             {account !== null && selected === null && <MetaItem label="Workspace" value={account.account_id} testId="meta-workspace" />}
             {/* The workspace's line kept while the account loads (as the page is prerendered), so the

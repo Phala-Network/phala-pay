@@ -7,7 +7,11 @@ export function CheckoutScene() {
     <Scene label="Example checkout. First the customer chooses USDC on Base and presses Pay $25.00 in USDC. Then the checkout shows a QR code, a countdown, and tabs for wallet, QR code, and manual payment."
       className="grid items-stretch gap-5 sm:grid-cols-2">
       <Window title="Choose" className="max-sm:hidden">
-        <CheckoutRoot className="flex h-full flex-col justify-center p-4 sm:p-5">
+        <CheckoutRoot className="flex h-full flex-col p-4 sm:p-5">
+          <div className="pp-select">
+            <span className="pp-select__label">Amount</span>
+            <span className="pp-select__trigger"><span className="tabular-nums">$25.00</span></span>
+          </div>
           <OptionPicker />
           <span className="pp-button mt-5"><span>Pay $25.00 in USDC</span></span>
           <p className="pp-message mt-3 text-center">Your page, your theme.</p>

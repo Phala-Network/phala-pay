@@ -23,7 +23,6 @@ function DemoContent() {
   const networks = useNetworks();
   const [method, setMethod] = useState<Method>("quote");
   const [session, setSession] = useState<CreatedQuote | null>(null);
-  const [checkoutStarted, setCheckoutStarted] = useState(false);
   const [selected, setSelected] = useState<Selection | null>(null);
   const timeline = useTimeline(selected);
   // The deposit address as created, with the client secret the product's UI needs; the backend
@@ -104,9 +103,7 @@ function DemoContent() {
               setSession(created);
               setSelected({ kind: "quote", id: created.quote });
             }}
-            onCheckoutStart={() => setCheckoutStarted(true)}
-            checkoutStarted={checkoutStarted}
-            onNewTopUp={() => { setSession(null); setCheckoutStarted(false); }}
+            onNewTopUp={() => setSession(null)}
             onCredited={() => void queryClient.invalidateQueries({ queryKey: keys.account })}
             address={address}
             onAddress={setAddress}
@@ -120,7 +117,6 @@ function DemoContent() {
             timeline={views.timeline}
             address={views.address}
             networks={views.networks}
-            checkoutStarted={checkoutStarted}
             onSelect={setSelected}
           />
         </div>
