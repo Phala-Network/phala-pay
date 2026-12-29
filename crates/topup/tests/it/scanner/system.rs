@@ -30,7 +30,7 @@ async fn arbitrum_retryable_and_signed_payment() -> Result<()> {
     let receipts: Value = serde_json::from_str(include_str!(
         "../../../../adapters/tests/fixtures/arbitrum-synthetic.json"
     ))?;
-    mixed_block(42161, receipts[3].clone(), 0).await?;
+    mixed_block(42161, receipts[3].clone(), 0, false).await?;
     ensure!(logs_contain("TopupSystemTransfer"));
     Ok(())
 }
@@ -41,9 +41,32 @@ async fn polygon_state_sync_and_signed_payment() -> Result<()> {
     let receipt = serde_json::from_str(include_str!(
         "../../../../adapters/tests/fixtures/polygon-state-sync.json"
     ))?;
-    mixed_block(137, receipt, 4).await?;
+    mixed_block(137, receipt, 4, false).await?;
     ensure!(logs_contain("TopupSystemTransfer"));
     Ok(())
+}
+
+#[tokio::test]
+async fn arbitrum_system_and_signed_payment_share_forwarder() -> Result<()> {
+    let receipts: Value = serde_json::from_str(include_str!(
+        "../../../../adapters/tests/fixtures/arbitrum-synthetic.json"
+    ))?;
+    // The recorded 0x6a has no logs. Attach the recorded retryable's Transfer to it.
+    let mut system = receipts[5].clone();
+    assert_eq!(system["type"], "0x6a");
+    let mut transfer = receipts[3]["logs"][0].clone();
+    transfer["transactionHash"] = system["transactionHash"].clone();
+    transfer["transactionIndex"] = system["transactionIndex"].clone();
+    system["logs"] = json!([transfer]);
+    mixed_block(42161, system, 0, true).await
+}
+
+#[tokio::test]
+async fn polygon_state_sync_and_signed_payment_share_forwarder() -> Result<()> {
+    let receipt = serde_json::from_str(include_str!(
+        "../../../../adapters/tests/fixtures/polygon-state-sync.json"
+    ))?;
+    mixed_block(137, receipt, 4, true).await
 }
 
 struct Balances {
@@ -65,7 +88,11 @@ impl ReconciliationChain for Balances {
         Ok(addresses
             .iter()
             .map(|address| {
-                if *address == self.bridge {
+                if self.bridge == self.payer {
+                    assert_eq!(*address, self.bridge);
+                    self.checked.fetch_or(3, Ordering::Relaxed);
+                    self.amount + U256::from(1000)
+                } else if *address == self.bridge {
                     self.checked.fetch_or(1, Ordering::Relaxed);
                     self.amount
                 } else {
@@ -78,7 +105,7 @@ impl ReconciliationChain for Balances {
     }
 }
 
-async fn mixed_block(chain_id: u64, mut system: Value, index: usize) -> Result<()> {
+async fn mixed_block(chain_id: u64, mut system: Value, index: usize, shared: bool) -> Result<()> {
     let now = u64::try_from(Utc::now().timestamp())?;
     let block = rpc_block(100, now);
     let system_hash: B256 = serde_json::from_value(system["transactionHash"].clone())?;
@@ -87,7 +114,14 @@ async fn mixed_block(chain_id: u64, mut system: Value, index: usize) -> Result<(
     let bridge = Address::from_slice(&topic.as_slice()[12..]);
     let amount: U256 = serde_json::from_value(transfer["data"].clone())?;
     let token: Address = serde_json::from_value(transfer["address"].clone())?;
-    let payer = Address::repeat_byte(0x23);
+    let payer = if shared {
+        bridge
+    } else {
+        Address::repeat_byte(0x23)
+    };
+    let recipients = BTreeSet::from([bridge, payer])
+        .into_iter()
+        .collect::<Vec<_>>();
     // Move both receipts to the test block. Only the signed transfer is retargeted.
     let [mut signed, mut tx, _]: [Value; 3] = serde_json::from_str(include_str!(
         "../../../../adapters/tests/fixtures/arbitrum-signed.json"
@@ -122,7 +156,7 @@ async fn mixed_block(chain_id: u64, mut system: Value, index: usize) -> Result<(
                 "eth_getTransactionReceipt" if arg == &system["transactionHash"] => {
                     let mut receipt = system.clone();
                     if uri.path() == "/disagree" {
-                        receipt["from"] = json!(payer);
+                        receipt["from"] = json!(Address::repeat_byte(0x23));
                     }
                     receipt
                 }
@@ -154,7 +188,7 @@ async fn mixed_block(chain_id: u64, mut system: Value, index: usize) -> Result<(
             .is_none()
     );
     let found = read
-        .discovery_logs(&[bridge, payer], 100, 100, &rules, &BTreeSet::new())
+        .discovery_logs(&recipients, 100, 100, &rules, &BTreeSet::new())
         .await?;
     ensure!(found.len() == 1 && found[0].to == payer, "{found:?}");
     with_database(async |d| {
@@ -165,7 +199,7 @@ async fn mixed_block(chain_id: u64, mut system: Value, index: usize) -> Result<(
         let routes = Arc::new(RouteSet::new(vec![route.clone()]).map_err(anyhow::Error::msg)?);
         let chain = scanner::chain_routes(&routes).remove(0);
         let (account, _) = seed::merchant(pool, &NewAccount::named("mixed block"), &route).await?;
-        for (address, byte) in [(bridge, 1), (payer, 2)] {
+        for (address, byte) in recipients.iter().copied().zip(1_u8..) {
             let customer = seed::customer(pool, account.id, true, &byte.to_string()).await?;
             seed::insert_address(
                 pool,
