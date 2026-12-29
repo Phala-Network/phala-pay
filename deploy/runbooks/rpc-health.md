@@ -77,7 +77,7 @@ recovery work. Check the [shared-account budget](../RPC.md#worst-case-pilot-budg
 Compare each endpoint's corresponding latest, safe or finalized head with the deposit's
 applicable requirement; unequal heights alone are not conflicting evidence. Depth normally
 confirms about four seconds after expected depth, with lag bounded by the current normal
-probe interval (up to 64 seconds). Safe/Finalized target one 384-second epoch interval.
+probe interval (up to 64 seconds). Safe/Finalized target one [scheduled probe interval](../../docs/design/chain-reads.md).
 If the fixed normal window expires only because of height lag, use
 [slow lane L](../RPC.md#slow-confirmation-lane-l), not S. L probes heads every 60 seconds until
 ten minutes, every ten minutes until six hours, then hourly, anchored to `first_slow_at`.

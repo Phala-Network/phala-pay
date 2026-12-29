@@ -285,6 +285,20 @@ configured atomic precision from `decimals()` at startup. A mismatch fails prefl
 6 versus 18 on Binance-Peg assets. Price feeds must be supported on the configured observation
 chain. A token symbol alone selects neither the contract nor its backing.
 
+For example, a Polygon route for issuer-verified USDC can use the Ethereum feed. Configure
+an independent RPC pair for chain 1 as well as the pair for 137.
+
+```yaml
+price:
+  mode: stablecoin
+  sources:
+    - { source: chainlink, feed: USDC_USD, chain_id: 1, observation_chain_id: 137 }
+  peg_band_bps: 100
+```
+
+The Ethereum price cannot detect a local bridge failure or a chain-specific loss of parity.
+Testnet routes using this price simulate settlement.
+
 On the finalized-only networks in the table, omit `chain.sanctions_oracle` unless preparing a
 rollback. An explicit value still requires a nonzero contract address. The default stuck-deposit
 alert for detected payments is the larger of 1,800 seconds and twice the estimated finality delay.

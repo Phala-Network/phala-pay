@@ -119,8 +119,10 @@ keep polling, and credit from webhooks. What a hint or check misses, the scan fi
 ## Confirmations and caps
 
 - **Confirmation.** Each chain has a floor, by default two blocks on Ethereum (the payment's and one
-  more) and 21 blocks of 200 ms on Base. `confirmations` in your payment settings can only be stricter:
-  from weaker to stricter, a depth such as `"12"`, `"safe"` (OP-stack chains such as Base, about 5
+  more) and 21 blocks of 200 ms on Base. OP Mainnet defaults to three blocks. The other
+  [operator networks](self-hosting.md#adding-another-evm-network) require `finalized`.
+  `confirmations` in your payment settings can only be stricter:
+  from weaker to stricter, a depth such as `"12"`, `"safe"` (Base and OP Mainnet, about 5
   minutes), `"finalized"` (about 15 minutes on Ethereum). A payment waits for the settings it is bound
   to or the operator's current floor, whichever is stricter. A change applies to payments recorded after
   it; to hold those already recorded, pause crediting of the treasury.

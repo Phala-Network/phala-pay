@@ -35,8 +35,8 @@ factory, so a treasury change never needs a new factory.
 - Two RPC providers for each chain used by post-deployment verification.
 - A funded deployment EOA. Keep `PRIVATE_KEY` only in the operator's environment or secret manager.
 
-`deploy/contracts/networks.json` maps each target network name to its chain id; Sepolia, Base
-Sepolia, and mainnet are prefilled. Targets are written `NETWORK[/LABEL]=URL`; `NETWORK` selects
+`deploy/contracts/networks.json` maps each target network name to its chain id. See the
+[network list](../docs/self-hosting.md#adding-another-evm-network) for operator routes. Targets are written `NETWORK[/LABEL]=URL`; `NETWORK` selects
 the expected chain id, which the RPC's `eth_chainId` must report, and the optional label
 distinguishes providers in the report.
 
