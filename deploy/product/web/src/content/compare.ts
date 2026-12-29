@@ -93,7 +93,7 @@ export const phalaPay: Competitor = {
   speed: { text: "Wallet checkout: about 7 s (Base) / 30 s (Ethereum); plain transfer: about 5 min plus confirmation, up to 70 min if the address is idle", source: readme, status: "verified" },
   refunds: { text: "From your wallet or Safe; verified on-chain; webhook updates ledger", source: integration, status: "verified" },
   api: { text: "Stripe-style REST; JS (browser, React, server), Python", source: readme, status: "verified" },
-  onboarding: { text: "Operator onboards accounts and owns compliance; verified OFAC SDN and operator-supplement address screening built in", source: overview, status: "verified" },
+  onboarding: { text: "Operator onboards accounts and owns compliance. Screening uses verified OFAC SDN snapshots and operator supplements.", source: overview, status: "verified" },
   payoutToOwnWallet: { text: "Yes, the only destination of a deposit address; you sweep", source: integration, status: "verified" },
 };
 
