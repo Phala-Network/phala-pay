@@ -20,7 +20,7 @@ function Marks({ marks }: { marks: { coin: CoinName; name: string }[] }) {
 /** Who runs on it, and what it takes: one row under the hero. */
 export function Proof() {
   return (
-    <section aria-label="At a glance" className="xl:border-y">
+    <section aria-label="At a glance" className="min-[90rem]:border-y">
       <div className={CONTAINER}>
         <dl className="grid grid-cols-2 min-[90rem]:grid-cols-[max-content_max-content_max-content_max-content_max-content] min-[90rem]:justify-between min-[90rem]:py-7">
           <Fact label="In production at">

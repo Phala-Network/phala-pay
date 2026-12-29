@@ -2937,18 +2937,26 @@ test("the site serves valid speculation rules", async ({ page }) => {
 });
 
 test("security to compare has no cross-document view transition", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.addInitScript(() => {
+    interface PageRevealEvent extends Event { viewTransition?: unknown }
+    document.addEventListener("pagereveal", (event) => {
+      const reveal: PageRevealEvent = event;
+      const viewTransition: unknown = Reflect.get(reveal, "viewTransition");
+      Object.assign(window, { pageRevealViewTransitionNull: viewTransition === null });
+    });
+  });
   await page.goto(new URL("security", env("SITE_URL")).href);
   await Promise.all([
     page.waitForURL(new URL("compare", env("SITE_URL")).href),
     page.getByRole("navigation", { name: "Site" }).getByRole("link", { name: "Compare" }).click(),
   ]);
-  const hasViewTransitionAnimation = await page.evaluate(() => document.getAnimations().some((animation) => {
-    const effect = animation.effect;
-    if (effect === null) return false;
-    const getPseudoElement = Reflect.get(effect, "getPseudoElement");
-    return typeof getPseudoElement === "function" && getPseudoElement.call(effect) !== null;
-  }));
-  expect(hasViewTransitionAnimation).toBe(false);
+  await page.waitForFunction(() => Reflect.get(window, "pageRevealViewTransitionNull") !== undefined);
+  const viewTransitionNull: unknown = await page.evaluate(() => {
+    const value: unknown = Reflect.get(window, "pageRevealViewTransitionNull");
+    return value;
+  });
+  expect(viewTransitionNull).toBe(true);
 });
 
 test("theme store follows a changed preference when prerendering activates", async ({ page }) => {
