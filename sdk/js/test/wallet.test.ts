@@ -1,4 +1,5 @@
 import { createWalletClient, custom, decodeFunctionData, encodeFunctionResult, erc20Abi } from "viem";
+import { mainnet, sepolia, base, baseSepolia, arbitrum, optimism, polygon, polygonAmoy, bsc, bscTestnet, avalanche, avalancheFuji, unichain, unichainSepolia, worldchain, worldchainSepolia, celo, celoSepolia, sonic, monad, monadTestnet, ink, inkSepolia } from "viem/chains";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   INJECTED_WALLET_UUID,
@@ -111,6 +112,22 @@ describe("payWithWallet", () => {
     expect(methods.indexOf("wallet_addEthereumChain")).toBeGreaterThan(
       methods.indexOf("wallet_switchEthereumChain"),
     );
+    expect(methods.at(-1)).toBe("eth_sendTransaction");
+  });
+
+  it.each([mainnet, sepolia, base, baseSepolia, arbitrum, optimism, polygon, polygonAmoy, bsc, bscTestnet, avalanche, avalancheFuji, unichain, unichainSepolia, worldchain, worldchainSepolia, celo, celoSepolia, sonic, monad, monadTestnet, ink, inkSepolia])("adds $name and switches before paying", async (chain) => {
+    const { provider, calls } = mockProvider(31337, [31337]);
+    await payWithWallet(provider, quote({ chain_id: chain.id }));
+    const added = calls.find((call) => call.method === "wallet_addEthereumChain");
+    expect(added?.params).toMatchObject([{
+      chainId: `0x${chain.id.toString(16)}`,
+      chainName: chain.name,
+      nativeCurrency: chain.nativeCurrency,
+      rpcUrls: [chain.rpcUrls.default.http[0]],
+      blockExplorerUrls: [chain.blockExplorers.default.url.replace(/\/$/, "")],
+    }]);
+    const methods = calls.map((call) => call.method);
+    expect(methods.lastIndexOf("wallet_switchEthereumChain")).toBeGreaterThan(methods.indexOf("wallet_addEthereumChain"));
     expect(methods.at(-1)).toBe("eth_sendTransaction");
   });
 

@@ -48,7 +48,7 @@ export interface ClientQuote {
   /**
    * Typical seconds from paying to the credit at the confirmation this quote's payments need:
    * 30 on Ethereum (two blocks), 7 on an OP-stack chain (three blocks), about 300 under a `safe`
-   * policy, 900 at finality.
+   * policy, a network-specific delay at finality.
    */
   typical_credit_seconds: number;
 }

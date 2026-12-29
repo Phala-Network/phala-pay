@@ -299,6 +299,58 @@ Deploy `upgrade`, never a runtime setting.
   nothing. Phala's factory is deployed and verified on Sepolia, Base Sepolia, Ethereum, and Base
   ([mainnet evidence](../deploy/CONTRACTS.md#mainnet)).
 
+### Adding another EVM network
+
+Phala runs live routes on Ethereum and Base. Self-hosted operators can also configure the networks
+below. Each listed chain ID passed a local Anvil deployment through the CREATE2 proxy, forwarder
+address comparison, ERC-20 deposit and flush. Public RPC probes checked chain IDs, proxy code and
+finalized headers. These checks used no live payments. Qualify both endpoints and the exact asset
+before accepting funds.
+
+| Network | Mainnet | Testnet | Block interval (ms) | Estimated finality (s) |
+| --- | ---: | ---: | ---: | ---: |
+| OP Mainnet | 10 | — | 2000 | 1200 |
+| Arbitrum One | 42161 | — | 250 | 1020 |
+| Polygon PoS | 137 | Amoy 80002 | 1500 / 1000 | 5 |
+| Avalanche C-Chain | 43114 | Fuji 43113 | 1300 | 8 |
+| BNB Smart Chain | 56 | 97 | 450 | 2 |
+| Unichain | 130 | Sepolia 1301 | 1000 | 1320 |
+| World Chain | 480 | Sepolia 4801 | 2000 | 1260 / 2700 |
+| Ink | 57073 | Sepolia 763373 | 1000 | 1800 / 2700 |
+| Celo | 42220 | Sepolia 11142220 | 1000 | 1500 |
+| Sonic | 146 | — | 3000 | 8 |
+| Monad | 143 | 10143 | 300 | 5 |
+
+OP Mainnet defaults to depth three on the sequencer's unsafe head. Every other row requires
+`finalized` on both endpoints. Timing values are planning estimates for scans, probes and payer
+display. They use public RPC timestamps over 120 blocks and observed finalized lag, rounded with
+allowance for variation. Where values differ the testnet comes second. Check your endpoints with
+`eth_getBlockByNumber` at latest, latest minus 120 and finalized. Account for provider lag and
+[OP batch settlement](https://docs.optimism.io/stack/transactions/transaction-finality).
+
+- Use independent HTTPS read and verify hosts with canonical block-hash state reads, receipt logs,
+  the release's Arachnid proxy, factory, implementation and Multicall3 bytecode. Check quota at
+  your measured block rate. Configure a supported [price source](configuration.md#price-sources)
+  and its own RPC pair where needed. The SDK wallet endpoints are for adding networks.
+- On Arbitrum use [RPC heights](https://docs.arbitrum.io/build-decentralized-apps/arbitrum-vs-ethereum/block-numbers-and-time),
+  since Solidity block numbers track L1. Use ordinary signed ERC-20 transfers. Nitro system messages
+  and Polygon state sync lack a reliable user nonce. A matching transfer holds verification and
+  can stall coverage. Only OP-derived networks use depositNonce for type 0x7e. On Celo, signed
+  [fee-currency payments](https://docs.celo.org/operate/specification/fee-abstraction) require the
+  matching token and forwarder even when the receipt includes fee transfers.
+- BNB Smart Chain's common USDC and USDT are **Binance-Peg tokens with 18 decimals**. Binance
+  issues these representations independently of Circle and Tether. Verify the contract and backing
+  separately. No BNB token address is built in. Require providers that implement the native
+  [finalized tag](https://github.com/bnb-chain/bsc/blob/51bc0a1158d93e30c02113d188dab676c4dd1c7f/eth/api_backend.go#L144).
+  [Parlia](https://github.com/bnb-chain/bsc/blob/51bc0a1158d93e30c02113d188dab676c4dd1c7f/consensus/parlia/parlia.go#L2286-L2332)
+  returns the finalized attestation source, or the justified parent when its direct child already
+  has quorum. If voting stalls the source stops advancing. Missing attestations can return genesis,
+  and a failed lookup can return an error. Never substitute a depth during a stall.
+
+To add a further network, submit a change covering the service policy, SDKs,
+[route modes](../deploy/check-route-modes.sh) and [deployment registry](../deploy/contracts/networks.json).
+Use a release containing that change. Unknown IDs retain finalized-only credit and 12-second sizing.
+
 ## Onchain KMS option
 
 The default Phala KMS provision/upgrade flow below is unchanged. To opt into Base governance,

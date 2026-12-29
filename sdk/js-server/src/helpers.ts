@@ -43,7 +43,7 @@ export {
   SignatureVerificationError,
   LedgerSnapshotError,
 } from "./errors.js";
-export { addressUrl, transactionUrl } from "./chains.js";
+export { addressUrl, isTestnet, networkName, transactionUrl } from "./chains.js";
 export {
   stripeReceiptInvoice,
   stripeReceiptInvoiceItem,

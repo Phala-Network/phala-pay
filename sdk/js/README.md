@@ -4,6 +4,13 @@ Framework-free browser core for Phala Pay checkout sessions, retrieval helpers, 
 
 It is the browser half of the flow; your backend creates the quote with the Node or Python merchant SDK and fulfils from the signed `deposit.credited` webhook.
 
+## Networks
+
+Phala's live networks are Ethereum and Base. Self-hosted routes can also use OP Mainnet,
+Arbitrum One, Polygon PoS, Avalanche C-Chain, BNB Smart Chain, Unichain, World Chain, Ink,
+Celo, Sonic and Monad. See the [network list](../../docs/self-hosting.md#adding-another-evm-network)
+for testnets and confirmation timing. The wallet can add these networks by chain ID. Offer only the routes returned by your service.
+
 ## Install
 
 ```sh
@@ -125,7 +132,7 @@ signed-in account) until the status is `credited` or `error`, or `expired` or `c
 `onChange`'s `txHash` once there is one, and pass it back as `<Checkout txHash>`: the checkout then
 follows that payment instead of offering to pay again. Tell a
 payer who is waiting that the payment is credited in about the quote's `typical_credit_seconds`
-(30 seconds on Ethereum, about 7 seconds on Base, 15 minutes under a `finalized` policy) and the
+(30 seconds on Ethereum, about 7 seconds on Base, a network-specific delay under `finalized`) and the
 credit arrives on its own.
 
 A credit is made before Ethereum finality (about 15 minutes). In the rare case that a reorg proves
@@ -483,8 +490,8 @@ checkout.destroy();
 
 `payWithWallet` takes a discovered wallet's EIP-1193 provider or a viem `WalletClient` (such as
 wagmi's `useWalletClient()` or `getWalletClient(config)`; its account is used without asking to
-connect again). It connects, switches the wallet to the quote's chain (adding Ethereum, Sepolia,
-Base, or Base Sepolia when the wallet lacks it), and sends the ERC-20 `transfer` stated by the
+connect again). It connects, switches the wallet to the quote's chain (adding a known network
+when the wallet lacks it), and sends the ERC-20 `transfer` stated by the
 quote's `payment_uri`, after checking that it pays exactly `amount_atomic` to `address`. A wallet
 holding less of the token than that sends nothing: `WalletError` with `code`
 `insufficient_balance`.

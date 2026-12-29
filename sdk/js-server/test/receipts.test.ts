@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
-  addressUrl, transactionUrl, stripeReceiptInvoice, stripeReceiptInvoiceItem,
+  addressUrl, transactionUrl, isTestnet, networkName, stripeReceiptInvoice, stripeReceiptInvoiceItem,
   stripeReceiptCreditNote, type ReceiptDeposit,
 } from "../src/helpers.js";
 import {
   addressUrl as browserAddressUrl, transactionUrl as browserTransactionUrl,
-  networkName as browserNetworkName,
+  networkName as browserNetworkName, isTestnet as browserIsTestnet,
 } from "../../js/src/chains.js";
 import { fixture, quoteResponse } from "./merchant-fixtures.js";
 
@@ -22,10 +22,13 @@ const creditOptions = { invoice: "in_123", previousRefunded: 0, previousReversed
 
 describe("Stripe receipts", () => {
   it("matches the browser viem explorer registry and the Python shared fixture", () => {
-    const networks = fixture<{ chain_id: number; name: string; explorer: string }[]>("explorers.json");
+    const networks = fixture<{ chain_id: number; name: string; explorer: string; testnet: boolean }[]>("explorers.json");
     const txHash = `0x${"aB".repeat(32)}`;
     const address = `0x${"aB".repeat(20)}`;
-    for (const { chain_id: id, name, explorer } of networks) {
+    for (const { chain_id: id, name, explorer, testnet } of networks) {
+      expect(isTestnet(id)).toBe(testnet);
+      expect(browserIsTestnet(id)).toBe(testnet);
+      expect(networkName(id)).toBe(name);
       expect(browserNetworkName(id)).toBe(name);
       expect(transactionUrl(id, txHash)).toBe(`${explorer}/tx/${txHash}`);
       expect(addressUrl(id, address)).toBe(`${explorer}/address/${address}`);

@@ -272,7 +272,9 @@ Probe immediately, then at `a + 4, 12, 28, 60, 124 s`: six probes total. Estimat
 wake-ups only; both actual heads must satisfy the actual receipt's applicable policy. Anchor
 and deadline never extend. Skip missed slots instead of replaying them; recovery executes at
 most one current probe. Safe probes immediately and every 384 s, at most three probes in
-768 s; Finalized allows seven probes in 2,304 s. Head differences alone do not prove disagreement.
+768 s. Finalized allows seven probes. At estimated lag up to 32 s, probe at 0, 1, 2, 4, 8, 16 and 32 s.
+Otherwise probe immediately and every fifth of the estimated lag, rounded up to seconds with a
+minimum of 384 s (2,304 s total on Ethereum and Base). Head differences alone do not prove disagreement.
 
 If the normal window expires solely because the required height is still missing, enter L.
 Do not wait for the checkpoint or set `first_unresolved_at`. L uses `first_slow_at`, set once
@@ -499,7 +501,7 @@ measurement record, separate from pricing-page claims.
 
 [RPC operations](../../deploy/RPC.md#worst-case-pilot-budget) is the authoritative budget:
 five-minute read discovery, ten-minute dual checkpoints, hourly dual coverage, adaptive
-19,200-block recovery (57,600 on Base), seven six-hour custody routes, opening captures, prices, deposits,
+19,200-block recovery (at least 3.2 hours, 57,600 on Base), seven six-hour custody routes, opening captures, prices, deposits,
 hints, factory receipt fallbacks, Safe proofs, refunds and S/L stock/turnover. Steady-state
 coverage is `24·(k+1)` per Ethereum chain/endpoint; Base's hourly 18,000 blocks need seven times
 that on Ankr/Infura and nineteen times on BlockPI.
@@ -543,7 +545,7 @@ healthy-operation SLOs and backlog exceptions:
 | Manual transfer | Discovery in 0–15 s for a fresh open quote in the first half of F, 0–60 s in the second; otherwise 0–5 min, then confirmation and processing |
 | Admitted checkout hint | Instant processing path; seconds at route confirmation |
 | Depth confirmation | About 4 s after expected depth when healthy; lag waits up to the current normal probe interval, at most 64 s, then L |
-| Safe / Finalized confirmation | One 384 s epoch interval after the corresponding head meets the requirement, within the normal window |
+| Safe / Finalized confirmation | One scheduled probe interval after the corresponding head meets the requirement, within the normal window |
 | L confirmation after heads recover | Current 60 s / ten-minute / hourly interval by age, then processing; no checkpoint wait |
 | Quote expiry / cancel / unpaid reservation release | ≤ about 70 min after qualifying finality |
 | Known-deposit reversal / checkpoint conflict | ≤10 min, plus watch/RPC processing |

@@ -51,7 +51,7 @@ from ._types import (
 )
 from .addresses import deposit_address, deposit_address_salt, deposit_id, forwarder_address
 from .attestation import attestation_report_data, verify_attestation_binding
-from .chains import address_url, network_name, transaction_url
+from .chains import address_url, is_testnet, network_name, transaction_url
 from .errors import (
     AddressMismatchError,
     ApiError,
@@ -159,6 +159,7 @@ __all__ = [
     "flush_transaction",
     "flush_transactions",
     "forwarder_address",
+    "is_testnet",
     "load_public_key",
     "load_webhook_public_key",
     "network_name",

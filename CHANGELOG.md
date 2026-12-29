@@ -14,6 +14,24 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
 
 ## [Unreleased]
 
+### Added
+
+- Self-hosted routes for OP Mainnet, Arbitrum One, Polygon PoS, Avalanche C-Chain, BNB Smart
+  Chain, Unichain, World Chain, Ink, Celo, Sonic and Monad. See the [network list](docs/self-hosting.md#adding-another-evm-network)
+  for testnets, confirmation requirements and timing. Phala's live routes are Ethereum and Base.
+- Per-network finality estimates, recovery capacity and confirmation schedules. Nitro system
+  transactions and Polygon state sync cannot supply user nonces. Only OP-derived networks accept
+  deposit receipts with a deposit nonce.
+
+### JS SDK
+
+- Add wallet network setup, names, testnet flags and explorer links for operator networks. React
+  uses the shared registry and monograms. Server helpers export `isTestnet` and `networkName`.
+
+### Python SDK
+
+- Add matching network names, explorer links and `is_testnet`.
+
 ## [0.17.1] - 2026-12-28
 
 ### Fixed

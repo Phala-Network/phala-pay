@@ -277,6 +277,18 @@ The files it refuses include:
 - duplicate chain or endpoint ids, an invalid sealed key name, or unknown fields;
 - a misplaced `{key}`.
 
+## Operator networks
+
+Pick a [supported chain ID](self-hosting.md#adding-another-evm-network) and configure one route
+per asset. Verify the issuer and contract independently. Both RPC endpoints must return the
+configured atomic precision from `decimals()` at startup. A mismatch fails preflight, including
+6 versus 18 on Binance-Peg assets. Price feeds must be supported on the configured observation
+chain. A token symbol alone selects neither the contract nor its backing.
+
+On the finalized-only networks in the table, omit `chain.sanctions_oracle` unless preparing a
+rollback. An explicit value still requires a nonzero contract address. The default stuck-deposit
+alert for detected payments is the larger of 1,800 seconds and twice the estimated finality delay.
+
 ## Flags
 
 `topup run`:
