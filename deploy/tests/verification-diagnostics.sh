@@ -148,6 +148,22 @@ jq -e '.passed' "$tmp/live.json" >/dev/null
     exit 1
 }
 grep -Fq 'FAIL: verify-deployment.sh failed on chain 11155111' "$tmp/preflight-fail.err"
+# A matching read endpoint cannot conceal the verify endpoint's different precision.
+(
+    failures=0
+    declare -A provider_url=([read]=first [verify]=second)
+    rpc() {
+        [[ $2 == call && $3 == token && $4 == 'decimals()(uint8)' ]] || return 1
+        case $1 in
+            first) echo 6 ;;
+            second) echo 18 ;;
+        esac
+    }
+    check_asset_decimals payments token 6 read verify
+    [[ $failures == 1 ]]
+) 2>"$tmp/decimals.err"
+grep -Fq 'asset decimals() is 18 on provider verify, the route says 6' "$tmp/decimals.err"
+echo 'second endpoint decimals mismatch rejected'
 if grep -Eq 'secret|https://|transport failure' "$tmp"/*.err "$tmp"/*.out "$tmp"/*.json; then
     echo 'verification or preflight leaked provider credentials' >&2
     exit 1
