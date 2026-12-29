@@ -23,6 +23,17 @@ check_rpc_endpoints() {
     fi
 }
 
+# Check the exact asset independently on every healthy route endpoint.
+check_asset_decimals() {
+    local route=$1 token=$2 expected=$3 id reported
+    shift 3
+    for id in "$@"; do
+        reported=$(rpc "${provider_url[$id]:?missing route provider URL}" call "$token" 'decimals()(uint8)')
+        [[ "$reported" == "$expected" ]] ||
+            fail "route $route: asset decimals() is $reported on provider $id, the route says $expected"
+    done
+}
+
 # The verifier reserves stdout for JSON and emits safe, fixed diagnostic labels on stderr.
 # Keep stderr live so a slow provider/stage is visible while preflight is still running.
 check_contract_deployment() {

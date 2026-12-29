@@ -295,8 +295,7 @@ fn confirmations(
         .ok_or("must be a depth of 1 to 999999, safe, or finalized")?;
     if required.validate_for_chain(chain_id).is_err() {
         return Err(
-            "the chain accepts a depth or finalized (Ethereum), or a depth, safe, or finalized \
-             (OP-stack)"
+            "use finalized, a depth on Ethereum, Base or OP Mainnet, or safe on Base or OP Mainnet"
                 .to_owned(),
         );
     }

@@ -12,6 +12,7 @@ from phala_pay import (
     Deposit,
     Quote,
     address_url,
+    is_testnet,
     stripe_receipt_credit_note,
     stripe_receipt_invoice,
     stripe_receipt_invoice_item,
@@ -37,6 +38,7 @@ def test_explorer_parity() -> None:
         chain_id = network["chain_id"]
         assert transaction_url(chain_id, tx_hash) == f"{network['explorer']}/tx/{tx_hash}"
         assert address_url(chain_id, address) == f"{network['explorer']}/address/{address}"
+        assert is_testnet(chain_id) == network["testnet"]
         assert network_name(chain_id) == network["name"]
     assert transaction_url(999, tx_hash) is None
     assert address_url(999, address) is None

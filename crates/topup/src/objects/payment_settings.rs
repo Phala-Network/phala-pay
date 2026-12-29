@@ -52,7 +52,7 @@ pub struct PaymentSettingsChain {
     pub chain_id: u64,
     /// The confirmation you require on the chain: a depth (`"12"`: the block and eleven more),
     /// `"safe"`, or `"finalized"`, never weaker than the chain's floor and of the chain's kind (a
-    /// depth or `finalized` on Ethereum; a depth, `safe`, or `finalized` on an OP-stack chain).
+    /// depth or `finalized` on Ethereum, also `safe` on Base and OP, only `finalized` elsewhere).
     /// `null` for the floor.
     #[serde(default)]
     #[schema(required = false)]

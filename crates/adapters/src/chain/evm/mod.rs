@@ -159,6 +159,15 @@ pub struct FactoryLog {
     pub event: FactoryEvent,
 }
 
+/// Factory events can be emitted by system calls that have no user nonce.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum FactoryOrigin {
+    /// Attributable sender and nonce.
+    Attributed(Address, u64),
+    /// Compare the system sender and transaction type across endpoints.
+    System(Address, u8),
+}
+
 /// Independently decoded receipt, transaction and header for factory evidence.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FactoryReceipt {
@@ -170,8 +179,8 @@ pub struct FactoryReceipt {
     pub block_hash: B256,
     /// Inclusion timestamp from this endpoint's header.
     pub block_time: DateTime<Utc>,
-    /// Transaction sender and nonce from this endpoint.
-    pub origin: (Address, u64),
+    /// Transaction origin from this endpoint.
+    pub origin: FactoryOrigin,
     /// Factory events from this receipt in receipt order.
     pub logs: Vec<FactoryLog>,
 }
@@ -631,34 +640,8 @@ const DEPOSIT_TX_TYPE: u8 = 0x7e;
 struct ReceiptFacts {
     /// Block-wide log indexes of the receipt's logs, in receipt order.
     log_indexes: Vec<u64>,
-    /// The transaction's sender and nonce when the receipt alone reports them: an OP-stack
-    /// deposit's ([`deposit_origin`]).
-    deposit_origin: Option<(Address, u64)>,
-}
-
-/// The sender and nonce of an OP-stack deposit transaction, from its receipt; `None` for any
-/// other transaction type.
-///
-/// A deposit (type `0x7e`, specs.optimism.io, "Deposits") is derived from an L1 event and carries
-/// no signature and no nonce. Its `from` is the L1 caller of `OptimismPortal.depositTransaction`,
-/// aliased by adding `0x1111000000000000000000000000000000001111` when that caller is a contract,
-/// as for every L1-to-L2 message and bridge mint; the node reports it as the receipt's `from`.
-/// "Despite the lack of signature validation, we still increment the nonce of the from account",
-/// and the receipt's `depositNonce` is "the nonce value of the from sender as registered before
-/// the EVM processing", present on every deposit receipt since Canyon. So `(from, depositNonce)`
-/// is the nonce the deposit consumed, as for a signed transaction. A deposit receipt without
-/// `depositNonce` is refused rather than given a nonce. Only an independently verified,
-/// service-known finalized replacement proves reversal; an account nonce change does not.
-fn deposit_origin(receipt: &AnyTransactionReceipt) -> Result<Option<(Address, u64)>, ChainError> {
-    if receipt.inner.inner.r#type != DEPOSIT_TX_TYPE {
-        return Ok(None);
-    }
-    let nonce = receipt
-        .other
-        .get_deserialized::<alloy::primitives::U64>("depositNonce")
-        .ok_or(ChainError::MissingField("receipt.depositNonce"))?
-        .map_err(|error| ChainError::InvalidResponse(format!("receipt.depositNonce: {error}")))?;
-    Ok(Some((receipt.from(), nonce.to())))
+    /// Origin for transactions outside the signed Ethereum envelope.
+    special_origin: Option<(Address, u64)>,
 }
 
 impl fmt::Debug for FinalizedReader {
@@ -679,9 +662,28 @@ enum Recipients<'a> {
     Local(&'a BTreeSet<Address>),
 }
 
-/// A decoded `Transfer` log before its receipt position and transaction origin are known.
+/// Receipt facts compared by both endpoints before a system transfer enters custody.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SystemEvidence {
+    /// Network-specific transaction type. Its sender is not a user nonce owner.
+    pub tx_type: u8,
+    sender: Address,
+    position: usize,
+    block_time: DateTime<Utc>,
+}
+
+enum Completion {
+    Payment(TransferLog),
+    System(RawTransfer),
+}
+
+/// A decoded transfer without a usable transaction origin.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
 pub struct RawTransfer {
+    /// Extra evidence for otherwise eligible system transfers. The immutable accounting
+    /// digest covers only log fields, so future replays need no receipt or route history.
+    #[serde(skip)]
+    pub system: Option<SystemEvidence>,
     /// Transaction containing the event (no receipt lookup).
     pub tx_hash: B256,
     /// Block-wide log index, meaningful only with the block hash.
@@ -703,6 +705,7 @@ pub struct RawTransfer {
 impl From<&TransferLog> for RawTransfer {
     fn from(log: &TransferLog) -> Self {
         Self {
+            system: None,
             tx_hash: log.tx_hash,
             log_index: log.log_index,
             block_number: log.block_number,
@@ -765,6 +768,27 @@ impl RawTransfer {
             amount: self.amount,
         }
     }
+}
+
+/// The sender and nonce of an OP-stack deposit transaction, from its receipt.
+///
+/// A deposit (type `0x7e`, specs.optimism.io, "Deposits") is derived from an L1 event and carries
+/// no signature and no nonce. Its `from` is the L1 caller of `OptimismPortal.depositTransaction`,
+/// aliased by adding `0x1111000000000000000000000000000000001111` when that caller is a contract,
+/// as for every L1-to-L2 message and bridge mint; the node reports it as the receipt's `from`.
+/// "Despite the lack of signature validation, we still increment the nonce of the from account",
+/// and the receipt's `depositNonce` is "the nonce value of the from sender as registered before
+/// the EVM processing", present on every deposit receipt since Canyon. So `(from, depositNonce)`
+/// is the nonce the deposit consumed, as for a signed transaction. A deposit receipt without
+/// `depositNonce` is refused rather than given a nonce. Only an independently verified,
+/// service-known finalized replacement proves reversal; an account nonce change does not.
+fn deposit_origin(receipt: &AnyTransactionReceipt) -> Result<(Address, u64), ChainError> {
+    let nonce = receipt
+        .other
+        .get_deserialized::<alloy::primitives::U64>("depositNonce")
+        .ok_or(ChainError::MissingField("receipt.depositNonce"))?
+        .map_err(|error| ChainError::InvalidResponse(format!("receipt.depositNonce: {error}")))?;
+    Ok((receipt.from(), nonce.to()))
 }
 
 impl FinalizedReader {
@@ -833,11 +857,74 @@ impl FinalizedReader {
             .await
     }
 
+    fn is_system(&self, receipt: &AnyTransactionReceipt) -> bool {
+        self.client.is_system_type(receipt.inner.inner.r#type)
+    }
+
+    /// Nitro system messages and Bor state sync have no attributable replacement nonce.
+    /// Even an RPC response with a numeric nonce cannot establish one for these types.
+    async fn special_origin(
+        &self,
+        receipt: &AnyTransactionReceipt,
+    ) -> Result<Option<(Address, u64)>, ChainError> {
+        let chain = self.client.chain_id();
+        if self.is_system(receipt) {
+            return Err(ChainError::InvalidResponse(
+                "system transaction has no user nonce".into(),
+            ));
+        }
+        match (chain, receipt.inner.inner.r#type) {
+            (_, DEPOSIT_TX_TYPE) => deposit_origin(receipt).map(Some),
+            (Some(id @ (42_220 | 11_142_220)), 0x7b) => {
+                // CIP-64 is a signed fee-currency transaction outside Ethereum's envelope.
+                // Require the actual nonce: Alloy's catch-all transaction defaults missing fields.
+                use alloy::primitives::{U64, U256};
+                #[derive(Debug, serde::Deserialize)]
+                #[serde(rename_all = "camelCase")]
+                struct FeeTransaction {
+                    hash: B256,
+                    chain_id: U64,
+                    r#type: U64,
+                    from: Address,
+                    nonce: U64,
+                    fee_currency: Address,
+                    r: U256,
+                    s: U256,
+                    v: U64,
+                }
+                let tx: Option<FeeTransaction> = self
+                    .client
+                    .bounded(
+                        "transaction fetch",
+                        self.client.provider.raw_request(
+                            "eth_getTransactionByHash".into(),
+                            (receipt.transaction_hash,),
+                        ),
+                    )
+                    .await?;
+                let tx = tx.ok_or(ChainError::Reorganized("transaction fetch"))?;
+                if tx.hash != receipt.transaction_hash
+                    || tx.chain_id != U64::from(id)
+                    || tx.from != receipt.from()
+                    || tx.r#type != U64::from(0x7b)
+                    || tx.fee_currency.is_zero()
+                    || tx.r.is_zero()
+                    || tx.s.is_zero()
+                    || tx.v > U64::from(1)
+                {
+                    return Err(ChainError::Reorganized("receipt transaction identity"));
+                }
+                Ok(Some((tx.from, tx.nonce.to())))
+            }
+            _ => Ok(None),
+        }
+    }
+
     /// The sender and nonce of a signed transaction, read from the transaction; a deposit's come
     /// from its receipt ([`deposit_origin`]). A transaction the provider no longer knows was
     /// reorganized away between the reads.
     async fn origin(&self, tx_hash: B256) -> Result<(Address, u64), ChainError> {
-        use alloy::consensus::Transaction as _;
+        use alloy::consensus::{Transaction as _, Typed2718 as _};
         use alloy::network::TransactionResponse as _;
 
         let cached = self
@@ -859,6 +946,7 @@ impl FinalizedReader {
             .await?
             .ok_or(ChainError::Reorganized("transaction fetch"))?;
         if transaction.tx_hash() != tx_hash
+            || self.client.is_system_type(transaction.ty())
             || self
                 .client
                 .labels
@@ -877,14 +965,16 @@ impl FinalizedReader {
         Ok(origin)
     }
 
-    /// The position of the log with block-wide index `log_index` in its transaction's receipt,
-    /// which must be in `block_hash`, and the transaction's origin when the receipt reports it.
-    async fn receipt_position(
-        &self,
-        tx_hash: B256,
-        block_hash: B256,
-        log_index: u64,
-    ) -> Result<(u64, Option<(Address, u64)>), ChainError> {
+    /// Require the exact receipt log and canonical header before separating custody-only
+    /// transfers. Never cache this classification as an attributable transaction origin.
+    async fn complete(&self, mut decoded: RawTransfer) -> Result<Completion, ChainError> {
+        let RawTransfer {
+            tx_hash,
+            block_hash,
+            log_index,
+            ..
+        } = decoded;
+        let block_time = self.block_time(block_hash).await?;
         let cached = self
             .client
             .facts
@@ -899,8 +989,35 @@ impl FinalizedReader {
                     .receipt(tx_hash)
                     .await?
                     .ok_or(ChainError::Reorganized("receipt fetch"))?;
-                if receipt.block_hash != Some(block_hash) {
+                if receipt.transaction_hash != tx_hash || receipt.block_hash != Some(block_hash) {
                     return Err(ChainError::Reorganized("receipt fetch"));
+                }
+                if self.is_system(&receipt) {
+                    let mut matching = receipt
+                        .logs()
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, log)| log.log_index == Some(log_index));
+                    let (position, log) = matching
+                        .next()
+                        .ok_or(ChainError::MissingField("receipt log"))?;
+                    if matching.next().is_some()
+                        || !receipt.status()
+                        || log.removed
+                        || receipt.block_number != Some(decoded.block_number)
+                        || !is_transfer(log)
+                        || decode_transfer_log(log)?.as_ref() != Some(&decoded)
+                        || self.header(decoded.block_number).await? != (block_hash, block_time)
+                    {
+                        return Err(ChainError::Reorganized("system transfer receipt"));
+                    }
+                    decoded.system = Some(SystemEvidence {
+                        tx_type: receipt.inner.inner.r#type,
+                        sender: receipt.from(),
+                        position,
+                        block_time,
+                    });
+                    return Ok(Completion::System(decoded));
                 }
                 let log_indexes = receipt
                     .logs()
@@ -912,7 +1029,7 @@ impl FinalizedReader {
                     .collect::<Result<Vec<_>, _>>()?;
                 let facts = ReceiptFacts {
                     log_indexes,
-                    deposit_origin: deposit_origin(&receipt)?,
+                    special_origin: self.special_origin(&receipt).await?,
                 };
                 self.client
                     .facts
@@ -930,19 +1047,13 @@ impl FinalizedReader {
             .ok_or(ChainError::MissingField("receipt log"))?;
         let position = u64::try_from(position)
             .map_err(|_| ChainError::MissingField("receipt log position"))?;
-        Ok((position, facts.deposit_origin))
-    }
-
-    async fn complete(&self, decoded: RawTransfer) -> Result<TransferLog, ChainError> {
-        let block_time = self.block_time(decoded.block_hash).await?;
-        let (position, deposit_origin) = self
-            .receipt_position(decoded.tx_hash, decoded.block_hash, decoded.log_index)
-            .await?;
-        let origin = match deposit_origin {
+        let origin = match facts.special_origin {
             Some(origin) => origin,
             None => self.origin(decoded.tx_hash).await?,
         };
-        Ok(decoded.complete(position, block_time, origin))
+        Ok(Completion::Payment(
+            decoded.complete(position, block_time, origin),
+        ))
     }
 
     async fn transfer_logs_request(
@@ -1000,8 +1111,10 @@ impl FinalizedReader {
             {
                 continue;
             }
-            if !proven.contains(&(decoded.tx_hash, decoded.block_hash, decoded.log_index)) {
-                transfers.push(self.complete(decoded).await?);
+            if !proven.contains(&(decoded.tx_hash, decoded.block_hash, decoded.log_index))
+                && let Completion::Payment(log) = self.complete(decoded).await?
+            {
+                transfers.push(log);
             }
         }
         Ok(transfers)
@@ -1089,7 +1202,11 @@ impl FinalizedReader {
                             ignored.push(raw);
                         }
                     } else {
-                        accepted.push(self.complete(raw).await?);
+                        match self.complete(raw).await? {
+                            Completion::Payment(payment) => accepted.push(payment),
+                            Completion::System(log) if !discovery => ignored.push(log),
+                            Completion::System(_) => {}
+                        }
                     }
                 }
             }
@@ -1174,6 +1291,7 @@ fn decode_transfer_log(log: &Log) -> Result<Option<RawTransfer>, ChainError> {
         }
     };
     Ok(Some(RawTransfer {
+        system: None,
         tx_hash: decoded
             .transaction_hash
             .ok_or(ChainError::MissingField("log.transaction_hash"))?,
@@ -1251,9 +1369,14 @@ impl ChainReader for FinalizedReader {
             return Err(ChainError::Reorganized("factory header"));
         }
         // Read the transaction independently even for factory events with no token transfer.
-        let origin = match deposit_origin(&receipt)? {
-            Some(origin) => origin,
-            None => self.origin(tx).await?,
+        let origin = if self.is_system(&receipt) {
+            FactoryOrigin::System(receipt.from(), receipt.inner.inner.r#type)
+        } else {
+            let (sender, nonce) = match self.special_origin(&receipt).await? {
+                Some(origin) => origin,
+                None => self.origin(tx).await?,
+            };
+            FactoryOrigin::Attributed(sender, nonce)
         };
         let mut logs = Vec::new();
         if receipt.status() {
@@ -1535,7 +1658,7 @@ impl FinalizedReader {
                 }
             }
         }
-        if candidates.is_empty() {
+        if candidates.is_empty() || self.is_system(receipt) {
             return Ok(None);
         }
         let (time, origin) = self.receipt_details(tx_hash, receipt).await?;
@@ -1577,7 +1700,7 @@ impl FinalizedReader {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .insert(block_hash, block_time);
-        let origin = match deposit_origin(receipt)? {
+        let origin = match self.special_origin(receipt).await? {
             Some(origin) => origin,
             None => {
                 let origin = self.origin(tx_hash).await?;

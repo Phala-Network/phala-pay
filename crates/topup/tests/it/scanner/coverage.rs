@@ -1,6 +1,7 @@
 //! What one round of coverage reads, records and commits.
 
 use super::*;
+use topup_adapters::chain::evm::FactoryOrigin;
 
 /// F10 may put a new address's empty prefix ahead of global coverage. Its first post-issuance
 /// transfer belongs to the next forward range, rather than an extra hourly backfill round.
@@ -698,7 +699,7 @@ async fn marked_deposits_are_skipped_but_existing_factory_records_are_always_rev
             block_number: 100,
             block_hash: hash(100),
             block_time: time(100),
-            origin: (Address::repeat_byte(4), 9),
+            origin: FactoryOrigin::Attributed(Address::repeat_byte(4), 9),
             logs: vec![event],
         };
         read.factory = Some(receipt.clone());
@@ -713,7 +714,8 @@ async fn marked_deposits_are_skipped_but_existing_factory_records_are_always_rev
         read.receipt = None;
         verify.receipt = None;
         let before = read.receipt_reads();
-        verify.factory.as_mut().unwrap().origin.1 += 1;
+        verify.factory.as_mut().unwrap().origin =
+            FactoryOrigin::Attributed(Address::repeat_byte(4), 10);
         ensure!(cover(pool, &read, &verify).await.is_err());
         ensure!(marker(d, address.id).await?.is_none());
         ensure!(read.factory_reads() == 1 && verify.factory_reads() == 1);
@@ -781,7 +783,7 @@ async fn identical_dual_factory_logs_skip_receipts_and_disagreement_falls_back()
             block_number: 100,
             block_hash: hash(100),
             block_time: time(100),
-            origin: (Address::repeat_byte(4), 9),
+            origin: FactoryOrigin::Attributed(Address::repeat_byte(4), 9),
             logs: vec![event],
         };
         read.factory = Some(receipt.clone());

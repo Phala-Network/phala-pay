@@ -406,7 +406,7 @@ mod tests {
                 .expect("route fixture");
         route.route = "route".to_owned();
         route.version = 1;
-        route.screening.sanctions_oracle = Address::repeat_byte(9);
+        route.screening.sanctions_oracle = Some(Address::repeat_byte(9));
         ScreenRoute::new(
             route,
             Arc::new(FixedSanctions(topup_core::screening::SanctionsResult::new(

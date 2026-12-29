@@ -4,6 +4,13 @@ Phala Pay for Python (3.12+), in the shape of Stripe's SDK: create a
 quote, hand its `client_secret` to the browser checkout (`@phala/pay`), and fulfil from
 the signed `deposit.credited` webhook.
 
+## Networks
+
+Phala's live networks are Ethereum and Base. Self-hosted routes can also use OP Mainnet,
+Arbitrum One, Polygon PoS, Avalanche C-Chain, BNB Smart Chain, Unichain, World Chain, Ink,
+Celo, Sonic and Monad. See the [network list](../../docs/self-hosting.md#adding-another-evm-network)
+for testnets and confirmation timing. Use `network_name` and `is_testnet` alongside `transaction_url` and `address_url` for receipts.
+
 ## Install
 
 ```sh

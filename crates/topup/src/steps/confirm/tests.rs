@@ -138,6 +138,7 @@ impl ContextLookup for MockContext {
         _now: DateTime<Utc>,
     ) -> Result<Option<crate::db::confirmation::ReadClaim>, sqlx::Error> {
         Ok(Some(crate::db::confirmation::ReadClaim {
+            chain_id: deposit.chain_id,
             version: deposit.updated_at,
             head_checks: 1,
             deadline: None,

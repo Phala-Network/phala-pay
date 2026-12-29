@@ -67,6 +67,13 @@ callback do not notify or restart polling. This callback is for your UI; fulfil 
 
 See the [component guide](../js/README.md#a-customers-deposit-address) for the other props.
 
+## Networks
+
+Phala's live networks are Ethereum and Base. Self-hosted routes can also use OP Mainnet,
+Arbitrum One, Polygon PoS, Avalanche C-Chain, BNB Smart Chain, Unichain, World Chain, Ink,
+Celo, Sonic and Monad. See the [network list](../../docs/self-hosting.md#adding-another-evm-network)
+for testnets and confirmation timing. The picker uses the browser SDK’s names and shows a letter monogram for the additional networks.
+
 ## Chain and token icons
 
 `PaymentElement`, `Checkout`, `DepositAddress`, and `PaymentOptionPicker` include compact inline icons for Ethereum, Base, USDC, USDT,

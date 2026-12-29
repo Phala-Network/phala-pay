@@ -51,11 +51,21 @@ pub const DEPTH_OFFSETS: [i64; 6] = [0, 4, 12, 28, 60, 124];
 
 /// Fixed normal probe positions; the first position always runs immediately.
 #[must_use]
-pub fn offsets(policy: Confirmations) -> Vec<i64> {
+fn offsets(policy: Confirmations, chain_id: u64) -> Vec<i64> {
     match policy {
         Confirmations::Depth(_) => DEPTH_OFFSETS.to_vec(),
         Confirmations::Safe => vec![0, 384, 768],
-        Confirmations::Finalized => (0..7).map(|i| i * 384).collect(),
+        Confirmations::Finalized => {
+            // Keep the seven-read bound. Fast-finality chains should not wait an Ethereum
+            // epoch after a miss. Allow slower rollups one extra interval beyond typical lag.
+            let lag = topup_core::route::typical_finality_seconds(chain_id);
+            if lag <= 32 {
+                return vec![0, 1, 2, 4, 8, 16, 32];
+            }
+            let interval =
+                i64::try_from(lag.div_ceil(5).max(384)).expect("bounded finality estimate");
+            (0..7).map(|i| i * interval).collect()
+        }
     }
 }
 
@@ -71,6 +81,8 @@ pub enum Reader {
 /// Read ownership and budget reserved before network calls.
 #[derive(Clone, Copy, Debug)]
 pub struct ReadClaim {
+    /// Selects the same probe schedule when this claim finishes.
+    pub chain_id: u64,
     /// Current record version; read-result writes must compare it and the lease token.
     pub version: DateTime<Utc>,
     /// Position already consumed from the normal schedule (one based).
@@ -95,7 +107,7 @@ pub async fn claim_read(
 ) -> Result<Option<ReadClaim>, sqlx::Error> {
     let mut tx = pool.begin().await?;
     let row = sqlx::query(
-        "SELECT state,deposit_finality_pending(deposits) AS watcher_eligible,updated_at,confirm_head_checks,confirm_receipt_checks, \
+        "SELECT chain_id,state,deposit_finality_pending(deposits) AS watcher_eligible,updated_at,confirm_head_checks,confirm_receipt_checks, \
          confirm_deadline_at,first_slow_at,first_unresolved_at FROM deposits \
          WHERE id=$1 AND (lease_until IS NULL OR lease_until <= $3 OR lease_token=$2) \
          AND (finality_check_at IS NULL OR finality_check_at <= $3) FOR UPDATE SKIP LOCKED",
@@ -109,6 +121,8 @@ pub async fn claim_read(
         tx.rollback().await?;
         return Ok(None);
     };
+    let chain_id = u64::try_from(row.try_get::<i64, _>("chain_id")?)
+        .map_err(|err| sqlx::Error::Decode(Box::new(err)))?;
     let state: String = row.try_get("state")?;
     let watcher_eligible: bool = row.try_get("watcher_eligible")?;
     let mut heads: i32 = row.try_get("confirm_head_checks")?;
@@ -125,7 +139,7 @@ pub async fn claim_read(
                 probe = true;
                 None
             } else {
-                let times = offsets(policy);
+                let times = offsets(policy, chain_id);
                 let limit = i32::try_from(times.len()).expect("bounded normal schedule");
                 if heads >= limit || (heads > 0 && deadline.is_none()) {
                     // The previous admitted read never committed a valid height-only result.
@@ -180,6 +194,7 @@ pub async fn claim_read(
     .bind(matches!(reader, Reader::Watcher)).execute(&mut *tx).await?;
     tx.commit().await?;
     Ok(Some(ReadClaim {
+        chain_id,
         version,
         head_checks: heads,
         deadline,
@@ -238,7 +253,7 @@ pub async fn finish_probe(
         ready,
         at,
     } = probe;
-    let times = offsets(policy);
+    let times = offsets(policy, claim.chain_id);
     let last = times[times.len() - 1];
     let end = claim.deadline.unwrap_or(anchor + Duration::seconds(last));
     let position = usize::try_from(claim.head_checks).expect("reserved nonnegative counter");
@@ -281,4 +296,28 @@ pub async fn release_read(pool: &PgPool, id: Uuid, token: Uuid) -> Result<(), sq
     .execute(pool)
     .await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod schedule_tests {
+    use super::*;
+
+    #[test]
+    fn finalized_probes_keep_the_read_budget_and_cover_expected_lag() {
+        for id in [1, 11_155_111, 8_453, 84_532, 999] {
+            assert_eq!(
+                offsets(Confirmations::Finalized, id),
+                [0, 384, 768, 1152, 1536, 1920, 2304]
+            );
+        }
+        for id in [56, 143, 42_161, 763_373] {
+            let times = offsets(Confirmations::Finalized, id);
+            assert_eq!(times.len(), 7);
+            assert_eq!(times[0], 0);
+            assert!(times.windows(2).all(|pair| pair[0] < pair[1]));
+            let lag = topup_core::route::typical_finality_seconds(id);
+            assert!(u64::try_from(times[6]).unwrap() > lag);
+            assert!(u64::try_from(times[1]).unwrap() <= lag);
+        }
+    }
 }

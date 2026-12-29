@@ -33,7 +33,7 @@ export interface ClientDepositAddressNetwork {
   /**
    * Typical seconds from payment to credit at the confirmation this chain's payments are credited
    * at: about 30 on Ethereum (two blocks), 7 on an OP-stack chain (three blocks), 300 under a
-   * `safe` policy, 900 at finality.
+   * `safe` policy, a network-specific delay at finality.
    */
   typical_credit_seconds: number;
 }

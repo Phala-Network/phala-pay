@@ -188,6 +188,7 @@ fn runbook(alert: &str, tags: &BTreeMap<String, String>) -> &'static str {
         "TopupContractCodeMismatch"
         | "TopupFinalizedCheckpointConflict"
         | "TopupUnverifiedEvidenceMismatch" => "chain-frozen.md",
+        "TopupSystemTransfer" => "rpc-health.md#system-transfers",
         "TopupIgnoredTransferVolume" => "rpc-health.md#ignored-transfer-volume",
         "TopupRpcEndpointUnavailable"
         | "TopupRpcAddressBackfillLag"

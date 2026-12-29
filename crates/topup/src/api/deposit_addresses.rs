@@ -720,7 +720,8 @@ async fn recent_payments(
                 amount_atomic: transfer.amount_atomic.value().to_string(),
                 confirmations: Some(transfer.confirmations()),
                 estimated_final_at: Some(
-                    crate::objects::estimated_final_at(transfer.block_time).timestamp(),
+                    crate::objects::estimated_final_at(transfer.chain_id, transfer.block_time)
+                        .timestamp(),
                 ),
                 matches_quote: None,
                 deposit: ids::format(ids::DEPOSIT, transfer.deposit_id),

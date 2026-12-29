@@ -312,7 +312,7 @@ fn screen_route(name: &str, oracle: Address) -> RouteFile {
     route.version = 1;
     route.chain.chain_id = 31_337;
     route.asset.contract = Address::repeat_byte(0x55);
-    route.screening.sanctions_oracle = oracle;
+    route.screening.sanctions_oracle = Some(oracle);
     route.merchant.min_deposit_atomic = Bounded::at(atomic(10));
     route.merchant.max_deposit_atomic = Bounded::at(atomic(20));
     route.merchant.min_refund_atomic = Bounded::at(atomic(10));

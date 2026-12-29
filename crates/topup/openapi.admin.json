@@ -2824,7 +2824,7 @@
             "type": "string"
           },
           "estimated_final_at": {
-            "description": "Estimated finality time, Unix seconds: block time plus 15 minutes; `seen` only.",
+            "description": "Estimated finality time, Unix seconds: block time plus the network’s typical finality delay; `seen` only.",
             "format": "int64",
             "type": [
               "integer",
@@ -2946,7 +2946,7 @@
             "type": "integer"
           },
           "confirmations": {
-            "description": "The confirmation you require on the chain: a depth (`\"12\"`: the block and eleven more),\n`\"safe\"`, or `\"finalized\"`, never weaker than the chain's floor and of the chain's kind (a\ndepth or `finalized` on Ethereum; a depth, `safe`, or `finalized` on an OP-stack chain).\n`null` for the floor.",
+            "description": "The confirmation you require on the chain: a depth (`\"12\"`: the block and eleven more),\n`\"safe\"`, or `\"finalized\"`, never weaker than the chain's floor and of the chain's kind (a\ndepth or `finalized` on Ethereum, also `safe` on Base and OP, only `finalized` elsewhere).\n`null` for the floor.",
             "type": [
               "string",
               "null"

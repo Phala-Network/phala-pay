@@ -36,7 +36,7 @@ use super::repository;
 
 type ApiResult<T> = Result<T, ApiError>;
 
-use topup_core::route::TYPICAL_FINALIZED_SECONDS;
+use topup_core::route::typical_finality_seconds;
 
 #[utoipa::path(
     get,
@@ -103,7 +103,7 @@ fn config_asset(route: &RouteFile, terms: &Terms) -> ConfigAsset {
         quote_amount_decimals: terms.quote_amount_decimals,
         confirmations: confirmations.policy_value(),
         typical_credit_seconds: confirmations.typical_credit_seconds(route.chain.chain_id),
-        typical_finality_seconds: TYPICAL_FINALIZED_SECONDS,
+        typical_finality_seconds: typical_finality_seconds(route.chain.chain_id),
     }
 }
 
