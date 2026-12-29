@@ -38,7 +38,7 @@ coming:
 
 ```sh
 curl -fsSL https://pay.phala.com/deploy.sh | bash              # the latest release
-curl -fsSL https://pay.phala.com/deploy/v0.15.0.sh | bash       # a given release
+curl -fsSL https://pay.phala.com/deploy/v0.17.1.sh | bash       # a given release
 ```
 
 pay.phala.com redirects to the release's `deploy.sh` asset on GitHub, which deploys that release.
@@ -53,7 +53,7 @@ run it with `--strict`, which refuses to go on unless the GitHub CLI verifies th
 provenance (as `PHALA_PAY_REQUIRE_ATTESTATION=1` does):
 
 ```sh
-version=v0.15.0 repo=Phala-Network/phala-pay
+version=v0.17.1 repo=Phala-Network/phala-pay
 gh release download "$version" -R "$repo" -p deploy.sh
 gh attestation verify deploy.sh -R "$repo" --deny-self-hosted-runners \
   --source-digest "$(gh api "repos/$repo/commits/$version" --jq .sha)" \
@@ -155,6 +155,7 @@ comes from a release.
    key id go into the environment directory's `topup.yaml` (step 4):
 
    ```sh
+   mkdir -p ~/phala-pay
    uvx --from "phala-pay==${version#v}" phala-pay keygen --keyid admin/production-v1 --seed-out ~/phala-pay/admin.seed
    ```
 
@@ -180,8 +181,8 @@ comes from a release.
    The kit renders it and the release's image checks it, so you can check it before committing:
 
    ```sh
-   kit/deploy/render.sh --images images.json --gateway-domain gateway.example.net production/topup >/dev/null
-   docker run --rm -i "$(jq -r '."phala-pay"' images.json)" topup config check /dev/stdin <production/topup/topup.yaml
+   kit/deploy/render.sh --images release/images.json --gateway-domain gateway.example.net production/topup >/dev/null
+   docker run --rm -i "$(jq -r '."phala-pay"' release/images.json)" topup config check /dev/stdin <production/topup/topup.yaml
    ```
 
 5. **The deploy workflow**, `.github/workflows/deploy.yml` in your repository. It calls the
@@ -226,9 +227,9 @@ comes from a release.
      actions: read
    jobs:
      deploy:
-       uses: Phala-Network/phala-pay/.github/workflows/deploy.yml@<the release's commit SHA> # v0.15.0
+       uses: Phala-Network/phala-pay/.github/workflows/deploy.yml@<the release's commit SHA> # v0.17.1
        with:
-         version: v0.15.0
+         version: v0.17.1
          environment: ${{ inputs.environment }}
          mode: ${{ inputs.mode }}
          environment_dir: ${{ inputs.environment }}/topup
@@ -274,12 +275,10 @@ Deploy `upgrade`, never a runtime setting.
   [price sources](configuration.md#price-sources). The kit's example environment ships only
   Chainlink-priced USDC/USDT test routes, valid under `environment: production`.
   `topup config check FILE` in the release's image checks the file (section 2), and
-  `config show FILE` prints it resolved.
+  `topup config show FILE` prints it resolved.
 - **What Deploy refuses:** a live route on a test network, a test route on a mainnet, any live
   route in `staging`, and a chain that [check-route-modes.sh](../deploy/check-route-modes.sh) does
-  not list. A chain is added there, and to [networks.json](../deploy/contracts/networks.json) for
-  the contract scripts, by a pull request to Phala Pay and ships in its next release. `chain.sanctions_oracle` remains parsed for N-1 rollback but is deprecated; N screens against
-  verified OFAC SDN snapshots across all EVM chains.
+  not list. `chain.sanctions_oracle` remains parsed for rollback. Screening uses verified OFAC SDN snapshots and operator supplements.
 - **Its RPC providers.** Require explicit `rpc` read/verify pairs and
   distinct endpoint hosts. Configure each endpoint URL, `sealed_key` and measured `max_log_blocks`
   in the attested public configuration; keep credentials sealed under their explicit key names. See [RPC configuration](../deploy/README.md#rpc-providers) and
@@ -301,8 +300,8 @@ Deploy `upgrade`, never a runtime setting.
 
 ### Adding another EVM network
 
-Phala runs live routes on Ethereum and Base. Self-hosted operators can also configure the networks
-below. Each listed chain ID passed a local Anvil deployment through the CREATE2 proxy, forwarder
+Phala runs live routes on Ethereum and Base. Sepolia and Base Sepolia serve test routes.
+Self-hosted operators can also configure the networks below. Each listed chain ID passed a local Anvil deployment through the CREATE2 proxy, forwarder
 address comparison, ERC-20 deposit and flush. Public RPC probes checked chain IDs, proxy code and
 finalized headers. These checks used no live payments. Qualify both endpoints and the exact asset
 before accepting funds.
@@ -328,8 +327,10 @@ allowance for variation. Where values differ the testnet comes second. Check you
 `eth_getBlockByNumber` at latest, latest minus 120 and finalized. Account for provider lag and
 [OP batch settlement](https://docs.optimism.io/stack/transactions/transaction-finality).
 
-- Use independent HTTPS read and verify hosts with canonical block-hash state reads, receipt logs,
-  the release's Arachnid proxy, factory, implementation and Multicall3 bytecode. Check quota at
+- Require Cancun-compatible execution, the Arachnid CREATE2 proxy, the matching forwarder
+  contracts and canonical Multicall3. Use independent HTTPS read and verify hosts for each payment
+  and price chain, with canonical block-hash state reads and receipt logs. Use unique provider IDs
+  matching `[a-z0-9-]{1,40}`. Set `max_issued_addresses` from 1 to 1,000,000 per chain. Check quota at
   your measured block rate. Configure a supported [price source](configuration.md#price-sources)
   and its own RPC pair where needed. The SDK wallet endpoints are for adding networks.
 - On Arbitrum use [RPC heights](https://docs.arbitrum.io/build-decentralized-apps/arbitrum-vs-ethereum/block-numbers-and-time),
@@ -350,6 +351,9 @@ allowance for variation. Where values differ the testnet comes second. Check you
 To add a further network, submit a change covering the service policy, SDKs,
 [route modes](../deploy/check-route-modes.sh) and [deployment registry](../deploy/contracts/networks.json).
 Use a release containing that change. Unknown IDs retain finalized-only credit and 12-second sizing.
+The browser SDK can add the listed networks. Elsewhere it shows `Chain <id>` with a generic
+monogram and the wallet must already have the network. Outside the table, set
+`chain.sanctions_oracle` where it has no default. Deploy checks for contract code there.
 
 ## Onchain KMS option
 
@@ -422,7 +426,7 @@ diligence is done offline; the service records only its reference, date, and rev
    `ADMIN_KEY_ID` to its `admin_key.id` (`admin/production-v1`):
 
    ```sh
-   (umask 077 && { printf '302e020100300506032b657004220420'; tr -d '\n' < admin.seed; } |
+   (umask 077 && { printf '302e020100300506032b657004220420'; tr -d '\n' < ~/phala-pay/admin.seed; } |
      xxd -r -p | openssl pkey -inform DER -out admin.pem)
    ```
 
@@ -542,7 +546,7 @@ into a directory and stops at the first failure:
    the same constraints.
 
 ```sh
-version=v0.15.0   # the release you adopt
+version=v0.17.1   # the release you adopt
 for tool in verify-release.sh deadline.sh github-read.sh; do
   gh api -H 'Accept: application/vnd.github.raw' \
     "repos/Phala-Network/phala-pay/contents/deploy/$tool?ref=$version" >"$tool"

@@ -295,7 +295,7 @@ fn tags(tags: &[(&str, &str)]) -> Value {
 fn merchant_description() -> String {
     let mut text = String::from(
         "Phala Pay is a non-custodial crypto payments API for merchants: quotes and deposit \
-         addresses, deposits credited at a small confirmation depth and watched to finality, \
+         addresses, deposits credited at the required confirmation and watched to finality, \
          refunds you pay from your treasury, and webhooks signed with a key bound to a TDX \
          attestation. The [integration guide](https://github.com/Phala-Network/phala-pay/blob/main/docs/integration.md) \
          walks through an integration end to end.\n\n\
@@ -306,22 +306,23 @@ fn merchant_description() -> String {
          created with and never manages keys, treasuries, webhook endpoints, webhook keys, or \
          account settings: run production with one. A secret key (`ppay_sk_`) holds every \
          permission; keep it offline, for administration. The key selects the account and the \
-         mode; every object carries `livemode`, and a key never sees the other mode's \
-         objects.\n\n\
+         mode; a key never sees the other mode's objects.\n\n\
          # Request ids\n\n\
          Every response carries `Request-Id: req_…` \
          ([Stripe](https://docs.stripe.com/api/request_ids)). Quote it when you contact support. \
          An event caused by an API request names it in `request.id`, with the \
          `Idempotency-Key` the request sent.\n\n\
          # Idempotent requests\n\n\
-         Every `POST` accepts an `Idempotency-Key` of up to 255 characters \
+         Except for transaction hints and quote checks, each `POST` accepts an `Idempotency-Key` \
+         of up to 255 characters \
          ([Stripe](https://docs.stripe.com/api/idempotent_requests)). For 24 hours a repeat of the \
          same request returns the first response, with `Idempotent-Replayed: true`, whatever it \
          was, including a `500`, so a retry never runs a request twice; a repeat with another \
          request is `400 idempotency_key_reused`, and one while the first still runs is \
          `409 idempotency_key_in_use`. A request that did not execute is not saved and runs again \
-         on a retry: one that failed validation (`parameter_*`), was rate limited (`429`), or met \
-         `503 unavailable`.\n\n\
+         on a retry: one that failed authentication, authorization or validation (`parameter_*`), \
+         was rate limited (`429`), or met a `503`. A replayed key creation or roll omits \
+         the `secret`.\n\n\
          # Pagination\n\n\
          Lists are newest first with Stripe's cursor pagination \
          ([Stripe](https://docs.stripe.com/api/pagination)): `limit` (1 to 100, default 10), and \
@@ -329,21 +330,22 @@ fn merchant_description() -> String {
          whether more follow. Lists with a `created` filter take `created[gt]`, `created[gte]`, \
          `created[lt]`, and `created[lte]` in Unix seconds.\n\n\
          # Events\n\n\
-         Every change is an event, delivered to your webhook endpoints and listed by \
+         Events are delivered to subscribed webhook endpoints and listed by \
          `GET /v1/events` ([Stripe](https://docs.stripe.com/api/events/object)). `data.object` is \
          the object as it was when the event happened, rendered with the change and never \
          changed afterwards; `*.updated` events add `data.previous_attributes`. Deliveries are \
-         retried until delivered and never given up on; a webhook endpoint's \
+         retried while the endpoint is enabled. `410 Gone` disables an unchanged endpoint. \
+         Test deliveries stop after eight attempts. A webhook endpoint's \
          `pending_deliveries`, `oldest_pending_at`, and `last_attempt` show whether it is \
-         keeping up, and `GET /v1/events?delivery_success=false` lists what it has not \
-         received.\n\n\
+         keeping up, and `GET /v1/events?delivery_success=false` lists events with at least \
+         one pending or stopped delivery.\n\n\
          # Errors\n\n\
          Errors are Stripe's error object ([Stripe](https://docs.stripe.com/api/errors)): \
          `{\"error\": {\"type\", \"code\", \"message\", \"param\", \"doc_url\"}}`. `400` means the \
          request cannot succeed as sent or in the objects' current state, `401` authentication, \
          `403` permission, `404` a missing object, `409` only an `Idempotency-Key` still in use, \
-         `429` too many requests (with `Retry-After` in seconds), and `5xx` the service. Branch \
-         on `code`; `message` may change.\n",
+         `422` a capacity or attachment limit, `429` too many requests (with `Retry-After` in \
+         seconds), and `5xx` the service. Branch on `code`; `message` may change.\n",
     );
     for (code, status, description) in ERROR_CODES {
         text.push_str(&format!("\n## {code}\n\n`{status}`. {description}\n"));

@@ -24,7 +24,7 @@ environments before reading credentials; keep this package out of browser bundle
 
 ```ts
 import { PhalaPay, ApiError, SignatureVerificationError } from "@phala/pay-server";
-import type { CheckoutParams } from "@phala/pay";
+import type { CheckoutParams } from "@phala/pay-server";
 
 // Reads exactly PHALA_PAY_API_KEY and PHALA_PAY_PINS from process.env.
 const pay = PhalaPay.fromEnv();
@@ -204,7 +204,7 @@ running.
 `stripeReceiptInvoiceItem(deposit, { invoice, customer })`, and
 `stripeReceiptCreditNote(deposit, { invoice, previousRefunded, previousReversed })`.
 They return typed plain Stripe parameters for a credited `Deposit` (`ReceiptDeposit` subset),
-without a Stripe dependency. Invoices include transaction hashes, explorer links and live/test
+without a Stripe dependency. Invoices include transaction hashes, explorer links for known networks and live/test
 metadata; credit notes cover new refund/reversal growth only (`null` for no growth). Amounts
 always use the deposit currency. Use the official `stripe` library from a queue and persist one
 invoice per deposit; see [the receipt flow and examples](../../docs/receipts.md).
