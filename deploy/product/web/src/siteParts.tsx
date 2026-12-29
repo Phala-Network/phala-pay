@@ -1,5 +1,5 @@
 // What the site's sections, header, footer, and pages share: links, widths, type, and the brand.
-import { ArrowRight, ChevronRight } from "lucide-react";
+import { ArrowRight } from "lucide-react";
 import type { ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -133,9 +133,8 @@ export function DeployButton({ variant = "primary" }: { variant?: "primary" | "b
  */
 export function ReleaseBadge({ className }: { className?: string }) {
   return (
-    <a href={`${LINKS.security}#status`} className={cn("group inline-flex min-h-8 items-center gap-2.5 rounded-full border bg-card px-3 text-sm text-body-foreground shadow-card transition-colors hover:text-foreground", className)}>
+    <a href={`${LINKS.security}#status`} className={cn("inline-flex min-h-8 items-center rounded-full border bg-card px-3 text-sm text-body-foreground shadow-card transition-colors hover:text-foreground", className)}>
       <span className="mono-label text-foreground">Pre-1.0</span>
-      <ChevronRight {...ICON} className={cn("size-4 text-muted-foreground", NUDGE)} />
     </a>
   );
 }
