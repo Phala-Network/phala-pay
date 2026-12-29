@@ -2939,10 +2939,8 @@ test("the site serves valid speculation rules", async ({ page }) => {
 test("security to compare has no cross-document view transition", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.addInitScript(() => {
-    interface PageRevealEvent extends Event { viewTransition?: unknown }
-    document.addEventListener("pagereveal", (event) => {
-      const reveal: PageRevealEvent = event;
-      const viewTransition: unknown = Reflect.get(reveal, "viewTransition");
+    window.addEventListener("pagereveal", (event) => {
+      const viewTransition: unknown = Reflect.get(event, "viewTransition");
       Object.assign(window, { pageRevealViewTransitionNull: viewTransition === null });
     });
   });
