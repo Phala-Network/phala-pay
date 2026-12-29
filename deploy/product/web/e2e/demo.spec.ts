@@ -1939,8 +1939,8 @@ test("prerendered marketing works without JavaScript; comparison chrome stays in
     const home = await staticPage.goto(env("SITE_URL"));
     expect(home?.status()).toBe(200);
     await expect(staticPage.getByRole("heading", { level: 1 })).toBeVisible();
-    // The hero's scene shows its finished state, and no button that could not work.
-    await expect(staticPage.getByRole("img", { name: /^Example payment/ }).getByText("Payment credited")).toBeVisible();
+    // The hero's drawing is in the page, and no button that could not work.
+    await expect(staticPage.getByRole("img", { name: /^A customer's wallet pays a deposit address/ })).toBeVisible();
     await expect(staticPage.getByRole("button", { name: "Pause animations" })).toHaveCount(0);
     // Every piece of the integration's code shows: its tabs, which need script, do not.
     await expect(staticPage.locator("#code-tabs [role=tablist]")).toBeHidden();
@@ -1971,7 +1971,7 @@ test("prerendered marketing works without JavaScript; comparison chrome stays in
     // The security page's status and its answers need no script either.
     await staticPage.goto(new URL("security", env("SITE_URL")).href);
     await expect(staticPage.getByRole("heading", { level: 1 })).toBeVisible();
-    await expect(staticPage.getByRole("heading", { name: "Pre-1.0" })).toBeVisible();
+    await expect(staticPage.getByRole("heading", { name: "Releases" })).toBeVisible();
     await expect(staticPage.getByRole("table", { name: "What each party can do." })).toBeVisible();
     const compare = await staticPage.goto(new URL("compare", env("SITE_URL")).href);
     expect(compare?.status()).toBe(200);
@@ -2739,7 +2739,7 @@ test("the page's content is the viewport less its gutters, up to 1600px and cent
   // gutters (32px at 1280, 40px at 1440), and on a wider screen 1600px, centred. Measured by that
   // box (each container's content box), and by what it holds: the header's mark and footer's brand
   // at its left edge, the header's last action, the footer's links, and the rightmost content (the
-  // hero's scene, the full comparison, the docs' outline, the reference's examples) at its
+  // money's path, the full comparison, the docs' outline, the reference's examples) at its
   // right, and every section of the home page and the comparison from one edge to the other. The
   // sections' backgrounds and rules still span the viewport. Only running text (leads, answers) stops
   // at its measure, 36em; the docs' text, code, and tables share one width.
@@ -3013,8 +3013,8 @@ test("the head's theme bootstrap alone sets the visitor's theme, with every modu
   // Only the head's inline theme script may run: every module script is refused, so nothing else of
   // the page's can set the theme. The page's class and background are then the visitor's theme: the
   // system's dark preference, or a choice stored earlier over it.
-  const dark = "oklch(0.145 0 0)";
-  const light = "oklch(1 0 0)";
+  const dark = "rgb(10, 12, 10)";
+  const light = "rgb(255, 255, 255)";
   const cases = [
     { colorScheme: "dark" as const, stored: null, background: dark },
     { colorScheme: "light" as const, stored: "dark", background: dark },
@@ -3320,7 +3320,7 @@ test("the feature cards side by side start and end on one line, with their scene
   }
 });
 
-test("the scenes move only in view, where motion is welcome, and until paused", async ({ browser }) => {
+test("the hero's drawing comes to rest by itself; the scenes move only in view, where motion is welcome, and until paused", async ({ browser }) => {
   for (const reducedMotion of ["no-preference", "reduce"] as const) {
     const context = await browser.newContext({ reducedMotion, viewport: { width: 1440, height: 900 } });
     try {
@@ -3328,27 +3328,36 @@ test("the scenes move only in view, where motion is welcome, and until paused", 
       await page.goto(env("SITE_URL"));
       await activateDemo(page);
       await page.evaluate(() => window.scrollTo(0, 0));
-      const hero = page.locator("figure", { has: page.getByRole("img", { name: /^Example payment/ }) });
+      const hero = page.getByRole("img", { name: /^A customer's wallet pays a deposit address/ });
       const path = page.locator("figure", { has: page.getByRole("img", { name: /^Three customers/ }) });
       const moving = (scene: Locator) => scene.evaluate((element) => element.getAnimations({ subtree: true }).length > 0);
-      const pause = hero.getByRole("button", { name: "Pause animations" });
+      // No pause button of its own: it ends within the five seconds WCAG 2.2.2 allows.
+      const ends = await hero.evaluate((drawing) => [...drawing.querySelectorAll("g")]
+        .map((part) => getComputedStyle(part))
+        .filter(({ animationName }) => animationName !== "none")
+        .map(({ animationDuration, animationDelay, animationIterationCount }) => (parseFloat(animationDuration) + parseFloat(animationDelay)) * parseFloat(animationIterationCount)));
+      const pause = path.getByRole("button", { name: "Pause animations" });
       if (reducedMotion === "reduce") {
+        expect(ends).toEqual([]);
+        await path.scrollIntoViewIfNeeded();
         await expect(pause).toBeHidden();
-        expect(await moving(hero)).toBe(false);
+        expect(await moving(path)).toBe(false);
         continue;
       }
-      await expect.poll(() => moving(hero)).toBe(true);
+      expect(ends.length).toBeGreaterThan(0);
+      expect(Math.max(...ends)).toBeLessThan(5);
       expect(await moving(path), "off screen").toBe(false);
       await path.scrollIntoViewIfNeeded();
       await expect.poll(() => moving(path)).toBe(true);
-      // One button stops them all: each rests on its finished state.
-      await path.getByRole("button", { name: "Pause animations" }).click();
+      // Paused, it rests on its finished state, and stays there when it comes back into view.
+      await pause.click();
       await expect.poll(() => moving(path)).toBe(false);
       await page.evaluate(() => window.scrollTo(0, 0));
+      await path.scrollIntoViewIfNeeded();
       await expect(pause).toHaveAttribute("aria-pressed", "true");
-      expect(await moving(hero), "paused").toBe(false);
+      await expect.poll(() => moving(path), { message: "paused" }).toBe(false);
       await pause.click();
-      await expect.poll(() => moving(hero)).toBe(true);
+      await expect.poll(() => moving(path)).toBe(true);
     } finally {
       await context.close();
     }
