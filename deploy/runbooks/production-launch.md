@@ -531,7 +531,7 @@ ${EDITOR:-vi} .env.production
 
 `.env.production` holds exactly these sealed names, one `NAME=VALUE` per line:
 `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` (the read-write token), `SENTRY_DSN`,
-`TOPUP_RPC_ANKR_KEY` and all seven [BlockPI mappings](../RPC.md#configuration-and-preflight).
+`TOPUP_RPC_ANKR_KEY` and the three [BlockPI keys](../RPC.md#configuration-and-preflight).
 Production does not seal an Infura key. Write it with the editor, never with a heredoc,
 `printf`, or shell history.
 
@@ -984,7 +984,7 @@ restore_drill() {
   : > "$RESTORE_ENV_DIR/restore.env"
   ${EDITOR:-vi} "$RESTORE_ENV_DIR/restore.env" || return 1
   # Exactly AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY (the new read-only token, never the live values), SENTRY_DSN,
-  # TOPUP_RPC_ANKR_KEY and every TOPUP_RPC_BLOCKPI_<CHAIN>_KEY in the production compose.
+  # TOPUP_RPC_ANKR_KEY, TOPUP_RPC_BLOCKPI_ETHEREUM_KEY, TOPUP_RPC_BLOCKPI_BASE_KEY and TOPUP_RPC_BLOCKPI_KEY.
   docker pull "$(jq -er '.["phala-pay"]' release/images.json)" || return 1
   "$KIT_DIR/deploy/preflight.sh" --env "$RESTORE_ENV_DIR/restore.env" --compose restore-check.yml \
     --environment-dir "$ENV_DIR" --restore-check --workspace "$PHALA_WORKSPACE" \

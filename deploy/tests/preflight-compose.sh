@@ -22,9 +22,7 @@ docker image inspect "$probe" >/dev/null 2>&1 || docker pull "$probe" >/dev/null
 jq -n --arg image "$probe" '{"phala-pay":$image,"postgres-walg":$image}' >"$tmp/images.json"
 # These must never override the candidate, including a name omitted from the candidate.
 export TOPUP_RPC_ANKR_KEY=ambient-read TOPUP_RPC_INFURA_KEY=ambient-verify SENTRY_DSN=ambient-sentry
-production_keys=(TOPUP_RPC_BLOCKPI_ETHEREUM_KEY TOPUP_RPC_BLOCKPI_BASE_KEY
-    TOPUP_RPC_BLOCKPI_ARBITRUM_KEY TOPUP_RPC_BLOCKPI_AVALANCHE_KEY TOPUP_RPC_BLOCKPI_BSC_KEY
-    TOPUP_RPC_BLOCKPI_OPTIMISM_KEY TOPUP_RPC_BLOCKPI_POLYGON_KEY)
+production_keys=(TOPUP_RPC_BLOCKPI_ETHEREUM_KEY TOPUP_RPC_BLOCKPI_BASE_KEY TOPUP_RPC_BLOCKPI_KEY)
 for key in "${production_keys[@]}"; do
     export "$key=ambient-verify"
 done

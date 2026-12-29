@@ -13,12 +13,16 @@ Configure `rpc` entries with `chain_id`, `read` and `verify`. Each endpoint requ
 and positive `max_log_blocks`. Read and verify hosts must differ. Configure observation-only
 Ethereum and Base price chains too. Both environments share `TOPUP_RPC_ANKR_KEY`. Staging keeps
 `TOPUP_RPC_INFURA_KEY` for its payment chains and mainnet price observations. Production uses
-one sealed variable per verify endpoint: `TOPUP_RPC_BLOCKPI_<CHAIN>_KEY` with `ETHEREUM`, `BASE`,
-`BSC`, `ARBITRUM`, `POLYGON`, `AVALANCHE` or `OPTIMISM`. [BlockPI's dashboard](https://docs.blockpi.io/basic-tutorials/api-key/generate-an-api-key)
-supports multiple networks per project and lists one active project on Free. Its pricing table
-lists three keys. Neither promises seven separate projects. Confirm entitlements, network access
-and [legacy key coverage](https://docs.blockpi.io/basic-tutorials/api-key/legacy-endpoints)
-before provisioning.
+`TOPUP_RPC_BLOCKPI_ETHEREUM_KEY` for Ethereum and `TOPUP_RPC_BLOCKPI_BASE_KEY` for Base.
+Enable all five networks on the shared `TOPUP_RPC_BLOCKPI_KEY` in the
+[BlockPI dashboard](https://docs.blockpi.io/basic-tutorials/api-key/generate-an-api-key):
+BNB Smart Chain (56), Arbitrum One (42161), Polygon PoS (137), Avalanche C-Chain (43114)
+and OP Mainnet (10).
+
+Enable Optimism on `TOPUP_RPC_ANKR_KEY` before activation. An HTTP 403 response with
+`API key is not allowed to access blockchain` indicates missing access. Check the
+`optimism` endpoint independently even when the other four networks pass.
+
 The environment-wide caps below use the reviewed steady-state and recovery budget
 ([launch procedure](runbooks/production-launch.md#18-rpc-accounts-and-production-allocation)).
 
@@ -379,8 +383,9 @@ before each send, retries included, in arrival order. The budget holds over any 
 | BlockPI | [20 requests/s and 400 RU/s](https://docs.blockpi.io/pricing/pricing-and-rate-limit) | production and its preflight | 200 RU, each request at least 20 | 400 RU, 20 requests |
 | Infura | [500 credits/s](https://www.infura.io/pricing) | staging and its preflight | 255 credits | 510 |
 
-The service shares its existing per-process limiter across all seven production pairs, including
-retries. Four Ankr processes share at most 28 requests per 1.1 s. Both BlockPI processes together
+All seven BlockPI endpoints share one account budget across the three keys. Each process uses
+one 200 RU limiter for that account, including retries. Four Ankr processes share at most
+28 requests per 1.1 s. Both BlockPI processes together
 can send at most 400 RU per 1.1 s, including at most eight 50-RU log requests. One process can
 send four such requests per window. Queue time counts toward each caller's 10-second timeout.
 Check bursts at startup and during catch-up before enabling traffic on additional chains.

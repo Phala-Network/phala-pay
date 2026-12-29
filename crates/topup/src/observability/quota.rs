@@ -142,7 +142,8 @@ mod tests {
                 .rpc
                 .iter()
                 .map(|rpc| {
-                    let pair = rpc.clients(|_| Some("fixture-key".to_owned())).unwrap();
+                    // Different sealed names get distinct values even on the same account.
+                    let pair = rpc.clients(|name| Some(format!("fixture-{name}"))).unwrap();
                     (rpc.chain_id, pair)
                 })
                 .collect();
@@ -166,6 +167,16 @@ mod tests {
         let config = crate::config::Config::parse(configured).unwrap();
         let again = crate::config::Config::parse(&config.resolved_json().unwrap()).unwrap();
         assert_eq!(again.quota_alerts.rpc[0].stop_line.get(), 34_950);
+        let verify_keys: std::collections::BTreeMap<_, _> = again
+            .rpc
+            .iter()
+            .map(|rpc| (rpc.chain_id, rpc.verify.sealed_key.as_str()))
+            .collect();
+        assert_eq!(verify_keys[&1], "TOPUP_RPC_BLOCKPI_ETHEREUM_KEY");
+        assert_eq!(verify_keys[&8_453], "TOPUP_RPC_BLOCKPI_BASE_KEY");
+        for chain in [56, 42_161, 137, 43_114, 10] {
+            assert_eq!(verify_keys[&chain], "TOPUP_RPC_BLOCKPI_KEY");
+        }
         assert!(
             crate::config::Config::parse(&configured.replace("stop_line: 34950", "stop_line: 0"))
                 .is_err()

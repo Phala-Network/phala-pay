@@ -440,8 +440,9 @@ hash. The sealed names are:
   [compose.yaml](compose.yaml));
 - `SENTRY_DSN`, required for production; staging and templates may leave it empty to turn Sentry off;
 - `TOPUP_RPC_ANKR_KEY`, shared by production and staging; `TOPUP_RPC_INFURA_KEY` in staging
-  only (including its mainnet price chains); `TOPUP_RPC_BLOCKPI_<CHAIN>_KEY` for `ETHEREUM`, `BASE`,
-  `BSC`, `ARBITRUM`, `POLYGON`, `AVALANCHE` and `OPTIMISM` in production only. Each replaces `{key}` in its endpoint's
+  only (including its mainnet price chains); `TOPUP_RPC_BLOCKPI_ETHEREUM_KEY`,
+  `TOPUP_RPC_BLOCKPI_BASE_KEY` and the [shared five-network key](RPC.md#configuration-and-preflight)
+  `TOPUP_RPC_BLOCKPI_KEY` in production only. Each replaces `{key}` in its endpoint's
   attested URL and is declared in that environment's `compose.yaml` and restore-check mapping.
 
 Each line is `NAME=VALUE`, the value as is. The Phala Cloud CLI reads the file as dotenv does, which
