@@ -1,6 +1,6 @@
 # Post-launch status
 
-Phala's production instance has been live since October 23, 2026 PDT and runs v0.17.1 on Base
+Phala's production instance has been live since October 23, 2026 PDT and runs v0.18.0 on Base
 onchain KMS for RedPill. Phala Cloud is integrated but has not taken a live payment yet; the
 instance takes no third-party merchants.
 [Phala's instance](../deploy/phala.md#production) is the source for the current routes, RPC
