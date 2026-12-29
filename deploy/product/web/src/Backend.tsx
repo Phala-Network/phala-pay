@@ -26,6 +26,7 @@ export function Backend({
   timeline: timelineView,
   address: addressView,
   networks: networksView,
+  checkoutStarted,
   onSelect,
 }: {
   account: QueryView<Account>;
@@ -33,6 +34,7 @@ export function Backend({
   timeline: QueryView<Timeline>;
   address: QueryView<DepositAddressResponse>;
   networks: QueryView<Network[]>;
+  checkoutStarted: boolean;
   onSelect: (selection: Selection) => void;
 }) {
   const account = accountView.data ?? null;
@@ -99,6 +101,12 @@ export function Backend({
             )}
             {selected !== null && (
               <MetaItem label={selected.kind === "quote" ? "Quote" : "Deposit"} value={selected.id} testId="meta-selected" />
+            )}
+            {checkoutStarted && selected === null && (
+              <>
+                <MetaItem label="Order" value={UNSEEN_ORDER} unseen />
+                <MetaItem label="Quote" value={UNSEEN_QUOTE} unseen />
+              </>
             )}
           </dl>
         </div>
@@ -177,6 +185,7 @@ export function Backend({
 const META = "flex flex-wrap items-center gap-x-5 gap-y-1";
 /** Ids as long as the product's and the service's, for the place they take. */
 const UNSEEN_ORDER = `order_${"0".repeat(12)}`;
+const UNSEEN_QUOTE = `qt_${"0".repeat(32)}`;
 
 /** A key and its value in the card's header, with a copy button; `unseen`, only its place. */
 function MetaItem({ label, value, testId, unseen = false }: { label: string; value: string; testId?: string; unseen?: boolean }) {

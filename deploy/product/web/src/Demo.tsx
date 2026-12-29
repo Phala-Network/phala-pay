@@ -120,6 +120,7 @@ function DemoContent() {
             timeline={views.timeline}
             address={views.address}
             networks={views.networks}
+            checkoutStarted={checkoutStarted}
             onSelect={setSelected}
           />
         </div>
