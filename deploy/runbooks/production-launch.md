@@ -517,7 +517,7 @@ ingress `DOMAIN` is `pay-api.phala.com`.
 ## 4. Preflight with the production keys and seal
 
 Use the provision record's rendered compose and the release's pinned image. The online preflight
-uses the complete env. It runs `topup rpc check` through the compose against all four production
+uses the complete env. It runs `topup rpc check` through the compose against all configured production
 endpoints, plus each route's contract and asset checks and the workspace and OS image checks
 ([Sealing the secrets](../README.md#sealing-the-secrets)):
 
@@ -617,10 +617,26 @@ admin() {
 # metric_lines NAME FILE: the samples of one metric, without the other metrics that share its prefix.
 metric_lines() { awk -v m="$1" '{ n = $1; sub(/\{.*/, "", n) } n == m' "$2"; }
 
+# Read the exact candidate used for this upgrade or rollback, two endpoints per rpc entry.
+rpc_endpoints_ready() {
+  local image config
+  image="$(jq -er '."phala-pay"' release/images.json)" || return 1
+  config="$(docker run --rm -i --pull never --network none "$image" \
+    topup config show /dev/stdin < "$ENV_DIR/topup.yaml")" || return 1
+  jq -enR --argjson config "$config" '
+    [$config.rpc[] | (.chain_id | tostring) as $chain | (.read, .verify) | [$chain, .id]] as $expected
+    | [inputs | select(startswith("topup_rpc_endpoint_ready{"))] as $samples
+    | ($expected | length) > 0 and ($samples | length) == ($expected | length)
+      and ([$samples[] | select((split(" ") | last | tonumber) == 1)
+            | [(capture("chain_id=\"(?<id>[0-9]+)\"").id),
+               (capture("provider=\"(?<id>[a-z0-9-]+)\"").id)]] | sort) == ($expected | sort)
+  ' < "$1" >/dev/null
+}
+
 admin GET /v1/admin/metrics > metrics-launch.txt
 admin GET /v1/admin/reports/daily > daily-launch.json
 metric_lines topup_rpc_endpoint_ready metrics-launch.txt
-metric_lines topup_rpc_endpoint_ready metrics-launch.txt | awk '$NF + 0 == 1 { ok++ } END { exit !(NR == 4 && ok == 4) }'
+rpc_endpoints_ready metrics-launch.txt || { echo "STOP: check candidate RPC endpoints" >&2; exit 1; }
 metric_lines topup_addresses_lagging metrics-launch.txt
 metric_lines topup_coverage_lag_seconds metrics-launch.txt
 metric_lines topup_issued_address_cap metrics-launch.txt
@@ -630,8 +646,8 @@ jq '{sanctions_snapshot, sanctions_manual_entries, reconciliation_blocks, routes
 ```
 
 In Sentry, the `production` environment's Crons monitors connect within about an hour. They are
-`topup-fast-scanner-1`, `topup-fast-scanner-8453`, `topup-checkpoint-scanner-1`,
-`topup-checkpoint-scanner-8453`, `topup-coverage-scanner-1`, `topup-coverage-scanner-8453`,
+`topup-fast-scanner-<chain_id>`, `topup-checkpoint-scanner-<chain_id>` and
+`topup-coverage-scanner-<chain_id>` for every configured payment chain, plus
 `topup-pump-<n>`, `topup-outbox-test`, `topup-outbox-live`, `topup-lock-expiry`,
 `topup-finality-watch`, `topup-reconciler`, `topup-backup` and `topup-sanctions-refresh`.
 
@@ -640,7 +656,8 @@ In Sentry, the `production` environment's Crons monitors connect within about an
 - The verifier reports `UpToDate` TCB, the app id, the compose hash of the upgrade record's compose,
   and OS image hash `e6cd2f2d…7ca5`.
 - The certificate evidence verifies for `$APP_ID`, and `/healthz` answers `200` with an empty body.
-- All configured read and verify endpoints are ready (`1`). `topup_addresses_lagging` is `0`, and the address cap is
+- Each configured chain/provider pair appears exactly once and is ready (`1`), giving four
+  samples for two chains or fourteen for seven. `topup_addresses_lagging` is `0`, and the address cap is
   the value in the serving release's `rpc[].max_issued_addresses` on each chain.
 - The daily report's `sanctions_snapshot` is present, with a `publish_date` matching the
   [OFAC SLS page](https://sanctionslist.ofac.treas.gov/Home/SdnList) and a `verified_at` within the
@@ -1303,7 +1320,7 @@ pilot_watch() {
     ' "$metrics"
   }
   test "$(curl -sS -o /dev/null -w '%{http_code}' "$ORIGIN/healthz")" = 200 || { echo "STOP: /healthz is not 200"; status=1; }
-  metric_lines topup_rpc_endpoint_ready "$metrics" | awk '$NF + 0 == 1 { ok++ } END { exit !(NR == 4 && ok == 4) }' ||
+  rpc_endpoints_ready "$metrics" ||
     { echo "RPC endpoint not ready: rpc-health.md"; status=1; }
   above topup_addresses_lagging 0 && { echo "RpcAddressBackfillLag: recheck within one hour; rpc-health.md if still lagging"; status=1; }
   above topup_finality_unresolved 1 && { echo "STOP S stock: pause the chain's quotes; deposit-reversed.md"; status=1; }
@@ -1361,8 +1378,7 @@ pause_quotes() {
 }
 ```
 
-`pause_quotes all` must print `paused:` for all four routes: `phala-cloud-ethereum-usdc-usd`,
-`phala-cloud-ethereum-usdt-usd`, `phala-cloud-ethereum-pha-usd` and `phala-cloud-base-usdc-usd`.
+`pause_quotes all` must print `paused:` for every route in the serving `$ENV_DIR/topup.yaml`.
 Retry any `NOT PAUSED` route at once; the stop is not in force until every route is paused.
 
 Resume with the same body on `/v1/admin/routes/<route>/resume`. A pause does not stop transfers to
@@ -1418,7 +1434,8 @@ verified configuration and review its hard-coded sampler cadence and RPC budget.
 Retain this launch's verified kit, `release/images.json`, release tag/commit, `$ENV_DIR` commit
 and both deployment records as the recovery point for the next upgrade.
 
-**Checks:** after any rollback or fix, re-run §6 and `pilot_watch`. Lift pauses only when both pass.
+**Checks:** after any rollback or fix, use the deployed configuration in `$ENV_DIR` and its
+verified `release/images.json` for §6 and `pilot_watch`. Lift pauses only when both pass.
 
 ## 13. Sign-off checklist
 

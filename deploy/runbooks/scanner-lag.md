@@ -30,12 +30,15 @@ not count toward unresolved stock S.
 Inspect the relevant chain's readiness and coverage metrics, the Crons check-ins, and its blocks:
 
 ```sh
-admin GET /v1/admin/metrics | jq
+admin GET /v1/admin/metrics | grep -E '^topup_(rpc_endpoint_ready|coverage_lag_seconds|checkpoint_failures_total|rpc_calls_total)\{'
 admin GET /v1/admin/reports/daily | jq '.reconciliation_blocks'
 cast block latest --json --rpc-url "$RPC_PROVIDER_A_URL" | jq '(.data // .) | {number,hash}'
 cast block finalized --json --rpc-url "$RPC_PROVIDER_A_URL" | jq '(.data // .) | {number,hash}'
 cast block finalized --json --rpc-url "$RPC_PROVIDER_B_URL" | jq '(.data // .) | {number,hash}'
 ```
+
+For finalized chains, check the [per-chain coverage age and RPC budget](rpc-health.md#discovery-during-a-stall)
+even if all three monitors report success.
 
 The fast monitor expects a five-minute interval, two-minute margin and three failures before
 alerting. Checkpoint checks expect a ten-minute interval; coverage expects one hour. Both have

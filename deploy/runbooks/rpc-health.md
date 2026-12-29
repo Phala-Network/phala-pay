@@ -83,19 +83,48 @@ recovery work. Check the [shared-account budget](../RPC.md#worst-case-pilot-budg
 
 ## Discovery during a stall
 
-If the latest-to-confirmed gap exceeds the [discovery allowance](../RPC.md#worst-case-pilot-budget),
-pause new quotes on the affected chain and stop optional checks. Check both finalized heads,
-checkpoint, coverage and hot scan progress. Keep scanning issued addresses. Pausing intake
-cannot cap the cost of reading the growing range for existing hot addresses.
+Production exposes coverage age and billed calls through [admin metrics](README.md#environment).
+It does not expose the fast cursor or isolate regular discovery from coverage. A stationary
+finalized head can pass every RPC check. These signals detect delayed coverage and excess
+spend, but cannot prove the exact discovery range. Exact detection would require one
+additional per-chain gauge for the latest discovery pass's block span (latest minus the
+starting confirmed cursor, floored at zero).
 
-For example, with Arbitrum latest advancing every 250 ms from a stationary cursor initially
-at tip, one hot page over 24 hours costs `sum(i=1..288, ceil(300×i/750)) = 16,762` Ankr
-log calls plus 288 headers. The last pass needs 116 windows. Include any initial gap, fresh
-passes and checks at their actual widths, retries and eventual dual coverage catch-up.
-At each five-minute round, compare projected spend through recovery with the remaining
-reserve, stop lines and funded balance. Escalate to Operations for funding before exhaustion
-and stop adding load account-wide if the projection crosses a stop line. Resume intake only
-once the cursor catches up, both providers agree and the revised forecast fits.
+Save `admin GET /v1/admin/metrics` snapshots five minutes apart during investigation. Use
+`chain_id` and the candidate's exact read `provider`. For a rolling hour, subtract the first
+snapshot from the last for `topup_rpc_calls_total{method="eth_getLogs",workload="default"}`.
+Use a fresh baseline after a restart (changed `topup_rpc_calls_since_seconds`) and reconcile
+missing time with the provider dashboard. Count `fresh_quote` and `quote_check` separately
+when projecting total spend.
+
+| Finalized chain | Ankr provider | Coverage age (s) | Default log calls/hour |
+|---|---|---:|---:|
+| BNB (56) | ankr-bsc-mainnet | 4,202 | 62 |
+| Arbitrum (42161) | ankr-arbitrum-mainnet | 5,220 | 119 |
+| Polygon (137) | ankr-polygon-mainnet | 4,205 | 62 |
+| Avalanche (43114) | ankr-avalanche-mainnet | 4,208 | 31 |
+
+Use the [steady-state budget](../RPC.md#worst-case-pilot-budget). Coverage age allows
+3,600 s + 600 s + typical finality. Calls allow `ceil(1.1 × (12 × W + 2 × C))` for one hot
+page every five minutes and one hourly recipient and factory scan. Discovery windows W are
+4/8/4/2 and Ankr coverage windows C are 4/6/4/2 in table order. Retries, backfill and
+rounds crossing sample boundaries can also push calls above this allowance.
+
+- If `topup_coverage_lag_seconds{chain_id}` or hourly calls exceed the table, pause new
+  quotes on that chain and stop optional checks. Keep scanning issued addresses. Act on
+  `TopupRpcCoverageLag` (>7,200 s) immediately, even without an hour of samples.
+- For any increase in `topup_checkpoint_failures_total` (sum by chain across endpoint and
+  reason), missing coverage data, or a [scanner Cron issue](scanner-lag.md), check both
+  providers' heads and `topup_rpc_endpoint_ready{provider,chain_id}` (1 on each). Sentry opens an issue after one failed checkpoint or
+  coverage round, or three failed fast rounds.
+- Recheck every five minutes. A day of stalled Arbitrum finality starting at tip costs
+  `sum(i=1..288, ceil(300×i/750)) = 16,762` hot log calls plus 288 headers for one page.
+  The last pass needs 116 windows. Include retries, all workloads and catch-up. At
+  `TopupRpcQuotaPressure` (39,960 production Ankr calls or 1,000,000 BlockPI RU per UTC day),
+  reconcile with both dashboards including staging Ankr. Stop adding load account-wide if
+  projected usage reaches 55,000 shared Ankr calls or 1,250,000 BlockPI RU/day. Escalate
+  funding before exhaustion. Resume intake after coverage advances, both endpoints are
+  ready, scanner issues clear and a full hour fits the table and account budgets.
 
 ## Confirmation provider lag
 
