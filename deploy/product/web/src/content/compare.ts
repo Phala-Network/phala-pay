@@ -89,7 +89,7 @@ export const phalaPay: Competitor = {
   selfHosted: { text: "Yes, Apache-2.0, on Phala Cloud", source: readme, status: "verified" },
   verifiability: { text: "Intel TDX attestation; webhook key pinned from it", source: integration, status: "verified" },
   fees: { text: "No per-payment fee. Merchant pays sweep and refund gas.", source: architecture, status: "verified" },
-  chains: { text: "Ethereum and Base are live. Adding another EVM network requires a release.", source: selfHosting, status: "verified" },
+  chains: { text: "Ethereum and Base are live at Phala. Self-hosted operators can also use OP Mainnet, Arbitrum, Polygon, BNB Chain, Avalanche and other listed networks.", source: selfHosting, status: "verified" },
   speed: { text: "Wallet checkout: about 7 s (Base) / 30 s (Ethereum); plain transfer: about 5 min plus confirmation, up to 70 min if the address is idle", source: readme, status: "verified" },
   refunds: { text: "From your wallet or Safe; verified on-chain; webhook updates ledger", source: integration, status: "verified" },
   api: { text: "Stripe-style REST; JS (browser, React, server), Python", source: readme, status: "verified" },
