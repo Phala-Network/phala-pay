@@ -20,8 +20,8 @@ export function contentPlugin(): Plugin {
     async load(id) {
       if (id === "\0virtual:docs") {
         for (const { file } of DOCS) this.addWatchFile(resolve(REPO_ROOT, file));
-        // Each page's meta description is the one written for it in src/content/docs.ts.
-        const docs = await Promise.all(DOCS.map(async ({ slug, file, description }) => ({ slug, file, ...(await renderDoc(file)), description, modified: await lastChange(file) })));
+        // Each page's title and description in search results are the ones written for it in src/content/docs.ts.
+        const docs = await Promise.all(DOCS.map(async ({ slug, file, title, description }) => ({ slug, file, ...(await renderDoc(file)), searchTitle: title, description, modified: await lastChange(file) })));
         return `export default ${JSON.stringify(docs)};`;
       }
       if (id === "\0virtual:reference") {

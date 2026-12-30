@@ -6,13 +6,13 @@ import { markdownPath, PAGES, route, type Page } from "./template.ts";
 export type { Page } from "./template.ts";
 /** A page's head: its canonical URL, or none for a page kept out of search results (the 404 page). */
 export interface PageMetadata { title: string; description: string; keywords: string | null; url: string | null }
-/** A doc's own title and summary, from its markdown (its H1 and first paragraph). */
-export interface DocSummary { title: string; description: string }
+/** A doc: its heading, from its markdown, and its title and description in search results (./docs.ts). */
+export interface DocSummary { title: string; searchTitle: string; description: string }
 const origin = "https://pay.phala.com";
 const repo = "https://github.com/Phala-Network/phala-pay";
-export const SECURITY_TITLE = "Security | Phala Pay";
-export const SECURITY_DESCRIPTION = "Who can move the money in Phala Pay, what attestation proves, what happens if the service or its operator is compromised.";
-export const REFERENCE_TITLE = "API reference | Phala Pay";
+export const SECURITY_TITLE = "Non-custodial crypto payment security | Phala Pay";
+export const SECURITY_DESCRIPTION = "Who can move the money in Phala Pay, a non-custodial crypto payments service, what attestation proves, and what happens if the service is compromised.";
+export const REFERENCE_TITLE = "Crypto payments API reference | Phala Pay";
 export const REFERENCE_DESCRIPTION = "Every endpoint, parameter, and object of the Phala Pay API: quotes, deposit addresses, deposits, refunds, sweeps, treasuries, and webhooks.";
 
 /** The address of a page's markdown, for its `<link rel="alternate">`; none for the 404 page. */
@@ -21,7 +21,7 @@ export function markdownUrl(page: Page): string | null {
   return path === null ? null : `${origin}${path}`;
 }
 
-/** A page's head tags; a doc's come from its markdown (`doc`). */
+/** A page's head tags. */
 export function pageMetadata(page: Page, doc?: DocSummary): PageMetadata {
   switch (page) {
     case "home":
@@ -36,11 +36,7 @@ export function pageMetadata(page: Page, doc?: DocSummary): PageMetadata {
       return { title: REFERENCE_TITLE, description: REFERENCE_DESCRIPTION, keywords: null, url: `${origin}${PAGES.reference.path}` };
     default:
       if (doc === undefined) throw new Error(`No content for ${page}`);
-      // A title that already names the product needs no suffix ("Phala Pay documentation").
-      return {
-        title: doc.title.includes("Phala Pay") ? doc.title : `${doc.title} | Phala Pay docs`,
-        description: doc.description, keywords: null, url: `${origin}${route(page).path ?? ""}`,
-      };
+      return { title: doc.searchTitle, description: doc.description, keywords: null, url: `${origin}${route(page).path ?? ""}` };
   }
 }
 
