@@ -13,7 +13,9 @@ export const LINKS = {
   overview: "/docs/overview",
   integration: "/docs/integration",
   selfHosting: "/docs/self-hosting",
-  // The guide's one-command deploy to your own Phala Cloud workspace, beside its other two paths.
+  /** The five steps from deploying an instance to going live. */
+  start: "/docs/quickstart",
+  // The guide's one-command deploy to your own Phala Cloud workspace.
   deploy: "/docs/self-hosting#one-command-deploy",
   reference: "/reference",
   changelog: "/docs/changelog",
@@ -95,11 +97,12 @@ export function Mark({ className }: { className?: string }) {
   );
 }
 
-/** The arrowed primary action: deploying a testnet instance. */
-export function DeployButton() {
+/** The site's one primary action. */
+export const GET_STARTED = { href: LINKS.start, label: "Get started" };
+export function GetStartedButton() {
   return (
     <Button asChild size="lg" className="group">
-      <a href={LINKS.deploy}>Start a testnet instance<ArrowRight {...ICON} className={NUDGE} /></a>
+      <a href={GET_STARTED.href}>{GET_STARTED.label}<ArrowRight {...ICON} className={NUDGE} /></a>
     </Button>
   );
 }

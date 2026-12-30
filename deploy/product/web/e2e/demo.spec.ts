@@ -1178,10 +1178,7 @@ test("a quote: locked price, metadata, the merchant's sweep, and refunds that su
   const headline = "Crypto payments, without a custodian";
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(headline);
   const hero = page.getByRole("region", { name: headline });
-  await expect(hero.getByRole("link", { name: "Start a testnet instance" })).toHaveAttribute(
-    "href",
-    "/docs/self-hosting#one-command-deploy",
-  );
+  await expect(hero.getByRole("link", { name: "Get started" })).toHaveAttribute("href", "/docs/quickstart");
   // The one-command deploy is a release asset: the site only redirects to it (public/_redirects).
   const releases = "https://github.com/Phala-Network/phala-pay/releases";
   for (const [path, location] of [
@@ -1192,14 +1189,8 @@ test("a quote: locked price, metadata, the merchant's sweep, and refunds that su
     expect(redirect.status(), path).toBe(302);
     expect(redirect.headers()["location"], path).toBe(location);
   }
-  await expect(hero.getByRole("link", { name: "Read the docs" })).toHaveAttribute(
-    "href",
-    "/docs",
-  );
-  await expect(page.getByRole("banner").getByRole("link", { name: "Self-host", exact: true })).toHaveAttribute(
-    "href",
-    "/docs/self-hosting",
-  );
+  await expect(hero.getByRole("link", { name: "See it work" })).toHaveAttribute("href", "#demo");
+  await expect(page.getByRole("banner").getByRole("link", { name: "Get started", exact: true })).toHaveAttribute("href", "/docs/quickstart");
   await expectMetadata(page);
   const product = page.getByRole("region", { name: "Customer view" });
   const scenes = page.getByRole("complementary", { name: "Your backend" });
@@ -2129,7 +2120,7 @@ test("home and comparison hydrate in either theme without CSP violations or Reac
         await expect(toggle).toHaveAttribute("aria-expanded", "false");
         await expect(toggle).toBeFocused();
         await toggle.press("Enter");
-        await menu.getByRole("link", { name: "Self-host" }).press("Tab");
+        await menu.getByRole("link", { name: "Get started" }).press("Tab");
         await expect(menu).toBeHidden();
         // A press outside the header closes it too.
         await toggle.click();
@@ -2787,7 +2778,7 @@ test("the page's content is the viewport less its gutters, up to 1400px and cent
           edges: {
             "header's mark": box('header a[aria-label="Phala Pay home"]')?.left ?? 0,
             "footer's brand": box('footer [data-column="left"]')?.left ?? 0,
-            "header's last action": viewport - (box('header a[href="/docs/self-hosting"]')?.right ?? 0),
+            "header's last action": viewport - (box('header a[href="/docs/quickstart"]')?.right ?? 0),
             "footer's links": viewport - (box('footer [data-column="right"]')?.right ?? 0),
             [content]: viewport - (box(content)?.right ?? 0),
           },
@@ -2984,7 +2975,7 @@ test("a link to a part of a page opens the page at that part from its first fram
     const cdp = await context.newCDPSession(page);
     const cases: [string, string, Locator, string][] = [
       ["/compare", "/#demo", page.getByRole("navigation", { name: "Site" }).getByRole("link", { name: "Demo" }), "#demo"],
-      ["/", "/docs/self-hosting#one-command-deploy", page.getByRole("link", { name: "Start a testnet instance" }).first(), "#one-command-deploy"],
+      ["/", "/docs/quickstart#5-go-live", page.getByRole("region", { name: /^Run your own payments/ }).getByRole("link", { name: "Go live" }), "[id='5-go-live']"],
     ];
     for (const [from, to, link, target] of cases) {
       await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });

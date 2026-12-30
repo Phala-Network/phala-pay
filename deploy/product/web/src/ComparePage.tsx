@@ -3,7 +3,7 @@ import { ComparisonCell } from "./ComparisonCell.js";
 import { COMPARE_ACCESSED, competitors, dimensions, phalaPay, sources } from "./content/compare.js";
 import { ASIDE, GRID, LEFT, MAIN, RIGHT } from "./layout.js";
 import { unbroken } from "./text.js";
-import { CELLS, CONTAINER, CONTENT_GAP, DeployButton, H1, H2, LEAD, PAGE_LEAD_GAP, PAGE_TOP, PHALA_COLUMN, TABLE_FRAME, TEXT_LINK } from "./siteParts.js";
+import { CELLS, CONTAINER, CONTENT_GAP, GetStartedButton, H1, H2, LEAD, PAGE_LEAD_GAP, PAGE_TOP, PHALA_COLUMN, TABLE_FRAME, TEXT_LINK } from "./siteParts.js";
 import { Versus } from "./Versus.js";
 
 const vendors = [phalaPay, ...competitors];
@@ -114,7 +114,7 @@ export function ComparePage() {
                   <p className="mt-3 max-w-measure text-pretty text-body-foreground">{unbroken(text)}</p>
                 </div>
                 {ours && (
-                  <div className="mt-6 shrink-0 lg:mt-0"><DeployButton /></div>
+                  <div className="mt-6 shrink-0 lg:mt-0"><GetStartedButton /></div>
                 )}
               </div>
             );

@@ -11,16 +11,27 @@ export const DOC_SECTIONS: DocSection[] = [
     title: "Get started",
     pages: [
       { slug: "", file: "docs/README.md", label: "Documentation",
-        description: "Phala Pay's documentation for merchants who integrate and operators who self-host: guides, SDKs, configuration, and the API reference." },
+        description: "Phala Pay's documentation: deploy your own instance, add checkout and the webhook to your app, go live, and every guide, SDK, and setting." },
+      { slug: "quickstart", file: "docs/quickstart.md", label: "Quickstart",
+        description: "Self-host crypto payments in five steps: deploy your instance, set up your treasury, add checkout and the webhook, credit a test payment, go live." },
       { slug: "overview", file: "docs/overview.md", label: "How Phala Pay works",
         description: "Phala Pay's model: reusable customer deposit addresses that pay only your treasury, the payment lifecycle, and who owns what." },
     ],
   },
   {
+    title: "Self-host",
+    pages: [
+      { slug: "self-hosting", file: "docs/self-hosting.md", label: "Self-hosting guide",
+        description: "Self-host Phala Pay: the steps, in order, from an environment repository and a verified release to a credited test deposit and going live." },
+      { slug: "deployment", file: "deploy/README.md", label: "Deployment reference",
+        description: "Deploying and running a Phala Pay instance: releases, sealed secrets, attested settings, RPC providers, domains, monitoring, and onboarding." },
+      { slug: "configuration", file: "docs/configuration.md", label: "Service configuration",
+        description: "Phala Pay's service configuration: the topup commands, the configuration file, flags, and environment variables." },
+    ],
+  },
+  {
     title: "Integrate",
     pages: [
-      { slug: "quickstart", file: "docs/quickstart.md", label: "Quickstart",
-        description: "Integrate Phala Pay in Node or Python: from your operator's first key to a credited test payment, without coins." },
       { slug: "integration", file: "docs/integration.md", label: "Integration guide",
         description: "Integrate Phala Pay: set up, take a payment, give customers deposit addresses, fulfill from signed webhooks, sweep, refund, test, and go live." },
       { slug: "integration-reference", file: "docs/integration-reference.md", label: "Integration reference",
@@ -37,17 +48,6 @@ export const DOC_SECTIONS: DocSection[] = [
         description: "phala-pay, the Python client for Phala Pay's API: quotes, deposit addresses, refunds, sweeps, and webhook verification." },
       { slug: "sandbox", file: "deploy/sandbox/README.md", label: "Integrator sandbox",
         description: "Phala Pay's integrator sandbox: scripted late, under, over, rejected, and refused payments on testnet, locally or in test mode." },
-    ],
-  },
-  {
-    title: "Self-host",
-    pages: [
-      { slug: "self-hosting", file: "docs/self-hosting.md", label: "Self-hosting guide",
-        description: "Self-host Phala Pay: the steps, in order, from an environment repository and a verified release to a credited test deposit and going live." },
-      { slug: "deployment", file: "deploy/README.md", label: "Deployment reference",
-        description: "Deploying and running a Phala Pay instance: releases, sealed secrets, attested settings, RPC providers, domains, monitoring, and onboarding." },
-      { slug: "configuration", file: "docs/configuration.md", label: "Service configuration",
-        description: "Phala Pay's service configuration: the topup commands, the configuration file, flags, and environment variables." },
     ],
   },
   {
