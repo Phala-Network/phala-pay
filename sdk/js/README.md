@@ -1,6 +1,6 @@
 # @phala/pay
 
-Framework-free browser core for Phala Pay checkout sessions, retrieval helpers, wallets, payment URIs, icons, formatting, and public types. React components are published separately as [`@phala/pay-react`](../js-react).
+`@phala/pay` is the framework-free JavaScript browser client for Phala Pay, self-hosted crypto payments software: checkout sessions, retrieval helpers, wallets, payment URIs, icons, formatting, and public types. React components are published separately as [`@phala/pay-react`](../js-react).
 
 It is the browser half of the flow; your backend creates the quote with the Node or Python merchant SDK and fulfils from the signed `deposit.credited` webhook.
 

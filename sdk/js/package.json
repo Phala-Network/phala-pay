@@ -1,18 +1,22 @@
 {
   "name": "@phala/pay",
   "version": "0.18.0",
-  "description": "Phala Pay framework-free browser client",
+  "description": "Framework-free browser checkout for Phala Pay, self-hosted crypto payments: quotes, deposit addresses, wallets, and payment status",
   "keywords": [
     "crypto",
+    "crypto-payments",
     "checkout",
     "payments",
+    "usdc",
+    "usdt",
+    "stablecoin",
     "erc20",
     "eip-681",
     "eip-6963",
     "viem"
   ],
   "license": "Apache-2.0",
-  "homepage": "https://github.com/Phala-Network/phala-pay/tree/main/sdk/js#readme",
+  "homepage": "https://pay.phala.com/docs/sdk/js",
   "bugs": {
     "url": "https://github.com/Phala-Network/phala-pay/issues"
   },
