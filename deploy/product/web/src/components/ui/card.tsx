@@ -10,7 +10,7 @@ function Card({ className, ...props }: React.ComponentProps<"div">) {
     <div
       data-slot="card"
       className={cn(
-        "flex min-w-0 flex-col rounded-lg border bg-card text-card-foreground",
+        "flex min-w-0 flex-col border border-border-strong bg-card text-card-foreground",
         className
       )}
       {...props}
@@ -19,12 +19,11 @@ function Card({ className, ...props }: React.ComponentProps<"div">) {
 }
 
 /**
- * A card's inset from its edges, the same for every card on the site (the demo's panels, the
- * features in src/home/Features.tsx): 28px on a phone (20px under 384px, where the demo's controls need the
- * room), 40px from sm, 48px from 2xl. A part of a card outside its header, content, and footer takes
+ * A card's inset from its edges, the same for every card on the site (the demo's panels): 28px on a phone (20px under 384px, where the demo's controls need the
+ * room), 40px from sm. A part of a card outside its header, content, and footer takes
  * it too.
  */
-export const CARD_INSET = "px-5 min-[24rem]:px-7 sm:px-10 2xl:px-12"
+export const CARD_INSET = "px-5 min-[24rem]:px-7 sm:px-10"
 
 /** The card's title row, its action (if any) on the right; a divider below it. */
 function CardHeader({ className, ...props }: React.ComponentProps<"div">) {

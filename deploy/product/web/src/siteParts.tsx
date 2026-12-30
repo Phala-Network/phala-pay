@@ -27,25 +27,23 @@ export const LINKS = {
 
 /**
  * The page's content, for every section and the header and footer, so all share both edges: the
- * viewport less a gutter on each side (`--spacing-gutter`: 24px on a phone, 32px at 1280, 40px at
- * 1440), up to 1600px (`--container-page`), centred on a wider screen. A section's background and
- * its rules stay on the section, from one edge of the viewport to the other; only its content is
- * held. Inside it, the 12-column grid of src/layout.ts; running text keeps a measure (LEAD,
- * `max-w-measure`).
+ * viewport less a gutter on each side (`--spacing-gutter`), up to 1400px (`--container-page`),
+ * centred on a wider screen. Inside it, the 12-column grid of src/layout.ts; running text keeps a
+ * measure (LEAD, `max-w-measure`).
  */
 export const CONTAINER = "mx-auto w-full max-w-[calc(var(--container-page)+2*var(--spacing-gutter))] px-gutter";
 /** Every page's H1 but the home page's. */
-export const H1 = "font-heading text-title font-normal text-balance sm:text-display-sm 2xl:text-display";
-/** Every H2: a step larger on a wide screen. */
-export const H2 = "font-heading text-title-sm font-normal text-balance sm:text-title 2xl:text-title-lg";
+export const H1 = "font-heading text-title font-normal text-balance sm:text-display-sm";
+/** Every H2. */
+export const H2 = "font-heading text-title-sm font-normal text-balance sm:text-title";
 /** A section's introduction under its heading, at a reading measure, its lines balanced; a step larger from lg. */
 export const LEAD = "max-w-measure text-lead text-balance text-body-foreground lg:text-lead-lg";
-/** One rhythm for every section: 64px above and below on phones, 112px from lg, 128px from 2xl. */
-export const SECTION = "py-16 sm:py-20 lg:py-28 2xl:py-32";
+/** One rhythm for every section, set apart by space alone: 56px above and below on phones, 72px from md, 96px from lg. */
+export const SECTION = "py-14 md:py-18 lg:py-24";
 /** The one distance from a section introduction to its content. */
-export const CONTENT_GAP = "mt-12 lg:mt-14";
+export const CONTENT_GAP = "mt-10 lg:mt-12";
 /** Shared top offset for the top-level pages. */
-export const PAGE_TOP = "pt-16 sm:pt-20 lg:pt-24 2xl:pt-28";
+export const PAGE_TOP = "pt-14 md:pt-18 lg:pt-24";
 /** Shared gap below a page heading before its lead or first content. */
 export const PAGE_LEAD_GAP = "mt-5";
 export const ICON = { "aria-hidden": true, strokeWidth: 1.75 } as const;
@@ -54,28 +52,14 @@ export const TEXT_LINK = "font-medium text-foreground underline decoration-foreg
 /** An arrow that leads a link or button on, nudged on hover where motion is welcome. */
 export const NUDGE = "motion-safe:transition-transform motion-safe:group-hover:translate-x-0.5";
 
-/**
- * The label above a heading: Geist Mono, uppercase, after a small square in the brand's colour (the
- * mark's inner square).
- */
-export function Eyebrow({ children, className }: { children: ReactNode; className?: string }) {
-  return (
-    // In the line, not a flex row: the label's baseline is its text's, as the grid's alignment reads it.
-    <p className={cn("mono-label text-muted-foreground", className)}>
-      <span aria-hidden="true" className="mr-2 inline-block size-1.5 bg-brand-ink align-middle" />
-      {children}
-    </p>
-  );
-}
-
 /** A section's heading and introduction: the claim and its second half, as one heading. */
 export function Intro({ id, title, tail, lead }: { id: string; title: string; tail?: string; lead?: ReactNode }) {
   return (
     <div className="max-w-3xl">
       <h2 id={id} className={H2}>
-        {/* Two sentences, from sm on one line where they fit, else one under the other. */}
-        <span className="sm:inline-block">{unbroken(title)}</span>
-        {tail !== undefined && <>{" "}<span className="sm:inline-block">{unbroken(tail)}</span></>}
+        {/* Two sentences on one line where they fit, else one under the other. */}
+        <span className="inline-block">{unbroken(title)}</span>
+        {tail !== undefined && <>{" "}<span className="inline-block">{unbroken(tail)}</span></>}
       </h2>
       {lead !== undefined && <p className={cn(LEAD, "mt-5")}>{lead}</p>}
     </div>
@@ -120,13 +104,9 @@ export function DeployButton() {
   );
 }
 
-/**
- * Phala Pay's column in a comparison table: a rule in the brand's colour above its heading and a
- * faint lime tint down it, a highlight rather than a fill, in either theme. Its text stays in the
- * foreground colour.
- */
-export const PHALA_COLUMN = "border-t-2 border-t-brand-ink bg-brand/10 text-foreground";
-/** A cell of Phala Pay's column. */
-export const PHALA_CELL = "bg-brand/10 text-foreground";
-/** A comparison table in its frame: the window's radius, the card's edge and shadow. */
-export const TABLE_FRAME = "overflow-hidden rounded-xl border bg-card";
+/** Phala Pay's column in a comparison table: a faint lime tint, a highlight rather than a fill. */
+export const PHALA_COLUMN = "bg-brand/10 text-foreground";
+/** A table's frame. */
+export const TABLE_FRAME = "border border-border-strong bg-card";
+/** Cells joined in one frame: a line around them and between them, each drawn once. */
+export const CELLS = "grid border-t border-l border-border-strong *:border-r *:border-b *:border-border-strong";

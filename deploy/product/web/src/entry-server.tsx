@@ -19,11 +19,9 @@ import { CompareTeaser } from "./home/CompareTeaser.js";
 import { DEMO_ROOT, DemoSection } from "./home/DemoSection.js";
 import { Developers } from "./home/Developers.js";
 import { Faq } from "./home/Faq.js";
-import { Features } from "./home/Features.js";
 import { Hero } from "./home/Hero.js";
 import { Money } from "./home/Money.js";
 import { Proof } from "./home/Proof.js";
-import { CoinSprite } from "./vignettes/parts.js";
 import { SiteFooter } from "./SiteFooter.js";
 import type { Section } from "./SiteHeader.js";
 
@@ -48,11 +46,9 @@ function Main({ page }: { page: Page }) {
     case "home":
       return (
         <main id="top" className="flex-1">
-          <CoinSprite />
           <Hero />
           <Proof />
           <Money />
-          <Features />
           <Developers code={<Island id="code-tabs" prefix={ISLAND_PREFIXES.code}><CodeTabs /></Island>} />
           <DemoSection island={<Island id="demo-root" prefix={ISLAND_PREFIXES.demo} className={DEMO_ROOT}><DemoIsland demo={Demo} /></Island>} />
           <CompareTeaser />
@@ -85,7 +81,7 @@ function docOf(page: Page) {
 export function render(page: Page): { head: string; html: string } {
   const html = renderToString(
     <div className="flex min-h-svh flex-col">
-      <a href="#top" className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[60] focus:rounded-md focus:bg-background focus:p-3">Skip to main content</a>
+      <a href="#top" className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[60] focus:bg-background focus:p-3">Skip to main content</a>
       <Island id="site-header" prefix={ISLAND_PREFIXES.header} className="sticky top-0 z-50" current={sectionOf(page)}><Header current={sectionOf(page)} /></Island>
       <Main page={page} />
       <Island id="site-footer" prefix={ISLAND_PREFIXES.footer}><SiteFooter /></Island>

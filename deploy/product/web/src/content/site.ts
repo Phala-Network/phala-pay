@@ -27,7 +27,7 @@ export const DEMO_LEAD = "Mint test tokens, pay as a customer, and watch the mer
 export const MONEY = {
   title: "Money moves one way.",
   tail: "To your treasury.",
-  lead: "Each deposit address is a contract with one destination: your treasury when the address was made. No one can redirect it afterwards, not even the operator.",
+  lead: "Each deposit address is a contract with one destination: your treasury when the address was made. No one can redirect it afterwards, not even the operator. Phala Pay reads the chain and signs events; it holds no key to the money.",
 };
 export const PAYMENT_STEPS = [
   { title: "Quote", text: "Your server asks for a price in dollars. The customer gets an exact token amount and a countdown." },
@@ -37,25 +37,19 @@ export const PAYMENT_STEPS = [
 ];
 
 // Facts: README.md, "Features"; docs/overview.md; docs/integration.md; docs/integration-reference.md.
-export const FEATURES = {
-  title: "Built for products that sell credits.",
-  tail: "AI APIs, cloud, compute.",
-  checkout: {
-    title: "A checkout inside your own page",
-    text: "React components, or a small client for any framework. They take your theme and show live status until the payment is credited.",
-    points: ["Browser wallet, QR code, or manual transfer", "USD price locked while the customer pays", "Late payments, or amounts outside the tolerance, credited at the market rate, within your limits"],
-  },
-  addresses: { title: "One address per customer", text: "Customers save it and pay whenever they like, within your limits. It stays the same on every network where your treasury is the same." },
-  ledger: { title: "Signed events your ledger can trust", text: "Payment events are signed with your account's own key and retried until your server answers 2xx, while the endpoint is enabled. Repeats and late arrivals are normal; the SDK works out the net change." },
-  reversals: { title: "Refunds and reorgs, accounted for", text: "You pay refunds from your own wallet, and Phala Pay verifies them on chain. If a reorg replaces a payment, you get the event that takes the credit back." },
-  attestation: { title: "Check what is running", text: "Attestation shows which code holds your webhook key when you ask. Ask again after each upgrade." },
-};
-
 export const DEVELOPERS = {
   title: "Three pieces of code.",
   tail: "Server, page, webhook.",
-  lead: "If you have used Stripe, you know the shape: test and live modes, idempotency keys, restricted keys, and events.",
+  lead: "Built for products that sell credits: AI APIs, cloud, compute. If you have used Stripe, you know the shape: test and live modes, idempotency keys, restricted keys, and events.",
 };
+export const FEATURES = [
+  { title: "A checkout inside your page", text: "React components, or a small client for any framework. They take your theme and show live status until the payment is credited.", href: "/docs/sdk/react", link: "React components" },
+  { title: "One address per customer", text: "Customers save it and pay whenever they like, within your limits. It stays the same on every network where your treasury is the same.", href: "/docs/integration#15-deposit-addresses", link: "Deposit addresses" },
+  { title: "A price that holds", text: "The dollar price is locked while the customer pays. Late payments, or amounts outside the tolerance, are credited at the market rate, within your limits.", href: "/docs/integration-reference#quotes", link: "Quote rules" },
+  { title: "Events your ledger can trust", text: "Payment events are signed with your account's own key and retried until your server answers 2xx, while the endpoint is enabled. Repeats and late arrivals are normal; the SDK works out the net change.", href: "/docs/integration#2-webhooks-and-fulfillment", link: "Webhooks and fulfillment" },
+  { title: "Refunds and reorgs, accounted for", text: "You pay refunds from your own wallet, and Phala Pay verifies them on chain. If a reorg replaces a payment, you get the event that takes the credit back.", href: "/docs/integration#3-refunds", link: "Refunds" },
+  { title: "Check what is running", text: "Attestation shows which code holds your webhook key when you ask. Ask again after each upgrade.", href: "/security#attestation", link: "How attestation works" },
+];
 export const SDKS = [
   { name: "@phala/pay-react", use: "React checkout", href: "/docs/sdk/react" },
   { name: "@phala/pay", use: "Browser client, any framework", href: "/docs/sdk/js" },

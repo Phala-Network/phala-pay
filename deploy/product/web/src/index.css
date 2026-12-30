@@ -4,22 +4,20 @@
 /* The SDK's components (the demo's checkout) before the site's own rules: `.pp-root[data-theme]`
    below re-themes them, and wins as the later rule of the same weight in either theme. */
 @import "@phala/pay-react/styles.css";
-@import "./vignettes/scenes.css";
 
 @custom-variant dark (&:is(.dark *));
 
 /*
  * The type scale: Tailwind's defaults for text (xs 12, sm 14, base 16, lg 18, xl 20, 2xl 24), and
  * named steps for headings, each with its own line height and tracking. Pages use only these:
- * display (the home page's H1; display-xs on a phone, where its second line would break, and
- * display-lg from xl, sized to its column), title (every H2 and every other page's H1; title-lg on a wide
- * screen), title-xs (a feature's), heading (H3), lead (a section's introduction), eyebrow (the size of the one small label,
- * `mono-label` below), and the defaults below. Running text keeps a reading measure
+ * display (H1s; display-xs on a phone, where the home page's second line would break, and
+ * display-lg from lg, sized to its column), title (H2s, and the docs' H1), title-xs (the docs' H2),
+ * heading (H3), lead (a section's introduction), and the defaults. Running text keeps a reading measure
  * (`max-w-measure`, below) however wide the page.
  */
 @theme {
     /* The home page's H1 beside its drawing: its two lines fit six of the twelve columns. */
-    --text-display-lg: clamp(3rem, 5vw, 5rem);
+    --text-display-lg: clamp(3rem, 4.8vw, 4.5rem);
     --text-display-lg--line-height: 1.04;
     --text-display: 4rem;
     --text-display--line-height: 1.06;
@@ -29,9 +27,7 @@
        whole from 320px. */
     --text-display-xs: clamp(1.75rem, 10vw, 2.5rem);
     --text-display-xs--line-height: 1.1;
-    --text-title-lg: 2.75rem;
-    --text-title-lg--line-height: 1.1;
-    --text-title: 2.5rem;
+    --text-title: clamp(2.25rem, 2.8vw, 2.5rem);
     --text-title--line-height: 1.1;
     --text-title-sm: 1.75rem;
     --text-title-sm--line-height: 1.15;
@@ -45,32 +41,23 @@
     --text-lead-lg: 1.25rem;
     --text-lead-lg--line-height: 1.55;
     --text-lead-lg--letter-spacing: -0.005em;
-    /* The one small label (above a heading, over a column, beside a value): Geist Mono, uppercase
-       and tracked; `mono-label` below sets it. */
-    --text-eyebrow: 0.75rem;
-    --text-eyebrow--line-height: 1rem;
-    --text-eyebrow--letter-spacing: 0.06em;
     /* Code, hashes, and ids in Geist Mono, a step under the text they sit in. */
     --text-mono: 0.8125rem;
     --text-mono--line-height: 1.7;
-    /* A comparison table's cells: between the body and sm, for six columns of prose. */
-    --text-table: 0.9375rem;
-    --text-table--line-height: 1.6;
     /* The name beside the mark. */
     --text-wordmark: 1.0625rem;
     --text-wordmark--line-height: 1.5;
     --text-wordmark--letter-spacing: -0.02em;
-    /* The page's content width (src/siteParts.tsx, CONTAINER): the viewport less its gutters up to
-       1600px, which it reaches at a viewport of about 1707px; wider, it stays 1600px, centred. */
-    --container-page: 100rem;
-    /* The page's side margins, outside its content: 24px on a phone and a tablet, 32px at 1280,
-       40px at 1440, and growing with the viewport until the content reaches its full width. */
-    --spacing-gutter: clamp(1.5rem, 5vw - 2rem, 6rem);
+    /* The page's content width (src/siteParts.tsx, CONTAINER): the viewport less its gutters, up to
+       1400px, centred on a wider screen. */
+    --container-page: 87.5rem;
+    /* The page's side margins, outside its content: 20px, 32px from md, 48px from lg (below). */
+    --spacing-gutter: var(--gutter);
     /* The demo's panels at the height of their tallest state and tab, so that nothing moves as a
        payment goes through (e2e/demo.spec.ts measures every state and asserts the height holds):
        where the panels stack (a tablet), the customer's view, which the payment changes; from lg,
        where they sit side by side, their row. Each is measured at its layout's narrowest width
-       (sm, lg, xl; 2xl is no taller than xl), with about 1rem to spare: the tallest is the
+       (sm, lg, xl), with about 1rem to spare: the tallest is the
        checkout's QR code tab, once test tokens are minted. On a phone the view is as tall as its content: a fixed height would leave the form a screen of empty card, and the view
        changes there only on the payer's action; the checkout alone, from the click that opens it,
        takes its tallest tab's height at 320px. */
@@ -156,10 +143,6 @@
     --color-card: var(--card);
     --color-foreground: var(--foreground);
     --color-background: var(--background);
-    --color-code: var(--code);
-    --color-code-foreground: var(--code-foreground);
-    --color-code-muted: var(--code-muted);
-    --color-code-border: var(--code-border);
     --color-footer: var(--footer);
     --color-footer-border: var(--footer-border);
     --color-brand-ink: var(--brand-ink);
@@ -222,15 +205,19 @@
     --brand: #c4f144;
     --brand-foreground: #292e29;
     --brand-ink: oklch(0.45 0.13 128);
-    /* Code: one dark window in either theme, so the page has one syntax palette. */
-    --code: oklch(0.2 0 0);
-    --code-foreground: oklch(0.93 0 0);
-    --code-muted: oklch(0.7 0 0);
-    --code-border: oklch(1 0 0 / 8%);
+    /* Syntax: restrained hues at 4.5:1 or more on --surface, the brand's green only for strings. */
+    --code-keyword: oklch(0.45 0.13 300);
+    --code-string: var(--brand-ink);
+    --code-constant: oklch(0.48 0.11 60);
+    --code-function: oklch(0.45 0.11 245);
+    --code-parameter: oklch(0.45 0.08 30);
+    --gutter: 1.25rem;
     /* The one dark band, in either theme. */
     --footer: #191e1b;
     --footer-border: #414b43;
 }
+@media (width >= 48rem) { :root { --gutter: 2rem; } }
+@media (width >= 64rem) { :root { --gutter: 3rem; } }
 
 /*
  * The dark theme: one night page. A card is the page's colour in an edge, a floating layer and a
@@ -267,39 +254,24 @@
     --focus: #bfe161;
     --brand: #bfe161;
     --brand-ink: #bfe161;
-    --code: #131613;
-    /* A clear edge where the code window meets the dark page. */
-    --code-border: oklch(1 0 0 / 14%);
+    --code-keyword: oklch(0.8 0.09 300);
+    --code-string: oklch(0.89 0.14 124);
+    --code-constant: oklch(0.83 0.11 70);
+    --code-function: oklch(0.82 0.09 235);
+    --code-parameter: oklch(0.87 0.05 30);
 }
 html.dark {
     --footer: #131613;
     --footer-border: #262b26;
 }
 
-/*
- * Syntax colours, for the classes the build-time highlighter gives tokens (scripts/highlight.ts):
- * restrained hues at 4.5:1 or more on --code, the brand's lime only for strings.
- */
-.tok-keyword, .tok-string-expression { color: oklch(0.8 0.09 300); }
-.tok-string { color: oklch(0.89 0.14 124); }
-.tok-comment { color: var(--code-muted); }
-.tok-constant { color: oklch(0.83 0.11 70); }
-.tok-function { color: oklch(0.82 0.09 235); }
-.tok-parameter { color: oklch(0.87 0.05 30); }
-.tok-punctuation { color: oklch(0.78 0 0); }
-.tok-link { color: oklch(0.82 0.09 235); text-decoration: underline; }
-
-/* The one small label: the eyebrow's size, Geist Mono, medium, uppercase, its lines balanced where
-   it wraps. Its colour is its place's. */
-@utility mono-label {
-  font-family: var(--font-mono);
-  font-size: var(--text-eyebrow);
-  line-height: var(--text-eyebrow--line-height);
-  letter-spacing: var(--text-eyebrow--letter-spacing);
-  font-weight: var(--font-weight-medium);
-  text-transform: uppercase;
-  text-wrap-style: balance;
-}
+/* Syntax colours, for the classes the build-time highlighter gives tokens (scripts/highlight.ts). */
+.tok-keyword { color: var(--code-keyword); }
+.tok-string { color: var(--code-string); }
+.tok-comment { color: var(--muted-foreground); }
+.tok-constant { color: var(--code-constant); }
+.tok-function, .tok-link { color: var(--code-function); }
+.tok-parameter { color: var(--code-parameter); }
 
 @layer base {
   * {
@@ -355,11 +327,13 @@ html.dark {
   --pp-font-size: var(--text-sm);
   --pp-radius: 0;
 }
+/* The hero's still checkout (src/home/SampleCheckout.tsx) marks its tab with no tab role. */
+.pp-tabs__tab[data-selected] { color: var(--pp-color-text); border-bottom-color: var(--pp-color-selected); }
 /*
  * Rendered markdown (/docs, /reference): the site's type scale and colours applied to plain
  * elements, which the markdown carries without classes. Running text in body-foreground at 16px
  * and 1.75, at a reading measure (`--container-measure`) however wide its column, which /docs lifts,
- * its column being one width for everything in it; headings on the scale; code in the one dark code
+ * its column being one width for everything in it; headings on the scale; code in the site's code
  * window and tables ruled, not boxed, both free to take the column's width.
  */
 @layer components {
@@ -379,21 +353,19 @@ html.dark {
   .docs-prose :where(a:not(.heading-anchor)) { @apply font-medium text-foreground underline decoration-foreground/30 underline-offset-4 transition-colors hover:decoration-foreground; }
   .docs-prose :where(hr) { @apply my-10; }
   /* A note set apart: a callout with the brand's rule at its edge. */
-  .docs-prose :where(blockquote) { @apply rounded-r-lg border-l-2 border-l-brand-ink bg-muted/50 py-3 pr-4 pl-4 text-body-foreground; }
+  .docs-prose :where(blockquote) { @apply border-l-2 border-l-brand-ink bg-surface py-3 pr-4 pl-4 text-body-foreground; }
   .docs-prose :where(blockquote > :first-child) { margin-top: 0; }
   .docs-prose :where(blockquote > :last-child) { margin-bottom: 0; }
-  .docs-prose :where(:not(pre) > code) { @apply rounded-sm bg-muted px-1 py-0.5 font-mono text-[0.875em] text-foreground; overflow-wrap: anywhere; }
-  /* A code block (scripts/markdown.ts): a dark frame with its language and copy button above. */
-  .docs-prose :where(.code-block) { @apply my-8 overflow-hidden rounded-xl border border-code-border bg-code; }
-  .docs-prose :where(.code-block-header) { @apply flex h-9 items-center justify-between border-b border-code-border pr-1.5 pl-4 font-mono text-xs text-code-muted; }
-  .docs-prose :where(.code-block-copy) { @apply inline-flex h-7 items-center rounded-md px-2 font-sans text-sm font-medium text-code-muted transition-colors hover:bg-white/10 hover:text-code-foreground; }
-  .docs-prose :where(.code-block pre) { @apply m-0 overflow-x-auto px-5 py-4 font-mono text-mono text-code-foreground; }
-  .docs-prose :where(.code-block-note) { @apply m-0 border-t border-code-border px-4 py-2.5 text-sm text-code-muted; }
-  .docs-prose :where(.code-block-note a) { @apply text-code-foreground; }
-  .docs-prose :where(pre .line) { @apply block min-h-[1lh]; }
+  .docs-prose :where(:not(pre) > code) { @apply bg-muted px-1 py-0.5 font-mono text-[0.875em] text-foreground; overflow-wrap: anywhere; }
+  /* A code block (scripts/markdown.ts): a frame with its language and copy button above. */
+  .docs-prose :where(.code-block) { @apply my-8 overflow-hidden border bg-surface; }
+  .docs-prose :where(.code-block-header) { @apply flex h-9 items-center justify-between border-b pr-1.5 pl-4 font-mono text-xs text-muted-foreground; }
+  .docs-prose :where(.code-block-copy) { @apply inline-flex h-7 items-center px-2 font-sans text-sm font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground; }
+  .docs-prose :where(.code-block pre) { @apply m-0 overflow-x-auto px-5 py-4 font-mono text-mono text-foreground; }
+  .docs-prose :where(.code-block-note) { @apply m-0 border-t px-4 py-2.5 text-sm text-muted-foreground; }
   /* Tables take the column's width and wrap their cells; only code blocks scroll sideways. */
   .docs-prose :where(table) { @apply w-full text-sm; }
-  .docs-prose :where(th) { @apply border-b px-4 py-3 text-left align-bottom mono-label text-muted-foreground first:pl-0; }
+  .docs-prose :where(th) { @apply border-b px-4 py-3 text-left align-bottom text-sm text-muted-foreground first:pl-0; }
   .docs-prose :where(td) { @apply border-b px-4 py-3.5 align-top first:pl-0; }
   /* In a table, code wraps only where its identifiers divide (<wbr>, scripts/markdown.ts), and an
      index's first column (short links, package names) not at all. */
@@ -424,7 +396,7 @@ html.dark {
     .docs-prose :where(tr) { @apply border-b py-2; }
     .docs-prose :where(td) { @apply border-0 px-0 py-1; }
     /* The label is the column's name, already read out by the cell's role: hidden from speech. */
-    .docs-prose :where(td[data-label])::before { @apply block mono-label text-muted-foreground; content: attr(data-label) / ""; }
+    .docs-prose :where(td[data-label])::before { @apply block text-sm text-muted-foreground; content: attr(data-label) / ""; }
   }
   /* A diagram (scripts/markdown.ts): its committed SVG for the page's theme, scaled to the text. */
   .docs-prose :where(.diagram) { @apply my-10; }
@@ -434,15 +406,15 @@ html.dark {
   .dark .docs-prose :where(.diagram-light) { display: none; }
   .dark .docs-prose :where(img.diagram-dark) { display: block; }
   .docs-prose .diagram button { @apply min-h-11 cursor-pointer font-medium underline underline-offset-4; }
-  .docs-prose .diagram-viewer { @apply m-auto max-h-[95dvh] max-w-[95vw] overflow-auto rounded-lg bg-background p-4 text-foreground; }
+  .docs-prose .diagram-viewer { @apply m-auto max-h-[95dvh] max-w-[95vw] overflow-auto bg-background p-4 text-foreground; }
   .docs-prose .diagram-viewer::backdrop { @apply bg-black/60; }
-  .docs-prose .diagram-viewer button { @apply sticky top-0 left-0 rounded bg-background px-2; }
+  .docs-prose .diagram-viewer button { @apply sticky top-0 left-0 bg-background px-2; }
   .docs-prose .diagram-viewer img { max-width: none; }
-  /* A changelog version's date: the one small label, above its number. */
-  .docs-prose :where(.changelog-date) { @apply mb-2 block mono-label text-muted-foreground; }
+  /* A changelog version's date, above its number. */
+  .docs-prose :where(.changelog-date) { @apply mb-2 block text-sm text-muted-foreground; }
   /* The changelog's earlier versions, folded under one native disclosure. */
   .docs-prose :where(.changelog-earlier) { @apply mt-16 border-t pt-8; }
-  .docs-prose :where(.changelog-earlier > summary) { @apply inline-flex min-h-11 cursor-pointer items-center rounded-md border bg-card px-4 text-sm font-medium text-foreground hover:bg-muted; }
+  .docs-prose :where(.changelog-earlier > summary) { @apply inline-flex min-h-11 cursor-pointer items-center border bg-card px-4 text-sm font-medium text-foreground hover:bg-muted; }
   /* A heading that is a link (a changelog's version) keeps the heading's look. */
   .docs-prose :where(h2, h3, h4) :where(a:not(.heading-anchor)) { color: inherit; font-weight: inherit; text-decoration: none; }
   .docs-prose :where(.heading-anchor) { @apply ml-2 text-muted-foreground no-underline opacity-0 transition-opacity; }
@@ -456,6 +428,3 @@ html.dark {
   @keyframes site-header-rule { from { border-color: transparent; } }
 }
 .github-icon { mask: url("./icons/github.svg") center / contain no-repeat; }
-/* A still of the SDK's checkout (src/vignettes/checkout.tsx): its selected tab, a drawing without the
-   tab's role. */
-.pp-tabs__tab[data-selected] { color: var(--pp-color-text); border-bottom-color: var(--pp-color-selected); }

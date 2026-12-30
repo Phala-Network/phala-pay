@@ -22,7 +22,7 @@ const SELECTED_ROW = "aria-[current=true]:bg-muted/60 aria-[current=true]:shadow
 function ViewButton({ selected, id, onClick }: { selected: boolean; id: string; onClick: () => void }) {
   if (selected) {
     return (
-      <span className={cn("inline-flex h-8 items-center rounded-md bg-muted px-3 text-sm font-medium", TOUCH)}>
+      <span className={cn("inline-flex h-8 items-center bg-muted px-3 text-sm font-medium", TOUCH)}>
         Viewing
       </span>
     );

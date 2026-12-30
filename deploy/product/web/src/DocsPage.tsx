@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import { DOC_SECTIONS, DOCS, docPath, type DocEntry } from "./content/docs.js";
 import type { RenderedDoc, TocEntry } from "../scripts/markdown.ts";
-import { CONTAINER, Eyebrow, PAGE_TOP, REPO } from "./siteParts.js";
+import { CONTAINER, PAGE_TOP, REPO } from "./siteParts.js";
 import { divided, unbroken } from "./text.js";
 
 /**
@@ -13,17 +13,18 @@ import { divided, unbroken } from "./text.js";
  * the rest, its text at a reading measure. Both start their first line on one baseline: the
  * navigation's first label and the page's kicker share a style (LABEL).
  */
-export const SIDEBAR_LAYOUT = cn(CONTAINER, "grid flex-1 lg:grid-cols-[15rem_minmax(0,1fr)] lg:gap-x-10 xl:grid-cols-[16rem_minmax(0,1fr)] xl:gap-x-12 2xl:grid-cols-[18rem_minmax(0,1fr)] 2xl:gap-x-12");
+export const SIDEBAR_LAYOUT = cn(CONTAINER, "grid flex-1 lg:grid-cols-[15rem_minmax(0,1fr)] lg:gap-x-10 xl:grid-cols-[16rem_minmax(0,1fr)] xl:gap-x-12");
 export const NAV_COLUMN = "hidden lg:block";
-export const NAV_SCROLL = "sticky top-18 max-h-[calc(100svh-4.5rem)] overflow-y-auto pt-24 pb-12 pr-2 2xl:pt-28";
+/** Its text starts on the page's left edge; the current page's mark stands in the gutter. */
+export const NAV_SCROLL = "sticky top-18 -ml-2.5 max-h-[calc(100svh-4.5rem)] overflow-y-auto pt-24 pb-12 pr-2";
 export const PAGE_COLUMN = cn("min-w-0 pb-28", PAGE_TOP);
-/** A small label (src/index.css, `mono-label`), muted: the one kind of text under 14px. */
-export const LABEL = "mono-label text-muted-foreground";
+/** A small label over a list or a title. */
+export const LABEL = "text-sm text-muted-foreground";
 /**
  * A link in a sidebar: the current page marked by the brand's rule at its edge, on the muted fill;
  * the section in view (src/scroll-spy.ts, `aria-current="location"`) by the rule alone.
  */
-export const NAV_LINK = "flex min-h-11 items-center rounded-r-md border-l-2 border-transparent px-2 py-1 text-balance text-body-foreground transition-colors hover:bg-muted hover:text-foreground aria-[current=page]:border-brand-ink aria-[current=page]:bg-muted aria-[current=page]:font-medium aria-[current=page]:text-foreground aria-[current=location]:border-brand-ink aria-[current=location]:text-foreground lg:min-h-8";
+export const NAV_LINK = "flex min-h-11 items-center border-l-2 border-transparent px-2 py-1 text-balance text-body-foreground transition-colors hover:bg-muted hover:text-foreground aria-[current=page]:border-brand-ink aria-[current=page]:bg-muted aria-[current=page]:font-medium aria-[current=page]:text-foreground aria-[current=location]:border-brand-ink aria-[current=location]:text-foreground lg:min-h-8";
 /** A link in a page's outline: the section in view (src/scroll-spy.ts) marked by the rule beside it. */
 const OUTLINE_LINK = "-ml-px flex items-center border-l border-transparent py-1 text-balance text-muted-foreground transition-colors hover:border-foreground hover:text-foreground aria-[current=location]:border-brand-ink aria-[current=location]:font-medium aria-[current=location]:text-foreground";
 
@@ -83,7 +84,7 @@ function DocsNav({ current, toc = [] }: { current: string | null; toc?: TocEntry
  */
 export function DocsMobileNav({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <details className="group mb-8 rounded-xl border bg-card lg:hidden">
+    <details className="group mb-8 border bg-card lg:hidden">
       <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between px-4 text-sm font-medium [&::-webkit-details-marker]:hidden">
         {label}
         <ChevronDown aria-hidden="true" strokeWidth={1.75} className="size-4 text-muted-foreground group-open:rotate-180 motion-safe:transition-transform" />
@@ -97,7 +98,7 @@ function Neighbour({ entry, direction }: { entry: DocEntry | undefined; directio
   if (entry === undefined) return <span />;
   return (
     <a href={docPath(entry.slug)} rel={direction === "previous" ? "prev" : "next"}
-      className={cn("group flex flex-col gap-1.5 rounded-xl border bg-card px-6 py-5 transition-colors hover:border-border-strong", direction === "next" && "items-end text-right")}>
+      className={cn("group flex flex-col gap-1.5 border border-border-strong px-6 py-5 transition-colors hover:border-foreground", direction === "next" && "items-end text-right")}>
       <span className={cn(LABEL, "flex items-center gap-1.5")}>
         {direction === "previous" && <ArrowLeft aria-hidden="true" className="size-3.5" />}
         {direction === "previous" ? "Previous" : "Next"}
@@ -153,11 +154,11 @@ export function DocsPage({ doc }: { doc: DocContent }) {
         {/* From xl, the text and its outline: the text beside the navigation, its paragraphs, rules,
             code, and tables all to one width of up to 48rem; the outline a column of its own width at
             the page's right edge. */}
-        <div className="xl:grid xl:grid-cols-[minmax(0,1fr)_14rem] xl:gap-x-12 2xl:grid-cols-[minmax(0,1fr)_16rem] 2xl:gap-x-12">
+        <div className="xl:grid xl:grid-cols-[minmax(0,1fr)_14rem] xl:gap-x-12">
           <article className="w-full max-w-3xl min-w-0 [--container-measure:none] xl:col-start-1 xl:row-start-1">
-            {section !== undefined && <Eyebrow>{section.title}</Eyebrow>}
+            {section !== undefined && <p className={LABEL}>{section.title}</p>}
             {/* A package's name (`@phala/pay-server`) breaks where it divides, on a phone. */}
-            <h1 className="mt-4 text-title-sm font-semibold text-balance sm:text-title">{doc.title.includes(" ") ? unbroken(doc.title) : divided(doc.title)}</h1>
+            <h1 className="mt-3 text-title-sm font-medium text-balance sm:text-title">{doc.title.includes(" ") ? unbroken(doc.title) : divided(doc.title)}</h1>
             <div className={cn(PROSE, "mt-8")} dangerouslySetInnerHTML={{ __html: doc.html }} />
             <footer className="mt-20 border-t pt-10">
               <div className="grid gap-4 sm:grid-cols-2">

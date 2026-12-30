@@ -53,11 +53,11 @@ export function Backend({
       document.getElementById(tabsId)?.querySelector('[data-state="active"]')?.scrollIntoView({ block: "nearest", inline: "nearest" }));
   };
   return (
-    <Card role="complementary" aria-label="Your backend" className="flex-1 rounded-xl">
+    <Card role="complementary" aria-label="Your backend" className="flex-1">
       {/* The title and the stream's status, and under them the ids: where an id arrives, or grows,
           nothing before it moves. On a phone the rows sit apart, so the attestation chip's 44px
           target and the ids' copy buttons' do not meet. */}
-      <CardHeader className="flex-col gap-y-1 rounded-t-xl bg-muted/40 max-sm:gap-y-3.5">
+      <CardHeader className="flex-col gap-y-1 max-sm:gap-y-3.5">
         <div className="flex w-full min-w-0 items-baseline gap-x-3">
           <CardTitle>Your backend</CardTitle>
           <p className="text-sm text-muted-foreground">
@@ -75,7 +75,7 @@ export function Backend({
           {/* The strongest proof the demo has, on its surface: the service's attestation, its
               details on the Trust tab. Verified only once that tab has checked it. */}
           <button type="button" onClick={() => openTab("trust")} data-testid="attestation-chip"
-            className={cn("ml-auto inline-flex h-7 shrink-0 items-center gap-1.5 self-center rounded-full border bg-card px-2.5 text-sm font-medium text-body-foreground transition-colors hover:text-foreground", TOUCH)}>
+            className={cn("ml-auto inline-flex h-7 shrink-0 items-center gap-1.5 self-center border bg-card px-2.5 text-sm font-medium text-body-foreground transition-colors hover:text-foreground", TOUCH)}>
             <ShieldCheck className={cn("size-3.5", verified ? "text-success" : "text-muted-foreground")} aria-hidden="true" />
             {/* On a phone the word is left to the icon's colour and to speech, so the row stays one line. */}
             Attestation{verified && <span className="max-[30rem]:sr-only"> verified</span>}
@@ -123,7 +123,7 @@ export function Backend({
           // the row scrolls sideways (its tabs' focus rings drawn inside them, so none is cut). Its
           // tabs' labels on the card's inset (each trigger pads its label by 6px on a phone, 8px
           // from sm); under 384px the row's end gives up its inset to the fifth tab.
-          className="h-auto w-full flex-nowrap justify-start gap-x-0 overflow-x-auto pr-1 pl-3.5 min-[24rem]:px-5.5 sm:gap-x-6 sm:px-8 2xl:px-10"
+          className="h-auto w-full flex-nowrap justify-start gap-x-0 overflow-x-auto pr-1 pl-3.5 min-[24rem]:px-5.5 sm:gap-x-6 sm:px-8"
         >
           <Tab value="credits" count={account?.payments.length}>
             Credits

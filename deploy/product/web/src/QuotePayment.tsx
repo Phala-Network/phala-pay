@@ -230,7 +230,7 @@ export function QuotePayment({
           sit over an empty card. It is no taller than its content, which the spare height always exceeds, so its going moves nothing. */}
       {choosing && (
         <div data-testid="checkout-placeholder"
-          className="hidden flex-1 flex-col items-center justify-center gap-3 rounded-lg border border-dashed px-6 py-4 text-center text-sm text-pretty text-muted-foreground sm:flex">
+          className="hidden flex-1 flex-col items-center justify-center gap-3 border border-dashed px-6 py-4 text-center text-sm text-pretty text-muted-foreground sm:flex">
           <QrCode aria-hidden="true" strokeWidth={1.5} className="size-8" />
           <p className="max-w-64">Your checkout opens here: pay from a browser wallet, by QR code, or by manual transfer.</p>
         </div>

@@ -3,31 +3,31 @@ import { ComparisonCell } from "./ComparisonCell.js";
 import { COMPARE_ACCESSED, competitors, dimensions, phalaPay, sources } from "./content/compare.js";
 import { ASIDE, GRID, LEFT, MAIN, RIGHT } from "./layout.js";
 import { unbroken } from "./text.js";
-import { CONTAINER, DeployButton, H1, H2, LEAD, PAGE_LEAD_GAP, PAGE_TOP, PHALA_CELL, PHALA_COLUMN, TABLE_FRAME, TEXT_LINK } from "./siteParts.js";
+import { CELLS, CONTAINER, CONTENT_GAP, DeployButton, H1, H2, LEAD, PAGE_LEAD_GAP, PAGE_TOP, PHALA_COLUMN, TABLE_FRAME, TEXT_LINK } from "./siteParts.js";
 import { Versus } from "./Versus.js";
 
 const vendors = [phalaPay, ...competitors];
-const SECTION = "scroll-mt-20 border-t pt-16 lg:pt-20";
+const SECTION = "mt-14 scroll-mt-20 md:mt-18 lg:mt-24";
 
 /**
  * From xl, the whole table in its frame: six vendors, ten dimensions, no scrolling, across the
- * page's width (its cells are prose: the wider, the fewer lines each). Phala Pay's column is marked
- * by a rule above it and a tint. Below xl, where six columns would crowd, one provider at a time
+ * page's width (its cells are prose: the wider, the fewer lines each). Phala Pay's column is
+ * tinted. Below xl, where six columns would crowd, one provider at a time
  * beside Phala Pay (Versus).
  */
 function ComparisonTable() {
   return (
     <div className={cn(TABLE_FRAME, "mt-12 hidden xl:block")}>
-      <table className="w-full table-fixed border-collapse text-left text-sm 2xl:text-base">
+      <table className="w-full table-fixed border-collapse text-left text-sm">
         <caption className="sr-only">Phala Pay and five crypto payment services, compared across ten dimensions.</caption>
         <thead>
-          <tr className="border-b bg-surface">
-            <th scope="col" className="w-48 py-5 pr-5 pl-6 align-bottom mono-label text-muted-foreground 2xl:w-56 2xl:pl-8">
+          <tr className="border-b">
+            <th scope="col" className="w-44 py-5 pr-4 pl-5 align-bottom font-medium text-muted-foreground">
               Dimension
             </th>
             {vendors.map(({ id, name }) => (
               <th key={id} scope="col"
-                className={cn("px-5 py-5 align-bottom text-table font-semibold 2xl:px-6 2xl:text-base", id === phalaPay.id ? PHALA_COLUMN : "text-body-foreground")}>
+                className={cn("px-5 py-5 align-bottom text-base font-semibold", id === phalaPay.id ? PHALA_COLUMN : "text-body-foreground")}>
                 {name}
               </th>
             ))}
@@ -36,11 +36,11 @@ function ComparisonTable() {
         <tbody>
           {dimensions.map(({ key, label }) => (
             <tr key={key} className="border-b last:border-b-0">
-              <th scope="row" className="py-5 pr-5 pl-6 align-top leading-6 font-medium 2xl:py-6 2xl:pl-8 2xl:leading-7">
+              <th scope="row" className="py-5 pr-4 pl-5 align-top leading-6 font-medium">
                 {label}
               </th>
               {vendors.map((vendor) => (
-                <td key={vendor.id} className={cn("px-5 py-5 align-top leading-6 text-balance wrap-break-word 2xl:px-6 2xl:py-6 2xl:leading-7", vendor.id === phalaPay.id ? PHALA_CELL : "text-body-foreground")}>
+                <td key={vendor.id} className={cn("px-5 py-5 align-top leading-6 text-balance wrap-break-word", vendor.id === phalaPay.id ? PHALA_COLUMN : "text-body-foreground")}>
                   <ComparisonCell cell={vendor[key]} linkSource />
                 </td>
               ))}
@@ -66,7 +66,7 @@ const FIT = [
 
 export function ComparePage() {
   return (
-    <main id="top" className={cn(CONTAINER, "flex-1 pb-24 lg:pb-32", PAGE_TOP)}>
+    <main id="top" className={cn(CONTAINER, "flex-1 pb-14 md:pb-18 lg:pb-24", PAGE_TOP)}>
       {/* The split header (src/layout.ts): the title in the left half, the introduction in the
           right, their first lines on one baseline. */}
       <div data-layout="split" className={cn(GRID, "gap-y-6 lg:items-baseline")}>
@@ -78,7 +78,7 @@ export function ComparePage() {
           </p>
         </div>
       </div>
-      <nav aria-label="On this page" className="mt-14 border-y lg:mt-16">
+      <nav aria-label="On this page" className="mt-10 border-y lg:mt-12">
         <ul className="flex flex-wrap gap-x-10 text-sm">
           {CONTENTS.map(({ href, label }) => (
             <li key={href}>
@@ -90,7 +90,7 @@ export function ComparePage() {
         </ul>
       </nav>
 
-      <section id="glance" aria-labelledby="glance-title" className="mt-16 scroll-mt-20 lg:mt-20">
+      <section id="glance" aria-labelledby="glance-title" className="mt-10 scroll-mt-20 lg:mt-12">
         <h2 id="glance-title" className={H2}>At a glance</h2>
         <ComparisonTable />
         <Versus phala={phalaPay} others={competitors} dimensions={dimensions} linkSource name="compare-versus" className="mt-10 xl:hidden" />
@@ -100,21 +100,21 @@ export function ComparePage() {
         </div>
       </section>
 
-      <section id="fit" aria-labelledby="fit-title" className={cn(SECTION, "mt-20 lg:mt-28")}>
+      <section id="fit" aria-labelledby="fit-title" className={SECTION}>
         <h2 id="fit-title" className={H2}>Where each fits</h2>
         {/* The two alternatives side by side, their texts of a length; under them Phala Pay across
-            the grid, its text beside the way to start, marked as the brand's. */}
-        <div className="mt-12 grid gap-6 lg:grid-cols-2 lg:gap-8">
+            the grid, its text beside the way to start, on its column's tint. */}
+        <div className={cn(CELLS, CONTENT_GAP, "lg:grid-cols-2")}>
           {FIT.map(({ title, text }, index) => {
             const ours = index === FIT.length - 1;
             return (
-              <div key={title} className={cn("flex flex-col rounded-2xl border bg-surface p-5 sm:p-8 xl:p-10", ours && "border-brand-ink/70 ring-1 ring-brand-ink/30 lg:col-span-2 lg:flex-row lg:items-center lg:justify-between lg:gap-12")}>
+              <div key={title} className={cn("flex flex-col p-5 sm:p-8", ours && "bg-brand/10 lg:col-span-2 lg:flex-row lg:items-center lg:justify-between lg:gap-12")}>
                 <div>
-                  <h3 className="text-heading font-semibold">{unbroken(title)}</h3>
-                  <p className="mt-3 max-w-measure text-pretty text-body-foreground lg:text-lg/8">{unbroken(text)}</p>
+                  <h3 className="text-heading font-medium">{unbroken(title)}</h3>
+                  <p className="mt-3 max-w-measure text-pretty text-body-foreground">{unbroken(text)}</p>
                 </div>
                 {ours && (
-                  <div className="mt-6 flex shrink-0 flex-col sm:items-start lg:mt-0"><DeployButton /></div>
+                  <div className="mt-6 shrink-0 lg:mt-0"><DeployButton /></div>
                 )}
               </div>
             );
@@ -122,7 +122,7 @@ export function ComparePage() {
         </div>
       </section>
 
-      <section id="sources" aria-labelledby="sources-title" className={cn(SECTION, "mt-20 lg:mt-28")}>
+      <section id="sources" aria-labelledby="sources-title" className={SECTION}>
         {/* The aside (src/layout.ts), as the FAQ's: the heading stays in view beside the list. */}
         <div data-layout="aside" className={cn(GRID, "gap-y-8 lg:items-baseline")}>
           <div data-column="left" className={cn(ASIDE, "lg:sticky lg:top-24")}>

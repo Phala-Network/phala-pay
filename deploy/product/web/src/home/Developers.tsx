@@ -1,25 +1,25 @@
 import { ArrowRight } from "lucide-react";
 import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
-import { DEVELOPERS, SDKS } from "../content/site.js";
+import { DEVELOPERS, FEATURES, SDKS } from "../content/site.js";
 import { ASIDE, GRID, MAIN } from "../layout.js";
-import { CONTAINER, ICON, Intro, LINKS, NUDGE, SECTION, TEXT_LINK } from "../siteParts.js";
+import { CELLS, CONTAINER, ICON, Intro, LINKS, SECTION, TEXT_LINK } from "../siteParts.js";
+import { unbroken } from "../text.js";
 
-/** What integrating it takes: the packages, beside the code that uses them. */
+/** What integrating it takes: the packages beside the code that uses them, then what they do for you. */
 export function Developers({ code }: { code: ReactNode }) {
   return (
-    <section aria-labelledby="developers-title" className="border-t">
+    <section aria-labelledby="developers-title">
       <div className={cn(CONTAINER, SECTION)}>
         <div className={cn(GRID, "gap-y-10")}>
-          <div className={cn(ASIDE, "lg:sticky lg:top-24 lg:self-start")}>
-            {/* The heading into the gutter from 2xl, where its second line is a few pixels wider than its column. */}
-            <div className="2xl:[&_h2]:-mr-8"><Intro id="developers-title" {...DEVELOPERS} /></div>
-            <ul className="mt-10 divide-y border-y">
+          <div className={ASIDE}>
+            <Intro id="developers-title" {...DEVELOPERS} />
+            <ul className="mt-8 divide-y border-y">
               {SDKS.map(({ name, use, href }) => (
                 <li key={name}>
-                  <a href={href} className="group flex min-h-18 items-center justify-between gap-4 py-3">
+                  <a href={href} className="flex min-h-16 items-center justify-between gap-4 py-3 hover:underline hover:underline-offset-4">
                     <span><span className="block font-mono text-sm font-medium">{name}</span><span className="mt-0.5 block text-sm text-muted-foreground">{use}</span></span>
-                    <ArrowRight {...ICON} className={cn("size-4 text-muted-foreground", NUDGE)} />
+                    <ArrowRight {...ICON} className="size-4 text-muted-foreground" />
                   </a>
                 </li>
               ))}
@@ -30,6 +30,17 @@ export function Developers({ code }: { code: ReactNode }) {
           </div>
           <div className={MAIN}>{code}</div>
         </div>
+        <ul className={cn(CELLS, "mt-10 sm:grid-cols-2 lg:mt-12 lg:grid-cols-3")}>
+          {FEATURES.map(({ title, text, href, link }) => (
+            <li key={title} data-feature className="flex flex-col p-5 sm:p-6 lg:p-8">
+              <h3 className="text-lg font-medium">{unbroken(title)}</h3>
+              <p className="mt-2 text-body-foreground">{unbroken(text)}</p>
+              <a href={href} className="mt-auto inline-flex min-h-11 items-center gap-1.5 self-start pt-3 text-sm font-medium hover:underline hover:underline-offset-4">
+                {link}<ArrowRight {...ICON} className="size-4" />
+              </a>
+            </li>
+          ))}
+        </ul>
       </div>
     </section>
   );

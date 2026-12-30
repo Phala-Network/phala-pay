@@ -79,10 +79,10 @@ export function Product({
   const choose = (chosen: PaymentOption) => setChoice({ chain_id: chosen.chain_id, asset: chosen.asset });
   const picker = <PaymentOptions networks={networksView} options={options} option={option} onChange={choose} appearance={appearance} />;
   return (
-    <Card role="region" aria-labelledby="product-title" className="flex-1 rounded-xl">
+    <Card role="region" aria-labelledby="product-title" className="flex-1">
       {/* Whose page this is over the merchant's name, and the balance the payment moves, its label
           beside it. */}
-      <CardHeader className="items-center rounded-t-xl bg-muted/40">
+      <CardHeader className="items-center">
         <div className="min-w-0">
           <CardTitle id="product-title">Customer view</CardTitle>
           <CardDescription className="mt-1">Acme Cloud · Billing</CardDescription>
@@ -90,7 +90,7 @@ export function Product({
         {/* The label over the figure, both to the card's right edge in a box as wide as most
             balances, so a figure that grows moves nothing. */}
         <div className="min-w-28 text-right">
-          <p id="balance-title" className="mono-label text-muted-foreground">
+          <p id="balance-title" className="text-sm text-muted-foreground">
             Balance
           </p>
           <div

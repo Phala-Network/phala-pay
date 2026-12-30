@@ -3,7 +3,7 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { ComparisonCell } from "../ComparisonCell.js";
 import { TEASER, TEASER_OTHERS } from "../content/compare.js";
-import { CONTAINER, CONTENT_GAP, ICON, Intro, NUDGE, PHALA_CELL, PHALA_COLUMN, SECTION, TABLE_FRAME } from "../siteParts.js";
+import { CONTAINER, CONTENT_GAP, ICON, Intro, NUDGE, PHALA_COLUMN, SECTION, TABLE_FRAME } from "../siteParts.js";
 import { Versus } from "../Versus.js";
 
 /** Names in prose: "A, B, and C". */
@@ -38,10 +38,10 @@ export function CompareTeaser() {
               {TEASER.vendors.map(({ id }) => <col key={id} className="w-1/4" />)}
             </colgroup>
             <thead>
-              <tr className="border-b bg-surface">
+              <tr className="border-b">
                 <td />
                 {TEASER.vendors.map(({ id, name }) => (
-                  <th key={id} scope="col" className={cn("px-8 py-5 align-bottom text-base font-semibold", id === phala?.id ? PHALA_COLUMN : "text-body-foreground")}>
+                  <th key={id} scope="col" className={cn("px-6 py-5 align-bottom text-base font-semibold", id === phala?.id ? PHALA_COLUMN : "text-body-foreground")}>
                     {name}
                   </th>
                 ))}
@@ -50,9 +50,9 @@ export function CompareTeaser() {
             <tbody>
               {TEASER.dimensions.map(({ key, label }) => (
                 <tr key={key} className="border-b last:border-b-0">
-                  <th scope="row" className="px-8 py-6 align-top text-base/7 font-medium">{label}</th>
+                  <th scope="row" className="px-6 py-5 align-top text-base/6 font-medium">{label}</th>
                   {TEASER.vendors.map((vendor) => (
-                    <td key={vendor.id} className={cn("px-8 py-6 align-top text-base/7 text-balance", vendor.id === phala?.id ? PHALA_CELL : "text-body-foreground")}>
+                    <td key={vendor.id} className={cn("px-6 py-5 align-top text-base/6 text-balance", vendor.id === phala?.id ? PHALA_COLUMN : "text-body-foreground")}>
                       <ComparisonCell cell={vendor[key]} linkSource={false} />
                     </td>
                   ))}

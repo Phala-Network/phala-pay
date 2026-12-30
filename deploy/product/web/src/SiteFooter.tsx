@@ -73,7 +73,7 @@ export function SiteFooter() {
         </div>
         {/* Four columns of links where they fit (from sm), two by two on a phone, one under another
             on the narrowest, where a package's name would not fit half its width. */}
-        <div data-column="right" className={cn(MAIN, "grid gap-x-10 gap-y-12 min-[22.5rem]:grid-cols-2 sm:grid-cols-4")}>
+        <div data-column="right" className={cn(MAIN, "grid gap-x-6 gap-y-12 min-[22.5rem]:grid-cols-2 sm:grid-cols-4")}>
           {FOOTER.map((column) => (
             <nav key={column.title} aria-label={column.title}>
               <p className="text-muted-foreground">{column.title}</p>
@@ -92,7 +92,7 @@ export function SiteFooter() {
         </div>
         {/* Who makes it, and the policies a payments product is judged by, as Stripe's and Coinbase
             Commerce's footers close: the maker on the left, the legal and security links beside it. */}
-        <div className="flex flex-col gap-4 border-t border-footer-border pt-6 text-muted-foreground md:flex-row md:items-center md:justify-between lg:col-span-12">
+        <div className="flex flex-col gap-4 border-t border-footer-border pt-6 text-muted-foreground lg:flex-row lg:items-center lg:justify-between lg:col-span-12">
           <p>
             © 2026 Phala Network ·{" "}
             <a className="inline-flex min-h-11 items-center text-foreground transition-colors hover:text-primary md:min-h-8" href={PHALA.home}>A Phala product</a>

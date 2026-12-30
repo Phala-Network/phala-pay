@@ -239,7 +239,7 @@ function StreamStep({
         aria-expanded={open}
         aria-controls={open ? details : undefined}
         onClick={onToggle}
-        className="group/trigger grid min-h-11 w-full grid-cols-[1rem_minmax(0,1fr)_auto] items-center gap-x-2 rounded-md px-1 py-1.5 text-left transition-colors hover:bg-muted/60 aria-expanded:bg-muted/60 motion-reduce:transition-none min-[24rem]:gap-x-3 min-[24rem]:px-2 @md:flex @md:flex-col @md:items-center @md:gap-1 @md:px-1 @md:py-2 @md:text-center"
+        className="group/trigger grid min-h-11 w-full grid-cols-[1rem_minmax(0,1fr)_auto] items-center gap-x-2 px-1 py-1.5 text-left transition-colors hover:bg-muted/60 aria-expanded:bg-muted/60 motion-reduce:transition-none min-[24rem]:gap-x-3 min-[24rem]:px-2 @md:flex @md:flex-col @md:items-center @md:gap-1 @md:px-1 @md:py-2 @md:text-center"
       >
         <StepDot state={step.state} />
         <span className="flex min-w-0 items-center gap-1.5">

@@ -9,14 +9,14 @@ import { GRID, LEFT, RIGHT } from "../layout.js";
 import { CONTAINER, DeployButton, Intro, LINKS, SECTION, TEXT_LINK } from "../siteParts.js";
 import { divided } from "../text.js";
 
-/** The close: the call to deploy in the brand's colour, beside the one command that does. */
+/** The close: the call to deploy beside the one command that does. */
 export function Closing({ command }: { command: ReactNode }) {
   return (
     <section aria-labelledby="closing-title">
       <div data-layout="split" data-align="center" className={cn(CONTAINER, SECTION, GRID, "gap-y-12 lg:items-center")}>
         <div data-column="left" className={LEFT}>
           <Intro id="closing-title" title={CLOSING_TITLE} tail={CLOSING_TAIL} lead={CLOSING_LEAD} />
-          <div className="mt-9 flex flex-col gap-3 sm:flex-row">
+          <div className="mt-9 flex flex-wrap gap-3">
             <DeployButton />
             <Button asChild size="lg" variant="secondary"><a href={LINKS.repo}>View on GitHub</a></Button>
           </div>
@@ -38,17 +38,17 @@ export function DeployCommand() {
       // Two lines of a length, so the link never sits alone on a short last line.
       footer={<p className="text-balance">
         Deploys the latest release. To verify the release's provenance first, follow
-        the <a className={cn(TEXT_LINK, "whitespace-nowrap text-code-foreground decoration-code-foreground/40 hover:decoration-code-foreground")} href={LINKS.deploy}>high-assurance path</a>.
+        the <a className={cn(TEXT_LINK, "whitespace-nowrap")} href={LINKS.deploy}>high-assurance path</a>.
       </p>}
       header={<>
-      <span className="text-sm text-code-muted">Terminal</span>
+      <span className="text-sm text-muted-foreground">Terminal</span>
       {hydrated
-        ? <CopyButton value={DEPLOY_COMMAND} label="Copy the deploy command" className="ml-auto text-code-muted hover:bg-white/10 hover:text-code-foreground" />
+        ? <CopyButton value={DEPLOY_COMMAND} label="Copy the deploy command" className="ml-auto" />
         : <span aria-hidden="true" className="ml-auto size-8" />}
     </>}>
       {/* Its lines balanced, the URL breaking where it divides where the line is short. */}
-      <pre className="px-5 py-4 font-mono text-mono whitespace-pre-wrap text-balance text-code-foreground [overflow-wrap:anywhere]">
-        <code><span aria-hidden="true" className="text-code-muted select-none">$ </span>{divided(DEPLOY_COMMAND)}</code>
+      <pre className="px-5 py-4 font-mono text-mono whitespace-pre-wrap text-balance [overflow-wrap:anywhere]">
+        <code><span aria-hidden="true" className="text-muted-foreground select-none">$ </span>{divided(DEPLOY_COMMAND)}</code>
       </pre>
     </CodeWindow>
   );
