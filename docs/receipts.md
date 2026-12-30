@@ -1,7 +1,8 @@
 # Receipts with Stripe
 
-Optional: if you bill with Stripe, record each credited deposit as an invoice paid outside Stripe, and
-each refund or reversal as a credit note. A Phala Pay deposit has no receipt page of its own.
+If you bill with Stripe, you can record each crypto payment that Phala Pay credits as a Stripe invoice
+paid outside Stripe, and each refund or reversal as a credit note. This is optional; a Phala Pay deposit
+has no receipt page of its own.
 
 The SDKs build the parameters; you make the calls with the official `stripe` library.
 

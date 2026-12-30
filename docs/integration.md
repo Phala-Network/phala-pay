@@ -1,7 +1,7 @@
 # Integration guide
 
-For whoever adds payments to an app. Each section is one task; the [quickstart](quickstart.md) comes
-first, and rules, limits and tables are in the [integration reference](integration-reference.md).
+How to take crypto payments in an app with Phala Pay, self-hosted crypto payments software. Each
+section is one task; the [quickstart](quickstart.md) comes first, and rules, limits and tables are in the [integration reference](integration-reference.md).
 
 You integrate with your own instance of Phala Pay ([self-hosting](self-hosting.md)), at its service URL,
 written here as `https://api.phala-pay.example`. The **operator** is whoever runs the instance, and the

@@ -1,8 +1,8 @@
 # Integration reference
 
-The payment rules, tables and limits behind the [integration guide](integration.md). Every endpoint,
-field, permission and error code is in the [API reference](https://phala-network.github.io/phala-pay/),
-built from [openapi.json](../crates/topup/openapi.json); every SDK method and option is in the
+The payment rules, tables and limits of Phala Pay, self-hosted crypto payments software, behind the
+[integration guide](integration.md). Every endpoint, field, permission and error code is
+in the [API reference](https://phala-network.github.io/phala-pay/), built from [openapi.json](../crates/topup/openapi.json); every SDK method and option is in the
 [Python](../sdk/python/README.md) and [Node](../sdk/js-server/README.md) READMEs. The specification is
 [architecture.md](architecture.md).
 

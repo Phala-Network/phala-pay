@@ -1,6 +1,6 @@
 // Approved copy; facts checked against README.md and docs/overview.md, architecture.md, integration.md.
 export const TAGLINE = "Crypto payments, without a custodian";
-export const HERO_SUBHEAD = "Open-source, self-hosted crypto payments. Customers pay in USDC, USDT, and other ERC-20 tokens, and the money can only go to your treasury.";
+export const HERO_SUBHEAD = "Phala Pay is open-source, self-hosted crypto payments software. Customers pay in USDC, USDT, and other ERC-20 tokens, and the money can only go to your treasury.";
 // The hinted path's times (README.md, "Fast credit"; docs/integration.md, `typical_credit_seconds`):
 // a payment from the wallet checkout, whose transaction hash reaches the service; a manual transfer
 // waits for the five-minute scan, as the FAQ says.

@@ -1,7 +1,7 @@
 # Service configuration
 
-This page is the reference for the `topup` binary: its commands, its configuration file, its flags,
-and the environment variables it reads. A deployment's configuration file is committed in its
+This page is the reference for `topup`, the service binary of Phala Pay, self-hosted crypto payments
+software: its commands, its configuration file, its flags, and the environment variables it reads. A deployment's configuration file is committed in its
 environment directory in the operator's environment repository, for example
 `production/topup/topup.yaml` (Phala's staging:
 `deploy/environments/phala-network/staging/topup-okms/topup.yaml`), and inlined into the attested

@@ -1,8 +1,8 @@
 # Deployment reference
 
-How an operator deploys and runs its own Phala Pay instance. Phala Pay is self-hosted: each
-operator deploys a verified [release](#releases) with the settings of its own environment
-repository, to its own Phala Cloud workspace, on its own domain; the
+Phala Pay is self-hosted crypto payments software, and this is how an operator deploys and runs its
+own instance. Each operator deploys a verified [release](#releases) with the settings of its own
+environment repository, to its own Phala Cloud workspace, on its own domain; the
 [self-hosting guide](../docs/self-hosting.md) is the order of the steps, and this document their
 reference. Names in `$VARIABLES` are the operator's own values; Phala's are given only as labelled
 examples, and Phala's own instance, with the demo that only Phala runs, is in [Phala's instance](phala.md).

@@ -1,6 +1,6 @@
 # Self-hosting Phala Pay
 
-Phala Pay is open-source, self-hosted software. You run your own instance in a dstack confidential VM
+Phala Pay is open-source, self-hosted crypto payments software. You run your own instance in a dstack confidential VM
 (CVM) on Phala Cloud, for your own products and any merchants you serve, each an account (`acct_…`)
 that you create. You deploy a verified [release](https://github.com/Phala-Network/phala-pay/releases) of
 the software from a repository of your own that holds only your settings, to your own Phala Cloud
