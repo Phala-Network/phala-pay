@@ -21,6 +21,7 @@ import { DEMO_ROOT, DemoSection } from "./home/DemoSection.js";
 import { Developers } from "./home/Developers.js";
 import { Faq } from "./home/Faq.js";
 import { Hero } from "./home/Hero.js";
+import { CoinSprite } from "./pictures/parts.js";
 import { Money } from "./home/Money.js";
 import { Proof } from "./home/Proof.js";
 import { SiteFooter } from "./SiteFooter.js";
@@ -52,6 +53,7 @@ function Main({ page }: { page: Page }) {
     case "home":
       return (
         <main id="top" className="flex-1">
+          <CoinSprite />
           <Hero onboard={<Onboard id="onboard-hero" />} />
           <Proof />
           <Money />

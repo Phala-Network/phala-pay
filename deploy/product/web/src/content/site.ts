@@ -1,6 +1,6 @@
 // Approved copy; facts checked against README.md and docs/overview.md, architecture.md, integration.md.
 export const TAGLINE = "Crypto payments, without a custodian";
-export const HERO_SUBHEAD = "An open-source payments API you host. Customers pay in USDC, USDT, and other ERC-20 tokens, to addresses that can only pay your treasury.";
+export const HERO_SUBHEAD = "Open-source, self-hosted crypto payments for your product. Customers pay in USDC, USDT, and other ERC-20 tokens, and the money can only go to your own treasury.";
 // The hinted path's times (README.md, "Fast credit"; docs/integration.md, `typical_credit_seconds`):
 // a payment from the wallet checkout, whose transaction hash reaches the service; a manual transfer
 // waits for the five-minute scan, as the FAQ says.
@@ -27,7 +27,7 @@ export const DEMO_LEAD = "Mint test tokens, pay as a customer, and watch the mer
 export const MONEY = {
   title: "Money moves one way.",
   tail: "To your treasury.",
-  lead: "Each deposit address is a contract with one destination: your treasury when the address was made. No one can redirect it afterwards, not even the operator. Phala Pay reads the chain and signs events; it holds no key to the money.",
+  lead: "Each deposit address is a contract with one destination: your treasury when the address was made. No one can redirect it afterwards, not even the operator.",
 };
 export const PAYMENT_STEPS = [
   { title: "Quote", text: "Your server asks for a price in dollars. The customer gets an exact token amount and a countdown." },
@@ -36,19 +36,21 @@ export const PAYMENT_STEPS = [
   { title: "Sweep", text: "You move the funds to your treasury when you choose, from your own wallet or Safe." },
 ];
 
+/** Each feature's picture, by its name in src/pictures/features.tsx. */
+export type FeaturePicture = "checkout" | "address" | "price" | "events" | "merchants" | "attestation";
 // Facts: README.md, "Features"; docs/overview.md; docs/integration.md; docs/integration-reference.md.
 export const DEVELOPERS = {
   title: "Three pieces of code.",
   tail: "Server, page,\u00a0webhook.",
   lead: "Built for products that sell credits: AI APIs, cloud, compute. If you have used Stripe, you know the shape: test and live modes, idempotency keys, restricted keys, and events.",
 };
-export const FEATURES = [
-  { title: "A checkout inside your page", text: "React components, or a small client for any framework. They take your theme and show live status until the payment is credited.", href: "/docs/sdk/react", link: "React components" },
-  { title: "One address per customer", text: "Customers save it and pay whenever they like, within your limits. It stays the same on every network where your treasury is the same.", href: "/docs/integration#15-deposit-addresses", link: "Deposit addresses" },
-  { title: "A price that holds", text: "The dollar price is locked while the customer pays. Late payments, or amounts outside the tolerance, are credited at the market rate, within your limits.", href: "/docs/integration-reference#quotes", link: "Quote rules" },
-  { title: "Events your ledger can trust", text: "Signed with your account's own key and retried until your server answers 2xx, while the endpoint is enabled. Refunds are verified on chain, and if a reorg replaces a payment, an event takes the credit back.", href: "/docs/integration#2-webhooks-and-fulfillment", link: "Webhooks and fulfillment" },
-  { title: "Serve many merchants", text: "One instance holds an account for each product, brand, team, or merchant you serve, with its own keys, treasury, payment settings, webhooks, and limits. Each account's payments can only go to its own treasury.", href: "/docs/self-hosting#serve-multiple-merchants", link: "Serve multiple merchants" },
-  { title: "Check what is running", text: "Attestation shows which code holds your webhook key when you ask. Ask again after each upgrade.", href: "/security#attestation", link: "How attestation works" },
+export const FEATURES: { picture: FeaturePicture; title: string; text: string; href: string; link: string }[] = [
+  { picture: "checkout", title: "A checkout inside your page", text: "React components, or a small client for any framework. They take your theme and show live status until the payment is credited.", href: "/docs/sdk/react", link: "React components" },
+  { picture: "address", title: "One address per customer", text: "Customers save it and pay whenever they like, within your limits. It stays the same on every network where your treasury is the same.", href: "/docs/integration#15-deposit-addresses", link: "Deposit addresses" },
+  { picture: "price", title: "A price that holds", text: "The dollar price is locked while the customer pays. Late payments, or amounts outside the tolerance, are credited at the market rate, within your limits.", href: "/docs/integration-reference#quotes", link: "Quote rules" },
+  { picture: "events", title: "Events your ledger can trust", text: "Signed with your account's own key and retried until your server answers 2xx, while the endpoint is enabled. Refunds are verified on chain, and if a reorg replaces a payment, an event takes the credit back.", href: "/docs/integration#2-webhooks-and-fulfillment", link: "Webhooks and fulfillment" },
+  { picture: "merchants", title: "Serve many merchants", text: "One instance holds an account for each product, brand, team, or merchant you serve, with its own keys, treasury, payment settings, webhooks, and limits. Each account's payments can only go to its own treasury.", href: "/docs/self-hosting#serve-multiple-merchants", link: "Serve multiple merchants" },
+  { picture: "attestation", title: "Check what is running", text: "Attestation shows which code holds your webhook key when you ask. Ask again after each upgrade.", href: "/security#attestation", link: "How attestation works" },
 ];
 export const SDKS = [
   { name: "@phala/pay-react", use: "React checkout", href: "/docs/sdk/react" },

@@ -11,13 +11,13 @@
  * The type scale: Tailwind's defaults for text (xs 12, sm 14, base 16, lg 18, xl 20, 2xl 24), and
  * named steps for headings, each with its own line height and tracking. Pages use only these:
  * display (H1s; display-xs on a phone, where the home page's second line would break, and
- * display-lg from lg, sized to its column), title (H2s, and the docs' H1), title-xs (the docs' H2),
+ * display-lg from lg, sized to the page), title (H2s, and the docs' H1), title-xs (the docs' H2),
  * heading (H3), lead (a section's introduction), and the defaults. Running text keeps a reading measure
  * (`max-w-measure`, below) however wide the page.
  */
 @theme {
-    /* The home page's H1 beside the checkout: its two lines fit six of the twelve columns. */
-    --text-display-lg: clamp(3rem, 4.8vw, 4.5rem);
+    /* The home page's H1 from lg: one line across the page's content. */
+    --text-display-lg: clamp(3rem, 5.2vw, 5rem);
     --text-display-lg--line-height: 1.04;
     --text-display: 4rem;
     --text-display--line-height: 1.06;
@@ -117,6 +117,7 @@
     --color-warning: var(--warning);
     --color-warning-muted: var(--warning-muted);
     --color-destructive-muted: var(--destructive-muted);
+    --color-brand-foreground: var(--brand-foreground);
     --color-brand: var(--brand);
     --color-ring: var(--ring);
     --color-input: var(--input);
@@ -317,8 +318,6 @@ html.dark {
   --pp-font-size: var(--text-sm);
   --pp-radius: 0;
 }
-/* The hero's still checkout (src/home/SampleCheckout.tsx) marks its tab with no tab role. */
-.pp-tabs__tab[data-selected] { color: var(--pp-color-text); border-bottom-color: var(--pp-color-selected); }
 /*
  * Rendered markdown (/docs, /reference): the site's type scale and colours applied to plain
  * elements, which the markdown carries without classes. Running text in body-foreground at 16px

@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import { DEVELOPERS, FEATURES, SDKS } from "../content/site.js";
 import { ASIDE, GRID, MAIN } from "../layout.js";
+import { FEATURE_PICTURES } from "../pictures/features.js";
 import { CELLS, CONTAINER, ICON, Intro, LINKS, SECTION, TEXT_LINK } from "../siteParts.js";
 import { unbroken } from "../text.js";
 
@@ -30,16 +31,22 @@ export function Developers({ code }: { code: ReactNode }) {
           </div>
           <div className={MAIN}>{code}</div>
         </div>
-        <ul className={cn(CELLS, "mt-10 sm:grid-cols-2 lg:mt-12 lg:grid-cols-3")}>
-          {FEATURES.map(({ title, text, href, link }) => (
-            <li key={title} data-feature className="flex flex-col p-5 sm:p-6 lg:p-8">
-              <h3 className="text-lg font-medium">{unbroken(title)}</h3>
-              <p className="mt-2 text-body-foreground">{unbroken(text)}</p>
-              <a href={href} className="mt-auto inline-flex min-h-11 items-center gap-1.5 self-start pt-3 text-sm font-medium hover:underline hover:underline-offset-4">
-                {link}<ArrowRight {...ICON} className="size-4" />
-              </a>
-            </li>
-          ))}
+        <ul className={cn(CELLS, "mt-10 lg:mt-12 lg:grid-cols-2")}>
+          {FEATURES.map(({ picture, title, text, href, link }) => {
+            const Picture = FEATURE_PICTURES[picture];
+            return (
+              <li key={title} data-feature className="flex flex-col">
+                <Picture />
+                <div className="flex flex-1 flex-col p-5 sm:p-6 lg:p-8">
+                  <h3 className="text-lg font-medium">{unbroken(title)}</h3>
+                  <p className="mt-2 text-body-foreground">{unbroken(text)}</p>
+                  <a href={href} className="mt-auto inline-flex min-h-11 items-center gap-1.5 self-start pt-3 text-sm font-medium hover:underline hover:underline-offset-4">
+                    {link}<ArrowRight {...ICON} className="size-4" />
+                  </a>
+                </div>
+              </li>
+            );
+          })}
         </ul>
       </div>
     </section>

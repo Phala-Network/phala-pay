@@ -1932,7 +1932,7 @@ test("prerendered marketing works without JavaScript; comparison chrome stays in
     const home = await staticPage.goto(env("SITE_URL"));
     expect(home?.status()).toBe(200);
     await expect(staticPage.getByRole("heading", { level: 1 })).toBeVisible();
-    await expect(staticPage.getByRole("img", { name: /^Example checkout/ })).toBeVisible();
+    await expect(staticPage.getByRole("img", { name: /every deposit address leads to one place: your treasury/ })).toBeVisible();
     // Every piece of the integration's code shows: its tabs, which need script, do not.
     await expect(staticPage.locator("#code-tabs [role=tablist]")).toBeHidden();
     for (const code of await staticPage.locator("#code-tabs pre").all()) await expect(code).toBeVisible();
