@@ -93,6 +93,8 @@ export function render(page: Page): { head: string; html: string } {
       <Island id="site-header" prefix={ISLAND_PREFIXES.header} className="sticky top-0 z-50" current={sectionOf(page)}><Header current={sectionOf(page)} /></Island>
       <Main page={page} />
       <Island id="site-footer" prefix={ISLAND_PREFIXES.footer}><SiteFooter /></Island>
+      {/* Parsed only once the whole page is: a link to its last part scrolls no sooner (src/content/theme-script.ts). */}
+      <div id="page-end" hidden />
     </div>,
   );
   const doc = docOf(page);
