@@ -1087,7 +1087,7 @@ test("a refund: at most what is not reserved, and a retry of a lost or refused a
   const amount = form.getByLabel(/^Amount/);
   const declare = form.getByRole("button", { name: "Declare refund" });
   // 80 PHA less the 20 refunded and the 30 a pending refund reserves.
-  await expect(amount).toHaveAccessibleDescription(/^At most 30 PHA, to the payer's address/);
+  await expect(amount).toHaveAccessibleDescription(/^At most 30 PHA, to the payer’s address/);
   await amount.fill("31");
   await declare.click();
   await expect(form).toContainText("Enter at most 30 PHA.");
@@ -1111,7 +1111,7 @@ test("a refund: at most what is not reserved, and a retry of a lost or refused a
   // The timeline lists the newest 20 refunds: older ones may reserve more, so no maximum is named.
   refunds = Array.from({ length: 20 }, (_, index) => refundOf(index + 1, "canceled", "20"));
   expect(await refetchTimeline(page)).toBe(200);
-  await expect(amount).toHaveAccessibleDescription(/^To the payer's address/);
+  await expect(amount).toHaveAccessibleDescription(/^To the payer’s address/);
 });
 
 test("a refund never guesses a token's decimals: it waits for the networks, and counts atomic units without them", async ({ page }) => {
@@ -3038,7 +3038,7 @@ test("the head's theme bootstrap alone sets the visitor's theme, with every modu
  * one. Returned: its lines; its words broken across two lines, save where a word may break (after a
  * `/`; at a `<wbr>`, where an identifier divides (scripts/markdown.ts, src/lib/typesetting.ts) or an
  * id's groups of four meet (src/components/ui/hash.tsx), but never between an id's prefix and its
- * hex; at the hyphen of an ordinary compound ("on-chain") or of a word wider than the whole line; anywhere in a hash or a base64 key past
+ * hex; at the hyphen of an ordinary compound ("on-chain", "255-character") or of a word wider than the whole line; anywhere in a hash or a base64 key past
  * its prefix); its runs that read as one (a number and its unit, a rate, a date, the product's name)
  * split across lines; and
  * whether its last line is a lone short word that the word before it would have fitted beside,
@@ -3110,7 +3110,7 @@ async function typeset(page: Page, selector: string): Promise<{ text: string; li
           const width = rects.reduce((sum, rect) => sum + rect.width, 0);
           const allowed = before === "/" ||
             (wbr.has(at) && !(before === "_" && /^[0-9a-f]{8,}/i.test(rest))) ||
-            (before === "-" && (width > content || /^\p{Ll}{4,}/u.test(rest))) ||
+            (before === "-" && (width > content || (/^\p{L}{2,}/u.test(rest) && !/[@/_]|--|phala-pay/.test(match[0])))) ||
             (/^[("'`]?(0x|[a-z]{2,8}_)?[0-9a-f]{24,}/i.test(match[0]) && /^[0-9a-f]/i.test(rest) && /[0-9a-f]$/i.test(before)) ||
             // A key in base64 (`whpk_…`, a webhook signing key), past its prefix.
             (/^[a-z]{2,8}_[A-Za-z0-9+/]{24,}={0,2}$/.test(match[0]) && !/_$/.test(before));
