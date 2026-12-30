@@ -1,65 +1,30 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
-  <defs>
-    <!-- The hero's stage: slots, where the money can go. -->
-    <pattern id="slots" width="40" height="40" patternUnits="userSpaceOnUse" x="740"><rect x="14" y="14" width="12" height="12" rx="3" fill="#b3dc4c"/></pattern>
-  </defs>
-  <rect width="1200" height="630" fill="#0a0a0a"/>
-  <rect x="740" width="460" height="630" fill="#cefc5d"/>
-  <rect x="740" width="460" height="630" fill="url(#slots)"/>
+  <rect width="1200" height="630" fill="#fff"/>
 
-  <g font-family="Geist Variable">
-    <!-- The lockup (brand/lockup-dark.svg) at twice its size. -->
-    <svg x="80" y="70" width="256" height="64" viewBox="0 0 192 48">
-      <g transform="scale(1.5)">
-        <rect width="32" height="32" rx="8" fill="#0a0a0a"/>
-        <path fill="#fff" fill-opacity=".15" fill-rule="evenodd" d="M8 0H24A8 8 0 0 1 32 8V24A8 8 0 0 1 24 32H8A8 8 0 0 1 0 24V8A8 8 0 0 1 8 0ZM8 1A7 7 0 0 0 1 8V24A7 7 0 0 0 8 31H24A7 7 0 0 0 31 24V8A7 7 0 0 0 24 1Z"/>
-        <rect x="10" y="10" width="12" height="12" rx="3" fill="#cefc5d"/>
-      </g>
-      <g fill="#fafafa">
-        <path d="M71.8631 21.5534C71.8631 25.2787 69.5299 27.4266 65.459 27.4266H62.2804V31.9977H58.6666V15.9998H65.459C69.5299 15.9998 71.8631 18.0111 71.8631 21.5534ZM68.4325 21.6676C68.4325 19.8852 67.2886 18.9941 65.2763 18.9941H62.2804V24.4105H65.2763C67.2886 24.4105 68.4325 23.4958 68.4325 21.6676Z"/>
-        <path d="M77.5266 15.9998V23.999H84.7766V15.9998H88.3883V31.9977H84.7766V27.1982H77.5266V31.9977H73.916V15.9998H77.5266Z"/>
-        <path d="M102.261 28.798H94.9242L93.6297 31.9998H89.9017L96.8542 16.002H100.582L107.421 31.9998H103.555L102.261 28.798ZM100.974 25.5962L98.6133 19.7711L96.2332 25.5984L100.974 25.5962Z"/>
-        <path d="M112.686 15.9998V28.8439H119.547V31.9977H109.072V15.9998H112.686Z"/>
-        <path d="M132.71 28.798H125.373L124.078 31.9998H120.35L127.303 16.002H131.031L137.867 31.9998H134.001L132.71 28.798ZM131.423 25.5962L129.064 19.7689L126.684 25.5962H131.423Z"/>
-        <path transform="translate(87.15)" d="M71.8631 21.5534C71.8631 25.2787 69.5299 27.4266 65.459 27.4266H62.2804V31.9977H58.6666V15.9998H65.459C69.5299 15.9998 71.8631 18.0111 71.8631 21.5534ZM68.4325 21.6676C68.4325 19.8852 67.2886 18.9941 65.2763 18.9941H62.2804V24.4105H65.2763C67.2886 24.4105 68.4325 23.4958 68.4325 21.6676Z"/>
-        <path transform="translate(69.32)" d="M102.261 28.798H94.9242L93.6297 31.9998H89.9017L96.8542 16.002H100.582L107.421 31.9998H103.555L102.261 28.798ZM100.974 25.5962L98.6133 19.7711L96.2332 25.5984L100.974 25.5962Z"/>
-        <path d="M176.19 16H180.056L182.8794 22.9868L185.7267 16H189.4547L184.6856 26.9738V32H181.0731V27.4227Z"/>
-      </g>
-    </svg>
-
-    <!-- The text's stems line up with the tile's left edge, x = 80: each line starts at 80 less its
-         first glyph's side bearing. -->
-
-    <!-- The hero's headline. -->
-    <text font-size="66" font-weight="600" letter-spacing="-2.2" fill="#fafafa">
-      <tspan x="74.7" y="312">Crypto payments,</tspan>
-      <tspan x="76.9" y="386">without a custodian</tspan>
-    </text>
-
-    <!-- One supporting line (zinc-300, 13:1), and the address (zinc-400, 7.8:1). -->
-    <text x="77.5" y="450" font-size="28" font-weight="450" fill="#d4d4d8">Self-hosted. Open source. No per-payment fee.</text>
-    <text x="77.7" y="558" font-size="28" font-weight="450" fill="#a1a1aa">pay.phala.com</text>
-
-    <!-- The hero's scene in brief: a payment credited, and the money in the treasury. -->
-    <g transform="translate(790 150)">
-      <rect width="360" height="190" rx="18" fill="#fff"/>
-      <text x="28" y="56" font-size="34" font-weight="600" letter-spacing="-0.7" fill="#0a0a0a">25 USDC</text>
-      <circle cx="39" cy="92" r="10" fill="none" stroke="#15803d" stroke-width="2.4"/>
-      <path d="M34.5 92.5l3.2 3.2 5.8-6.4" fill="none" stroke="#15803d" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
-      <text x="58" y="99.5" font-size="21" font-weight="450" fill="#52525b">Payment credited</text>
-      <path d="M28 128H332" stroke="#e4e4e7" stroke-width="1.5"/>
-      <text x="28" y="163" font-size="21" font-weight="450" fill="#52525b">Credit</text>
-      <text x="332" y="163" text-anchor="end" font-size="21" font-weight="600" fill="#0a0a0a">+$25.00</text>
-    </g>
-    <g transform="translate(790 360)">
-      <rect width="360" height="120" rx="18" fill="#fff"/>
-      <path d="M36 44H324" stroke="#d4d4d8" stroke-width="2"/>
-      <rect x="28" y="36" width="16" height="16" rx="4" fill="#f4f4f5" stroke="#a1a1aa" stroke-width="1.5"/>
-      <rect x="172" y="36" width="16" height="16" rx="4" fill="#f4f4f5" stroke="#a1a1aa" stroke-width="1.5"/>
-      <rect x="306" y="30" width="28" height="28" rx="7" fill="#cefc5d" stroke="#0a0a0a" stroke-opacity=".25" stroke-width="1.5"/>
-      <text x="28" y="92" font-size="19" font-weight="450" fill="#52525b">Wallet</text>
-      <text x="180" y="92" text-anchor="middle" font-size="19" font-weight="450" fill="#52525b">Deposit</text>
-      <text x="334" y="92" text-anchor="end" font-size="19" font-weight="600" fill="#0a0a0a">Treasury</text>
-    </g>
+  <!-- The lockup (brand/lockup-light.svg) at twice its size. -->
+  <svg x="72" y="64" width="256" height="64" viewBox="0 0 192 48">
+  <title>Phala Pay</title>
+  <g transform="scale(1.5)">
+    <rect width="32" height="32" rx="8" fill="#0a0a0a"/>
+    <rect x="10" y="10" width="12" height="12" rx="3" fill="#cefc5d"/>
   </g>
+  <g fill="#0a0a0a">
+    <path d="M71.8631 21.5534C71.8631 25.2787 69.5299 27.4266 65.459 27.4266H62.2804V31.9977H58.6666V15.9998H65.459C69.5299 15.9998 71.8631 18.0111 71.8631 21.5534ZM68.4325 21.6676C68.4325 19.8852 67.2886 18.9941 65.2763 18.9941H62.2804V24.4105H65.2763C67.2886 24.4105 68.4325 23.4958 68.4325 21.6676Z"/>
+    <path d="M77.5266 15.9998V23.999H84.7766V15.9998H88.3883V31.9977H84.7766V27.1982H77.5266V31.9977H73.916V15.9998H77.5266Z"/>
+    <path d="M102.261 28.798H94.9242L93.6297 31.9998H89.9017L96.8542 16.002H100.582L107.421 31.9998H103.555L102.261 28.798ZM100.974 25.5962L98.6133 19.7711L96.2332 25.5984L100.974 25.5962Z"/>
+    <path d="M112.686 15.9998V28.8439H119.547V31.9977H109.072V15.9998H112.686Z"/>
+    <path d="M132.71 28.798H125.373L124.078 31.9998H120.35L127.303 16.002H131.031L137.867 31.9998H134.001L132.71 28.798ZM131.423 25.5962L129.064 19.7689L126.684 25.5962H131.423Z"/>
+    <path transform="translate(87.15)" d="M71.8631 21.5534C71.8631 25.2787 69.5299 27.4266 65.459 27.4266H62.2804V31.9977H58.6666V15.9998H65.459C69.5299 15.9998 71.8631 18.0111 71.8631 21.5534ZM68.4325 21.6676C68.4325 19.8852 67.2886 18.9941 65.2763 18.9941H62.2804V24.4105H65.2763C67.2886 24.4105 68.4325 23.4958 68.4325 21.6676Z"/>
+    <path transform="translate(69.32)" d="M102.261 28.798H94.9242L93.6297 31.9998H89.9017L96.8542 16.002H100.582L107.421 31.9998H103.555L102.261 28.798ZM100.974 25.5962L98.6133 19.7711L96.2332 25.5984L100.974 25.5962Z"/>
+    <path d="M176.19 16H180.056L182.8794 22.9868L185.7267 16H189.4547L184.6856 26.9738V32H181.0731V27.4227Z"/>
+  </g>
+  </svg>
+  <text font-family="Marcellus" font-size="92" fill="#292e29"><tspan x="68" y="270">Crypto payments,</tspan><tspan x="68" y="370">without a custodian</tspan></text>
+
+  <!-- The home page's facts, in its hairline grid. -->
+  <path d="M72 446.5H1128M72 558.5H1128M72.5 446V559M302.5 446V559M890.5 446V559M1127.5 446V559" stroke="#cdd1cd" fill="none"/>
+  <text x="96" font-family="Geist Variable"><tspan y="490" font-size="21" fill="#5a5f5b">Fee per payment</tspan><tspan x="96" y="527" font-size="26" font-weight="500" fill="#292e29">0%</tspan></text>
+  <text x="326" font-family="Geist Variable"><tspan y="490" font-size="21" fill="#5a5f5b">Networks</tspan><tspan x="326" y="527" font-size="26" font-weight="500" fill="#292e29">Ethereum, Base, and other EVM networks</tspan></text>
+  <text x="914" font-family="Geist Variable"><tspan y="490" font-size="21" fill="#5a5f5b">License</tspan><tspan x="914" y="527" font-size="26" font-weight="500" fill="#292e29">Apache-2.0</tspan></text>
+  <text x="1128" y="108" text-anchor="end" font-family="Geist Variable" font-size="26" fill="#5a5f5b">pay.phala.com</text>
 </svg>
