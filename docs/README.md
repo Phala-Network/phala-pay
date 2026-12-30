@@ -44,7 +44,7 @@ For whoever adds payments to an app.
 | [`@phala/pay-react`](../sdk/js-react/README.md) | React components, hooks, icons, and styles. |
 | [`@phala/pay-server`](../sdk/js-server/README.md) | The merchant server client and API types; offline helpers at `@phala/pay-server/helpers`. |
 | [`phala-pay`](../sdk/python/README.md) | The Python client. |
-| [Integrator sandbox](../deploy/sandbox/README.md) | Scripted payment scenarios, locally or against your instance's test mode. |
+| [Local sandbox](../deploy/sandbox/README.md) | Build an app against a stack on your own machine; scripted payment scenarios, there or against your instance's test mode. |
 
 ## Reference
 

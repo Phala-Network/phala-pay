@@ -46,8 +46,8 @@ export const DOC_SECTIONS: DocSection[] = [
         description: "@phala/pay-server: the merchant server client for Phala Pay's API, with its types, webhook verification, and offline helpers." },
       { slug: "sdk/python", file: "sdk/python/README.md", label: "phala-pay (Python)",
         description: "phala-pay, the Python client for Phala Pay's API: quotes, deposit addresses, refunds, sweeps, and webhook verification." },
-      { slug: "sandbox", file: "deploy/sandbox/README.md", label: "Integrator sandbox",
-        description: "Phala Pay's integrator sandbox: scripted late, under, over, rejected, and refused payments on testnet, locally or in test mode." },
+      { slug: "sandbox", file: "deploy/sandbox/README.md", label: "Local sandbox",
+        description: "Phala Pay's local sandbox: build your app against a stack on your own machine, and script late, under, over, rejected, and refused payments." },
     ],
   },
   {

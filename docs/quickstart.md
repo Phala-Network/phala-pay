@@ -9,6 +9,9 @@ lead from nothing to live payments, on Node or Python:
 4. [Credit a test payment](#4-credit-a-test-payment), without coins.
 5. [Go live](#5-go-live).
 
+To try steps 3 and 4 on your own machine first, without an account or coins, use the
+[local sandbox](../deploy/sandbox/README.md#integrate-an-app-against-it).
+
 ## What you need
 
 - a [Phala Cloud](https://cloud.phala.com) workspace, and an S3-compatible bucket with a read-write token

@@ -32,7 +32,7 @@ For a coding agent that sets this up in a user's project: [get-started.md](https
 - [Integration guide](https://pay.phala.com/docs/integration)
 - [Integration reference](https://pay.phala.com/docs/integration-reference)
 - [Receipts with Stripe](https://pay.phala.com/docs/receipts)
-- [Integrator sandbox](https://pay.phala.com/docs/sandbox)
+- [Local sandbox](https://pay.phala.com/docs/sandbox)
 - [Self-hosting](https://pay.phala.com/docs/self-hosting)
 - [Serve multiple merchants](https://pay.phala.com/docs/self-hosting#serve-multiple-merchants)
 - [Deployment reference](https://pay.phala.com/docs/deployment)
