@@ -37,6 +37,12 @@ await test("rendered markdown keeps units and short identifiers whole, and break
   assert.ok(html.includes(`refund_</span><wbr>`));
 });
 
+await test("a separator stays on the line of the item before it", async () => {
+  const { renderFragment } = await import("./markdown.ts");
+  const html = await renderFragment("[Test](#test) ·\n[Operate](#operate) · [Sweep](#sweep)", "docs/integration.md");
+  assert.equal(html.match(/<\/a>\u00a0·\s/g)?.length, 2, html);
+});
+
 await test("quotes and apostrophes are typographic in text, and as written in code", async () => {
   assert.equal(smartQuotes(`"It's a merchant's" ('so')`), "“It’s a merchant’s” (‘so’)");
   const { renderFragment } = await import("./markdown.ts");

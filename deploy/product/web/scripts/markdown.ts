@@ -226,7 +226,8 @@ function rehypeLineBreaks() {
   const code = (value: string, heading: boolean): ElementContent[] => !heading && value.length <= LONGEST_UNBROKEN_CODE
     ? [element("span", { className: ["code-whole"] }, parts(value, heading))]
     : parts(value, heading);
-  const prose = (value: string): ElementContent[] => splitUnits(value).flatMap((part, index) =>
+  // A list's separator ("Set up · Test") ends its line, never starts one.
+  const prose = (value: string): ElementContent[] => splitUnits(value.replace(/ (?=·\s)/g, "\u00a0")).flatMap((part, index) =>
     index % 2 === 1 ? [kept(part)]
       : words(part, (word) => word.length <= LONGEST_UNBROKEN ? [text(word)] : divide(word, false)));
   // In a table, code is left as rehypeTables segmented it.
