@@ -34,13 +34,13 @@ export function TrustDetails({ networks: networksView }: {
               </p>
             )
           ) : attestation.binding_verified ? (
-            <div className="flex flex-col gap-1 text-pretty text-muted-foreground">
+            <div className="flex flex-col gap-1 text-muted-foreground">
               <p>
                 <StatusBadge tone="success" className="mr-2 align-middle">Attestation verified</StatusBadge>
                 Verified for a fresh nonce.{" "}
                 <LearnMore anchor="53-pin-your-accounts-webhook-keys" topic="pinning the webhook key" />
               </p>
-              <p className="text-balance">
+              <p>
                 It binds the key that signs every webhook: <Hash value={attestation.webhook_public_key ?? ""} />
               </p>
             </div>
@@ -68,8 +68,8 @@ export function TrustDetails({ networks: networksView }: {
           </>
         )}
         <TrustItem title="Custody">
-          <p className="text-pretty">
-            {unbroken("Every address pays only the merchant's treasury; Phala Pay holds no funds.")}
+          <p>
+            {unbroken("Every address pays only the merchant’s treasury; Phala Pay holds no funds.")}
             {networksView.error === null && networks !== undefined && (
               <span className="text-muted-foreground"> On {networks.map((each) => each.name).join(" and ")}.</span>
             )}

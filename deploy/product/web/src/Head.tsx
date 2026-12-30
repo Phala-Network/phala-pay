@@ -4,7 +4,7 @@ import { TAGLINE } from "./content/site.js";
 import { THEME_SCRIPT } from "./content/theme-script.js";
 
 /** React escapes metadata attributes and text; JSON-LD escapes script delimiters separately. */
-export function renderHead(metadata: PageMetadata, graph: Record<string, unknown>): string {
+export function renderHead(metadata: PageMetadata, graph: Record<string, unknown>, markdown: string | null = null): string {
   const image = "https://pay.phala.com/og-image.png";
   const alt = `Phala Pay: ${TAGLINE}`;
   return renderToStaticMarkup(<>
@@ -14,9 +14,10 @@ export function renderHead(metadata: PageMetadata, graph: Record<string, unknown
     <meta name="description" content={metadata.description} />
     {metadata.keywords !== null && <meta name="keywords" content={metadata.keywords} />}
     {metadata.url === null ? <meta name="robots" content="noindex" /> : <link rel="canonical" href={metadata.url} />}
+    {markdown !== null && <link rel="alternate" type="text/markdown" href={markdown} />}
     <meta name="color-scheme" content="light dark" />
-    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#fafafa" />
-    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0a0a0a" />
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff" />
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0a0c0a" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="icon" href="/favicon-32.png" type="image/png" sizes="32x32" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />

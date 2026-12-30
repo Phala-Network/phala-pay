@@ -23,7 +23,7 @@ export const TOUCH = "max-sm:h-11";
  * the panel's content edges.
  */
 export const TABLE =
-  "text-sm [&_th]:h-10 [&_th]:px-2 [&_th]:mono-label [&_th]:text-muted-foreground [&_td]:h-11 [&_td]:px-2 [&_td]:py-2 [&_tr>*:first-child]:pl-0 [&_tr>*:last-child]:pr-0";
+  "text-sm [&_th]:h-10 [&_th]:px-2 [&_th]:font-medium [&_th]:text-muted-foreground [&_td]:h-11 [&_td]:px-2 [&_td]:py-2 [&_tr>*:first-child]:pl-0 [&_tr>*:last-child]:pr-0";
 
 /**
  * The visitor's wallet helpers (./testTokens), loaded on first use: they carry the chain and wallet
@@ -116,7 +116,7 @@ export function Subsection({
   return (
     <section className={cn("flex min-w-0 flex-col gap-3", className)} aria-labelledby={id}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <h4 id={id} className="text-sm font-semibold">
+        <h4 id={id} className="text-sm font-medium">
           {title}
         </h4>
         {aside}
@@ -156,7 +156,7 @@ export function LearnMore({ anchor, topic }: { anchor: string; topic: string }) 
 
 /** A part's message while it has nothing to show: one line of text. */
 export function Empty({ children }: { children: ReactNode }) {
-  return <p className="text-sm text-pretty text-muted-foreground">{children}</p>;
+  return <p className="text-sm text-muted-foreground">{children}</p>;
 }
 
 /** A panel's rows while they load: the shape of what is coming, so the panel does not start empty. */
@@ -185,9 +185,9 @@ export function EmptyState({ icon: Icon, title, children }: { icon: LucideIcon; 
       <span className="flex size-10 items-center justify-center rounded-full border bg-muted/60 text-muted-foreground">
         <Icon className="size-5" strokeWidth={1.75} aria-hidden="true" />
       </span>
-      <div className="flex max-w-xs flex-col gap-1">
+      <div className="flex flex-col gap-1">
         <p className="text-sm font-medium">{title}</p>
-        <p className="text-sm text-pretty text-muted-foreground">{children}</p>
+        <p className="text-sm text-muted-foreground">{children}</p>
       </div>
     </div>
   );

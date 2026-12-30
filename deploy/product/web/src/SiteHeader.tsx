@@ -3,7 +3,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { useHydrated } from "./islands.js";
 import { ICON_BUTTON, ThemeToggle, type Theme } from "./theme.js";
-import { LINKS, CONTAINER, ICON, Lockup } from "./siteParts.js";
+import { CONTAINER, GET_STARTED, ICON, LINKS, Lockup } from "./siteParts.js";
 
 /** The part of the site a page belongs to, which the header marks as current. */
 export type Section = "security" | "compare" | "docs" | "reference";
@@ -56,17 +56,17 @@ export function SiteHeader({ theme, onThemeChange, current }: { theme: Theme; on
     // press, so closing here would hide the menu before the click on its link arrives.
     <header ref={header} onBlur={(event) => {
       if (event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget)) setMenuOpen(false);
-    }} className="sticky top-0 z-50 border-b bg-background">
-      <div className={`${CONTAINER} flex h-16 items-center`}>
-        <a href="/" className="flex rounded-md" aria-label="Phala Pay home">
+    }} className="site-header sticky top-0 z-50 border-b bg-background">
+      <div className={`${CONTAINER} flex h-18 items-center`}>
+        <a href="/" className="flex" aria-label="Phala Pay home">
           <Lockup />
         </a>
-        <nav aria-label="Site" className="ml-5 hidden md:block lg:ml-10 xl:ml-14">
-          <ul className="flex items-center lg:gap-1">
+        <nav aria-label="Site" className="ml-4 hidden self-stretch md:block lg:ml-8">
+          <ul className="flex h-full items-center">
             {NAV.map(({ href, label, section }) => (
               <li key={label}>
                 <a href={href} aria-current={section !== undefined && section === current ? "page" : undefined}
-                  className="inline-flex h-9 items-center rounded-md px-2.5 text-sm font-medium whitespace-nowrap text-muted-foreground transition-colors lg:px-3 hover:text-foreground aria-[current=page]:bg-muted aria-[current=page]:text-foreground">
+                  className="relative inline-flex h-9 items-center px-2.5 text-sm font-medium whitespace-nowrap text-muted-foreground transition-colors after:absolute after:inset-x-2.5 after:bottom-0.5 after:hidden after:h-px after:bg-foreground lg:px-3.5 lg:after:inset-x-3.5 hover:text-foreground aria-[current=page]:text-foreground aria-[current=page]:after:block">
                   {label}
                 </a>
               </li>
@@ -78,9 +78,8 @@ export function SiteHeader({ theme, onThemeChange, current }: { theme: Theme; on
             <span aria-hidden="true" className="github-icon inline-block size-4 shrink-0 bg-current" />
           </a>
           <ThemeToggle theme={theme} onChange={onThemeChange} />
-          <span aria-hidden="true" className="mx-2 hidden h-5 w-px bg-border lg:block" />
-          <Button asChild size="sm" className="hidden h-9 md:inline-flex">
-            <a href={LINKS.selfHosting}>Self-host</a>
+          <Button asChild size="sm" className="ml-2 hidden md:inline-flex">
+            <a href={GET_STARTED.href}>{GET_STARTED.label}</a>
           </Button>
           {/* The menu works with script only; until the header hydrates, its place is kept, so the
               icons beside it do not move when it arrives. */}
@@ -96,10 +95,10 @@ export function SiteHeader({ theme, onThemeChange, current }: { theme: Theme; on
         <div id={menuId} hidden={!menuOpen} className="absolute inset-x-0 top-full border-b bg-background md:hidden">
           <nav aria-label="Menu" className={CONTAINER}>
             <ul className="divide-y">
-              {[...NAV, { href: LINKS.selfHosting, label: "Self-host", section: undefined }].map(({ href, label, section }) => (
+              {[...NAV, { ...GET_STARTED, section: undefined }].map(({ href, label, section }) => (
                 <li key={label}>
                   <a href={href} aria-current={section !== undefined && section === current ? "page" : undefined}
-                    className="flex h-12 items-center text-base font-medium aria-[current=page]:underline aria-[current=page]:decoration-2 aria-[current=page]:underline-offset-8" onClick={() => setMenuOpen(false)}>
+                    className="flex h-12 items-center font-medium aria-[current=page]:underline aria-[current=page]:underline-offset-4" onClick={() => setMenuOpen(false)}>
                     {label}
                   </a>
                 </li>

@@ -16,14 +16,13 @@ The logo is the green dot: a lime square in a near-black tile.
 - **Grid.** The mark is 32 × 32 units. The tile's corner radius is 8. The dot is 12 × 12 at
   (10, 10), so centred on (16, 16), with a radius of 3. The dot is the tile at 3/8 scale, so both
   have the same corner ratio, and every edge falls on whole pixels at 16 and 32 px.
-- **Colour.** The tile is `#0a0a0a`, the site's dark background. The dot is `#cefc5d`, the site's
-  `--brand` token `oklch(0.93 0.19 124)`. Use `mark-dark` on any background darker than about
-  zinc-600 (`#52525b`).
+- **Colour.** The tile is `#0a0a0a` and the dot is `#cefc5d`, in both themes. Use `mark-dark` on any
+  background darker than about zinc-600 (`#52525b`).
 - **Edge.** On dark backgrounds the tile gets an edge: a ring inside its outline, in white at 15%
   opacity. It is a filled even-odd path, not a stroke, so design tools and browsers draw it alike.
   Each file's ring is about 1 px at the size the file is used at:
   - `mark-dark.svg`, `lockup-dark.svg` and the site's lockup: 1 unit, 1 px at their natural 32 px
-    mark (2 px in the link preview's 64 px mark);
+    mark;
   - `public/favicon.svg`, which shows the edge in a dark browser theme: 2 units, 1 px in a 16 px
     tab, on whole pixels at 1x and 2x.
 - **Lockup.** The lockup is [Phala's logo](https://phala.com/home/logo.svg) with our mark in

@@ -48,7 +48,7 @@ export function useTheme(): [Theme, (theme: Theme) => void] {
 
 /** The header's icon buttons: 36px, with a 44px hit area; one hover and fill in either theme. */
 export const ICON_BUTTON =
-  "relative inline-flex size-9 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors before:absolute before:-inset-1 hover:bg-muted hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-4";
+  "relative inline-flex size-9 shrink-0 items-center justify-center text-muted-foreground transition-colors before:absolute before:-inset-1 hover:bg-muted hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-4";
 
 /**
  * A toggle for the dark theme. Its icon follows the theme class the head script sets, so it is right

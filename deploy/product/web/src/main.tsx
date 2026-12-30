@@ -1,5 +1,6 @@
 import "@fontsource-variable/geist";
 import "@fontsource-variable/geist-mono";
+import "@fontsource/marcellus/latin.css";
 import { lazy, StrictMode } from "react";
 import { hydrateRoot } from "react-dom/client";
 import { mountChrome } from "./chrome.js";
@@ -8,13 +9,10 @@ import { ISLAND_PREFIXES } from "./islands.js";
 import { CodeTabs } from "./home/CodeTabs.js";
 import { DeployCommand } from "./home/Closing.js";
 import { reloadOnce } from "./reload-once.js";
-import { playScenes } from "./vignettes/play.js";
 import { isPrerendering } from "./prerendering.js";
 import "./index.css";
 
 mountChrome();
-if (isPrerendering()) document.addEventListener("prerenderingchange", playScenes, { once: true });
-else playScenes();
 const codeTabs = document.getElementById("code-tabs");
 if (codeTabs !== null) hydrateRoot(codeTabs, <StrictMode><CodeTabs /></StrictMode>, { identifierPrefix: ISLAND_PREFIXES.code });
 const deployCommand = document.getElementById("deploy-command");

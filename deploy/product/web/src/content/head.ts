@@ -2,7 +2,7 @@ import sdkPackage from "../../../../../sdk/js/package.json" with { type: "json" 
 import { COMPARE_DESCRIPTION, COMPARE_KEYWORDS, COMPARE_TITLE } from "./compare.ts";
 import { FAQ, HOME_DESCRIPTION, HOME_KEYWORDS, HOME_TITLE, NOT_FOUND_TITLE } from "./site.ts";
 
-import { PAGES, route, type Page } from "./template.ts";
+import { markdownPath, PAGES, route, type Page } from "./template.ts";
 export type { Page } from "./template.ts";
 /** A page's head: its canonical URL, or none for a page kept out of search results (the 404 page). */
 export interface PageMetadata { title: string; description: string; keywords: string | null; url: string | null }
@@ -14,6 +14,12 @@ export const SECURITY_TITLE = "Security | Phala Pay";
 export const SECURITY_DESCRIPTION = "Who can move the money in Phala Pay, what attestation proves, what happens if the service or its operator is compromised.";
 export const REFERENCE_TITLE = "API reference | Phala Pay";
 export const REFERENCE_DESCRIPTION = "Every endpoint, parameter, and object of the Phala Pay API: quotes, deposit addresses, deposits, refunds, sweeps, treasuries, and webhooks.";
+
+/** The address of a page's markdown, for its `<link rel="alternate">`; none for the 404 page. */
+export function markdownUrl(page: Page): string | null {
+  const path = markdownPath(page);
+  return path === null ? null : `${origin}${path}`;
+}
 
 /** A page's head tags; a doc's come from its markdown (`doc`). */
 export function pageMetadata(page: Page, doc?: DocSummary): PageMetadata {

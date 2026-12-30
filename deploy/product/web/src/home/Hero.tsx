@@ -1,26 +1,23 @@
-import { Button } from "@/components/ui/button";
+import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import { HERO_SUBHEAD, TAGLINE } from "../content/site.js";
-import { GRID } from "../layout.js";
-import { CONTAINER, DeployButton, LINKS, ReleaseBadge } from "../siteParts.js";
+import { MoneyPath } from "../pictures/MoneyPath.js";
+import { CONTAINER, GetStartedButton, LEAD, TEXT_LINK } from "../siteParts.js";
 import { unbroken } from "../text.js";
-import { HeroScene } from "../vignettes/HeroScene.js";
 
-/** The claim and the way to run it, beside the product at work; under it below xl, where the scene needs the width. */
-export function Hero() {
+/** The claim across the page, what it is over the way to run it, and the picture of it: where the money goes. */
+export function Hero({ onboard }: { onboard: ReactNode }) {
   return (
     <section aria-labelledby="hero-title">
-      <div className={cn(CONTAINER, GRID, "gap-y-12 pt-14 pb-16 sm:pt-20 xl:items-center xl:py-10 2xl:py-16")}>
-        <div className="min-w-0 lg:col-span-12 xl:col-span-5">
-          <h1 id="hero-title" className="max-w-2xl text-display-xs font-semibold text-balance sm:text-display xl:text-display-lg">{TAGLINE}</h1>
-          <p className="mt-6 max-w-xl text-lead text-balance text-body-foreground sm:text-lead-lg">{unbroken(HERO_SUBHEAD)}</p>
-          <div className="mt-9 flex flex-col gap-3 sm:flex-row">
-            <DeployButton />
-            <Button asChild size="lg" variant="secondary"><a href={LINKS.docs}>Read the docs</a></Button>
-          </div>
-          <ReleaseBadge className="mt-8" />
+      <div className={cn(CONTAINER, "pt-section pb-14 lg:pb-20")}>
+        <h1 id="hero-title" className="font-heading text-display-xs font-normal [word-spacing:-0.08em] sm:text-display lg:text-display-lg">{TAGLINE}</h1>
+        <p className={cn(LEAD, "mt-6 lg:mt-8")}>{unbroken(HERO_SUBHEAD)}</p>
+        <div className="mt-8 flex flex-wrap items-center gap-3 lg:mt-10">
+          <GetStartedButton />
+          {onboard}
+          <a href="#demo" className={cn(TEXT_LINK, "inline-flex min-h-11 items-center text-sm sm:px-3")}>See it work</a>
         </div>
-        <div className="min-w-0 lg:col-span-12 xl:col-span-7"><HeroScene /></div>
+        <MoneyPath className="mt-14 lg:mt-20" />
       </div>
     </section>
   );

@@ -2,12 +2,11 @@
 // (src/Demo.tsx), which loads on its own.
 
 /**
- * 12 columns across the page's content (src/siteParts.tsx, CONTAINER), 32px apart from lg,
- * 40px from xl, 48px from 2xl. A part in two columns marks them `data-column="left"` and
+ * 12 columns across the page's content (src/siteParts.tsx, CONTAINER), 32px apart from lg. A part in two columns marks them `data-column="left"` and
  * `data-column="right"`, and its grid names its layout (`data-layout`): every right column of one
  * layout starts on one line (e2e/demo.spec.ts measures it). Below lg, the columns stack.
  */
-export const GRID = "grid lg:grid-cols-12 lg:gap-x-8 xl:gap-x-10 2xl:gap-x-12";
+export const GRID = "grid lg:grid-cols-12 lg:gap-x-8";
 
 /** The split (`data-layout="split"`): halves, the right one from the 7th column. */
 export const LEFT = "min-w-0 lg:col-span-6";

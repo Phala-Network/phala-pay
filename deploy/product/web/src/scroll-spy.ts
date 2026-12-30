@@ -46,7 +46,8 @@ export function mountScrollSpy() {
   addEventListener("hashchange", schedule);
   // A list shown later (the phone's navigation, a native <details>, opened) is marked as it opens.
   document.addEventListener("toggle", schedule, { capture: true });
-  update();
+  // With the page's first frame, not before: measuring now would hold DOMContentLoaded for the layout.
+  schedule();
 }
 
 /** The marked link scrolled into its list's own scrolling box, without moving the page. */

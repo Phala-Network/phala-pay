@@ -62,7 +62,7 @@ function AlertDescription({
     <div
       data-slot="alert-description"
       className={cn(
-        "text-sm text-pretty [&_p:not(:last-child)]:mb-4",
+        "text-sm [&_p:not(:last-child)]:mb-4",
         className
       )}
       {...props}

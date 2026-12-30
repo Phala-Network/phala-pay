@@ -10,7 +10,7 @@ export async function webhook(req: Request) {
   const body = await req.text();
   const event = await pay.webhooks
     .constructEvent(body, req.headers)
-    .catch(() => null); // verification failed
+    .catch(() => null); // not verified
   if (!event)
     return new Response("", { status: 400 });
   const { deposit } = event;

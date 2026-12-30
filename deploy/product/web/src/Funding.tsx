@@ -63,11 +63,17 @@ function MintButton({ token, label, mint }: { token: Asset } & ReturnType<typeof
   const confirming = mint.isPending && mint.variables.asset === token.asset;
   return (
     <Button type="button" variant="secondary" size="sm" className={TOUCH} onClick={() => mint.mutate(token)} disabled={mint.isPending}>
-      <AssetIcon asset={token.asset} size={16} />
-      {/* Size to both labels so the next mint stays put when the wallet responds. */}
+      {/* Size to both labels so the next mint stays put when the wallet responds; each centred with
+          the token's mark beside it. */}
       <span className="grid">
-        <span className="col-start-1 row-start-1 aria-hidden:invisible" aria-hidden={confirming}>{label(token)}</span>
-        <span className="col-start-1 row-start-1 aria-hidden:invisible" aria-hidden={!confirming}>Confirm in your wallet…</span>
+        <span className="col-start-1 row-start-1 flex items-center justify-center gap-2 aria-hidden:invisible" aria-hidden={confirming}>
+          <AssetIcon asset={token.asset} size={16} />
+          {label(token)}
+        </span>
+        <span className="col-start-1 row-start-1 flex items-center justify-center gap-2 aria-hidden:invisible" aria-hidden={!confirming}>
+          <AssetIcon asset={token.asset} size={16} />
+          Confirm in wallet…
+        </span>
       </span>
     </Button>
   );
@@ -95,16 +101,16 @@ export function TestTokens({ network, need }: { network: Network; need: Need | n
   const chain = networkName(network.chain_id);
   const id = useId();
   // Two groups on one row, spaced apart: the mints from the wallet, then the faucets off the page
-  // (the links name what each gives, a test token or gas); where the row is narrow, the faucets
-  // wrap onto a line of their own. On a phone, the mints are full-width rows, and the faucets a
-  // list of 44px rows: one column, nothing left ragged.
+  // (the links name what each gives, a test token or gas), and the last mint's receipt under them,
+  // from xl at the row's end. On a phone, the mints are full-width rows, and the faucets a list of
+  // 44px rows: one column, nothing left ragged.
   return (
-    <div role="note" aria-labelledby={id} className="flex flex-col gap-3">
+    <div role="note" aria-labelledby={id} className="flex flex-col gap-3 xl:min-h-11 xl:flex-row xl:items-center xl:justify-between xl:gap-6">
       {/* The row speaks for itself: its name is for screen readers. */}
       <h4 id={id} className="sr-only">
         Test tokens
       </h4>
-      <div className="flex flex-col gap-x-6 gap-y-3 sm:flex-row sm:flex-wrap sm:items-center">
+      <div className="flex flex-col gap-x-6 gap-y-3 sm:flex-row sm:flex-wrap sm:items-center xl:shrink-0">
         <div className="grid gap-2 sm:flex sm:flex-wrap sm:items-center">
           {mintable.map((each) => (
             <MintButton key={each.asset} token={each} mint={mint} label={label} />
@@ -119,12 +125,12 @@ export function TestTokens({ network, need }: { network: Network; need: Need | n
           {network.faucet !== null && <FaucetLink href={network.faucet}>{chain} ETH faucets</FaucetLink>}
         </div>
       </div>
-      {/* Reserve two lines of hash text in the fixed-height layouts, including while the
-          wallet confirms. A late receipt would otherwise push the mint buttons up. */}
+      {/* From sm, two lines of hash text reserved, including while the wallet confirms, so a late
+          receipt moves nothing. */}
       <p aria-live="polite" className="flex items-start gap-2 text-mono text-muted-foreground max-sm:empty:hidden sm:min-h-[2lh]">
         {mint.isSuccess && (
           <>
-            <span className="shrink-0 text-sm">Minted:</span> <ExplorerLink chainId={network.chain_id} kind="tx" value={mint.data} copy />
+            <span className="shrink-0 text-sm">Minted:</span> <ExplorerLink chainId={network.chain_id} kind="tx" value={mint.data} />
           </>
         )}
         {mint.isError && <span className="text-sm"><MintError error={mint.error} /></span>}
@@ -162,7 +168,7 @@ export function FundWallet({
       <AlertDescription>
         {token.mintable
           ? "Mint enough to cover this payment, then pay again."
-          : `Get ${name} from Circle's faucet, picking ${networkName(network.chain_id)} as the network there, then pay again.`}
+          : `Get ${name} from Circle’s faucet, picking ${networkName(network.chain_id)} as the network there, then pay again.`}
       </AlertDescription>
       <div className="col-start-2 mt-2 flex flex-col gap-2">
         {token.mintable ? (

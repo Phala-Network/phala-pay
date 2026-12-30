@@ -4,7 +4,10 @@
 MIT-licensed (see [LICENCE-octicons](LICENCE-octicons)); it links to the repository, as GitHub's
 logo guidelines allow.
 
-`slot.svg` is ours: one tile of the hero's pattern, the logo's inner square.
+`claude-code.svg`, `openai.svg`, and `cursor.svg` are from
+[@lobehub/icons-static-svg](https://github.com/lobehub/lobe-icons) 1.107.0, MIT-licensed (see
+[LICENCE-lobe-icons](LICENCE-lobe-icons)), without their inline styles and titles; they name the coding
+agents the "Onboard your agent" button is for. The marks belong to their owners.
 
 Chain and token marks come from the SDK (`NetworkIcon` and `AssetIcon` from `@phala/pay-react`),
 inline SVG embedding CoinMarketCap's logos as `data:` images, which the page's CSP allows with

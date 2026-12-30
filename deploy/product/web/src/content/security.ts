@@ -5,12 +5,12 @@
 export const SECURITY = {
   title: "Where a deposit can go.",
   tail: "One treasury, fixed for good.",
-  lead: "A deposit address is a contract with one destination, the treasury it was made for. No one can change that later, not even the operator. This page shows what that covers and what it does not.",
+  lead: "A deposit address pays one treasury, the one it was made for. No one can change that later, not even the operator.",
 };
 
 export const STATUS = {
-  title: "Pre-1.0",
-  text: "Interfaces may still change between releases.",
+  title: "Releases",
+  text: "The service and its SDKs are released together under one version: pin the SDK version equal to your service’s. A minor release can break the API or the SDKs; the changelog marks each such change Breaking.",
   done: [
     "All code is public: Apache-2.0, contracts MIT",
     "CodeQL and Slither check it on GitHub",
@@ -43,7 +43,7 @@ export const ATTESTATION = {
   lead: "The service runs in an Intel TDX confidential VM. The hardware signs a statement of what is running, and you can check it before you trust a single webhook.",
   steps: [
     { title: "Ask with a fresh number", text: "You send a random nonce, so an old answer cannot be replayed." },
-    { title: "Verify the hardware's quote", text: "The open-source dstack verifier checks Intel's signature, the firmware level, and the OS image." },
+    { title: "Verify the hardware’s quote", text: "The open-source dstack verifier checks Intel’s signature, the firmware level, and the OS image." },
     { title: "Compare the code", text: "The app id and the hash of its configuration must be the ones you expect." },
     { title: "Pin the webhook key", text: "The quote covers the key that signs your webhooks. From then on you accept only webhooks signed by a key you have checked." },
   ],

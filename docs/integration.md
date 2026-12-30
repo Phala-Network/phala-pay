@@ -1,12 +1,12 @@
 # Integration guide
 
-For a merchant's backend team. Each section is one task; the [quickstart](quickstart.md) comes
+For whoever adds payments to an app. Each section is one task; the [quickstart](quickstart.md) comes
 first, and rules, limits and tables are in the [integration reference](integration-reference.md).
 
-You integrate with your **operator's** instance of Phala Pay, at the service URL the operator gives
-you, written here as `https://api.phala-pay.example`. Phala offers no hosted service: its own
-instance serves only Phala's products and takes no outside merchants, but you can
-[run your own](self-hosting.md). Test in your operator's test mode or in the
+You integrate with your own instance of Phala Pay ([self-hosting](self-hosting.md)), at its service URL,
+written here as `https://api.phala-pay.example`. The **operator** is whoever runs the instance, and the
+**merchant** whoever takes payments through an account on it: often one team is both, and an instance can
+[serve multiple merchants](self-hosting.md#serve-multiple-merchants). Test in the instance's test mode or in the
 [local sandbox](../deploy/sandbox/README.md).
 
 The samples use the [Python](../sdk/python/README.md) and [Node](../sdk/js-server/README.md) SDKs.
@@ -24,18 +24,19 @@ Every step is plain HTTP and Ed25519, so another backend language can do the sam
 
 ## Set up
 
-`phala-pay setup` does this section for you, in test and in live mode ([quickstart](quickstart.md),
-step 1). Read on to do a step by hand, or to change something later.
+`phala-pay setup` does this section for you, in test and in live mode ([quickstart](quickstart.md#2-set-up-your-account-and-treasury),
+step 2). Read on to do a step by hand, or to change something later.
 
 <a id="51-your-account-and-first-keys-done-by-the-operator"></a>
 
 ### Get your account
 
-There is no signup and no dashboard. Send your operator your company's details and a security contact
-(name and email). After its due diligence, the operator creates your account, `acct_…`, and sends the
-contact, over an encrypted channel, your first test-mode secret key, the service URL, and the
-deployment's app id and compose hash. Replace that key at once (`setup` does), so that no one at your
-operator holds a working one.
+There is no signup and no dashboard. On your own instance you [create the
+account](self-hosting.md#6-onboard-your-first-account) yourself. On an instance someone else runs,
+send your operator your company's details and a security contact (name and email). After its due
+diligence, the operator creates your account, `acct_…`, and sends the contact, over an encrypted
+channel, your first test-mode secret key, the service URL, and the deployment's app id and compose
+hash. Replace that key at once (`setup` does), so that no one at your operator holds a working one.
 
 Live mode is the operator's decision. Enabling it returns your first live key, handed over the same
 way; until then a live key answers `403 testmode_charges_only`. The key selects the mode, and each

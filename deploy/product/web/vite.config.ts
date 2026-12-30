@@ -18,7 +18,17 @@ import { renderPage } from "./scripts/prerender-page.ts";
 export default defineConfig({
   // Absolute asset URLs: the 404 page is served at any unmatched path, however deep.
   base: "/",
-  plugins: [highlightPlugin(), contentPlugin(), react(), tailwindcss(), cloudflare(), {
+  plugins: [{
+    // Fontsource's faces swap in whenever they arrive, and text set in a fallback then wraps anew.
+    // With "optional" a face that misses the first paint waits for the next page, so no text moves:
+    // https://web.dev/articles/preload-optional-fonts. Every page preloads its faces (index.html).
+    name: "optional-fonts",
+    enforce: "pre",
+    transform: {
+      filter: { id: /\/@fontsource[^?]*\.css$/ },
+      handler: (css) => css.replaceAll("font-display: swap", "font-display: optional"),
+    },
+  }, highlightPlugin(), contentPlugin(), react(), tailwindcss(), cloudflare(), {
     name: "static-marketing-dev",
     apply: "serve",
     async transformIndexHtml(html, context) {

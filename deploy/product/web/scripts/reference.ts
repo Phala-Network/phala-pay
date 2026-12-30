@@ -12,6 +12,9 @@ import { renderFragment as renderMarkdown, renderSection, sectionSlug } from "./
  */
 const SPEC_FILE = "crates/topup/openapi.json";
 const SPEC = resolve(import.meta.dirname, "../../../..", SPEC_FILE);
+/** Phala's own instance, as the document names it, and the placeholder the site shows for the reader's. */
+const PHALA_HOST = "pay-api.phala.com";
+const READER_HOST = "pay-api.example.com";
 const renderFragment = (source: string) => renderMarkdown(source, SPEC_FILE);
 const METHODS = ["get", "post", "put", "patch", "delete"] as const;
 
@@ -30,7 +33,6 @@ interface Operation {
 }
 interface Spec {
   info: { title: string; version: string; description: string };
-  servers: { url: string; description?: string }[];
   tags: { name: string; description?: string }[];
   paths: Record<string, Partial<Record<(typeof METHODS)[number], Operation>>>;
   components: { schemas: Record<string, Schema>; securitySchemes: Record<string, { description?: string }> };
@@ -51,7 +53,7 @@ export interface OperationModel {
   responses: ResponseModel[]; request: Token[][];
 }
 export interface ReferenceModel {
-  title: string; version: string; servers: { url: string; description: string }[];
+  title: string; version: string; server: string;
   /** The introduction's opening, before its first section. */
   lead: string;
   intro: { id: string; title: string; html: string; children: { id: string; title: string }[] }[];
@@ -139,10 +141,48 @@ async function introduction(description: string): Promise<Pick<ReferenceModel, "
   };
 }
 
+/** The OpenAPI document as committed, which the site serves at /openapi.json. */
+export const openapi = () => readFile(SPEC, "utf8");
+
+/**
+ * The reference as a compact index (`/reference.md`, for coding agents): how requests, lists, and
+ * errors work, then each operation on a line. The details are in /openapi.json.
+ */
+export async function referenceMarkdown(): Promise<string> {
+  const spec = JSON.parse((await openapi()).replaceAll(PHALA_HOST, READER_HOST)) as Spec;
+  const line = (value: string | undefined) => (value ?? "").replace(/\s+/g, " ").trim();
+  // Each error's code with its status; what each means is in the OpenAPI document's description.
+  const [guide = "", ...codes] = spec.info.description.split(/^## /m);
+  const errors = codes.map((code) => /^(\S+)\s+`(\d{3})`/.exec(code)).map((match) => {
+    if (match === null) throw new Error("An error in the OpenAPI document states no status");
+    return `\`${match[1] ?? ""}\` (${match[2] ?? ""})`;
+  });
+  const operations = spec.tags.map(({ name, description }) => {
+    const lines = Object.entries(spec.paths).flatMap(([path, item]) => METHODS.flatMap((method) => {
+      const operation = item[method];
+      // Its summary's first sentence.
+      return operation?.tags?.[0] === name ? [`- \`${method.toUpperCase()} ${path}\`: ${/^.*?[.](?=\s|$)/.exec(line(operation.summary))?.[0] ?? line(operation.summary)}`] : [];
+    }));
+    return `### ${humanize(name)}\n\n${line(description)}\n\n${lines.join("\n")}`;
+  });
+  return `# Phala Pay API reference
+
+${guide.trim().replace(/^# /gm, "## ")}
+
+Codes: ${errors.join(", ")}.
+
+## Endpoints
+
+Base URL: your instance's own domain, for example \`https://${READER_HOST}\`. Version ${spec.info.version}. Every parameter, object, and error is in the [OpenAPI document](https://pay.phala.com/openapi.json) and on the [reference page](https://pay.phala.com/reference).
+
+${operations.join("\n\n")}
+`;
+}
+
 export async function buildReference(): Promise<ReferenceModel> {
-  const spec = JSON.parse(await readFile(SPEC, "utf8")) as Spec;
+  const spec = JSON.parse((await readFile(SPEC, "utf8")).replaceAll(PHALA_HOST, READER_HOST)) as Spec;
   const schemas = spec.components.schemas;
-  const server = spec.servers[0]?.url ?? "";
+  const server = `https://${READER_HOST}`;
   const operations = Object.entries(spec.paths).flatMap(([path, item]) =>
     METHODS.flatMap((method) => (item[method] === undefined ? [] : [{ method, path, operation: item[method] }])));
   // The document's tags in its order, then any an operation uses without declaring it (as Redoc
@@ -198,7 +238,7 @@ export async function buildReference(): Promise<ReferenceModel> {
   return {
     title: spec.info.title,
     version: spec.info.version,
-    servers: spec.servers.map(({ url, description }) => ({ url, description: description ?? "" })),
+    server,
     ...(await introduction(spec.info.description)),
     tags,
     schemas: await Promise.all(Object.entries(schemas).sort(([left], [right]) => left.localeCompare(right)).map(async ([name, schema]) => {

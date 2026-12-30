@@ -1,4 +1,4 @@
-# Integrator sandbox
+# Local sandbox
 
 The sandbox lets a merchant integrate before live mode
 ([architecture §12](../../docs/architecture.md#12-api-and-events)): Sepolia, a test token, a

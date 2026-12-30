@@ -10,7 +10,7 @@ function Card({ className, ...props }: React.ComponentProps<"div">) {
     <div
       data-slot="card"
       className={cn(
-        "flex min-w-0 flex-col rounded-lg border bg-card text-card-foreground",
+        "flex min-w-0 flex-col border border-border-strong bg-card text-card-foreground",
         className
       )}
       {...props}
@@ -19,12 +19,10 @@ function Card({ className, ...props }: React.ComponentProps<"div">) {
 }
 
 /**
- * A card's inset from its edges, the same for every card on the site (the demo's panels, the
- * features in src/home/Features.tsx): 28px on a phone (20px under 384px, where the demo's controls need the
- * room), 40px from sm, 48px from 2xl. A part of a card outside its header, content, and footer takes
- * it too.
+ * A card's inset from its edges, every cell's (src/siteParts.tsx, CELL): 20px on a phone, 24px from
+ * sm. A part of a card outside its header and content takes it too.
  */
-export const CARD_INSET = "px-5 min-[24rem]:px-7 sm:px-10 2xl:px-12"
+export const CARD_INSET = "px-5 sm:px-6"
 
 /** The card's title row, its action (if any) on the right; a divider below it. */
 function CardHeader({ className, ...props }: React.ComponentProps<"div">) {
@@ -32,7 +30,7 @@ function CardHeader({ className, ...props }: React.ComponentProps<"div">) {
     <div
       data-slot="card-header"
       className={cn(
-        "flex flex-wrap items-start justify-between gap-x-4 gap-y-2 border-b py-6",
+        "flex flex-wrap items-start justify-between gap-x-4 gap-y-2 border-b py-5",
         CARD_INSET,
         className
       )}
@@ -45,7 +43,7 @@ function CardTitle({ className, ...props }: React.ComponentProps<"h3">) {
   return (
     <h3
       data-slot="card-title"
-      className={cn("text-base font-semibold", className)}
+      className={cn("text-heading font-medium", className)}
       {...props}
     />
   )
@@ -65,21 +63,10 @@ function CardContent({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="card-content"
-      className={cn("py-8", CARD_INSET, className)}
+      className={cn("py-6", CARD_INSET, className)}
       {...props}
     />
   )
 }
 
-/** The card's last part, under a divider. */
-function CardFooter({ className, ...props }: React.ComponentProps<"div">) {
-  return (
-    <div
-      data-slot="card-footer"
-      className={cn("border-t py-6", CARD_INSET, className)}
-      {...props}
-    />
-  )
-}
-
-export { Card, CardHeader, CardTitle, CardDescription, CardContent, CardFooter }
+export { Card, CardHeader, CardTitle, CardDescription, CardContent }

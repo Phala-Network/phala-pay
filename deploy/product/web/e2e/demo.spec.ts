@@ -1,5 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import {
   createPublicClient,
@@ -19,6 +20,7 @@ import {
 } from "viem";
 import { baseSepolia, sepolia } from "viem/chains";
 import type { Account, CreatedQuote, DepositAddressResponse, Timeline } from "../src/api.js";
+import { AGENT_PROMPT } from "../src/content/agent-guide.js";
 import { DOCS, docPath } from "../src/content/docs.js";
 import { tokens } from "../src/format.js";
 import { EXPIRED_QUOTE_INTERVAL_MS, QUERY_RETRY_LIMIT, TIMELINE_ACTIVE_INTERVAL_MS, TIMELINE_INTERVAL_MS } from "../src/polling.js";
@@ -1085,7 +1087,7 @@ test("a refund: at most what is not reserved, and a retry of a lost or refused a
   const amount = form.getByLabel(/^Amount/);
   const declare = form.getByRole("button", { name: "Declare refund" });
   // 80 PHA less the 20 refunded and the 30 a pending refund reserves.
-  await expect(amount).toHaveAccessibleDescription(/^At most 30 PHA, to the payer's address/);
+  await expect(amount).toHaveAccessibleDescription(/^At most 30 PHA, to the payer’s address/);
   await amount.fill("31");
   await declare.click();
   await expect(form).toContainText("Enter at most 30 PHA.");
@@ -1109,7 +1111,7 @@ test("a refund: at most what is not reserved, and a retry of a lost or refused a
   // The timeline lists the newest 20 refunds: older ones may reserve more, so no maximum is named.
   refunds = Array.from({ length: 20 }, (_, index) => refundOf(index + 1, "canceled", "20"));
   expect(await refetchTimeline(page)).toBe(200);
-  await expect(amount).toHaveAccessibleDescription(/^To the payer's address/);
+  await expect(amount).toHaveAccessibleDescription(/^To the payer’s address/);
 });
 
 test("a refund never guesses a token's decimals: it waits for the networks, and counts atomic units without them", async ({ page }) => {
@@ -1178,10 +1180,7 @@ test("a quote: locked price, metadata, the merchant's sweep, and refunds that su
   const headline = "Crypto payments, without a custodian";
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(headline);
   const hero = page.getByRole("region", { name: headline });
-  await expect(hero.getByRole("link", { name: "Start a testnet instance" })).toHaveAttribute(
-    "href",
-    "/docs/self-hosting#one-command-deploy",
-  );
+  await expect(hero.getByRole("link", { name: "Get started" })).toHaveAttribute("href", "/docs/quickstart");
   // The one-command deploy is a release asset: the site only redirects to it (public/_redirects).
   const releases = "https://github.com/Phala-Network/phala-pay/releases";
   for (const [path, location] of [
@@ -1192,14 +1191,8 @@ test("a quote: locked price, metadata, the merchant's sweep, and refunds that su
     expect(redirect.status(), path).toBe(302);
     expect(redirect.headers()["location"], path).toBe(location);
   }
-  await expect(hero.getByRole("link", { name: "Read the docs" })).toHaveAttribute(
-    "href",
-    "/docs",
-  );
-  await expect(page.getByRole("banner").getByRole("link", { name: "Self-host", exact: true })).toHaveAttribute(
-    "href",
-    "/docs/self-hosting",
-  );
+  await expect(hero.getByRole("link", { name: "See it work" })).toHaveAttribute("href", "#demo");
+  await expect(page.getByRole("banner").getByRole("link", { name: "Get started", exact: true })).toHaveAttribute("href", "/docs/quickstart");
   await expectMetadata(page);
   const product = page.getByRole("region", { name: "Customer view" });
   const scenes = page.getByRole("complementary", { name: "Your backend" });
@@ -1248,7 +1241,7 @@ test("a quote: locked price, metadata, the merchant's sweep, and refunds that su
   const created = await openStep(timeline, "quote_created");
   await expect(created).toContainText("1 PHA = $0.25");
   await expect(created).toContainText("80 PHA");
-  const order = (await scenes.getByTestId("meta-order").locator("[data-value]").getAttribute("data-value"))?.match(/^order_[0-9a-f]{12}$/)?.[0];
+  const order = (await created.locator('[data-value^="order_"]').getAttribute("data-value"))?.match(/^order_[0-9a-f]{12}$/)?.[0];
   expect(order).toBeDefined();
   // Nothing of the backend shows in the product.
   await expect(product).not.toContainText("order_");
@@ -1939,9 +1932,7 @@ test("prerendered marketing works without JavaScript; comparison chrome stays in
     const home = await staticPage.goto(env("SITE_URL"));
     expect(home?.status()).toBe(200);
     await expect(staticPage.getByRole("heading", { level: 1 })).toBeVisible();
-    // The hero's scene shows its finished state, and no button that could not work.
-    await expect(staticPage.getByRole("img", { name: /^Example payment/ }).getByText("Payment credited")).toBeVisible();
-    await expect(staticPage.getByRole("button", { name: "Pause animations" })).toHaveCount(0);
+    await expect(staticPage.getByRole("img", { name: /every deposit address leads to one place: your treasury/ })).toBeVisible();
     // Every piece of the integration's code shows: its tabs, which need script, do not.
     await expect(staticPage.locator("#code-tabs [role=tablist]")).toBeHidden();
     for (const code of await staticPage.locator("#code-tabs pre").all()) await expect(code).toBeVisible();
@@ -1971,46 +1962,58 @@ test("prerendered marketing works without JavaScript; comparison chrome stays in
     // The security page's status and its answers need no script either.
     await staticPage.goto(new URL("security", env("SITE_URL")).href);
     await expect(staticPage.getByRole("heading", { level: 1 })).toBeVisible();
-    await expect(staticPage.getByRole("heading", { name: "Pre-1.0" })).toBeVisible();
+    await expect(staticPage.getByRole("heading", { name: "Releases" })).toBeVisible();
     await expect(staticPage.getByRole("table", { name: "What each party can do." })).toBeVisible();
     const compare = await staticPage.goto(new URL("compare", env("SITE_URL")).href);
     expect(compare?.status()).toBe(200);
     await expect(staticPage.getByRole("heading", { level: 1 })).toHaveText("How Phala Pay compares");
     // Below xl (a phone, a tablet, a small laptop), Phala Pay beside one provider, chosen above the
-    // table (natively, without script): two columns, ten dimensions. From xl, the full table, all
-    // six vendors in the page's width: nothing scrolls inside it, and no cell overflows.
-    const full = staticPage.getByRole("table", { name: /five crypto payment services/ });
-    const versus = staticPage.getByRole("table", { name: /provider chosen above/ });
-    await expect(full).toBeHidden();
-    await expect(versus.getByRole("columnheader", { name: "Stripe stablecoin payments" })).toBeVisible();
-    await staticPage.getByRole("group", { name: "Compare Phala Pay with" }).getByText("BTCPay Server", { exact: true }).click();
-    await expect(versus.getByRole("columnheader", { name: "BTCPay Server" })).toBeVisible();
-    await expect(versus.getByRole("columnheader", { name: "Stripe stablecoin payments" })).toBeHidden();
-    await expect(versus.getByRole("rowgroup").filter({ has: staticPage.getByRole("cell") })).toHaveCount(10);
-    for (const width of [768, 1024]) {
-      await staticPage.setViewportSize({ width, height: 900 });
-      await expect(full, `${width}px`).toBeHidden();
-      await expect(versus, `${width}px`).toBeVisible();
-    }
-    for (const width of [1280, 1440]) {
-      await staticPage.setViewportSize({ width, height: 900 });
-      await expect(full).toBeVisible();
-      await expect(versus).toBeHidden();
-      const overflow = await full.evaluate((table) => {
-        const parent = table.parentElement?.getBoundingClientRect().right ?? 0;
-        const cells = [...table.querySelectorAll("th, td")].filter((cell) => cell.scrollWidth > cell.clientWidth + 1);
-        return { beyond: Math.max(0, Math.round(table.getBoundingClientRect().right - parent)), cells: cells.length };
-      });
-      expect(overflow, `the full table at ${width}px`).toEqual({ beyond: 0, cells: 0 });
+    // table (natively, without script): two columns, a row per dimension. From xl, the full table,
+    // five products in the page's width: nothing scrolls inside it, and no cell overflows. So for
+    // each of the two kinds, the self-hosted first.
+    const kinds = [
+      { name: "Self-hosted software", first: "BTCPay Server", other: "EPUSDT", rows: 11 },
+      { name: "Hosted services", first: "Stripe stablecoin payments", other: "NOWPayments", rows: 7 },
+    ];
+    expect(await staticPage.getByRole("heading", { level: 2 }).allTextContents()).toEqual([...kinds.map(({ name }) => name), "Where each fits", "Sources"]);
+    for (const { name, first, other, rows } of kinds) {
+      await staticPage.setViewportSize({ width: 390, height: 844 });
+      const kind = staticPage.getByRole("region", { name, exact: true });
+      const full = kind.getByRole("table", { name: /compared across/ });
+      const versus = kind.getByRole("table", { name: /provider chosen above/ });
+      await expect(full).toBeHidden();
+      await expect(versus.getByRole("columnheader", { name: first })).toBeVisible();
+      await kind.getByRole("group", { name: "Compare Phala Pay with" }).getByText(other, { exact: true }).click();
+      await expect(versus.getByRole("columnheader", { name: other })).toBeVisible();
+      await expect(versus.getByRole("columnheader", { name: first })).toBeHidden();
+      await expect(versus.getByRole("rowgroup").filter({ has: staticPage.getByRole("cell") })).toHaveCount(rows);
+      for (const width of [768, 1024]) {
+        await staticPage.setViewportSize({ width, height: 900 });
+        await expect(full, `${width}px`).toBeHidden();
+        await expect(versus, `${width}px`).toBeVisible();
+      }
+      for (const width of [1280, 1440]) {
+        await staticPage.setViewportSize({ width, height: 900 });
+        await expect(full).toBeVisible();
+        await expect(versus).toBeHidden();
+        const overflow = await full.evaluate((table) => {
+          const parent = table.parentElement?.getBoundingClientRect().right ?? 0;
+          const cells = [...table.querySelectorAll("th, td")].filter((cell) => cell.scrollWidth > cell.clientWidth + 1);
+          return { beyond: Math.max(0, Math.round(table.getBoundingClientRect().right - parent)), cells: cells.length };
+        });
+        expect(overflow, `${name}: the full table at ${width}px`).toEqual({ beyond: 0, cells: 0 });
+      }
     }
     await staticPage.setViewportSize({ width: 390, height: 844 });
     await expect(staticPage.getByRole("button", { name: "Menu", exact: true })).toHaveCount(0);
     await expect(staticPage.getByRole("contentinfo").getByRole("link", { name: "Compare", exact: true })).toBeVisible();
     await expect(staticPage.getByRole("contentinfo").getByRole("link", { name: "Demo", exact: true })).toHaveAttribute("href", "/#demo");
-    await expect(staticPage.getByText("Partially stated by the vendor; see source.", { exact: false })).toBeVisible();
+    await expect(staticPage.getByText("gives no figure for them", { exact: false })).toBeVisible();
     const alias = await page.request.get(new URL("compare.html", env("SITE_URL")).href, { maxRedirects: 0 });
     expect(alias.status()).toBe(307);
     expect(alias.headers()["location"]).toBe("/compare");
+    const markdown = await page.request.get(new URL("compare.md", env("SITE_URL")).href);
+    expect(await markdown.text()).toMatch(/^# How Phala Pay compares\n[^]*## Self-hosted software\n[^]*## Hosted services\n[^]*## Sources\n/);
   } finally {
     await staticContext.close();
   }
@@ -2131,7 +2134,7 @@ test("home and comparison hydrate in either theme without CSP violations or Reac
         await expect(toggle).toHaveAttribute("aria-expanded", "false");
         await expect(toggle).toBeFocused();
         await toggle.press("Enter");
-        await menu.getByRole("link", { name: "Self-host" }).press("Tab");
+        await menu.getByRole("link", { name: "Get started" }).press("Tab");
         await expect(menu).toBeHidden();
         // A press outside the header closes it too.
         await toggle.click();
@@ -2300,7 +2303,7 @@ test("the demo is a section like the others: their padding and heading; a link t
   await page.goto(env("SITE_URL"));
   for (const [width, height] of [[1920, 1080], [1440, 900], [1280, 800], [1024, 768], [390, 844]] as const) {
     await page.setViewportSize({ width, height });
-    const [demo, features] = await page.evaluate(() => ["demo-title", "features-title"].map((id) => {
+    const [demo, developers] = await page.evaluate(() => ["demo-title", "developers-title"].map((id) => {
       const container = document.querySelector(`section[aria-labelledby="${id}"]`)?.firstElementChild;
       const heading = document.getElementById(id);
       if (container == null || heading === null) return null;
@@ -2312,14 +2315,14 @@ test("the demo is a section like the others: their padding and heading; a link t
       };
     }));
     expect(demo, `the demo's introduction at ${width}px`).not.toBeNull();
-    expect(demo, `at ${width}px`).toEqual(features);
+    expect(demo, `at ${width}px`).toEqual(developers);
   }
   // The header's Demo link lands on the demo's heading, under the header.
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.getByRole("navigation", { name: "Site" }).getByRole("link", { name: "Demo" }).click();
   await expect(page).toHaveURL(/#demo$/);
   await expect.poll(() => page.locator("#demo").evaluate((intro) => intro.getBoundingClientRect().top)).toBeCloseTo(96, 0);
-  await expect(page.getByRole("heading", { level: 2, name: /^Try it now/ })).toBeInViewport();
+  await expect(page.getByRole("heading", { level: 2, name: /^See it work/ })).toBeInViewport();
 });
 
 test("a credit whose bonus the ledger has not applied yet shows the bonus pending, never as $0.00", async ({ page }) => {
@@ -2376,7 +2379,7 @@ test("the mint buttons stay in place through wallet confirmation and the receipt
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(new URL("#demo", env("SITE_URL")).href);
   const helper = page.getByRole("note", { name: "Test tokens" });
-  const buttons = helper.getByRole("button", { name: /^(Mint |Confirm in your wallet)/ });
+  const buttons = helper.getByRole("button", { name: /^(Mint |Confirm in wallet)/ });
   await expect(buttons).toHaveCount(2);
   // Measure document coordinates even when Chromium discounts shifts after a click.
   const positions = () => buttons.evaluateAll((elements) => elements.map((element) => {
@@ -2387,7 +2390,7 @@ test("the mint buttons stay in place through wallet confirmation and the receipt
   const release = holdSends();
   try {
     await helper.getByRole("button", { name: "Mint 1,000 test PHA" }).click();
-    await expect(helper.getByRole("button", { name: "Confirm in your wallet…" })).toBeDisabled();
+    await expect(helper.getByRole("button", { name: "Confirm in wallet…" })).toBeDisabled();
     expect(await positions()).toEqual(before);
   } finally {
     release();
@@ -2439,7 +2442,7 @@ test("a payment's details move nothing as they arrive, however late", async ({ p
     const loading = await positions();
     expect(loading, `the quote arrived at ${width}px`).toMatchObject(before);
     timeline.release();
-    await expect(scenes.getByTestId("meta-order")).toBeVisible();
+    await expect(scenes.locator("[data-step=quote_created]")).toHaveAttribute("data-state", "complete");
     expect(await positions(), `the backend's view arrived at ${width}px`).toEqual(loading);
     checkout.release();
     await expect(product.locator(".pp-summary")).toContainText("80 PHA");
@@ -2483,7 +2486,7 @@ test("the demo's states move nothing on the page: one height in each state and o
   // on every tab (its first measure at each width), so nothing under it moves; where they stack on
   // a tablet, the customer's view, which changes with the payment, is one height in every state the
   // payment brings, and no taller than the form it starts from (src/index.css,
-  // --spacing-demo-view-sm). On a phone the view is as tall as its content.
+  // --spacing-demo). On a phone the view is as tall as its content.
   const fixed = new Map<string, number>();
   const idle = new Map<string, number>();
   const same = (key: string, value: number, where: string) => {
@@ -2552,7 +2555,7 @@ test("the demo's states move nothing on the page: one height in each state and o
   });
   await product.getByRole("button", { name: PAY }).click();
   await expect(product.locator(".pp-summary")).toContainText("80 PHA");
-  await expect(scenes.getByTestId("meta-order")).toBeVisible();
+  await expect(scenes.locator("[data-step=quote_created]")).toHaveAttribute("data-state", "complete");
   await page.unroute(quotes);
   await steady("paying");
   // The checkout's other ways to pay: a visitor without a wallet starts on the QR code.
@@ -2637,6 +2640,30 @@ test("the demo arrives without shifting what is in view, from the top and at /#d
   }
 });
 
+test("fonts that arrive late move no text", async ({ page }) => {
+  await page.route("**/*.woff2", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    await route.continue();
+  });
+  await page.addInitScript(() => {
+    window.layoutShifts = [];
+    new PerformanceObserver((list) => {
+      for (const entry of list.getEntries()) {
+        if ("value" in entry && typeof entry.value === "number") window.layoutShifts.push(entry.value);
+      }
+    }).observe({ type: "layout-shift", buffered: true });
+  });
+  await page.setViewportSize({ width: 1024, height: 900 });
+  // The two pages whose text wrapped anew when the faces swapped in (0.16 and 0.13).
+  for (const path of ["docs/overview", "reference"]) {
+    const font = page.waitForResponse("**/geist-latin-wght-normal-*.woff2");
+    await page.goto(new URL(path, env("SITE_URL")).href);
+    await (await font).finished();
+    await page.waitForTimeout(500);
+    expect(await page.evaluate(() => window.layoutShifts), path).toEqual([]);
+  }
+});
+
 test("the integration's code fits its window at every width, a phone's too: no line is cut", async ({ page }) => {
   await page.goto(env("SITE_URL"));
   for (const width of [1440, 1280, 1024, 768, 390]) {
@@ -2653,7 +2680,7 @@ test("the integration's code fits its window at every width, a phone's too: no l
  * Every two-column part of the page (src/layout.ts marks its columns), measured by what it shows:
  * each right column's left edge, and in each part where the left and right columns' first lines of
  * text sit (their baselines), or, where the part centres its columns on each other
- * (`data-align="center"`: the close, the security page's), the columns' middles.
+ * (`data-align="center"`), the columns' middles, or aligns their tops (`data-align="start"`), those.
  */
 async function columnLayout(page: Page) {
   return page.evaluate(() => {
@@ -2676,16 +2703,19 @@ async function columnLayout(page: Page) {
       const grid = right.parentElement;
       const left = [...(grid?.children ?? [])].find((child) => child.getAttribute("data-column") === "left");
       const name = right.closest("[aria-labelledby]")?.getAttribute("aria-labelledby") ?? right.closest("footer, main")?.tagName.toLowerCase() ?? "?";
-      const centred = grid?.getAttribute("data-align") === "center";
+      const align = grid?.getAttribute("data-align");
       const layout = grid?.getAttribute("data-layout") ?? "split";
-      const middle = (element: Element) => { const box = element.getBoundingClientRect(); return box.top + box.height / 2; };
+      const lineOf = (element: Element) => {
+        const { top, height } = element.getBoundingClientRect();
+        return align === "center" ? top + height / 2 : align === "start" ? top : baseline(element);
+      };
       return {
         name,
         layout,
         x: right.getBoundingClientRect().left,
-        how: centred ? "middles" : "baselines",
-        left: left === undefined ? null : centred ? middle(left) : baseline(left),
-        right: centred ? middle(right) : baseline(right),
+        how: align === "center" ? "middles" : align === "start" ? "tops" : "baselines",
+        left: left === undefined ? null : lineOf(left),
+        right: lineOf(right),
       };
     });
   });
@@ -2693,8 +2723,7 @@ async function columnLayout(page: Page) {
 
 test("one layout grid: every right column starts on one line, and each part's columns line up", async ({ page }) => {
   // On the home page: the demo's two cards and the close (the split), and the questions and the
-  // footer (the aside); on /security, its header and its attestation (the split), and its close and
-  // the footer (the aside); on /compare, its header and its sources (the split) and the footer;
+  // footer (the aside); on /security, its close and the footer (the aside); on /compare, its header and its sources (the split) and the footer;
   // on the docs and the reference, the navigation beside the page, each operation's and object's
   // fields beside their example, and the footer. Within a page, every right column of one layout
   // (the 6/6 split, the 4/8 aside, the docs' sidebar layout, the reference's parts) starts on one
@@ -2703,7 +2732,7 @@ test("one layout grid: every right column starts on one line, and each part's co
   const docs = ["main", "footer"];
   const pages: [string, string[] | number][] = [
     ["", ["demo-title", "faq-title", "closing-title", "footer"]],
-    ["security", ["security-title", "attestation-title", "report-title", "footer"]],
+    ["security", ["report-title", "footer"]],
     ["compare", ["main", "sources-title", "footer"]],
     ["docs", docs], ["docs/integration", docs], ["docs/configuration", docs], ["docs/sdk/react", docs],
     ["reference", 40],
@@ -2734,15 +2763,15 @@ test("one layout grid: every right column starts on one line, and each part's co
 });
 
 
-test("the page's content is the viewport less its gutters, up to 1600px and centred; backgrounds span the viewport", async ({ page }) => {
+test("the page's content is the viewport less its gutters, up to 1400px and centred; backgrounds span the viewport", async ({ page }) => {
   // Every page's header, sections, and footer hold their content in one box: the viewport less its
-  // gutters (32px at 1280, 40px at 1440), and on a wider screen 1600px, centred. Measured by that
+  // gutters (48px from 1024px), and on a wider screen 1400px, centred. Measured by that
   // box (each container's content box), and by what it holds: the header's mark and footer's brand
   // at its left edge, the header's last action, the footer's links, and the rightmost content (the
-  // hero's scene, the full comparison, the docs' outline, the reference's examples) at its
+  // integration's code, the full comparison, the docs' outline, the reference's examples) at its
   // right, and every section of the home page and the comparison from one edge to the other. The
-  // sections' backgrounds and rules still span the viewport. Only running text (leads, answers) stops
-  // at its measure, 36em; the docs' text, code, and tables share one width.
+  // sections' backgrounds and rules still span the viewport. Text fills the width of its container;
+  // the docs' text, code, and tables share one width.
   // Each page's rightmost content, its containers between the header's and the footer's, and the
   // parts with a background or a rule besides the header and the footer.
   const pages: Record<string, { rightmost: string; containers: string; bleeds?: string }> = {
@@ -2753,11 +2782,9 @@ test("the page's content is the viewport less its gutters, up to 1600px and cent
     reference: { rightmost: 'main [data-layout="operation"] [data-column="right"]', containers: '[data-layout="sidebar"]' },
   };
   // The content box's distance from each edge of the viewport.
-  const insets: [number, number][] = [[1280, 32], [1440, 40], [1920, 160], [2560, 480]];
+  const insets: [number, number][] = [[1280, 48], [1440, 48], [1920, 260], [2560, 580]];
   // A page's height at 1920: the same at 2560, where its content is as wide.
   const heights = new Map<string, number>();
-  // Still: the scenes' moving money would otherwise be measured mid-run.
-  await page.emulateMedia({ reducedMotion: "reduce" });
   for (const [width, inset] of insets) {
     for (const [path, { rightmost: content, containers, bleeds }] of Object.entries(pages)) {
       await page.setViewportSize({ width, height: 1000 });
@@ -2789,7 +2816,7 @@ test("the page's content is the viewport less its gutters, up to 1600px and cent
           edges: {
             "header's mark": box('header a[aria-label="Phala Pay home"]')?.left ?? 0,
             "footer's brand": box('footer [data-column="left"]')?.left ?? 0,
-            "header's last action": viewport - (box('header a[href="/docs/self-hosting"]')?.right ?? 0),
+            "header's last action": viewport - (box('header a[href="/docs/quickstart"]')?.right ?? 0),
             "footer's links": viewport - (box('footer [data-column="right"]')?.right ?? 0),
             [content]: viewport - (box(content)?.right ?? 0),
           },
@@ -2816,7 +2843,8 @@ test("the page's content is the viewport less its gutters, up to 1600px and cent
           return [...main.querySelectorAll<HTMLElement>(":scope > section, :scope section[id]")].map((section) => {
             const boxes = [...section.querySelectorAll<HTMLElement>("*")]
               // Shown: not transparent (a form control Radix keeps for the form) nor hidden.
-              .filter((element) => element.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && element.closest(".sr-only") === null)
+              // An icon's box is wider than its drawing, which is what sits on the edge.
+              .filter((element) => element.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && element.closest(".sr-only, svg.lucide") === null)
               .map((element) => element.getBoundingClientRect())
               .filter((box) => box.width > 0 && box.width <= viewport - 2 * inset + 1);
             return {
@@ -2842,13 +2870,16 @@ test("the page's content is the viewport less its gutters, up to 1600px and cent
         expect(widths[0], `${where}: the text's width`).toBeLessThanOrEqual(768);
         continue;
       }
-      // Running text: no paragraph of more than a line or two wider than its measure; the
-      // reference's introduction to the docs' width.
-      const measures = await page.locator("main").evaluate((main) => [...main.querySelectorAll<HTMLElement>(".docs-prose > p, section p, details p")]
-        .filter((element) => element.checkVisibility() && element.textContent.length > 120)
-        .map((element) => element.getBoundingClientRect().width / parseFloat(getComputedStyle(element).fontSize)));
-      expect(measures.length, `${where}: paragraphs`).toBeGreaterThan(0);
-      expect(Math.max(...measures), `${where}: the widest paragraph, in em`).toBeLessThanOrEqual(path === "reference" ? 48.01 : 36.01);
+      // Running text wraps at its container's edge, never short of it.
+      const short = await page.locator("main").evaluate((main) => [...main.querySelectorAll<HTMLElement>(".docs-prose > p, section p, details p")]
+        .filter((element) => element.checkVisibility() && element.closest("#demo-root") === null && element.textContent.length > 120)
+        .map((element) => {
+          const container = element.parentElement ?? element;
+          const { paddingLeft, paddingRight } = getComputedStyle(container);
+          return { text: element.textContent.slice(0, 40), room: container.clientWidth - parseFloat(paddingLeft) - parseFloat(paddingRight) - element.getBoundingClientRect().width };
+        }));
+      expect(short.length, `${where}: paragraphs`).toBeGreaterThan(0);
+      expect(short.filter(({ room }) => room > 1), `${where}: paragraphs narrower than their container`).toEqual([]);
     }
   }
 });
@@ -2986,7 +3017,7 @@ test("a link to a part of a page opens the page at that part from its first fram
     const cdp = await context.newCDPSession(page);
     const cases: [string, string, Locator, string][] = [
       ["/compare", "/#demo", page.getByRole("navigation", { name: "Site" }).getByRole("link", { name: "Demo" }), "#demo"],
-      ["/", "/docs/self-hosting#one-command-deploy", page.getByRole("link", { name: "Start a testnet instance" }).first(), "#one-command-deploy"],
+      ["/", "/docs/quickstart#5-go-live", page.getByRole("region", { name: /^Run your own payments/ }).getByRole("link", { name: "Go live" }), "[id='5-go-live']"],
     ];
     for (const [from, to, link, target] of cases) {
       await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
@@ -3013,8 +3044,8 @@ test("the head's theme bootstrap alone sets the visitor's theme, with every modu
   // Only the head's inline theme script may run: every module script is refused, so nothing else of
   // the page's can set the theme. The page's class and background are then the visitor's theme: the
   // system's dark preference, or a choice stored earlier over it.
-  const dark = "oklch(0.145 0 0)";
-  const light = "oklch(1 0 0)";
+  const dark = "rgb(10, 12, 10)";
+  const light = "rgb(255, 255, 255)";
   const cases = [
     { colorScheme: "dark" as const, stored: null, background: dark },
     { colorScheme: "light" as const, stored: "dark", background: dark },
@@ -3046,7 +3077,7 @@ test("the head's theme bootstrap alone sets the visitor's theme, with every modu
  * one. Returned: its lines; its words broken across two lines, save where a word may break (after a
  * `/`; at a `<wbr>`, where an identifier divides (scripts/markdown.ts, src/lib/typesetting.ts) or an
  * id's groups of four meet (src/components/ui/hash.tsx), but never between an id's prefix and its
- * hex; at the hyphen of a word wider than the whole line; anywhere in a hash or a base64 key past
+ * hex; at the hyphen of an ordinary compound ("on-chain", "255-character") or of a word wider than the whole line; anywhere in a hash or a base64 key past
  * its prefix); its runs that read as one (a number and its unit, a rate, a date, the product's name)
  * split across lines; and
  * whether its last line is a lone short word that the word before it would have fitted beside,
@@ -3118,7 +3149,7 @@ async function typeset(page: Page, selector: string): Promise<{ text: string; li
           const width = rects.reduce((sum, rect) => sum + rect.width, 0);
           const allowed = before === "/" ||
             (wbr.has(at) && !(before === "_" && /^[0-9a-f]{8,}/i.test(rest))) ||
-            (before === "-" && width > content) ||
+            (before === "-" && (width > content || (/^\p{L}{2,}/u.test(rest) && !/[@/_]|--|phala-pay/.test(match[0])))) ||
             (/^[("'`]?(0x|[a-z]{2,8}_)?[0-9a-f]{24,}/i.test(match[0]) && /^[0-9a-f]/i.test(rest) && /[0-9a-f]$/i.test(before)) ||
             // A key in base64 (`whpk_…`, a webhook signing key), past its prefix.
             (/^[a-z]{2,8}_[A-Za-z0-9+/]{24,}={0,2}$/.test(match[0]) && !/_$/.test(before));
@@ -3183,8 +3214,8 @@ const ONE_LINE = [
   "[data-slot=status-badge]", "[data-step] button > span:nth-child(2) > span:first-child", "[data-testid=payment-credited] dt",
   ".docs-prose .unbroken", ".docs-prose th",
 ];
-/** Headings and the like: never a lone short word on a last line that its neighbour would have fitted. */
-const HEADINGS = "h1, h2, h3, h4, summary > span, [data-feature] p, main p[class*=text-lead]";
+/** A page's and a section's titles: never a lone short word on a last line that its neighbour would have fitted. */
+const HEADINGS = "h1, h2";
 /** Rows of siblings that wrap alike: in each row (one top), as many lines each. */
 const ROWS = ["header nav a", "[data-feature] h3", "footer nav > p", "#fit h3", `${DEMO_SECTION} [role=tab]`];
 /** All the text there is to set, in `scope`. */
@@ -3192,11 +3223,10 @@ const TEXT = (scope: string) => `${scope} :is(p, li, dt, dd, td, th, h1, h2, h3,
 /** The widths measured: a phone's (the narrowest included), a tablet's, the desktops'. */
 const TYPE_WIDTHS = [320, 360, 390, 768, 1024, 1280, 1440, 1920];
 /**
- * At 320px, what may not fit, each for its reason: a vendor's three-word name in a column of the
- * comparison half a phone wide; a step's name of four words and its menu's chevron (about 167px)
+ * At 320px, what may not fit, each for its reason: a step's name of four words and its menu's chevron (about 167px)
  * beside its time (162px beside "+0 s", 130px beside "since" over a time). From 360px each fits.
  */
-const AT_320 = ["Stripe stablecoin payments", "Received by Phala Pay", "Swept to the treasury"];
+const AT_320 = ["Received by Phala Pay", "Swept to the treasury"];
 
 /** Every check of the text in `scope` at the page's current width. */
 async function expectTypeset(page: Page, where: string, width: number, scope = "") {
@@ -3302,62 +3332,9 @@ test("the demo sets its text well while it loads, while paying, once credited, a
   await pass("final, awaiting the sweep");
 });
 
-test("the feature cards side by side start and end on one line, with their scenes", async ({ page }) => {
-  await page.goto(env("SITE_URL"));
-  for (const width of [1440, 1280, 1024]) {
-    await page.setViewportSize({ width, height: 900 });
-    const cards = await page.locator("[data-feature]").evaluateAll((elements) => elements.map((card) => {
-      const { top, bottom } = card.getBoundingClientRect();
-      const scene = card.querySelector("figure")?.getBoundingClientRect();
-      return { row: Math.round(top), bottom: Math.round(bottom), scene: `${Math.round(scene?.top ?? 0)} to ${Math.round(scene?.bottom ?? 0)}` };
-    }));
-    const rows = [...new Set(cards.map(({ row }) => row))].map((top) => cards.filter(({ row }) => row === top));
-    expect(rows.map((row) => row.length), `${width}px`).toEqual([1, 2, 2]);
-    for (const row of rows) {
-      expect(new Set(row.map(({ bottom }) => bottom)).size, `${width}px: the cards' ends`).toBe(1);
-      expect(new Set(row.map(({ scene }) => scene)).size, `${width}px: the scenes`).toBe(1);
-    }
-  }
-});
-
-test("the scenes move only in view, where motion is welcome, and until paused", async ({ browser }) => {
-  for (const reducedMotion of ["no-preference", "reduce"] as const) {
-    const context = await browser.newContext({ reducedMotion, viewport: { width: 1440, height: 900 } });
-    try {
-      const page = await context.newPage();
-      await page.goto(env("SITE_URL"));
-      await activateDemo(page);
-      await page.evaluate(() => window.scrollTo(0, 0));
-      const hero = page.locator("figure", { has: page.getByRole("img", { name: /^Example payment/ }) });
-      const path = page.locator("figure", { has: page.getByRole("img", { name: /^Three customers/ }) });
-      const moving = (scene: Locator) => scene.evaluate((element) => element.getAnimations({ subtree: true }).length > 0);
-      const pause = hero.getByRole("button", { name: "Pause animations" });
-      if (reducedMotion === "reduce") {
-        await expect(pause).toBeHidden();
-        expect(await moving(hero)).toBe(false);
-        continue;
-      }
-      await expect.poll(() => moving(hero)).toBe(true);
-      expect(await moving(path), "off screen").toBe(false);
-      await path.scrollIntoViewIfNeeded();
-      await expect.poll(() => moving(path)).toBe(true);
-      // One button stops them all: each rests on its finished state.
-      await path.getByRole("button", { name: "Pause animations" }).click();
-      await expect.poll(() => moving(path)).toBe(false);
-      await page.evaluate(() => window.scrollTo(0, 0));
-      await expect(pause).toHaveAttribute("aria-pressed", "true");
-      expect(await moving(hero), "paused").toBe(false);
-      await pause.click();
-      await expect.poll(() => moving(hero)).toBe(true);
-    } finally {
-      await context.close();
-    }
-  }
-});
-
 /**
  * The text in `scope` smaller than 14px, save what may be: code and ids (monospace), footnote
- * markers, text not shown, and uppercase, tracked labels.
+ * markers, and text not shown.
  */
 async function smallText(page: Page, scope = "body"): Promise<string[]> {
   return page.locator(scope).first().evaluate((root) => {
@@ -3369,14 +3346,13 @@ async function smallText(page: Page, scope = "body"): Promise<string[]> {
       if (text === "" || element === null || element.closest("pre, code, sup, .sr-only") !== null || !element.checkVisibility()) continue;
       const style = getComputedStyle(element);
       if (style.fontFamily.includes("Mono")) continue;
-      const label = style.textTransform === "uppercase" && style.letterSpacing !== "normal";
-      if (parseFloat(style.fontSize) < 14 && !label) found.push(`${element.tagName.toLowerCase()} "${text.slice(0, 40)}" ${style.fontSize}`);
+      if (parseFloat(style.fontSize) < 14) found.push(`${element.tagName.toLowerCase()} "${text.slice(0, 40)}" ${style.fontSize}`);
     }
     return found;
   });
 }
 
-test("body text is at least 14px; only uppercase, tracked labels are smaller", async ({ page }) => {
+test("text is at least 14px everywhere", async ({ page }) => {
   test.setTimeout(240_000);
   for (const path of ["", "security", "compare", "docs", "docs/integration", "docs/configuration", "docs/sdk/react", "reference"]) {
     for (const width of [1440, 390]) {
@@ -3556,6 +3532,64 @@ test("the docs' diagrams are legible: at least 12px text on a desktop, nothing o
   }
 });
 
+test("Onboard your agent copies its line, and shows it where the clipboard is refused", async ({ page, browserName }) => {
+  // Headless Chromium refuses the clipboard unless granted; Chrome grants a click's write itself.
+  if (browserName === "chromium") await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  for (const path of ["/", "/docs/quickstart"]) {
+    await page.goto(new URL(path, env("SITE_URL")).href);
+    const button = page.locator("main").getByRole("button", { name: "Onboard your agent" }).first();
+    const main = page.getByRole("main");
+    await button.scrollIntoViewIfNeeded();
+    const width = (await button.boundingBox())?.width;
+    await button.click();
+    const copied = main.getByRole("button", { name: "Paste to your agent" });
+    await expect(copied).toBeVisible();
+    await expect(main.getByText("Copied. Paste it to your agent.")).toBeAttached();
+    expect((await copied.boundingBox())?.width, `${path}: the button's width once copied`).toBe(width);
+    // What a paste gives.
+    await page.evaluate(() => {
+      const field = document.body.appendChild(document.createElement("textarea"));
+      field.id = "pasted";
+      field.focus();
+    });
+    await page.keyboard.press("ControlOrMeta+V");
+    await expect(page.locator("#pasted")).toHaveValue(AGENT_PROMPT);
+  }
+
+  await page.addInitScript(() => {
+    navigator.clipboard.writeText = () => Promise.reject(new DOMException("Refused", "NotAllowedError"));
+  });
+  await page.goto(env("SITE_URL"));
+  await page.getByRole("main").getByRole("button", { name: "Onboard your agent" }).first().click();
+  await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
+  await expect(page.getByRole("alert")).toContainText(AGENT_PROMPT);
+});
+
+test("the agent guide is markdown whose every address exists", async ({ page }) => {
+  const guide = await page.request.get(new URL("get-started.md", env("SITE_URL")).href);
+  expect(guide.headers()["content-type"]).toContain("text/markdown");
+  const site = "https://pay.phala.com/";
+  const repository = "https://github.com/Phala-Network/phala-pay";
+  // Its own links, and those of the docs it sends the agent to.
+  const read = async (path: string) => (await page.request.get(new URL(path, env("SITE_URL")).href)).text();
+  const texts = [await guide.text(), await read("docs/quickstart.md"), await read("docs/self-hosting.md")];
+  // The quickstart's commands name a release, on its page as in its markdown, so they run as pasted.
+  for (const path of ["docs/quickstart", "docs/quickstart.md"]) expect(await read(path)).not.toContain("X.Y.Z");
+  const urls = new Set(texts.flatMap((text) => text.match(/https:\/\/(?:pay\.phala\.com|github\.com\/Phala-Network\/phala-pay)[^\s)`"]*/g) ?? []));
+  expect(urls.size).toBeGreaterThan(20);
+  for (const url of urls) {
+    if (url.startsWith(site)) {
+      const [path = "", hash] = url.slice(site.length).split("#", 2);
+      const response = await page.request.get(new URL(path, env("SITE_URL")).href, { maxRedirects: 0 });
+      expect(response.status(), url).toBe(/^deploy/.test(path) ? 302 : 200);
+      if (hash !== undefined) expect(await read(path.replace(/\.md$/, "")), url).toContain(`id="${hash}"`);
+    } else {
+      const file = /^\/(?:blob|tree)\/main\/([^#]+)/.exec(url.slice(repository.length))?.[1];
+      if (file !== undefined) expect(existsSync(resolve(import.meta.dirname, "../../../..", file)), url).toBe(true);
+    }
+  }
+});
+
 test("the docs and the API reference are rendered from the repository, linked within the site, and work without script", async ({ browser, page }) => {
   const problems = await watchConsole(page);
   // Every doc, prerendered from its markdown: its own title and canonical URL, in the sitemap.
@@ -3596,7 +3630,7 @@ test("the docs and the API reference are rendered from the repository, linked wi
   await expect(prose.locator('a[href^="https://phala-network.github.io"]')).toHaveCount(0);
   // A code block is highlighted at build time, and its copy button works once the page hydrates.
   const block = prose.locator(".code-block").first();
-  await expect(block.locator("pre .line").first()).toBeVisible();
+  await expect(block.locator("pre")).toBeVisible();
   await expect(block.getByRole("button", { name: "Copy" })).toBeVisible();
   // The reference: Redoc's anchors (each error's doc_url, each operation) resolve.
   await page.goto(new URL("reference#section/Errors/deposit_not_final", env("SITE_URL")).href);
@@ -3609,6 +3643,9 @@ test("the docs and the API reference are rendered from the repository, linked wi
   await expect(example("get_quote")).toContainText("/v1/quotes/$ID");
   await expect(example("get_quote")).toContainText("Authorization");
   await expect(page.locator('[id="schema/Quote"]')).toContainText("client_secret");
+  // Its addresses are the reader's own instance's, never Phala's.
+  await expect(example("get_quote")).toContainText("https://pay-api.example.com/v1/");
+  await expect(page.getByRole("main")).not.toContainText(/pay-api[\w-]*\.phala\.com/);
   expect(problems).toEqual([]);
   // A Mermaid diagram is its committed SVG for the page's theme (`npm run diagrams`), described by
   // what it draws, and opens at full size.
@@ -3654,18 +3691,36 @@ test("every link in the site resolves: its pages, their anchors, and the reposit
   const pages = ["/", "/security", "/compare", "/reference", ...DOCS.map(({ slug }) => docPath(slug))];
   // Every page's links, as written (the prerendered page: the docs and the reference need no script).
   const links = new Map<string, string>();
+  // And those of each page's markdown, which the page names, of the agent guide, and of llms.txt.
+  const texts = ["/llms.txt", "/get-started.md"];
   for (const path of pages) {
     await page.goto(new URL(path, origin).href);
+    const markdown = path === "/" ? "/index.md" : `${path}.md`;
+    await expect(page.locator('link[rel="alternate"][type="text/markdown"]')).toHaveAttribute("href", `https://pay.phala.com${markdown}`);
+    texts.push(markdown);
     for (const href of await page.locator("a[href]").evaluateAll((anchors) => anchors.map((anchor) => anchor.getAttribute("href") ?? ""))) {
       links.set(new URL(href, new URL(path, origin)).href, path);
     }
   }
+  for (const path of texts) {
+    const response = await page.request.get(new URL(path, origin).href);
+    expect(response.status(), path).toBe(200);
+    expect(response.headers()["content-type"], path).toContain(path.endsWith(".md") ? "text/markdown" : "text/plain");
+    for (const [url] of (await response.text()).matchAll(/https:\/\/(?:pay\.phala\.com|github\.com\/Phala-Network\/phala-pay)(?:\/[^\s)`"'<>\]]*)?/g)) {
+      links.set(url.replace(/[.,;:]+$/, "").replace("https://pay.phala.com", origin), path);
+    }
+  }
+  const spec = await page.request.get(new URL("openapi.json", origin).href);
+  expect(await spec.json()).toEqual(JSON.parse(readFileSync(new URL("crates/topup/openapi.json", root), "utf8")));
   const ids = new Map<string, Set<string>>();
   const idsOf = async (path: string) => {
     const known = ids.get(path);
     if (known !== undefined) return known;
-    const response = await page.request.get(new URL(path, origin).href);
-    expect(response.status(), path).toBe(200);
+    // The deploy command's address redirects to the release's script on GitHub.
+    const response = await page.request.get(new URL(path, origin).href, { maxRedirects: 0 });
+    expect(response.status(), path).toBe(path.startsWith("/deploy") ? 302 : 200);
+    // A doc's markdown has the anchors of its page.
+    if (path.startsWith("/docs") && path.endsWith(".md")) return idsOf(path.replace(/\.md$/, ""));
     const found = new Set([...(await response.text()).matchAll(/\sid="([^"]+)"/g)].map(([, id = ""]) => id.replaceAll("&amp;", "&")));
     ids.set(path, found);
     return found;

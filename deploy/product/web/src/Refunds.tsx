@@ -49,7 +49,7 @@ export function Refunds({ timeline, deposit }: { timeline: Timeline; deposit: De
   const refundable = deposit.final && (deposit.status === "credited" || deposit.status === "rejected");
   return (
     <Subsection title="Refunds" id="refunds-title">
-      <p className="text-sm text-pretty text-muted-foreground">
+      <p className="text-sm text-muted-foreground">
         {unbroken("Pay refunds from the treasury; Phala Pay verifies them once final.")}{" "}
         <LearnMore anchor="3-refunds" topic="refunds" />
       </p>
@@ -172,7 +172,7 @@ function RefundForm({ deposit, refunds, token }: { deposit: Deposit; refunds: Re
         </Button>
       </div>
       <p id={`${amountId}-limit`} className="text-sm text-muted-foreground">
-        {remaining === null ? "To" : `At most ${tokens(remaining.toString(), symbol, decimals)}, to`} the payer's address unless you change it.
+        {remaining === null ? "To" : `At most ${tokens(remaining.toString(), symbol, decimals)}, to`} the payer’s address unless you change it.
       </p>
       {error !== null && <ErrorAlert text={error} />}
     </form>
@@ -304,8 +304,8 @@ function RefundItem({ refund, token }: { refund: Refund; token: RefundToken }) {
                 </div>
               </form>
               <div className="flex flex-col items-start gap-1 border-t pt-4">
-                <p className="text-sm text-pretty text-muted-foreground">
-                  Not the treasury (on this demo, Phala's Safe)? Pay the same transfer from your own wallet and mark it
+                <p className="text-sm text-muted-foreground">
+                  Not the treasury (on this demo, Phala’s Safe)? Pay the same transfer from your own wallet and mark it
                   paid to see verification fail with <code className="font-mono text-mono">sender_mismatch</code>.
                 </p>
                 <Button type="button" variant="secondary" className={TOUCH} disabled={pending} onClick={() => pay.mutate(transfer)}>
@@ -325,7 +325,7 @@ function RefundItem({ refund, token }: { refund: Refund; token: RefundToken }) {
               <CircleCheck aria-hidden="true" />
               <AlertTitle>Refund verified</AlertTitle>
               <AlertDescription>
-                The service verified the treasury's transfer at finality and sent{" "}
+                The service verified the treasury’s transfer at finality and sent{" "}
                 <code className="font-mono text-mono">deposit.refunded</code>, which took the refunded share back
                 from the balance.
               </AlertDescription>

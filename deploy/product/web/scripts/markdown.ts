@@ -9,11 +9,12 @@ import rehypeStringify from "rehype-stringify";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import remarkRehype, { type Options as RemarkRehypeOptions } from "remark-rehype";
+import sdkPackage from "../../../../sdk/js/package.json" with { type: "json" };
 import { unified, type Pluggable, type PluggableList } from "unified";
 import { visit } from "unist-util-visit";
 import { DOCS, docPath } from "../src/content/docs.ts";
 import { tokenize } from "./highlight.ts";
-import { LONGEST_UNBROKEN, LONGEST_UNBROKEN_CODE, splitIdentifier, splitUnits } from "../src/lib/typesetting.ts";
+import { LONGEST_UNBROKEN, LONGEST_UNBROKEN_CODE, smartQuotes, splitIdentifier, splitUnits } from "../src/lib/typesetting.ts";
 
 /**
  * The site's markdown, rendered at build time: GitHub-flavoured markdown (tables, task lists,
@@ -27,10 +28,20 @@ import { LONGEST_UNBROKEN, LONGEST_UNBROKEN_CODE, splitIdentifier, splitUnits } 
  */
 export const REPO_ROOT = resolve(import.meta.dirname, "../../../..");
 const REPO = "https://github.com/Phala-Network/phala-pay";
+const SITE = "https://pay.phala.com";
 const OLD_REFERENCE = /^https:\/\/phala-network\.github\.io\/phala-pay\/?(#.*)?$/;
 
 export interface TocEntry { depth: 2 | 3; id: string; text: string }
 export interface RenderedDoc { title: string; description: string; html: string; toc: TocEntry[] }
+
+/**
+ * The repository file `file` as the site publishes it: the quickstart's commands name the current
+ * release for `X.Y.Z`, so they run as pasted.
+ */
+export async function docSource(file: string): Promise<string> {
+  const source = await readFile(resolve(REPO_ROOT, file), "utf8");
+  return file === "docs/quickstart.md" ? source.replaceAll("X.Y.Z", sdkPackage.version) : source;
+}
 
 const pathOfFile = new Map(DOCS.map(({ file, slug }) => [file, docPath(slug)]));
 
@@ -53,6 +64,24 @@ export function siteHref(href: string, file: string): string {
   // A directory (no extension) opens as a tree on GitHub, a file as a blob.
   const kind = posix.extname(target) === "" ? "tree" : "blob";
   return `${REPO}/${kind}/main/${target}${hash === undefined ? "" : `#${hash}`}`;
+}
+
+/**
+ * The repository file `file` as markdown to read on its own (`/docs/<slug>.md`, for coding agents):
+ * its source, with every link absolute, to another doc's markdown where this site renders it.
+ */
+export function docMarkdown(source: string, file: string): string {
+  const edits: { start: number; end: number; url: string }[] = [];
+  visit(unified().use(remarkParse).use(remarkGfm).parse(source), ["link", "definition"], (node) => {
+    if ((node.type !== "link" && node.type !== "definition") || /^(#|[a-z][a-z0-9+.-]*:)/i.test(node.url)) return;
+    const start = node.position?.start.offset ?? 0;
+    const at = source.slice(start, node.position?.end.offset).lastIndexOf(node.url);
+    if (at === -1) throw new Error(`${file}: cannot find the link ${node.url}`);
+    const [path = "", hash] = siteHref(node.url, file).split("#", 2);
+    const absolute = path.startsWith("/") ? `${SITE}${path}${path.startsWith("/docs") ? ".md" : ""}` : path;
+    edits.push({ start: start + at, end: start + at + node.url.length, url: hash === undefined ? absolute : `${absolute}#${hash}` });
+  });
+  return edits.sort((a, b) => b.start - a.start).reduce((result, { start, end, url }) => result.slice(0, start) + url + result.slice(end), source);
 }
 
 const text = (value: string): ElementContent => ({ type: "text", value });
@@ -85,8 +114,8 @@ function rehypeCodeBlocks(file: string) {
         continue;
       }
       const lines = await tokenize(source, lang === "typescript" ? "ts" : lang);
-      code.children = lines.map((line) => element("span", { className: ["line"] }, line.map((token) =>
-        token.className === undefined ? text(token.text) : element("span", { className: [token.className] }, [text(token.text)]))));
+      code.children = lines.flatMap((line, index) => [...(index > 0 ? [text("\n")] : []), ...line.map((token) =>
+        token.className === undefined ? text(token.text) : element("span", { className: [token.className] }, [text(token.text)]))]);
       pre.properties = { tabIndex: 0 };
       const header = element("div", { className: ["code-block-header"] }, [
         element("span", {}, [text(lang === "" ? "text" : lang)]),
@@ -148,6 +177,29 @@ function rehypeLinks(file: string) {
   };
 }
 
+/** Typographic quotes and apostrophes in the text, as the site's own copy has them; code as written. */
+function rehypeQuotes() {
+  return (tree: Root) => {
+    let before = "";
+    const walk = (nodes: (RootContent | ElementContent)[]) => {
+      for (const node of nodes) {
+        if (node.type === "text") {
+          const source = node.value;
+          node.value = smartQuotes(source, before);
+          before = source.at(-1) ?? before;
+        } else if (node.type === "element") {
+          const inline = /^(a|em|strong|del|code|span)$/.test(node.tagName);
+          if (!inline) before = "";
+          if (node.tagName === "code" || node.tagName === "pre") before = toString(node).at(-1) ?? before;
+          else walk(node.children);
+          if (!inline) before = "";
+        }
+      }
+    };
+    walk(tree.children);
+  };
+}
+
 /**
  * Line breaks where they read well. The units of src/lib/typesetting.ts ("ERC-20", "Phala Pay",
  * "~7 s") are kept whole (`unbroken`, src/index.css); so is inline code of up to
@@ -174,7 +226,8 @@ function rehypeLineBreaks() {
   const code = (value: string, heading: boolean): ElementContent[] => !heading && value.length <= LONGEST_UNBROKEN_CODE
     ? [element("span", { className: ["code-whole"] }, parts(value, heading))]
     : parts(value, heading);
-  const prose = (value: string): ElementContent[] => splitUnits(value).flatMap((part, index) =>
+  // A list's separator ("Set up · Test") ends its line, never starts one.
+  const prose = (value: string): ElementContent[] => splitUnits(value.replace(/ (?=·\s)/g, "\u00a0")).flatMap((part, index) =>
     index % 2 === 1 ? [kept(part)]
       : words(part, (word) => word.length <= LONGEST_UNBROKEN ? [text(word)] : divide(word, false)));
   // In a table, code is left as rehypeTables segmented it.
@@ -348,10 +401,10 @@ async function toHtml(source: string, plugins: PluggableList): Promise<string> {
 
 /** Renders a markdown file of the repository, given by its path from the repository root. */
 export async function renderDoc(file: string): Promise<RenderedDoc> {
-  const source = await readFile(resolve(REPO_ROOT, file), "utf8");
+  const source = await docSource(file);
   const outline = { title: "", description: "", toc: [] as TocEntry[] };
   const html = await toHtml(source, [
-    rehypeSlug, [rehypeOutline, outline], ...(file === "CHANGELOG.md" ? [[rehypeChangelog, outline] satisfies Pluggable] : []),
+    rehypeSlug, rehypeQuotes, [rehypeOutline, outline], ...(file === "CHANGELOG.md" ? [[rehypeChangelog, outline] satisfies Pluggable] : []),
     [rehypeAutolinkHeadings, anchors], [rehypeLinks, file], [rehypeCodeBlocks, file], rehypeTables, rehypeLineBreaks,
   ]);
   return { title: outline.title, description: summarize(outline.description), html, toc: outline.toc };
@@ -359,7 +412,7 @@ export async function renderDoc(file: string): Promise<RenderedDoc> {
 
 /** A short description (an API field's, an operation's), its links rewritten as `file`'s are. */
 export async function renderFragment(source: string, file: string): Promise<string> {
-  return toHtml(source, [[rehypeLinks, file], [rehypeCodeBlocks, file], rehypeTables, rehypeLineBreaks]);
+  return toHtml(source, [rehypeQuotes, [rehypeLinks, file], [rehypeCodeBlocks, file], rehypeTables, rehypeLineBreaks]);
 }
 
 /** `Request ids` → `Request-ids`, as Redoc wrote its section anchors. */
@@ -381,6 +434,6 @@ export async function renderSection(source: string, file: string, prefix: string
       children.push({ id: node.properties.id, title });
     });
   };
-  const html = await toHtml(source, [ids, [rehypeAutolinkHeadings, { ...anchors, test: ["h3", "h4", "h5"] }], [rehypeLinks, file], [rehypeCodeBlocks, file], rehypeTables, rehypeLineBreaks]);
+  const html = await toHtml(source, [ids, rehypeQuotes, [rehypeAutolinkHeadings, { ...anchors, test: ["h3", "h4", "h5"] }], [rehypeLinks, file], [rehypeCodeBlocks, file], rehypeTables, rehypeLineBreaks]);
   return { html, children };
 }
