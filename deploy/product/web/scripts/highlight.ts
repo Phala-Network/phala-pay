@@ -25,10 +25,14 @@ export interface Token { text: string; className?: string }
 /** Code and its lines of tokens. */
 export interface HighlightedCode { code: string; lines: Token[][] }
 
-/** `var(--shiki-token-keyword)` → `tok-keyword`; the foreground has no class. */
+/**
+ * `var(--shiki-token-keyword)` → `tok-keyword`. The foreground has no class, nor has punctuation,
+ * so that a long page of JSON (the API reference) has an element for each value only.
+ */
 export function tokenClass(color: string | undefined): string | undefined {
   const name = /^var\(--shiki-token-([a-z-]+)\)$/.exec(color ?? "")?.[1];
-  return name === undefined ? undefined : `tok-${name}`;
+  if (name === undefined || name === "punctuation") return undefined;
+  return name === "string-expression" ? "tok-string" : `tok-${name}`;
 }
 
 export function isLanguage(lang: string): lang is (typeof LANGUAGES)[number] & BundledLanguage {

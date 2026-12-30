@@ -3,17 +3,17 @@ import type { ReactNode } from "react";
 import type { Field, OperationModel, ReferenceModel, TypeNode } from "../scripts/reference.ts";
 import { CodeBody, CodeWindow, HighlightedLines } from "@/components/code";
 import { cn } from "@/lib/utils";
-import { Eyebrow, PAGE_LEAD_GAP } from "./siteParts.js";
+import { PAGE_LEAD_GAP } from "./siteParts.js";
 import { divided } from "./text.js";
 import { LONGEST_UNBROKEN_CODE } from "@/lib/typesetting";
 import { DocsMobileNav, LABEL, NAV_LINK, NAV_COLUMN, NAV_SCROLL, PAGE_COLUMN, PROSE, SIDEBAR_LAYOUT } from "./DocsPage.js";
 
 /**
  * An operation's or an object's two parts, across the page column: the fields in four ninths, the
- * example in five (a request's command, URL, and key each fit their line), their first lines on one
- * baseline; stacked below xl.
+ * example in five (a request's command, URL, and key each fit their line), from one
+ * line; stacked below xl. (Aligned on their baselines, WebKit lays the page out twice.)
  */
-const PART = "grid gap-y-10 xl:grid-cols-9 xl:items-baseline xl:gap-x-12 2xl:gap-x-16";
+const PART = "grid gap-y-10 xl:grid-cols-9 xl:items-start xl:gap-x-12";
 
 /**
  * A method as a small mono badge, tinted by its family: a read in the success tint, a write neutral,
@@ -23,7 +23,7 @@ const PART = "grid gap-y-10 xl:grid-cols-9 xl:items-baseline xl:gap-x-12 2xl:gap
 function Method({ method, className }: { method: string; className?: string }) {
   return (
     <span className={cn(
-      "inline-flex h-5 min-w-12 shrink-0 items-center justify-center rounded-sm border px-1.5 font-mono text-xs font-semibold text-foreground uppercase",
+      "inline-flex h-5 min-w-12 shrink-0 items-center justify-center border px-1.5 font-mono text-xs font-semibold text-foreground uppercase",
       method === "get" ? "border-success/40 bg-success-muted" : method === "delete" ? "border-destructive/40 bg-destructive-muted" : "border-border-strong bg-muted",
       className,
     )}>
@@ -74,14 +74,13 @@ function Fields({ fields, nested = false }: { fields: Field[]; nested?: boolean 
               {field.name.length <= LONGEST_UNBROKEN_CODE ? <span className="whitespace-nowrap">{field.name}</span> : divided(field.name)}
             </code>
             <span className="font-mono text-xs text-muted-foreground"><TypeLabel type={field.type} /></span>
-            {field.required && <span className="mono-label text-foreground">required</span>}
+            {field.required && <span className="font-mono text-xs text-foreground">required</span>}
           </dt>
           <dd>
-            {/* A field's description, a line or a few: balanced, as a caption. */}
-            {field.html !== "" && <div className={cn(PROSE, "mt-1 text-sm [&_:is(p,li)]:text-balance")} dangerouslySetInnerHTML={{ __html: field.html }} />}
+            {field.html !== "" && <div className={cn(PROSE, "mt-1 text-sm")} dangerouslySetInnerHTML={{ __html: field.html }} />}
             {field.fields.length > 0 && (
               <details className="group mt-2">
-                <summary className="inline-flex min-h-8 cursor-pointer items-center rounded-md border px-2.5 text-sm font-medium text-muted-foreground hover:text-foreground">
+                <summary className="inline-flex min-h-8 cursor-pointer items-center border px-2.5 text-sm font-medium text-muted-foreground hover:text-foreground">
                   {field.fields.length} child field{field.fields.length === 1 ? "" : "s"}
                 </summary>
                 <Fields fields={field.fields} nested />
@@ -98,7 +97,7 @@ type Lines = Parameters<typeof HighlightedLines>[0]["lines"];
 
 function Example({ title, label, lines }: { title: string; label: string; lines: Lines }) {
   return (
-    <CodeWindow header={<span className="text-sm text-code-muted">{title}</span>}>
+    <CodeWindow header={<span className="text-sm text-muted-foreground">{title}</span>}>
       <CodeBody label={label}>
         <HighlightedLines lines={lines} />
       </CodeBody>
@@ -110,8 +109,8 @@ function OperationSection({ operation, examples }: { operation: OperationModel; 
   const success = operation.responses.find(({ status }) => status.startsWith("2"));
   const response = success?.type?.kind === "ref" ? examples.get(success.type.name) : undefined;
   return (
-    <section id={operation.anchor} aria-labelledby={`${operation.anchor}-title`} className="scroll-mt-20 border-t py-14 2xl:py-16">
-      <div data-layout="operation" className={PART}>
+    <section id={operation.anchor} aria-labelledby={`${operation.anchor}-title`} className="scroll-mt-20 border-t py-14">
+      <div data-layout="operation" data-align="start" className={PART}>
         <div data-column="left" className="min-w-0 xl:col-span-4">
           <h3 id={`${operation.anchor}-title`} className="text-heading font-semibold">{operation.summary}</h3>
           <p className="mt-2 flex flex-wrap items-center gap-2 font-mono text-mono">
@@ -159,7 +158,7 @@ function OperationSection({ operation, examples }: { operation: OperationModel; 
             </p>
           ) : (
             <details className="group">
-              <summary className="inline-flex min-h-8 cursor-pointer items-center gap-1.5 rounded-md text-sm text-muted-foreground hover:text-foreground [&::-webkit-details-marker]:hidden">
+              <summary className="inline-flex min-h-8 cursor-pointer items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground [&::-webkit-details-marker]:hidden">
                 <ChevronRight aria-hidden="true" strokeWidth={1.75} className="size-4 group-open:rotate-90 motion-safe:transition-transform" />
                 Response {success.status}: <span className="font-mono text-xs"><SchemaName name={success.type.kind === "ref" ? success.type.name : ""} /></span>
               </summary>
@@ -216,14 +215,14 @@ export function ReferencePage({ model }: { model: ReferenceModel }) {
       </aside>
       <main id="top" data-column="right" className={PAGE_COLUMN}>
         <DocsMobileNav label="API reference menu"><ReferenceNav model={model} /></DocsMobileNav>
-        <Eyebrow>API reference · v{model.version}</Eyebrow>
-        <h1 className="mt-4 text-title-sm font-semibold sm:text-title">{model.title}</h1>
+        <p className={LABEL}>API reference · v{model.version}</p>
+        <h1 className="mt-3 text-title-sm font-medium sm:text-title">{model.title}</h1>
         {/* The introduction to one width, the docs' (src/DocsPage.tsx); the operations below take the column's. */}
         <div className="max-w-3xl [--container-measure:none]">
           <div className={cn(PROSE, PAGE_LEAD_GAP, "text-lead")} dangerouslySetInnerHTML={{ __html: model.lead }} />
           <dl className="mt-8 grid gap-4 text-sm sm:grid-cols-2">
             {model.servers.map(({ url, description }) => (
-              <div key={url} className="rounded-xl border bg-card px-6 py-5">
+              <div key={url} className="border border-border-strong px-6 py-5">
                 <dt className="text-muted-foreground">{description}</dt>
                 <dd className="mt-1 font-mono text-mono">{divided(url)}</dd>
               </div>
@@ -231,14 +230,14 @@ export function ReferencePage({ model }: { model: ReferenceModel }) {
           </dl>
           {model.intro.map(({ id, title, html }) => (
             <section key={id} id={id} aria-labelledby={`${id}-title`} className="scroll-mt-20 border-t py-12 first-of-type:mt-12">
-              <h2 id={`${id}-title`} className="text-title-sm font-semibold">{title}</h2>
+              <h2 id={`${id}-title`} className="text-title-xs font-medium">{title}</h2>
               <div className={cn(PROSE, "mt-5")} dangerouslySetInnerHTML={{ __html: html }} />
             </section>
           ))}
         </div>
         {model.tags.map(({ name, title, anchor, html, operations }) => (
           <section key={name} id={anchor} aria-labelledby={`${anchor}-title`} className="scroll-mt-20 pt-20">
-            <h2 id={`${anchor}-title`} className="text-title-sm font-semibold">{title}<span className="sr-only"> operations</span></h2>
+            <h2 id={`${anchor}-title`} className="text-title-xs font-medium">{title}<span className="sr-only"> operations</span></h2>
             {html !== "" && <div className={cn(PROSE, "mt-4 max-w-3xl [--container-measure:none]")} dangerouslySetInnerHTML={{ __html: html }} />}
             <div className="mt-8">
               {operations.map((operation) => <OperationSection key={operation.id} operation={operation} examples={examples} />)}
@@ -246,10 +245,10 @@ export function ReferencePage({ model }: { model: ReferenceModel }) {
           </section>
         ))}
         <section id="objects" aria-labelledby="objects-title" className="scroll-mt-20 pt-20">
-          <h2 id="objects-title" className="text-title-sm font-semibold">Objects</h2>
+          <h2 id="objects-title" className="text-title-xs font-medium">Objects</h2>
           {model.schemas.map(({ name, anchor, html, fields, example }) => (
             <section key={name} id={anchor} aria-labelledby={`${anchor}-title`} className="scroll-mt-20 border-t py-12">
-              <div data-layout="operation" className={PART}>
+              <div data-layout="operation" data-align="start" className={PART}>
                 <div data-column={example === undefined ? undefined : "left"} className={cn("min-w-0", example === undefined ? "xl:col-span-9" : "xl:col-span-4")}>
                   <h3 id={`${anchor}-title`} className="font-mono text-base font-semibold"><SchemaName name={name} /></h3>
                   {html !== "" && <div className={cn(PROSE, "mt-2")} dangerouslySetInnerHTML={{ __html: html }} />}

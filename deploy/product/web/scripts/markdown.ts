@@ -85,8 +85,8 @@ function rehypeCodeBlocks(file: string) {
         continue;
       }
       const lines = await tokenize(source, lang === "typescript" ? "ts" : lang);
-      code.children = lines.map((line) => element("span", { className: ["line"] }, line.map((token) =>
-        token.className === undefined ? text(token.text) : element("span", { className: [token.className] }, [text(token.text)]))));
+      code.children = lines.flatMap((line, index) => [...(index > 0 ? [text("\n")] : []), ...line.map((token) =>
+        token.className === undefined ? text(token.text) : element("span", { className: [token.className] }, [text(token.text)]))]);
       pre.properties = { tabIndex: 0 };
       const header = element("div", { className: ["code-block-header"] }, [
         element("span", {}, [text(lang === "" ? "text" : lang)]),
