@@ -30,7 +30,7 @@ def main() -> int:
         if quote.status != "open":
             print(f"{quote.id} is {quote.status}: create another quote", file=sys.stderr)
             return 1
-        token = config.chain().test_token.address
+        token = quote.payment_uri.removeprefix("ethereum:").partition("@")[0]
         payer = Payer(config, config.chain())
         tx_hash = payer.mint_and_transfer(token, quote.address, int(quote.amount_atomic))
         pay.quotes.submit_transaction(quote.id, transaction_hash=tx_hash)

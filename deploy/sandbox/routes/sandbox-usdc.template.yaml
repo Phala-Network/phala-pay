@@ -1,0 +1,32 @@
+# The kept local sandbox's route (`run-local.sh up`): the asset of docs/quickstart.md's commands, on
+# the local Anvil stack. render-route.sh renders it with ROUTE_TEMPLATE=sandbox-usdc.
+# Every value not written here is a code default (docs/architecture.md §14).
+route: sandbox-${PRODUCT_SLUG}-usdc-usd
+version: 1
+livemode: false
+
+chain:
+  chain_id: 11155111
+  forwarder_factory: "${FORWARDER_FACTORY}"
+  confirmations: 2
+  sanctions_oracle: "${SANCTIONS_ORACLE}"
+
+# UsdcLikeToken (6 decimals, public mint); it has no market value.
+asset:
+  symbol: usdc
+  contract: "${TEST_TOKEN}"
+  decimals: 6
+
+price:
+  mode: stablecoin
+  allow_unclear_sources: true # noncommercial rehearsal, on the fixtures of deploy/local/price_stub.py
+  sources:
+    - { source: kraken, symbol: USDCUSD, company: kraken }
+    - { source: kraken, symbol: USDTUSD, company: kraken }
+
+# As on staging's USDC route.
+merchant:
+  min_amount: { default: 100 }
+  max_deposit_atomic: { default: "10000000000" }
+  min_refund_atomic: { default: "1000000" }
+  quote_spread_bps: { default: 0 }

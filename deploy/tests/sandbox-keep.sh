@@ -37,7 +37,7 @@ curl -fsS --retry 60 --retry-delay 1 --retry-connrefused "$app/payment-options" 
 
 quote() {
     curl --fail-with-body -sS "$app/topups" -H 'content-type: application/json' \
-        -d "{\"chain_id\": 11155111, \"asset\": \"pha\", \"idempotency_key\": \"$1\"}" >/dev/null
+        -d "{\"chain_id\": 11155111, \"asset\": \"usdc\", \"idempotency_key\": \"$1\"}" >/dev/null
     grep -o 'qt_[0-9a-zA-Z_-]*' "$tmp/server.log" | tail -n 1
 }
 "$state/venv/bin/phala-pay" trigger deposit.credited --quote "$(quote trigger)" --check \

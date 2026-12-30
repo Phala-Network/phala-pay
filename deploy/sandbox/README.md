@@ -16,6 +16,7 @@ marked **HUMAN-ONLY**; agents and CI never run them.
 | File | Purpose |
 |---|---|
 | `routes/sandbox-sepolia.template.yaml` | Capped test-mode route (chain id 11155111) for the local stack or an internal Sepolia sandbox; any test-mode account quotes on it. |
+| `routes/sandbox-usdc.template.yaml` | The kept local stack's USDC route (`make sandbox-up`). |
 | `render-route.sh` | Renders the template from environment variables; refuses leftover placeholders. |
 | `set-treasury.sh` | Proves a test EOA as an account's treasury on a chain (`POST /v1/treasuries/challenge`, `personal_sign`, `POST /v1/treasuries`). |
 | `deploy-test-contracts.sh` | Deploys the test token (`MockERC20`, public `mint`), a second token for the unsupported-asset scenario, and `MockSanctionsOracle`. |
@@ -67,14 +68,14 @@ It needs Docker with Compose 2.24.4 or newer, [uv](https://docs.astral.sh/uv/), 
 `curl`, OpenSSL 3, Git and the contracts' submodules (`git submodule update --init`), and says which
 is missing. Foundry runs in the chain's image. A checkout of a release tag uses that release's
 images, after [`verify-release.sh`](../verify-release.sh) verified them, if the GitHub CLI is logged
-in; any other checkout builds them. The dstack simulator has no published image, so the first start
-always compiles it.
+in; any other checkout builds them. The first start takes several minutes, since it always compiles
+the dstack simulator, which has no published image; later starts take about a minute.
 
 Everything the sandbox writes is in `.sandbox/`, which Git ignores. `.sandbox/shop/.env` holds
 `PHALA_PAY_API_KEY` and `PHALA_PAY_PINS` for the server of the [quickstart](../../docs/quickstart.md),
-which works unchanged: the service answers on loopback HTTP, which the SDKs take in test mode. The
-asset is `pha`, at $2, on chain 11155111, and a quote lasts 15 minutes. Without coins, credit a
-quote with `phala-pay trigger`, as in the quickstart, with `--env-file`.
+which works unchanged, as does its `curl`: the service answers on loopback HTTP, which the SDKs take
+in test mode, and accepts `usdc`, a mock token at $1, on chain 11155111. A quote lasts 15 minutes.
+Without coins, credit it with `phala-pay trigger`, as in the quickstart, with `--env-file`.
 
 `sandbox-pay` mints the test tokens, pays the quote on the local chain, waits for the service to
 credit it and sends the event, signed as `phala-pay listen` signs it, to `FORWARD_TO` (default

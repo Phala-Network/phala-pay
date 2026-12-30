@@ -17,7 +17,7 @@ set -euo pipefail
 
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
 source "$root/deploy/contracts/common.sh"
-mode=run tools=(forge cast)
+mode=run tools=(forge cast) asset=pha
 case "${1:-}" in up | pay | down) mode=$1 tools=(uv git); shift ;; esac
 for command in docker jq python3 curl openssl "${tools[@]}"; do
     require_command "$command"
@@ -44,9 +44,9 @@ Your app's settings, a test key and its pins, are in $tmp/shop/.env (keep them o
 1. Start your app with that file, for example the server of docs/quickstart.md:
      node --env-file=$tmp/shop/.env server.mjs
      uv run --env-file $tmp/shop/.env uvicorn server:app --port 3000
-2. Create a quote; the sandbox accepts the asset "pha" on chain 11155111:
+2. Create a quote:
      curl http://localhost:3000/topups -H 'content-type: application/json' \\
-       -d '{"chain_id": 11155111, "asset": "pha", "idempotency_key": "'\$(date +%s)'"}'
+       -d '{"chain_id": 11155111, "asset": "usdc", "idempotency_key": "'\$(date +%s)'"}'
 3. Credit it with a signed test event, or create another and pay it on the local chain:
      $cli trigger deposit.credited --quote qt_… --check $options \\
        --forward-to http://localhost:3000/webhooks/phala-pay
@@ -72,6 +72,9 @@ case "$mode" in
             --forward-to "${2:-http://localhost:3000/webhooks/phala-pay}" "$1"
         ;;
     up)
+        # What the quickstart's commands name; the scenarios need a volatile asset.
+        asset=usdc
+        export TEST_TOKEN_CONTRACT=UsdcLikeToken ROUTE_TEMPLATE=sandbox-usdc
         version=$(docker compose version --short) || die "Docker Compose is not installed"
         [[ "$(printf '%s\n' 2.24.4 "${version#v}" | sort -V | head -n 1)" == 2.24.4 ]] ||
             die "Docker Compose $version is too old: 2.24.4 or newer is required"
@@ -226,7 +229,7 @@ FORWARDER_FACTORY="$factory" \
     TEST_TOKEN=$(jq -er .test_token "$tmp/contracts.json") \
     SANCTIONS_ORACLE=$(jq -er .sanctions_oracle "$tmp/contracts.json") \
     PRODUCT_SLUG="$slug" \
-    RATE_LOCK_WINDOW_S="$([[ "$mode" == up ]] && echo 900 || echo 45)" \
+    RATE_LOCK_WINDOW_S=45 \
     "$root/deploy/sandbox/render-route.sh" >"$tmp/sandbox-route.yaml"
 # The sandbox's own configuration: its one route, on the Anvil chain as providers A and B.
 {
@@ -316,7 +319,7 @@ echo "== setting the account up with phala-pay setup"
 # The simulator's quote is no genuine TDX evidence, so nothing can verify it: test mode's flag.
 mkdir "$tmp/shop"
 setup=(-m phala_pay setup --api-base "$api_base" --env-file "$product_dir/shop/.env"
-    --treasury "11155111:$owner" --accept 11155111:pha --allow-unverified-test-keys)
+    --treasury "11155111:$owner" --accept "11155111:$asset" --allow-unverified-test-keys)
 status=0
 run_product "${setup[@]}" <"$tmp/product.key" || status=$?
 ((status == 2)) || { echo "expected setup to wait for the treasury's signature" >&2; exit 1; }
@@ -326,7 +329,7 @@ run_product "${setup[@]}" --signature "11155111:$signature" </dev/null
 run_product "${setup[@]}" </dev/null >/dev/null
 # Setup revoked the first key; the steps below administer the account with its replacement.
 tr -d '\n' <"$tmp/shop/.phala-pay/test.admin-key" >"$tmp/product.key"
-run_product - "$product_dir/shop/.env" <<'PYTHON'
+run_product - "$product_dir/shop/.env" "$asset" <<'PYTHON'
 import sys
 from pathlib import Path
 from phala_pay import PhalaPay
@@ -334,7 +337,7 @@ from phala_pay._local_webhooks import read_env
 
 with PhalaPay.from_env(read_env(Path(sys.argv[1]))) as pay:
     quote = pay.quotes.create(
-        client_reference_id="setup", amount=2500, chain_id=11155111, asset="pha"
+        client_reference_id="setup", amount=2500, chain_id=11155111, asset=sys.argv[2]
     )
     print(f"the env file quotes: {quote.id}")
 PYTHON
@@ -345,11 +348,11 @@ jq -n \
     --arg token "$(jq -er .test_token "$tmp/contracts.json")" \
     --arg unsupported "$(jq -er .unsupported_token "$tmp/contracts.json")" \
     --arg api_base "$api_base" --arg rpc_url "$product_rpc_url" --arg key_file "$product_dir/product.key" \
-    --arg public_url "$public_url" --arg payer "$owner" --arg topup "$project-topup-1" \
+    --arg public_url "$public_url" --arg asset "$asset" --arg payer "$owner" --arg topup "$project-topup-1" \
     '{service_url: $api_base, account: $account,
       api_key_file: $key_file, factory: $factory, implementation: $implementation,
       chains: [{chain_id: 11155111, name: "Sepolia", rpc_url: $rpc_url,
-        treasury: $payer, test_tokens: [{symbol: "PHA", address: $token}]}],
+        treasury: $payer, test_tokens: [{symbol: ($asset | ascii_upcase), address: $token}]}],
       unsupported_token: $unsupported,
       listen_host: "0.0.0.0", listen_port: 8089, public_url: $public_url, payer: $payer,
       restart_command: ["python", "/repo/deploy/sandbox/scenarios/docker_restart.py", $topup]}' \
