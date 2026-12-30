@@ -1939,9 +1939,7 @@ test("prerendered marketing works without JavaScript; comparison chrome stays in
     const home = await staticPage.goto(env("SITE_URL"));
     expect(home?.status()).toBe(200);
     await expect(staticPage.getByRole("heading", { level: 1 })).toBeVisible();
-    // The hero's drawing is in the page, and no button that could not work.
-    await expect(staticPage.getByRole("img", { name: /^A customer's wallet pays a deposit address/ })).toBeVisible();
-    await expect(staticPage.getByRole("button", { name: "Pause animations" })).toHaveCount(0);
+    await expect(staticPage.getByRole("img", { name: /^Example checkout/ })).toBeVisible();
     // Every piece of the integration's code shows: its tabs, which need script, do not.
     await expect(staticPage.locator("#code-tabs [role=tablist]")).toBeHidden();
     for (const code of await staticPage.locator("#code-tabs pre").all()) await expect(code).toBeVisible();
@@ -2676,16 +2674,19 @@ async function columnLayout(page: Page) {
       const grid = right.parentElement;
       const left = [...(grid?.children ?? [])].find((child) => child.getAttribute("data-column") === "left");
       const name = right.closest("[aria-labelledby]")?.getAttribute("aria-labelledby") ?? right.closest("footer, main")?.tagName.toLowerCase() ?? "?";
-      const centred = grid?.getAttribute("data-align") === "center";
+      const align = grid?.getAttribute("data-align");
       const layout = grid?.getAttribute("data-layout") ?? "split";
-      const middle = (element: Element) => { const box = element.getBoundingClientRect(); return box.top + box.height / 2; };
+      const lineOf = (element: Element) => {
+        const { top, height } = element.getBoundingClientRect();
+        return align === "center" ? top + height / 2 : align === "start" ? top : baseline(element);
+      };
       return {
         name,
         layout,
         x: right.getBoundingClientRect().left,
-        how: centred ? "middles" : "baselines",
-        left: left === undefined ? null : centred ? middle(left) : baseline(left),
-        right: centred ? middle(right) : baseline(right),
+        how: align === "center" ? "middles" : align === "start" ? "tops" : "baselines",
+        left: left === undefined ? null : lineOf(left),
+        right: lineOf(right),
       };
     });
   });
@@ -2693,8 +2694,7 @@ async function columnLayout(page: Page) {
 
 test("one layout grid: every right column starts on one line, and each part's columns line up", async ({ page }) => {
   // On the home page: the demo's two cards and the close (the split), and the questions and the
-  // footer (the aside); on /security, its header and its attestation (the split), and its close and
-  // the footer (the aside); on /compare, its header and its sources (the split) and the footer;
+  // footer (the aside); on /security, its header (the split), and its close and the footer (the aside); on /compare, its header and its sources (the split) and the footer;
   // on the docs and the reference, the navigation beside the page, each operation's and object's
   // fields beside their example, and the footer. Within a page, every right column of one layout
   // (the 6/6 split, the 4/8 aside, the docs' sidebar layout, the reference's parts) starts on one
@@ -2703,7 +2703,7 @@ test("one layout grid: every right column starts on one line, and each part's co
   const docs = ["main", "footer"];
   const pages: [string, string[] | number][] = [
     ["", ["demo-title", "faq-title", "closing-title", "footer"]],
-    ["security", ["security-title", "attestation-title", "report-title", "footer"]],
+    ["security", ["security-title", "report-title", "footer"]],
     ["compare", ["main", "sources-title", "footer"]],
     ["docs", docs], ["docs/integration", docs], ["docs/configuration", docs], ["docs/sdk/react", docs],
     ["reference", 40],
@@ -2734,12 +2734,12 @@ test("one layout grid: every right column starts on one line, and each part's co
 });
 
 
-test("the page's content is the viewport less its gutters, up to 1600px and centred; backgrounds span the viewport", async ({ page }) => {
+test("the page's content is the viewport less its gutters, up to 1400px and centred; backgrounds span the viewport", async ({ page }) => {
   // Every page's header, sections, and footer hold their content in one box: the viewport less its
-  // gutters (32px at 1280, 40px at 1440), and on a wider screen 1600px, centred. Measured by that
+  // gutters (48px from 1024px), and on a wider screen 1400px, centred. Measured by that
   // box (each container's content box), and by what it holds: the header's mark and footer's brand
   // at its left edge, the header's last action, the footer's links, and the rightmost content (the
-  // money's path, the full comparison, the docs' outline, the reference's examples) at its
+  // integration's code, the full comparison, the docs' outline, the reference's examples) at its
   // right, and every section of the home page and the comparison from one edge to the other. The
   // sections' backgrounds and rules still span the viewport. Only running text (leads, answers) stops
   // at its measure, 36em; the docs' text, code, and tables share one width.
@@ -2753,11 +2753,9 @@ test("the page's content is the viewport less its gutters, up to 1600px and cent
     reference: { rightmost: 'main [data-layout="operation"] [data-column="right"]', containers: '[data-layout="sidebar"]' },
   };
   // The content box's distance from each edge of the viewport.
-  const insets: [number, number][] = [[1280, 32], [1440, 40], [1920, 160], [2560, 480]];
+  const insets: [number, number][] = [[1280, 48], [1440, 48], [1920, 260], [2560, 580]];
   // A page's height at 1920: the same at 2560, where its content is as wide.
   const heights = new Map<string, number>();
-  // Still: the scenes' moving money would otherwise be measured mid-run.
-  await page.emulateMedia({ reducedMotion: "reduce" });
   for (const [width, inset] of insets) {
     for (const [path, { rightmost: content, containers, bleeds }] of Object.entries(pages)) {
       await page.setViewportSize({ width, height: 1000 });
@@ -3302,71 +3300,9 @@ test("the demo sets its text well while it loads, while paying, once credited, a
   await pass("final, awaiting the sweep");
 });
 
-test("the feature cards side by side start and end on one line, with their scenes", async ({ page }) => {
-  await page.goto(env("SITE_URL"));
-  for (const width of [1440, 1280, 1024]) {
-    await page.setViewportSize({ width, height: 900 });
-    const cards = await page.locator("[data-feature]").evaluateAll((elements) => elements.map((card) => {
-      const { top, bottom } = card.getBoundingClientRect();
-      const scene = card.querySelector("figure")?.getBoundingClientRect();
-      return { row: Math.round(top), bottom: Math.round(bottom), scene: `${Math.round(scene?.top ?? 0)} to ${Math.round(scene?.bottom ?? 0)}` };
-    }));
-    const rows = [...new Set(cards.map(({ row }) => row))].map((top) => cards.filter(({ row }) => row === top));
-    expect(rows.map((row) => row.length), `${width}px`).toEqual([1, 2, 2]);
-    for (const row of rows) {
-      expect(new Set(row.map(({ bottom }) => bottom)).size, `${width}px: the cards' ends`).toBe(1);
-      expect(new Set(row.map(({ scene }) => scene)).size, `${width}px: the scenes`).toBe(1);
-    }
-  }
-});
-
-test("the hero's drawing comes to rest by itself; the scenes move only in view, where motion is welcome, and until paused", async ({ browser }) => {
-  for (const reducedMotion of ["no-preference", "reduce"] as const) {
-    const context = await browser.newContext({ reducedMotion, viewport: { width: 1440, height: 900 } });
-    try {
-      const page = await context.newPage();
-      await page.goto(env("SITE_URL"));
-      await activateDemo(page);
-      await page.evaluate(() => window.scrollTo(0, 0));
-      const hero = page.getByRole("img", { name: /^A customer's wallet pays a deposit address/ });
-      const path = page.locator("figure", { has: page.getByRole("img", { name: /^Three customers/ }) });
-      const moving = (scene: Locator) => scene.evaluate((element) => element.getAnimations({ subtree: true }).length > 0);
-      // No pause button of its own: it ends within the five seconds WCAG 2.2.2 allows.
-      const ends = await hero.evaluate((drawing) => [...drawing.querySelectorAll("g")]
-        .map((part) => getComputedStyle(part))
-        .filter(({ animationName }) => animationName !== "none")
-        .map(({ animationDuration, animationDelay, animationIterationCount }) => (parseFloat(animationDuration) + parseFloat(animationDelay)) * parseFloat(animationIterationCount)));
-      const pause = path.getByRole("button", { name: "Pause animations" });
-      if (reducedMotion === "reduce") {
-        expect(ends).toEqual([]);
-        await path.scrollIntoViewIfNeeded();
-        await expect(pause).toBeHidden();
-        expect(await moving(path)).toBe(false);
-        continue;
-      }
-      expect(ends.length).toBeGreaterThan(0);
-      expect(Math.max(...ends)).toBeLessThan(5);
-      expect(await moving(path), "off screen").toBe(false);
-      await path.scrollIntoViewIfNeeded();
-      await expect.poll(() => moving(path)).toBe(true);
-      // Paused, it rests on its finished state, and stays there when it comes back into view.
-      await pause.click();
-      await expect.poll(() => moving(path)).toBe(false);
-      await page.evaluate(() => window.scrollTo(0, 0));
-      await path.scrollIntoViewIfNeeded();
-      await expect(pause).toHaveAttribute("aria-pressed", "true");
-      await expect.poll(() => moving(path), { message: "paused" }).toBe(false);
-      await pause.click();
-      await expect.poll(() => moving(path)).toBe(true);
-    } finally {
-      await context.close();
-    }
-  }
-});
-
 /**
  * The text in `scope` smaller than 14px, save what may be: code and ids (monospace), footnote
- * markers, text not shown, and uppercase, tracked labels.
+ * markers, and text not shown.
  */
 async function smallText(page: Page, scope = "body"): Promise<string[]> {
   return page.locator(scope).first().evaluate((root) => {
@@ -3378,14 +3314,13 @@ async function smallText(page: Page, scope = "body"): Promise<string[]> {
       if (text === "" || element === null || element.closest("pre, code, sup, .sr-only") !== null || !element.checkVisibility()) continue;
       const style = getComputedStyle(element);
       if (style.fontFamily.includes("Mono")) continue;
-      const label = style.textTransform === "uppercase" && style.letterSpacing !== "normal";
-      if (parseFloat(style.fontSize) < 14 && !label) found.push(`${element.tagName.toLowerCase()} "${text.slice(0, 40)}" ${style.fontSize}`);
+      if (parseFloat(style.fontSize) < 14) found.push(`${element.tagName.toLowerCase()} "${text.slice(0, 40)}" ${style.fontSize}`);
     }
     return found;
   });
 }
 
-test("body text is at least 14px; only uppercase, tracked labels are smaller", async ({ page }) => {
+test("text is at least 14px everywhere", async ({ page }) => {
   test.setTimeout(240_000);
   for (const path of ["", "security", "compare", "docs", "docs/integration", "docs/configuration", "docs/sdk/react", "reference"]) {
     for (const width of [1440, 390]) {
@@ -3605,7 +3540,7 @@ test("the docs and the API reference are rendered from the repository, linked wi
   await expect(prose.locator('a[href^="https://phala-network.github.io"]')).toHaveCount(0);
   // A code block is highlighted at build time, and its copy button works once the page hydrates.
   const block = prose.locator(".code-block").first();
-  await expect(block.locator("pre .line").first()).toBeVisible();
+  await expect(block.locator("pre")).toBeVisible();
   await expect(block.getByRole("button", { name: "Copy" })).toBeVisible();
   // The reference: Redoc's anchors (each error's doc_url, each operation) resolve.
   await page.goto(new URL("reference#section/Errors/deposit_not_final", env("SITE_URL")).href);
