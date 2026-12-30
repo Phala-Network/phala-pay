@@ -2008,7 +2008,7 @@ test("prerendered marketing works without JavaScript; comparison chrome stays in
     await expect(staticPage.getByRole("button", { name: "Menu", exact: true })).toHaveCount(0);
     await expect(staticPage.getByRole("contentinfo").getByRole("link", { name: "Compare", exact: true })).toBeVisible();
     await expect(staticPage.getByRole("contentinfo").getByRole("link", { name: "Demo", exact: true })).toHaveAttribute("href", "/#demo");
-    await expect(staticPage.getByText("only partly stated by the vendor; see their source.", { exact: false })).toBeVisible();
+    await expect(staticPage.getByText("gives no figure for them", { exact: false })).toBeVisible();
     const alias = await page.request.get(new URL("compare.html", env("SITE_URL")).href, { maxRedirects: 0 });
     expect(alias.status()).toBe(307);
     expect(alias.headers()["location"]).toBe("/compare");

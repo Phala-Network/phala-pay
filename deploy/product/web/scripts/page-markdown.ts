@@ -50,12 +50,15 @@ function rehypePlain(path: string) {
         parent.children.splice(index, 1);
         return [SKIP, index];
       }
-      if (node.tagName === "pre") return SKIP;
       if (node.properties.role === "img") {
         node.tagName = "p";
         node.children = [{ type: "text", value: String(node.properties.ariaLabel) }];
-        return SKIP;
       }
+    });
+    visit(tree, "element", (node) => {
+      if (node.tagName === "pre") return SKIP;
+      // A box left empty (a button's) stands between nothing.
+      node.children = node.children.filter((child) => child.type !== "element" || child.tagName !== "div" || toString(child).trim() !== "");
       if (node.tagName === "summary") {
         node.tagName = "h3";
         node.children = [{ type: "text", value: toString(node) }];

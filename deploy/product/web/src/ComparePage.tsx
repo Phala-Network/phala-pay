@@ -63,7 +63,7 @@ function ComparisonSection<K extends string>({ phala, comparison }: { phala: Ven
       <Versus phala={phala} others={others} dimensions={dimensions} linkSource name={`${id}-versus`} className="mt-12 xl:hidden" after={noteLink} />
       <div className="mt-8 space-y-3 text-sm text-body-foreground">
         <p>{unbroken(remark.text)}<SourceNumbers cited={remark.sources} /></p>
-        <p>{unbroken(legend)}</p>
+        {legend !== undefined && <p>{unbroken(legend)}</p>}
       </div>
       <h3 className={cn(CELL_TITLE, "mt-12")}>Notes</h3>
       <ol className="mt-6 list-decimal gap-12 pl-6 text-sm text-body-foreground marker:text-muted-foreground marker:tabular-nums md:columns-2">

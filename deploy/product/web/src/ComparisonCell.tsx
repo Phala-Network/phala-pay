@@ -20,12 +20,11 @@ export function SourceNumbers({ cited }: { cited: readonly string[] }) {
 }
 
 /**
- * A comparison's value: the answer, with its sources' numbers on /compare, and on a quiet second
- * line what qualifies it, "(partial)" where the vendor states the value only in part.
+ * A comparison's value: the answer, with its sources' numbers on /compare, and what qualifies it on
+ * a quiet second line.
  */
 export function ComparisonCell({ cell, linkSource }: { cell: Cell; linkSource: boolean }) {
-  const { answer, detail, status, sources: cited } = cell;
-  const qualifier = [detail, status === "partially" ? "(partial)" : undefined].filter((part) => part !== undefined).join(" ");
+  const { answer, detail, sources: cited } = cell;
   // The first number never starts a line of its own: it stays with the answer's last word.
   const last = /\S+$/.exec(answer)?.[0] ?? "";
   return (
@@ -34,7 +33,7 @@ export function ComparisonCell({ cell, linkSource }: { cell: Cell; linkSource: b
         {unbroken(answer.slice(0, answer.length - last.length))}
         <span className="whitespace-nowrap">{unbroken(last)}{linkSource && <SourceNumbers cited={cited} />}</span>
       </span>
-      {qualifier !== "" && <span className="mt-1 block text-sm text-muted-foreground">{unbroken(qualifier)}</span>}
+      {detail !== undefined && <span className="mt-1 block text-sm text-muted-foreground">{unbroken(detail)}</span>}
     </>
   );
 }

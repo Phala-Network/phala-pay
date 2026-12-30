@@ -1,14 +1,10 @@
-/**
- * What a source states: "partially" where it states the value only in part. A value with no source to
- * state it is NOT_STATED, beside the documentation that was read for it.
- */
-export type CellStatus = "verified" | "partially";
+/** A value; one with no source to state it is NOT_STATED, beside the documentation that was read for it. */
 export interface Cell {
   /** The value in full: in /compare.md, and where `note` is set, under the page's table. */
   text: string;
   /** What the table shows of it: a short answer, and a qualifier where the answer alone would mislead. */
   answer: string; detail?: string; note: boolean;
-  sources: readonly string[]; status: CellStatus;
+  sources: readonly string[];
 }
 /** A product, or Phala Pay, with a value for each dimension `K`. */
 export interface Vendor<K extends string = never> {
@@ -25,9 +21,9 @@ type SharedKey = "custody" | "fees" | "chains" | "refunds" | "api";
 type SelfHostedKey = SharedKey | "keys" | "license" | "addresses" | "merchants" | "dashboard" | "run" | "attestation";
 type HostedKey = SharedKey | "speed" | "onboarding" | "payoutToOwnWallet" | "selfHosted";
 
-interface Shown { detail?: string; note?: boolean; status?: CellStatus }
-const cell = (text: string, sources: readonly string[], answer = text, { detail, note = false, status = "verified" }: Shown = {}): Cell =>
-  ({ text, answer, ...(detail === undefined ? {} : { detail }), note, sources, status });
+interface Shown { detail?: string; note?: boolean }
+const cell = (text: string, sources: readonly string[], answer = text, { detail, note = false }: Shown = {}): Cell =>
+  ({ text, answer, ...(detail === undefined ? {} : { detail }), note, sources });
 const NOT_STATED = "Not stated";
 
 // The self-hosted projects at their latest release on COMPARE_ACCESSED: their documentation, and
@@ -101,7 +97,7 @@ const selfHosted: Vendor<SelfHostedKey>[] = [
       keys: cell("On the server, created there and encrypted with your password", [`${shkeeper}/basics/overview.md`], "On your server", { detail: "Encrypted with your password" }),
       license: cell("GPL-3.0", [`${shkeeperSource}/LICENSE`]),
       fees: cell("No transaction fees", [`${shkeeperSource}/README.md`], "None"),
-      chains: cell("Bitcoin, Lightning, Litecoin, Dogecoin, Monero, XRP, Solana, TON, and EVM networks; USDT on TRON, Ethereum, BNB Chain, and others", [`${shkeeperSource}/README.md`], "Bitcoin, TRON, EVM, others", { detail: "With Lightning and TRC-20 USDT", note: true }),
+      chains: cell("Bitcoin, Lightning, Litecoin, Dogecoin, Monero, XRP, Solana, TON, and EVM networks; USDT on TRON, Ethereum, BNB Chain, and others", [`${shkeeperSource}/README.md`], "Bitcoin, TRON, EVM, others", { detail: "With Lightning and USDT on TRON", note: true }),
       addresses: cell("Yes, by keeping one large invoice open for each customer and coin", [`${shkeeperSource}/README.md`], "Yes", { detail: "By keeping one invoice open", note: true }),
       refunds: cell("Not automated; you send funds back yourself", [`${shkeeper}/faqs/index.md`], "Manual", { detail: "You send funds back yourself" }),
       merchants: cell("Not stated; one wallet for each coin and one API key for all", [`${shkeeper}/user-guide/default-wallet.md`], "Not stated", { detail: "One API key, one wallet per coin" }),
@@ -135,7 +131,7 @@ const hosted: Vendor<HostedKey>[] = [
       selfHosted: cell("No (hosted)", ["https://docs.cdp.coinbase.com/coinbase-business/checkout-apis/overview"]),
       fees: cell("Fee on processed volume; rate shown when creating a Payment Link", ["https://docs.cdp.coinbase.com/coinbase-business/checkout-apis/overview"], "On processed volume", { detail: "Rate shown with the Payment Link" }),
       chains: cell("USDC on Ethereum, Base, Polygon, Optimism, Arbitrum, and Solana; USDT on Ethereum", ["https://docs.cdp.coinbase.com/coinbase-business/checkout-apis/migrate-from-commerce/faq"], "USDC, USDT", { detail: "On six networks; USDT on Ethereum", note: true }),
-      speed: cell("Real-time payment notifications, settlement time unspecified", ["https://docs.cdp.coinbase.com/coinbase-business/checkout-apis/overview"], "Not stated", { detail: "Payment notifications in real time", status: "partially" }),
+      speed: cell("Not stated; funds are credited automatically and webhooks are sent in real time, and the overview does not say how long crediting takes", ["https://docs.cdp.coinbase.com/coinbase-business/checkout-apis/overview"], "Not stated", { detail: "Payment notifications in real time", note: true }),
       refunds: cell("Full or partial refunds via API, with fiat or USDC amounts", ["https://docs.cdp.coinbase.com/api-reference/business-api/rest-api/checkouts-spec.yaml"], "Full and partial", { detail: "In fiat or USDC, by API" }),
       api: cell("REST Checkouts API, webhooks, JWT auth", ["https://docs.cdp.coinbase.com/coinbase-business/checkout-apis/overview"], "REST, webhooks", { detail: "JWT authentication" }),
       onboarding: cell("Coinbase Business account required", ["https://docs.cdp.coinbase.com/coinbase-business/checkout-apis/overview"], "Coinbase Business account"),
@@ -147,12 +143,12 @@ const hosted: Vendor<HostedKey>[] = [
     cells: {
       custody: cell("Direct to merchant wallet by default; optional custody", ["https://nowpayments.io/blog/how-secure-is-the-nowpayments-custodial-solution", "https://nowpayments.io/help/payments/common/refund-policy"], "Direct to your wallet", { detail: "Custody optional" }),
       selfHosted: cell("No (hosted)", ["https://nowpayments.io/api"]),
-      fees: cell("1% service fee", ["https://nowpayments.io/pricing"], "1%", { status: "partially" }),
+      fees: cell("1% service fee; the pricing page also names network and on-ramp fees, and gives no figure for them", ["https://nowpayments.io/pricing"], "1%", { detail: "Service fee", note: true }),
       chains: cell("350+ currencies", ["https://nowpayments.io/pricing"]),
       speed: cell("“5 min” average transaction time", ["https://nowpayments.io/pricing"], "“5 min” average"),
       refunds: cell("Merchant sends refund from own wallet", ["https://nowpayments.io/help/payments/common/refund-policy"], "Manual", { detail: "You refund from your own wallet" }),
       api: cell("API with IPN callbacks, sandbox, e-commerce plugins", ["https://nowpayments.io/api"], "API, IPN callbacks", { detail: "Sandbox, e-commerce plugins" }),
-      onboarding: cell("KYC/AML checks may be requested; vendor says “extremely rare”", ["https://nowpayments.io/help/security/kyc-aml/why-the-kyc-aml"], "Checks on request", { detail: "“Extremely rare”, says the vendor", status: "partially" }),
+      onboarding: cell("Verification documents if asked for, which the vendor calls “an extremely rare occasion”; its help page does not say what triggers it", ["https://nowpayments.io/help/security/kyc-aml/why-the-kyc-aml"], "Checks on request", { detail: "“Extremely rare”, says the vendor", note: true }),
       payoutToOwnWallet: cell("Yes in default mode; funds sent to your wallet", ["https://nowpayments.io/help/payments/common/refund-policy"]),
     },
   },
@@ -164,9 +160,9 @@ const hosted: Vendor<HostedKey>[] = [
       fees: cell("2% standard; 1% with HelioX; custom high-volume pricing", ["https://docs.hel.io/docs/pricing-fees"], "2%", { detail: "1% with HelioX; custom at high volume" }),
       chains: cell("USDC, SOL, ETH, BTC and more; Solana, EVM, Bitcoin", ["https://docs.hel.io/docs/faq"], "Solana, EVM, Bitcoin", { detail: "USDC, SOL, ETH, BTC, and more" }),
       speed: cell("Vendor states merchants are paid “instantly”", ["https://docs.hel.io/docs/faq"], "“Instantly”", { detail: "As the vendor states" }),
-      refunds: cell("Merchant issues refunds via dashboard", ["https://docs.hel.io/docs/verification"], "From the dashboard", { status: "partially" }),
+      refunds: cell("The merchant can issue refunds from the dashboard; the page does not say whether partial refunds are possible", ["https://docs.hel.io/docs/verification"], "From the dashboard", { note: true }),
       api: cell("REST API, @heliofi SDKs, signed webhooks, checkout widget", ["https://docs.hel.io/llms.txt"], "REST, signed webhooks", { detail: "SDKs and a checkout widget" }),
-      onboarding: cell("Creator and business verification via Sumsub", ["https://docs.hel.io/docs/verification"], "Identity verification", { detail: "Through Sumsub", status: "partially" }),
+      onboarding: cell("Verification of creators and businesses through Sumsub; the page does not say whether it is required", ["https://docs.hel.io/docs/verification"], "Identity verification", { detail: "Through Sumsub", note: true }),
       payoutToOwnWallet: cell("Yes, paid directly to merchant wallets", ["https://docs.hel.io/docs/faq"]),
     },
   },
@@ -212,7 +208,7 @@ interface Remark { text: string; sources: readonly string[] }
 /** A table: its rows on the page (`dimensions`), what is said under it, and the rows only /compare.md has. */
 export interface Comparison<K extends string> {
   id: string; title: string; vendors: Vendor<K>[]; dimensions: Dimension<K>[];
-  remark: Remark; legend: string; more: Dimension<K>[];
+  remark: Remark; legend?: string; more: Dimension<K>[];
 }
 
 /** The two comparisons, each beside Phala Pay: software you run yourself, as it is, then hosted services. */
@@ -255,7 +251,6 @@ export const HOSTED: Comparison<HostedKey> = {
     text: "Self-hosting: their vendors run these four services. You run Phala Pay yourself, on Phala Cloud.",
     sources: [readme],
   },
-  legend: "Values marked “(partial)” are only partly stated by the vendor; see their source.",
   more: [{ key: "payoutToOwnWallet", label: "Payout to your own wallet" }, SELF_HOSTING],
 };
 
@@ -375,14 +370,14 @@ export const COMPARE_KEYWORDS = "crypto payment gateway comparison, self-hosted 
 export function compareMarkdown(): string {
   const table = <K extends string>({ title, vendors, dimensions, more, legend }: Comparison<K>, phala: Vendor<K>) => {
     const all = [phala, ...vendors];
-    const value = ({ text, sources: urls, status }: Cell) =>
-      `${text}${status === "partially" ? " (partial)" : ""} ${urls.map((url) => `[${sources.findIndex((source) => source.url === url) + 1}]`).join("")}`;
+    const value = ({ text, sources: urls }: Cell) =>
+      `${text} ${urls.map((url) => `[${sources.findIndex((source) => source.url === url) + 1}]`).join("")}`;
     const rows = [
       ["", ...all.map(({ name, detail }) => detail === undefined ? name : `${name} (${detail})`)],
       ["---", ...all.map(() => "---")],
       ...[...dimensions, ...more].map(({ key, label }) => [label, ...all.map(({ cells }) => value(cells[key]))]),
     ].map((cells) => `| ${cells.join(" | ")} |`).join("\n");
-    return `## ${title}\n\n${rows}\n\n${legend}`;
+    return `## ${title}\n\n${rows}${legend === undefined ? "" : `\n\n${legend}`}`;
   };
   return `# How Phala Pay compares
 
