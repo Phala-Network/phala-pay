@@ -38,6 +38,12 @@ export function route(page: Page): PageRoute {
   return { path: docPath(slug), template: DOCS_TEMPLATE, file: slug === "" ? DOCS_TEMPLATE : `docs/${slug}.html`, lastmod: null };
 }
 
+/** The page as markdown, for coding agents (scripts/prerender.ts): its address plus `.md`, the home page's /index.md. */
+export function markdownPath(page: Page): string | null {
+  const { path } = route(page);
+  return path === null ? null : path === "/" ? "/index.md" : `${path}.md`;
+}
+
 export const ALL_PAGES: Page[] = [...(Object.keys(PAGES) as StaticPage[]), ...DOCS.map(({ slug }) => `doc:${slug}` as const)];
 
 /** Vite's entries: one per template, named as its page (the docs' by `docs`). */

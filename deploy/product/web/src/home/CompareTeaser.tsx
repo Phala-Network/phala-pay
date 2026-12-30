@@ -62,7 +62,7 @@ export function CompareTeaser() {
           </table>
         </div>
         <Versus phala={phalaPay} others={TEASER.vendors} dimensions={TEASER.dimensions} linkSource={false} name="teaser-versus" className="mt-12 lg:hidden" />
-        <div className="mt-10 lg:hidden">{more}</div>
+        <div data-markdown="omit" className="mt-10 lg:hidden">{more}</div>
       </div>
     </section>
   );

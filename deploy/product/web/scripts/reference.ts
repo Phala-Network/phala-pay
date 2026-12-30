@@ -141,6 +141,44 @@ async function introduction(description: string): Promise<Pick<ReferenceModel, "
   };
 }
 
+/** The OpenAPI document as committed, which the site serves at /openapi.json. */
+export const openapi = () => readFile(SPEC, "utf8");
+
+/**
+ * The reference as a compact index (`/reference.md`, for coding agents): how requests, lists, and
+ * errors work, then each operation on a line. The details are in /openapi.json.
+ */
+export async function referenceMarkdown(): Promise<string> {
+  const spec = JSON.parse((await openapi()).replaceAll(PHALA_HOST, READER_HOST)) as Spec;
+  const line = (value: string | undefined) => (value ?? "").replace(/\s+/g, " ").trim();
+  // Each error's code with its status; what each means is in the OpenAPI document's description.
+  const [guide = "", ...codes] = spec.info.description.split(/^## /m);
+  const errors = codes.map((code) => /^(\S+)\s+`(\d{3})`/.exec(code)).map((match) => {
+    if (match === null) throw new Error("An error in the OpenAPI document states no status");
+    return `\`${match[1] ?? ""}\` (${match[2] ?? ""})`;
+  });
+  const operations = spec.tags.map(({ name, description }) => {
+    const lines = Object.entries(spec.paths).flatMap(([path, item]) => METHODS.flatMap((method) => {
+      const operation = item[method];
+      // Its summary's first sentence.
+      return operation?.tags?.[0] === name ? [`- \`${method.toUpperCase()} ${path}\`: ${/^.*?[.](?=\s|$)/.exec(line(operation.summary))?.[0] ?? line(operation.summary)}`] : [];
+    }));
+    return `### ${humanize(name)}\n\n${line(description)}\n\n${lines.join("\n")}`;
+  });
+  return `# Phala Pay API reference
+
+${guide.trim().replace(/^# /gm, "## ")}
+
+Codes: ${errors.join(", ")}.
+
+## Endpoints
+
+Base URL: your instance's own domain, for example \`https://${READER_HOST}\`. Version ${spec.info.version}. Every parameter, object, and error is in the [OpenAPI document](https://pay.phala.com/openapi.json) and on the [reference page](https://pay.phala.com/reference).
+
+${operations.join("\n\n")}
+`;
+}
+
 export async function buildReference(): Promise<ReferenceModel> {
   const spec = JSON.parse((await readFile(SPEC, "utf8")).replaceAll(PHALA_HOST, READER_HOST)) as Spec;
   const schemas = spec.components.schemas;

@@ -125,7 +125,7 @@ export function Steps({ items, className }: { items: { title: string; text?: str
   return (
     <ol className={cn(CELLS, CONTENT_GAP, className)}>
       {items.map(({ title, text, href }, index) => {
-        const name = <><span className="text-muted-foreground tabular-nums">{index + 1}</span><span>{unbroken(title)}</span></>;
+        const name = <><span data-markdown="omit" className="text-muted-foreground tabular-nums">{index + 1}</span><span>{unbroken(title)}</span></>;
         return (
           <li key={title}>
             {href === undefined ? (

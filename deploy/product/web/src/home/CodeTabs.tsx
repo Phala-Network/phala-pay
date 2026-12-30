@@ -51,7 +51,7 @@ export function CodeTabs() {
               ))}
             </div>
             <span className="hidden text-sm text-muted-foreground noscript:block">Integration code</span>
-            <span className="ml-auto font-mono text-mono text-muted-foreground max-sm:hidden noscript:hidden">{current?.file}</span>
+            <span data-markdown="omit" className="ml-auto font-mono text-mono text-muted-foreground max-sm:hidden noscript:hidden">{current?.file}</span>
             {hydrated && current !== undefined
               ? <CopyButton value={current.code} label={`Copy ${current.file}`} className="max-sm:ml-auto" />
               : <span aria-hidden="true" className="size-8 max-sm:ml-auto" />}

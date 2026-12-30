@@ -16,7 +16,7 @@ The service and its SDKs are released together under one version; pin the SDK ve
 
 ## Get started
 
-For a coding agent that sets this up in a user's project: [get-started.md](https://pay.phala.com/get-started.md). Every documentation page is also markdown at its address with `.md` added.
+For a coding agent that sets this up in a user's project: [get-started.md](https://pay.phala.com/get-started.md). Every page is also markdown at its address with `.md` added (the home page at `/index.md`).
 
 1. [Deploy your instance](https://pay.phala.com/docs/quickstart#1-deploy-your-instance) on your own Phala Cloud workspace.
 2. [Set up your account and treasury](https://pay.phala.com/docs/quickstart#2-set-up-your-account-and-treasury).
@@ -26,19 +26,21 @@ For a coding agent that sets this up in a user's project: [get-started.md](https
 
 ## Documentation
 
-- [Documentation](https://pay.phala.com/docs)
-- [Quickstart](https://pay.phala.com/docs/quickstart)
-- [How it works](https://pay.phala.com/docs/overview)
-- [Integration guide](https://pay.phala.com/docs/integration)
-- [Integration reference](https://pay.phala.com/docs/integration-reference)
-- [Receipts with Stripe](https://pay.phala.com/docs/receipts)
-- [Local sandbox](https://pay.phala.com/docs/sandbox)
-- [Self-hosting](https://pay.phala.com/docs/self-hosting)
-- [Serve multiple merchants](https://pay.phala.com/docs/self-hosting#serve-multiple-merchants)
-- [Deployment reference](https://pay.phala.com/docs/deployment)
-- [Service configuration](https://pay.phala.com/docs/configuration)
-- [API reference](https://pay.phala.com/reference)
-- [Changelog](https://pay.phala.com/docs/changelog)
+- [Home page](https://pay.phala.com/index.md)
+- [Documentation](https://pay.phala.com/docs.md)
+- [Quickstart](https://pay.phala.com/docs/quickstart.md)
+- [How it works](https://pay.phala.com/docs/overview.md)
+- [Integration guide](https://pay.phala.com/docs/integration.md)
+- [Integration reference](https://pay.phala.com/docs/integration-reference.md)
+- [Receipts with Stripe](https://pay.phala.com/docs/receipts.md)
+- [Local sandbox](https://pay.phala.com/docs/sandbox.md)
+- [Self-hosting](https://pay.phala.com/docs/self-hosting.md)
+- [Serve multiple merchants](https://pay.phala.com/docs/self-hosting.md#serve-multiple-merchants)
+- [Deployment reference](https://pay.phala.com/docs/deployment.md)
+- [Service configuration](https://pay.phala.com/docs/configuration.md)
+- [API reference, an index of every endpoint](https://pay.phala.com/reference.md)
+- [OpenAPI document](https://pay.phala.com/openapi.json)
+- [Changelog](https://pay.phala.com/docs/changelog.md)
 - [Architecture (specification, on GitHub)](https://github.com/Phala-Network/phala-pay/blob/main/docs/architecture.md)
 
 ## SDKs and source
@@ -48,5 +50,5 @@ For a coding agent that sets this up in a user's project: [get-started.md](https
 - [@phala/pay-server on npm](https://www.npmjs.com/package/@phala/pay-server)
 - [phala-pay on PyPI](https://pypi.org/project/phala-pay/)
 - [GitHub](https://github.com/Phala-Network/phala-pay)
-- [Security](https://pay.phala.com/security)
-- [Compare](https://pay.phala.com/compare), also as [markdown](https://pay.phala.com/compare.md): self-hosted software (BTCPay Server, EPUSDT, Bitcart, SHKeeper) and hosted services (Stripe, Coinbase Business, NOWPayments, MoonPay Commerce)
+- [Security](https://pay.phala.com/security.md)
+- [Compare](https://pay.phala.com/compare.md): self-hosted software (BTCPay Server, EPUSDT, Bitcart, SHKeeper) and hosted services (Stripe, Coinbase Business, NOWPayments, MoonPay Commerce)

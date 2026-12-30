@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import { ComparisonCell } from "./ComparisonCell.js";
 import type { Dimension, Vendor } from "./content/compare.js";
@@ -29,23 +30,26 @@ const SHOWN_WHEN_CHOSEN: Record<string, string> = {
  * On a phone, Phala Pay beside one provider at a time, chosen above the table: two columns, a row
  * per dimension under its name. `name` keeps each instance's radios apart.
  */
-export function Versus<K extends string>({ phala, others, dimensions, linkSource, name, className }: {
+export function Versus<K extends string>({ phala, others, dimensions, linkSource, name, className, after }: {
   phala: Vendor<K>;
   others: Vendor<K>[];
   dimensions: Dimension<K>[];
   linkSource: boolean;
   name: string;
   className?: string;
+  /** What stands beside a dimension's name: its note's number. */
+  after?: (key: K) => ReactNode;
 }) {
   const shown = (id: string) => cn("hidden", SHOWN_WHEN_CHOSEN[id]);
   return (
-    <div className={cn("group/versus", className)}>
+    <div data-markdown="omit" className={cn("group/versus", className)}>
       <fieldset>
         <legend className="text-sm font-medium text-muted-foreground">{unbroken("Compare Phala Pay with")}</legend>
-        <div className="mt-3 flex flex-wrap gap-2">
+        {/* On a phone, columns of one width, so no button is left on a loose row. */}
+        <div className={cn("mt-3 grid gap-2 sm:flex", others.length % 2 === 0 ? "grid-cols-2" : "grid-cols-[auto_auto_auto]")}>
           {others.map(({ id, name: label }, index) => (
             <label key={id}
-              className="inline-flex min-h-11 cursor-pointer items-center border px-3 text-sm font-medium text-body-foreground transition-colors has-checked:border-foreground has-checked:bg-muted has-checked:text-foreground has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-ring">
+              className="inline-flex min-h-11 cursor-pointer items-center justify-center border px-2 text-center text-sm sm:px-3 font-medium text-body-foreground transition-colors has-checked:border-foreground has-checked:bg-muted has-checked:text-foreground has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-ring">
               <input type="radio" name={name} value={id} data-vendor={id} defaultChecked={index === 0} className="sr-only" />
               {label}
             </label>
@@ -65,7 +69,7 @@ export function Versus<K extends string>({ phala, others, dimensions, linkSource
         {dimensions.map(({ key, label }) => (
           <tbody key={key}>
             <tr>
-              <th scope="rowgroup" colSpan={2} className="pt-6 pb-2 font-normal text-muted-foreground">{label}</th>
+              <th scope="rowgroup" colSpan={2} className="pt-6 pb-2 font-normal text-muted-foreground">{label}{after?.(key)}</th>
             </tr>
             <tr className="border-b">
               <td className="pr-3 pb-6 align-top text-foreground"><ComparisonCell cell={phala.cells[key]} linkSource={linkSource} /></td>

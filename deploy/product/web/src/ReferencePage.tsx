@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import type { Field, OperationModel, ReferenceModel, TypeNode } from "../scripts/reference.ts";
 import { CodeBody, CodeWindow, HighlightedLines } from "@/components/code";
 import { cn } from "@/lib/utils";
-import { CELL_TITLE } from "./siteParts.js";
+import { CELL_TITLE, TEXT_LINK } from "./siteParts.js";
 import { divided } from "./text.js";
 import { LONGEST_UNBROKEN_CODE } from "@/lib/typesetting";
 import { DocsMobileNav, LABEL, NAV_LINK, NAV_LIST, NAV_COLUMN, NAV_SCROLL, PAGE_COLUMN, PROSE, SIDEBAR_LAYOUT } from "./DocsPage.js";
@@ -225,6 +225,8 @@ export function ReferencePage({ model }: { model: ReferenceModel }) {
           <dl className="mt-10 border border-border-strong p-6 text-sm">
             <dt className="text-muted-foreground">Base URL: your instance&rsquo;s own domain, for example</dt>
             <dd className="mt-1 font-mono text-mono">{divided(model.server)}</dd>
+            <dt className="mt-5 text-muted-foreground">For tools and coding agents</dt>
+            <dd className="mt-1"><a className={TEXT_LINK} href="/openapi.json">OpenAPI document</a></dd>
           </dl>
           {model.intro.map(({ id, title, html }) => (
             <section key={id} id={id} aria-labelledby={`${id}-title`} className="scroll-mt-20 border-t py-14 first-of-type:mt-14">

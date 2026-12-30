@@ -8,9 +8,11 @@ import sdkPackage from "../../../../sdk/js/package.json" with { type: "json" };
 import { agentGuide } from "../src/content/agent-guide.ts";
 import { compareMarkdown } from "../src/content/compare.ts";
 import { DOCS, docPath } from "../src/content/docs.ts";
-import { ALL_PAGES, ENTRIES, ROOT_MARKER, route } from "../src/content/template.ts";
+import { ALL_PAGES, ENTRIES, markdownPath, ROOT_MARKER, route } from "../src/content/template.ts";
 import { docMarkdown, docSource } from "./markdown.ts";
+import { pageMarkdown } from "./page-markdown.ts";
 import { renderPage } from "./prerender-page.ts";
+import { openapi, referenceMarkdown } from "./reference.ts";
 
 const web = resolve(import.meta.dirname, "..");
 const assets = resolve(web, ".cloudflare/output/v1/workers/default/assets");
@@ -90,10 +92,17 @@ async function prerender() {
     const rendered = renderPage(html, render(page), ROOT_MARKER);
     checkStyleAttributes(file, rendered, stylePolicy);
     await writeFile(resolve(assets, file), rendered);
+    if (page === "home" || page === "security") {
+      const { path } = route(page);
+      await writeFile(resolve(assets, `.${markdownPath(page) ?? ""}`), await pageMarkdown(rendered, path ?? "/"));
+    }
   }
-  // For coding agents: the guide, and the comparison's and each doc's markdown beside its page.
+  // For coding agents: the guide, and beside each page its markdown (the home and security pages'
+  // above, from their HTML), each from what the page is made of; and the OpenAPI document.
   await writeFile(resolve(assets, "get-started.md"), agentGuide(sdkPackage.version));
   await writeFile(resolve(assets, "compare.md"), compareMarkdown());
+  await writeFile(resolve(assets, "reference.md"), await referenceMarkdown());
+  await writeFile(resolve(assets, "openapi.json"), await openapi());
   for (const { slug, file } of DOCS) {
     await writeFile(resolve(assets, `.${docPath(slug)}.md`), docMarkdown(await docSource(file), file));
   }

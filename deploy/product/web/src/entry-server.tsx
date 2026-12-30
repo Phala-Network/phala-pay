@@ -3,7 +3,7 @@ import { renderToString } from "react-dom/server";
 import { Header } from "./Header.js";
 import { ISLAND_PREFIXES } from "./islands.js";
 import { renderHead } from "./Head.js";
-import { pageMetadata, structuredData, type Page } from "./content/head.js";
+import { markdownUrl, pageMetadata, structuredData, type Page } from "./content/head.js";
 import { ComparePage } from "./ComparePage.js";
 import { OnboardAgent } from "./OnboardAgent.js";
 import { NotFoundPage } from "./NotFoundPage.js";
@@ -31,8 +31,8 @@ import type { Section } from "./SiteHeader.js";
  * An island: rendered on its own, with the identifier prefix its client root hydrates with, so the
  * ids React generates inside it match.
  */
-function Island({ id, prefix, children, className, current }: { id: string; prefix: string; children: ReactNode; className?: string; current?: Section | null }) {
-  return <div id={id} className={className} data-current={current ?? undefined} dangerouslySetInnerHTML={{ __html: renderToString(children, { identifierPrefix: prefix }) }} />;
+function Island({ id, prefix, children, className, current, markdown }: { id: string; prefix: string; children: ReactNode; className?: string; current?: Section | null; markdown?: "omit" }) {
+  return <div id={id} className={className} data-markdown={markdown} data-current={current ?? undefined} dangerouslySetInnerHTML={{ __html: renderToString(children, { identifierPrefix: prefix }) }} />;
 }
 
 /** The "Onboard your agent" button, which src/chrome.tsx hydrates by its id. */
@@ -58,7 +58,7 @@ function Main({ page }: { page: Page }) {
           <Proof />
           <Money />
           <Developers code={<Island id="code-tabs" prefix={ISLAND_PREFIXES.code}><CodeTabs /></Island>} />
-          <DemoSection island={<Island id="demo-root" prefix={ISLAND_PREFIXES.demo} className={DEMO_ROOT}><DemoIsland demo={Demo} /></Island>} />
+          <DemoSection island={<Island id="demo-root" prefix={ISLAND_PREFIXES.demo} className={DEMO_ROOT} markdown="omit"><DemoIsland demo={Demo} /></Island>} />
           <CompareTeaser />
           <Faq />
           <Closing onboard={<Onboard id="onboard-closing" />} command={<Island id="deploy-command" prefix={ISLAND_PREFIXES.deployCommand}><DeployCommand /></Island>} />
@@ -98,5 +98,5 @@ export function render(page: Page): { head: string; html: string } {
     </div>,
   );
   const doc = docOf(page);
-  return { head: renderHead(pageMetadata(page, doc), structuredData(page, doc)), html };
+  return { head: renderHead(pageMetadata(page, doc), structuredData(page, doc), markdownUrl(page)), html };
 }

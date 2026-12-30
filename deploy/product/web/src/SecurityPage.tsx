@@ -24,7 +24,7 @@ function Powers() {
             <tr key={action} className="border-b last:border-b-0 max-lg:block max-lg:p-6">
               <th scope="row" className={cn(CELL_TITLE, "max-lg:block lg:px-6 lg:py-8 xl:px-8")}>{action}</th>
               {/* No one: the answer alone says it. */}
-              <td className={cn("mt-3 block text-sm font-medium lg:hidden", who.length === 0 && "hidden")}>
+              <td data-markdown="omit" className={cn("mt-3 block text-sm font-medium lg:hidden", who.length === 0 && "hidden")}>
                 <span className="flex flex-wrap gap-x-4 gap-y-1">
                   {PARTIES.filter(({ id }) => who.includes(id)).map(({ id, name }) => (
                     <span key={id} className="inline-flex items-center gap-1.5"><Check aria-hidden="true" strokeWidth={2.25} className="size-4 text-brand-ink" />{name}</span>

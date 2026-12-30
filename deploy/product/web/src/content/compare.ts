@@ -3,7 +3,13 @@
  * state it is NOT_STATED, beside the documentation that was read for it.
  */
 export type CellStatus = "verified" | "partially";
-export interface Cell { text: string; sources: readonly string[]; status: CellStatus }
+export interface Cell {
+  /** The value in full: in /compare.md, and where `note` is set, under the page's table. */
+  text: string;
+  /** What the table shows of it: a short answer, and a qualifier where the answer alone would mislead. */
+  answer: string; detail?: string; note: boolean;
+  sources: readonly string[]; status: CellStatus;
+}
 /** A product, or Phala Pay, with a value for each dimension `K`. */
 export interface Vendor<K extends string = never> {
   id: string; name: string;
@@ -15,11 +21,13 @@ export interface Dimension<K extends string> { key: K; label: string }
 /** Every value was read in its source on this date. */
 export const COMPARE_ACCESSED = "2026-12-30";
 
-type SharedKey = "custody" | "selfHosted" | "fees" | "chains" | "refunds" | "api";
-type SelfHostedKey = SharedKey | "keys" | "addresses" | "merchants" | "dashboard" | "run" | "attestation";
-type HostedKey = SharedKey | "speed" | "onboarding" | "payoutToOwnWallet";
+type SharedKey = "custody" | "fees" | "chains" | "refunds" | "api";
+type SelfHostedKey = SharedKey | "keys" | "license" | "addresses" | "merchants" | "dashboard" | "run" | "attestation";
+type HostedKey = SharedKey | "speed" | "onboarding" | "payoutToOwnWallet" | "selfHosted";
 
-const cell = (text: string, sources: readonly string[], status: CellStatus = "verified"): Cell => ({ text, sources, status });
+interface Shown { detail?: string; note?: boolean; status?: CellStatus }
+const cell = (text: string, sources: readonly string[], answer = text, { detail, note = false, status = "verified" }: Shown = {}): Cell =>
+  ({ text, answer, ...(detail === undefined ? {} : { detail }), note, sources, status });
 const NOT_STATED = "Not stated";
 
 // The self-hosted projects at their latest release on COMPARE_ACCESSED: their documentation, and
@@ -38,68 +46,68 @@ const selfHosted: Vendor<SelfHostedKey>[] = [
   {
     id: "btcpay", name: "BTCPay Server",
     cells: {
-      custody: cell("Non-custodial; “payments go directly to your wallet”", [`${btcpay}/FAQ/General/`]),
-      keys: cell("With you; the server needs only your wallet’s public key. On the server for a hot wallet or a Lightning node", [`${btcpay}/FAQ/General/`]),
-      selfHosted: cell("Yes, self-hosted; MIT license", [`${btcpay}/FAQ/General/`]),
-      fees: cell("No transaction fees", [`${btcpay}/FAQ/General/`]),
-      chains: cell("Bitcoin, Lightning; community altcoins, incl. USDt on Liquid and, by plugin, on TRON", [`${btcpay}/FAQ/Altcoin/`]),
-      addresses: cell("No; a new address for each invoice", [`${btcpay}/FAQ/General/`]),
-      refunds: cell("Built-in refunds via pull payments; merchant signs payout", [`${btcpay}/Refund/`]),
-      merchants: cell("Yes; any number of users and stores", [`${btcpay}/FAQ/Deployment/`]),
-      dashboard: cell("Dashboard; plugins for WooCommerce, Shopify, PrestaShop, Magento, and others", [`${btcpay}/Dashboard/`, `${btcpay}/UseCase/`]),
-      run: cell("A server with 2 GB of RAM and 80 GB of storage, for a pruned Bitcoin node and a Lightning node", [`${btcpay}/FAQ/Deployment/`]),
-      api: cell("Greenfield REST API; webhooks signed with HMAC-SHA256", [`${btcpay}/API/Greenfield/v1/`, `${btcpay}/Development/ecommerce-integration-guide/`]),
+      custody: cell("Non-custodial; “payments go directly to your wallet”", [`${btcpay}/FAQ/General/`], "Non-custodial", { detail: "Straight to your wallet" }),
+      keys: cell("With you; the server needs only your wallet’s public key. On the server for a hot wallet or a Lightning node", [`${btcpay}/FAQ/General/`], "With you", { detail: "On the server for a hot wallet", note: true }),
+      license: cell("MIT", [`${btcpay}/FAQ/General/`]),
+      fees: cell("No transaction fees", [`${btcpay}/FAQ/General/`], "None"),
+      chains: cell("Bitcoin, Lightning; community altcoins, incl. USDt on Liquid and, by plugin, on TRON", [`${btcpay}/FAQ/Altcoin/`], "Bitcoin, Lightning", { detail: "Altcoins and USDt through community plugins", note: true }),
+      addresses: cell("No; a new address for each invoice", [`${btcpay}/FAQ/General/`], "No", { detail: "New address per invoice" }),
+      refunds: cell("Built-in refunds via pull payments; merchant signs payout", [`${btcpay}/Refund/`], "Built in", { detail: "You sign the payout" }),
+      merchants: cell("Yes; any number of users and stores", [`${btcpay}/FAQ/Deployment/`], "Yes", { detail: "Any number of users and stores" }),
+      dashboard: cell("Dashboard; plugins for WooCommerce, Shopify, PrestaShop, Magento, and others", [`${btcpay}/Dashboard/`, `${btcpay}/UseCase/`], "Both", { detail: "WooCommerce, Shopify, PrestaShop, Magento, others" }),
+      run: cell("A server with 2 GB of RAM and 80 GB of storage, for a pruned Bitcoin node and a Lightning node", [`${btcpay}/FAQ/Deployment/`], "Server, Bitcoin node", { detail: "2 GB of RAM, 80 GB of storage", note: true }),
+      api: cell("Greenfield REST API; webhooks signed with HMAC-SHA256", [`${btcpay}/API/Greenfield/v1/`, `${btcpay}/Development/ecommerce-integration-guide/`], "REST, signed webhooks", { detail: "HMAC-SHA256" }),
       attestation: cell(NOT_STATED, [`${btcpay}/FAQ/General/`]),
     },
   },
   {
     id: "epusdt", name: "EPUSDT", detail: "Also GM Pay",
     cells: {
-      custody: cell("Direct on-chain payments go to your receiving address", [`${epusdt}/guide/intro`]),
-      keys: cell("With you; the server holds your addresses to watch, and does not import private keys", [`${epusdtSource}/src/controller/admin/wallet_controller.go`]),
-      selfHosted: cell("Yes, self-hosted; AGPL-3.0 license", [`${epusdtSource}/LICENSE`]),
+      custody: cell("Non-custodial; direct on-chain payments go to your receiving address; OKX and OKPay are optional payment providers, enabled separately", [`${epusdtSource}/README.md`, `${epusdt}/guide/intro`], "Non-custodial", { detail: "Straight to your receiving address", note: true }),
+      keys: cell("With you; the server holds your addresses to watch, and does not import private keys", [`${epusdtSource}/src/controller/admin/wallet_controller.go`], "With you"),
+      license: cell("AGPL-3.0", [`${epusdtSource}/LICENSE`]),
       fees: cell(NOT_STATED, [`${epusdt}/guide/intro`]),
-      chains: cell("USDT and TRX on TRON; USDT, USDC, or native coins on 15 more networks, incl. Ethereum, BNB Smart Chain, Solana, TON, and Base", [`${epusdt}/guide/intro`]),
-      addresses: cell("No; orders share your receiving addresses, told apart by amount", [`${epusdtSource}/src/model/service/order_service.go`]),
+      chains: cell("USDT and TRX on TRON; USDT, USDC, or native coins on 15 more networks, incl. Ethereum, BNB Smart Chain, Solana, TON, and Base", [`${epusdt}/guide/intro`], "TRON, 15 more networks", { detail: "USDT, USDC, or native coins", note: true }),
+      addresses: cell("No; orders share your receiving addresses, told apart by amount", [`${epusdtSource}/src/model/service/order_service.go`], "No", { detail: "Told apart by amount", note: true }),
       refunds: cell(NOT_STATED, [`${epusdt}/api/payment`]),
-      merchants: cell("Several merchant keys, which share one list of receiving addresses", [`${epusdt}/guide/faq`, `${epusdtSource}/src/model/data/wallet_address_data.go`]),
-      dashboard: cell("Admin panel; checkout for shops that expect the EPay interface", [`${epusdt}/guide/intro`, `${epusdt}/guide/integration/epay`]),
-      run: cell("A server with Docker Compose; the chain scanner is built in and includes public nodes", [`${epusdt}/guide/installation/docker`, `${epusdt}/guide/faq`]),
-      api: cell("HTTP API with hosted checkout; callbacks signed with HMAC-SHA256", [`${epusdt}/api/payment`]),
+      merchants: cell("Several merchant keys, which share one list of receiving addresses", [`${epusdt}/guide/faq`, `${epusdtSource}/src/model/data/wallet_address_data.go`], "Several keys", { detail: "One shared list of receiving addresses" }),
+      dashboard: cell("Admin panel; checkout for shops that expect the EPay interface", [`${epusdt}/guide/intro`, `${epusdt}/guide/integration/epay`], "Admin panel", { detail: "Shops through the EPay interface" }),
+      run: cell("A server with Docker Compose; the chain scanner is built in and includes public nodes", [`${epusdt}/guide/installation/docker`, `${epusdt}/guide/faq`], "Docker Compose", { detail: "Chain scanner and public nodes included" }),
+      api: cell("HTTP API with hosted checkout; callbacks signed with HMAC-SHA256", [`${epusdt}/api/payment`], "HTTP, signed callbacks", { detail: "HMAC-SHA256" }),
       attestation: cell(NOT_STATED, [`${epusdt}/guide/intro`]),
     },
   },
   {
     id: "bitcart", name: "Bitcart",
     cells: {
-      custody: cell("“The merchant receives the coins directly to their wallet”", [bitcart]),
-      keys: cell("With you; the server needs only a public key or address. On the server for a hot wallet or the paid plugin’s address pool", [`${bitcart}/bitcart-basics/walkthrough`, `${bitcart}/guides/eth-payments-plugin`]),
-      selfHosted: cell("Yes, self-hosted; MIT license", [`${bitcartSource}/LICENSE`]),
-      fees: cell("No transaction or processing fees; the optional ETH payments plugin is paid", [bitcart, `${bitcart}/guides/eth-payments-plugin`]),
-      chains: cell("Bitcoin, Lightning, Litecoin, Bitcoin Cash, Monero, and others; ETH, BNB, POL, and TRX, with ERC-20, BEP-20, and TRC-20 tokens", [`https://github.com/bitcart/bitcart/tree/${SELF_HOSTED_RELEASES.Bitcart}/daemons`]),
-      addresses: cell("No; for Bitcoin, addresses are not reused. On ETH-type chains and TRON, customers give the address they pay from, unless the paid plugin adds an address pool", [`${bitcart}/bitcart-basics/use-case`, `${bitcart}/guides/eth-payments-plugin`]),
-      refunds: cell("Started from a paid invoice; the customer enters an address and you are notified", [`${bitcartSource}/CHANGELOG.md`]),
-      merchants: cell("Yes; users, each with any number of stores and wallets", [`${bitcart}/bitcart-basics/walkthrough`]),
-      dashboard: cell("Admin panel and a ready store; WooCommerce, Shopify, WHMCS, Odoo, and FOSSBilling", [`${bitcart}/bitcart-basics/walkthrough`, `${bitcart}/integrations/woocommerce`]),
-      run: cell("A server with 1 GB of RAM and about 10 GB of disk; public nodes by default, or your own", [`${bitcart}/deployment/hardware`, `${bitcart}/guides/default-nodes-your-own-node`]),
-      api: cell("REST API and Python SDK; notifications carry the invoice’s id and status, with no signature", [`${bitcart}/integrations/custom-integration`, `${bitcartSource}/api/services/ipn_sender.py`]),
+      custody: cell("“The merchant receives the coins directly to their wallet”", [bitcart], "Your own wallet", { detail: "Paid directly" }),
+      keys: cell("With you; the server needs only a public key or address. On the server for a hot wallet or the paid plugin’s address pool", [`${bitcart}/bitcart-basics/walkthrough`, `${bitcart}/guides/eth-payments-plugin`], "With you", { detail: "On the server for a hot wallet", note: true }),
+      license: cell("MIT", [`${bitcartSource}/LICENSE`]),
+      fees: cell("No transaction or processing fees; the optional ETH payments plugin is paid", [bitcart, `${bitcart}/guides/eth-payments-plugin`], "None", { detail: "The ETH payments plugin is paid" }),
+      chains: cell("Bitcoin, Lightning, Litecoin, Bitcoin Cash, Monero, and others; ETH, BNB, POL, and TRX, with ERC-20, BEP-20, and TRC-20 tokens", [`https://github.com/bitcart/bitcart/tree/${SELF_HOSTED_RELEASES.Bitcart}/daemons`], "Bitcoin, TRON, EVM, others", { detail: "With Lightning and TRC-20 tokens", note: true }),
+      addresses: cell("No; for Bitcoin, addresses are not reused. On ETH-type chains and TRON, customers give the address they pay from, unless the paid plugin adds an address pool", [`${bitcart}/bitcart-basics/use-case`, `${bitcart}/guides/eth-payments-plugin`], "No", { detail: "Bitcoin addresses are not reused", note: true }),
+      refunds: cell("Started from a paid invoice; the customer enters an address and you are notified", [`${bitcartSource}/CHANGELOG.md`], "Built in", { detail: "The customer enters an address" }),
+      merchants: cell("Yes; users, each with any number of stores and wallets", [`${bitcart}/bitcart-basics/walkthrough`], "Yes", { detail: "Users, each with stores and wallets" }),
+      dashboard: cell("Admin panel and a ready store; WooCommerce, Shopify, WHMCS, Odoo, and FOSSBilling", [`${bitcart}/bitcart-basics/walkthrough`, `${bitcart}/integrations/woocommerce`], "Both", { detail: "WooCommerce, Shopify, WHMCS, Odoo, FOSSBilling" }),
+      run: cell("A server with 1 GB of RAM and about 10 GB of disk; public nodes by default, or your own", [`${bitcart}/deployment/hardware`, `${bitcart}/guides/default-nodes-your-own-node`], "One server", { detail: "1 GB of RAM, about 10 GB disk", note: true }),
+      api: cell("REST API and Python SDK; notifications carry the invoice’s id and status, with no signature", [`${bitcart}/integrations/custom-integration`, `${bitcartSource}/api/services/ipn_sender.py`], "REST, unsigned notifications", { detail: "They carry the invoice’s id and status" }),
       attestation: cell(NOT_STATED, [bitcart]),
     },
   },
   {
     id: "shkeeper", name: "SHKeeper",
     cells: {
-      custody: cell("Payments go to wallets on your own server; automatic payout to a cold wallet if you set it", [`${shkeeper}/basics/overview.md`, `${shkeeper}/user-guide/default-wallet.md`]),
-      keys: cell("On the server, created there and encrypted with your password", [`${shkeeper}/basics/overview.md`]),
-      selfHosted: cell("Yes, self-hosted; GPL-3.0 license", [`${shkeeperSource}/LICENSE`]),
-      fees: cell("No transaction fees", [`${shkeeperSource}/README.md`]),
-      chains: cell("Bitcoin, Lightning, Litecoin, Dogecoin, Monero, XRP, Solana, TON, and EVM networks; USDT on TRON, Ethereum, BNB Chain, and others", [`${shkeeperSource}/README.md`]),
-      addresses: cell("Yes, by keeping one large invoice open for each customer and coin", [`${shkeeperSource}/README.md`]),
-      refunds: cell("Not automated; you send funds back yourself", [`${shkeeper}/faqs/index.md`]),
-      merchants: cell("Not stated; one wallet for each coin and one API key for all", [`${shkeeper}/user-guide/default-wallet.md`]),
-      dashboard: cell("Dashboard; modules for WooCommerce, WHMCS, OpenCart, and PrestaShop", [`${shkeeper}/faqs/index.md`, `${shkeeper}/developer-guide/sdks.md`]),
-      run: cell("Kubernetes with Helm on 8 cores, 8 GB of RAM, and 100 GB of disk for BTC, LTC, DOGE, and XMR; your own nodes or remote ones", [`${shkeeper}/faqs/docker_deployment.md`, `${shkeeper}/getting-started/requirements.md`]),
-      api: cell("REST API, no official SDKs; webhooks signed with HMAC-SHA256", [`${shkeeper}/developer-guide/sdks.md`, `${shkeeperSource}/README.md`]),
+      custody: cell("Non-custodial; payments go to wallets on your own server; automatic payout to a cold wallet if you set it", [`${shkeeperSource}/README.md`, `${shkeeper}/basics/overview.md`], "Non-custodial", { detail: "Wallets on your own server", note: true }),
+      keys: cell("On the server, created there and encrypted with your password", [`${shkeeper}/basics/overview.md`], "On your server", { detail: "Encrypted with your password" }),
+      license: cell("GPL-3.0", [`${shkeeperSource}/LICENSE`]),
+      fees: cell("No transaction fees", [`${shkeeperSource}/README.md`], "None"),
+      chains: cell("Bitcoin, Lightning, Litecoin, Dogecoin, Monero, XRP, Solana, TON, and EVM networks; USDT on TRON, Ethereum, BNB Chain, and others", [`${shkeeperSource}/README.md`], "Bitcoin, TRON, EVM, others", { detail: "With Lightning and TRC-20 USDT", note: true }),
+      addresses: cell("Yes, by keeping one large invoice open for each customer and coin", [`${shkeeperSource}/README.md`], "Yes", { detail: "By keeping one invoice open", note: true }),
+      refunds: cell("Not automated; you send funds back yourself", [`${shkeeper}/faqs/index.md`], "Manual", { detail: "You send funds back yourself" }),
+      merchants: cell("Not stated; one wallet for each coin and one API key for all", [`${shkeeper}/user-guide/default-wallet.md`], "Not stated", { detail: "One API key, one wallet per coin" }),
+      dashboard: cell("Dashboard; modules for WooCommerce, WHMCS, OpenCart, and PrestaShop", [`${shkeeper}/faqs/index.md`, `${shkeeper}/developer-guide/sdks.md`], "Both", { detail: "WooCommerce, WHMCS, OpenCart, PrestaShop" }),
+      run: cell("Kubernetes with Helm on 8 cores, 8 GB of RAM, and 100 GB of disk for BTC, LTC, DOGE, and XMR; your own nodes or remote ones", [`${shkeeper}/faqs/docker_deployment.md`, `${shkeeper}/getting-started/requirements.md`], "Kubernetes", { detail: "8 cores, 8 GB of RAM, 100 GB", note: true }),
+      api: cell("REST API, no official SDKs; webhooks signed with HMAC-SHA256", [`${shkeeper}/developer-guide/sdks.md`, `${shkeeperSource}/README.md`], "REST, signed webhooks", { detail: "HMAC-SHA256" }),
       attestation: cell(NOT_STATED, [`${shkeeper}/basics/overview.md`]),
     },
   },
@@ -109,56 +117,56 @@ const hosted: Vendor<HostedKey>[] = [
   {
     id: "stripe", name: "Stripe", detail: "Stablecoin payments",
     cells: {
-      custody: cell("Settles to your Stripe balance in local currency", ["https://docs.stripe.com/crypto/stablecoin-payments"]),
+      custody: cell("Settles to your Stripe balance in local currency", ["https://docs.stripe.com/crypto/stablecoin-payments"], "In your Stripe balance", { detail: "Settles in local currency" }),
       selfHosted: cell("No (hosted)", ["https://docs.stripe.com/crypto/stablecoin-payments"]),
-      fees: cell("1.5% per transaction (US pricing page)", ["https://stripe.com/pricing"]),
-      chains: cell("USDC (Tempo, Ethereum, Solana, Polygon, Base); USDP, USDG US-only", ["https://docs.stripe.com/crypto/stablecoin-payments"]),
-      speed: cell("Payout timing “varies by network”", ["https://docs.stripe.com/crypto/stablecoin-payments"]),
-      refunds: cell("Full and partial; returned as stablecoins to original wallet", ["https://docs.stripe.com/crypto/stablecoin-payments"]),
-      api: cell("Stripe API, Checkout, Elements, Billing, Connect", ["https://docs.stripe.com/crypto/stablecoin-payments"]),
-      onboarding: cell("Stripe account; US (EU, HK, MX, CH in private preview)", ["https://docs.stripe.com/crypto/stablecoin-payments"]),
+      fees: cell("1.5% per transaction (US pricing page)", ["https://stripe.com/pricing"], "1.5%", { detail: "US pricing" }),
+      chains: cell("USDC (Tempo, Ethereum, Solana, Polygon, Base); USDP, USDG US-only", ["https://docs.stripe.com/crypto/stablecoin-payments"], "USDC", { detail: "On five networks; USDP, USDG in the US", note: true }),
+      speed: cell("Payout timing “varies by network”", ["https://docs.stripe.com/crypto/stablecoin-payments"], "“Varies by network”"),
+      refunds: cell("Full and partial; returned as stablecoins to original wallet", ["https://docs.stripe.com/crypto/stablecoin-payments"], "Full and partial", { detail: "In stablecoins, to the original wallet" }),
+      api: cell("Stripe API, Checkout, Elements, Billing, Connect", ["https://docs.stripe.com/crypto/stablecoin-payments"], "Stripe API", { detail: "Checkout, Elements, Billing, Connect" }),
+      onboarding: cell("Stripe account; US (EU, HK, MX, CH in private preview)", ["https://docs.stripe.com/crypto/stablecoin-payments"], "Stripe account", { detail: "US; other regions in private preview", note: true }),
       payoutToOwnWallet: cell("No; settles in fiat to your Stripe balance", ["https://docs.stripe.com/crypto/stablecoin-payments"]),
     },
   },
   {
     id: "coinbase-business", name: "Coinbase Business", detail: "Checkouts API",
     cells: {
-      custody: cell("Custodial; funds credited to your Coinbase Business account", ["https://docs.cdp.coinbase.com/coinbase-business/checkout-apis/overview"]),
+      custody: cell("Custodial; funds credited to your Coinbase Business account", ["https://docs.cdp.coinbase.com/coinbase-business/checkout-apis/overview", "https://docs.cdp.coinbase.com/coinbase-business/transfer-apis/send-crypto"], "Custodial", { detail: "You can send crypto to a wallet" }),
       selfHosted: cell("No (hosted)", ["https://docs.cdp.coinbase.com/coinbase-business/checkout-apis/overview"]),
-      fees: cell("Fee on processed volume; rate shown when creating a Payment Link", ["https://docs.cdp.coinbase.com/coinbase-business/checkout-apis/overview"]),
-      chains: cell("USDC on Ethereum, Base, Polygon, Optimism, Arbitrum, and Solana; USDT on Ethereum", ["https://docs.cdp.coinbase.com/coinbase-business/checkout-apis/migrate-from-commerce/faq"]),
-      speed: cell("Real-time payment notifications, settlement time unspecified", ["https://docs.cdp.coinbase.com/coinbase-business/checkout-apis/overview"], "partially"),
-      refunds: cell("Full or partial refunds via API, with fiat or USDC amounts", ["https://docs.cdp.coinbase.com/api-reference/business-api/rest-api/checkouts-spec.yaml"]),
-      api: cell("REST Checkouts API, webhooks, JWT auth", ["https://docs.cdp.coinbase.com/coinbase-business/checkout-apis/overview"]),
-      onboarding: cell("Coinbase Business account required", ["https://docs.cdp.coinbase.com/coinbase-business/checkout-apis/overview"]),
+      fees: cell("Fee on processed volume; rate shown when creating a Payment Link", ["https://docs.cdp.coinbase.com/coinbase-business/checkout-apis/overview"], "On processed volume", { detail: "Rate shown with the Payment Link" }),
+      chains: cell("USDC on Ethereum, Base, Polygon, Optimism, Arbitrum, and Solana; USDT on Ethereum", ["https://docs.cdp.coinbase.com/coinbase-business/checkout-apis/migrate-from-commerce/faq"], "USDC, USDT", { detail: "On six networks; USDT on Ethereum", note: true }),
+      speed: cell("Real-time payment notifications, settlement time unspecified", ["https://docs.cdp.coinbase.com/coinbase-business/checkout-apis/overview"], "Not stated", { detail: "Payment notifications in real time", status: "partially" }),
+      refunds: cell("Full or partial refunds via API, with fiat or USDC amounts", ["https://docs.cdp.coinbase.com/api-reference/business-api/rest-api/checkouts-spec.yaml"], "Full and partial", { detail: "In fiat or USDC, by API" }),
+      api: cell("REST Checkouts API, webhooks, JWT auth", ["https://docs.cdp.coinbase.com/coinbase-business/checkout-apis/overview"], "REST, webhooks", { detail: "JWT authentication" }),
+      onboarding: cell("Coinbase Business account required", ["https://docs.cdp.coinbase.com/coinbase-business/checkout-apis/overview"], "Coinbase Business account"),
       payoutToOwnWallet: cell("Send crypto to a blockchain address", ["https://docs.cdp.coinbase.com/coinbase-business/transfer-apis/send-crypto"]),
     },
   },
   {
     id: "nowpayments", name: "NOWPayments",
     cells: {
-      custody: cell("Direct to merchant wallet by default; optional custody", ["https://nowpayments.io/blog/how-secure-is-the-nowpayments-custodial-solution"]),
+      custody: cell("Direct to merchant wallet by default; optional custody", ["https://nowpayments.io/blog/how-secure-is-the-nowpayments-custodial-solution", "https://nowpayments.io/help/payments/common/refund-policy"], "Direct to your wallet", { detail: "Custody optional" }),
       selfHosted: cell("No (hosted)", ["https://nowpayments.io/api"]),
-      fees: cell("1% service fee", ["https://nowpayments.io/pricing"], "partially"),
+      fees: cell("1% service fee", ["https://nowpayments.io/pricing"], "1%", { status: "partially" }),
       chains: cell("350+ currencies", ["https://nowpayments.io/pricing"]),
-      speed: cell("“5 min” average transaction time", ["https://nowpayments.io/pricing"]),
-      refunds: cell("Merchant sends refund from own wallet", ["https://nowpayments.io/help/payments/common/refund-policy"]),
-      api: cell("API with IPN callbacks, sandbox, e-commerce plugins", ["https://nowpayments.io/api"]),
-      onboarding: cell("KYC/AML checks may be requested; vendor says “extremely rare”", ["https://nowpayments.io/help/security/kyc-aml/why-the-kyc-aml"], "partially"),
+      speed: cell("“5 min” average transaction time", ["https://nowpayments.io/pricing"], "“5 min” average"),
+      refunds: cell("Merchant sends refund from own wallet", ["https://nowpayments.io/help/payments/common/refund-policy"], "Manual", { detail: "You refund from your own wallet" }),
+      api: cell("API with IPN callbacks, sandbox, e-commerce plugins", ["https://nowpayments.io/api"], "API, IPN callbacks", { detail: "Sandbox, e-commerce plugins" }),
+      onboarding: cell("KYC/AML checks may be requested; vendor says “extremely rare”", ["https://nowpayments.io/help/security/kyc-aml/why-the-kyc-aml"], "Checks on request", { detail: "“Extremely rare”, says the vendor", status: "partially" }),
       payoutToOwnWallet: cell("Yes in default mode; funds sent to your wallet", ["https://nowpayments.io/help/payments/common/refund-policy"]),
     },
   },
   {
     id: "moonpay-commerce", name: "MoonPay Commerce", detail: "Formerly Helio",
     cells: {
-      custody: cell("“Does not custody funds”; payments go to merchant wallets", ["https://docs.hel.io/docs/faq"]),
+      custody: cell("“Does not custody funds”; payments go to merchant wallets", ["https://docs.hel.io/docs/faq"], "Direct to your wallet", { detail: "“Does not custody funds”" }),
       selfHosted: cell("No (hosted)", ["https://docs.hel.io/llms.txt"]),
-      fees: cell("2% standard; 1% with HelioX; custom high-volume pricing", ["https://docs.hel.io/docs/pricing-fees"]),
-      chains: cell("USDC, SOL, ETH, BTC and more; Solana, EVM, Bitcoin", ["https://docs.hel.io/docs/faq"]),
-      speed: cell("Vendor states merchants are paid “instantly”", ["https://docs.hel.io/docs/faq"]),
-      refunds: cell("Merchant issues refunds via dashboard", ["https://docs.hel.io/docs/verification"], "partially"),
-      api: cell("REST API, @heliofi SDKs, signed webhooks, checkout widget", ["https://docs.hel.io/llms.txt"]),
-      onboarding: cell("Creator and business verification via Sumsub", ["https://docs.hel.io/docs/verification"], "partially"),
+      fees: cell("2% standard; 1% with HelioX; custom high-volume pricing", ["https://docs.hel.io/docs/pricing-fees"], "2%", { detail: "1% with HelioX; custom at high volume" }),
+      chains: cell("USDC, SOL, ETH, BTC and more; Solana, EVM, Bitcoin", ["https://docs.hel.io/docs/faq"], "Solana, EVM, Bitcoin", { detail: "USDC, SOL, ETH, BTC, and more" }),
+      speed: cell("Vendor states merchants are paid “instantly”", ["https://docs.hel.io/docs/faq"], "“Instantly”", { detail: "As the vendor states" }),
+      refunds: cell("Merchant issues refunds via dashboard", ["https://docs.hel.io/docs/verification"], "From the dashboard", { status: "partially" }),
+      api: cell("REST API, @heliofi SDKs, signed webhooks, checkout widget", ["https://docs.hel.io/llms.txt"], "REST, signed webhooks", { detail: "SDKs and a checkout widget" }),
+      onboarding: cell("Creator and business verification via Sumsub", ["https://docs.hel.io/docs/verification"], "Identity verification", { detail: "Through Sumsub", status: "partially" }),
       payoutToOwnWallet: cell("Yes, paid directly to merchant wallets", ["https://docs.hel.io/docs/faq"]),
     },
   },
@@ -176,33 +184,45 @@ const readme = `${repo}/blob/main/README.md`;
 export const phalaPay: Vendor<SelfHostedKey | HostedKey> = {
   id: "phala-pay", name: "Phala Pay",
   cells: {
-    custody: cell("Non-custodial; contracts can only pay your treasury", [overview]),
-    keys: cell("With you; the server holds no key to your funds", [overview]),
-    selfHosted: cell("Yes, Apache-2.0, on Phala Cloud", [readme]),
-    fees: cell("No per-payment fee; you pay the gas of sweeps and refunds", [architecture]),
-    chains: cell("Live on Ethereum and Base; your instance can add OP Mainnet, Arbitrum, Polygon, BNB Chain, Avalanche, and others listed", [networks]),
-    addresses: cell("Yes, one for each customer, the same on every network where your treasury is the same", [integration]),
-    speed: cell("Wallet checkout ~7 s (Base), ~30 s (Ethereum); plain transfer ~5 min plus confirmation, up to ~70 min if the address is idle", [readme]),
-    refunds: cell("From your wallet or Safe; verified on-chain; webhook updates ledger", [integration]),
-    merchants: cell("Yes; an account for each, with its own keys, treasury, and webhooks", [selfHosting]),
-    dashboard: cell("No dashboard and no shop plugins; the API and SDKs", [readme]),
-    run: cell("A confidential VM on Phala Cloud, two RPC providers for each chain, and storage for backups", [selfHosting]),
-    api: cell("Stripe-style REST; JS (browser, React, server) and Python SDKs; webhooks signed with Ed25519", [readme]),
-    attestation: cell("Intel TDX attestation; webhook key pinned from it", [integration]),
-    onboarding: cell("You create accounts, for one merchant or many, and own compliance; payers screened against verified OFAC SDN snapshots and operator supplements", [overview]),
+    custody: cell("Non-custodial; contracts can only pay your treasury", [overview], "Non-custodial", { detail: "Contracts can only pay your treasury" }),
+    keys: cell("With you; the server holds no key to your funds", [overview], "With you"),
+    license: cell("Apache-2.0; the forwarder contracts are MIT", [readme], "Apache-2.0"),
+    selfHosted: cell("Yes, Apache-2.0, on Phala Cloud", [readme], "Yes", { detail: "Apache-2.0, on Phala Cloud" }),
+    fees: cell("No per-payment fee; you pay the gas of sweeps and refunds", [architecture], "None", { detail: "You pay gas of sweeps and refunds" }),
+    chains: cell("Live on Ethereum and Base; your instance can add OP Mainnet, Arbitrum, Polygon, BNB Chain, Avalanche, and others listed", [networks], "EVM networks", { detail: "Live on Ethereum and Base", note: true }),
+    addresses: cell("Yes, one for each customer, the same on every network where your treasury is the same", [integration], "Yes", { detail: "One for each customer", note: true }),
+    speed: cell("Wallet checkout ~7 s (Base), ~30 s (Ethereum); plain transfer ~5 min plus confirmation, up to ~70 min if the address is idle", [readme], "Seconds from a wallet", { detail: "Minutes from a plain transfer", note: true }),
+    refunds: cell("From your wallet or Safe; verified on-chain; webhook updates ledger", [integration], "From your wallet or Safe", { detail: "Verified on-chain" }),
+    merchants: cell("Yes; an account for each, with its own keys, treasury, and webhooks", [selfHosting], "Yes", { detail: "Separate keys, treasuries, and webhooks" }),
+    dashboard: cell("No dashboard and no shop plugins; the API and SDKs", [readme], "Neither", { detail: "API and SDKs only" }),
+    run: cell("A confidential VM on Phala Cloud, two RPC providers for each chain, and storage for backups", [selfHosting], "Phala Cloud VM", { detail: "Two RPC providers per chain, backup storage" }),
+    api: cell("Stripe-style REST; JS (browser, React, server) and Python SDKs; webhooks signed with Ed25519", [readme], "REST, signed webhooks", { detail: "Ed25519; JS and Python SDKs" }),
+    attestation: cell("Intel TDX attestation; webhook key pinned from it", [integration], "Intel TDX", { detail: "Webhook key pinned from it" }),
+    onboarding: cell("You create accounts, for one merchant or many, and own compliance; payers screened against verified OFAC SDN snapshots and operator supplements", [overview], "You create accounts", { detail: "You own compliance", note: true }),
     payoutToOwnWallet: cell("Yes, the only destination of a deposit address; you sweep", [integration]),
   },
 };
 
-const LABELS = { custody: "Custody", selfHosted: "Self-hosting / open source", fees: "Fees", chains: "Chains / tokens", refunds: "Refunds", api: "API and webhooks" };
-const row = (key: SharedKey): Dimension<SharedKey> => ({ key, label: LABELS[key] });
+const LABELS = { custody: "Custody", fees: "Fees", chains: "Chains and tokens", refunds: "Refunds", api: "API and webhooks" };
+const row = <K extends SharedKey>(key: K): Dimension<K> => ({ key, label: LABELS[key] });
+const SELF_HOSTING = { key: "selfHosted", label: "Self-hosting" } as const;
+
+/** A dimension stated in a sentence under a table, since its values barely differ. */
+interface Remark { text: string; sources: readonly string[] }
+/** A table: its rows on the page (`dimensions`), what is said under it, and the rows only /compare.md has. */
+export interface Comparison<K extends string> {
+  id: string; title: string; vendors: Vendor<K>[]; dimensions: Dimension<K>[];
+  remark: Remark; legend: string; more: Dimension<K>[];
+}
 
 /** The two comparisons, each beside Phala Pay: software you run yourself, as it is, then hosted services. */
-export const SELF_HOSTED: { vendors: Vendor<SelfHostedKey>[]; dimensions: Dimension<SelfHostedKey>[] } = {
+export const SELF_HOSTED: Comparison<SelfHostedKey> = {
+  id: "self-hosted", title: "Self-hosted software",
   vendors: selfHosted,
   dimensions: [
     row("custody"),
     { key: "keys", label: "Private keys" },
+    { key: "license", label: "License" },
     row("chains"),
     { key: "addresses", label: "Reusable address per customer" },
     row("refunds"),
@@ -211,24 +231,41 @@ export const SELF_HOSTED: { vendors: Vendor<SelfHostedKey>[]; dimensions: Dimens
     row("api"),
     { key: "run", label: "What you run" },
     { key: "attestation", label: "Remote attestation" },
-    row("fees"),
-    row("selfHosted"),
   ],
+  remark: {
+    text: "Fees: Phala Pay, BTCPay Server, Bitcart, and SHKeeper charge none per payment; EPUSDT’s documentation does not say. With Phala Pay you pay the gas of sweeps and refunds. Bitcart’s optional ETH payments plugin is paid.",
+    sources: [architecture, `${btcpay}/FAQ/General/`, `${epusdt}/guide/intro`, bitcart, `${bitcart}/guides/eth-payments-plugin`, `${shkeeperSource}/README.md`],
+  },
+  legend: `“Not stated” means that the project’s documentation does not say. Read at ${new Intl.ListFormat("en", { type: "conjunction" }).format(SELF_HOSTED_CHECKED)}.`,
+  more: [row("fees")],
 };
-export const HOSTED: { vendors: Vendor<HostedKey>[]; dimensions: Dimension<HostedKey>[] } = {
+export const HOSTED: Comparison<HostedKey> = {
+  id: "hosted", title: "Hosted services",
   vendors: hosted,
   dimensions: [
     row("custody"),
-    { key: "payoutToOwnWallet", label: "Payout to your own wallet" },
     row("fees"),
     row("chains"),
-    { key: "speed", label: "Credit / settlement speed" },
+    { key: "speed", label: "Credit or settlement speed" },
     row("refunds"),
     row("api"),
-    { key: "onboarding", label: "KYC / merchant onboarding" },
-    row("selfHosted"),
+    { key: "onboarding", label: "Merchant onboarding" },
   ],
+  remark: {
+    text: "Self-hosting: their vendors run these four services. You run Phala Pay yourself, on Phala Cloud.",
+    sources: [readme],
+  },
+  legend: "Values marked “(partial)” are only partly stated by the vendor; see their source.",
+  more: [{ key: "payoutToOwnWallet", label: "Payout to your own wallet" }, SELF_HOSTING],
 };
+
+/** What a table's short answers leave out: for each row that has any, the values in full, by product. */
+export function notes<K extends string>({ vendors, dimensions }: Comparison<K>, phala: Vendor<K>) {
+  return dimensions.flatMap(({ key, label }) => {
+    const items = [phala, ...vendors].filter(({ cells }) => cells[key].note).map(({ name, cells }) => ({ name, text: cells[key].text }));
+    return items.length === 0 ? [] : [{ key, label, items }];
+  });
+}
 
 export const FIT = [
   { title: "BTCPay Server", text: "For Bitcoin and Lightning. It is free on a server of your own, with a dashboard, built-in refunds, and plugins for WooCommerce, Shopify, PrestaShop, and Magento." },
@@ -266,6 +303,7 @@ const titles: Record<string, string> = {
   [`${epusdt}/guide/installation/docker`]: "EPUSDT: Docker Compose",
   [`${epusdt}/guide/integration/epay`]: "EPUSDT: EPay checkout",
   [`${epusdt}/api/payment`]: "EPUSDT: payment API",
+  [`${epusdtSource}/README.md`]: "EPUSDT: README",
   [`${epusdtSource}/LICENSE`]: "EPUSDT: license",
   [`${epusdtSource}/src/controller/admin/wallet_controller.go`]: "EPUSDT: wallet_controller.go",
   [`${epusdtSource}/src/model/service/order_service.go`]: "EPUSDT: order_service.go",
@@ -297,9 +335,10 @@ const titles: Record<string, string> = {
   [architecture]: "Architecture",
   [integration]: "Integration guide",
 };
-/** The sources in the order the page cites them: down each table's rows, across its products. */
-function cited<K extends string>({ vendors, dimensions }: { vendors: Vendor<K>[]; dimensions: Dimension<K>[] }, phala: Vendor<K>): readonly string[] {
-  return dimensions.flatMap(({ key }) => [phala, ...vendors].flatMap(({ cells }) => cells[key].sources));
+/** The sources in the order the page cites them: down each table's rows, across its products, then under it. */
+function cited<K extends string>({ vendors, dimensions, remark, more }: Comparison<K>, phala: Vendor<K>): readonly string[] {
+  const rows = (of: Dimension<K>[]) => of.flatMap(({ key }) => [phala, ...vendors].flatMap(({ cells }) => cells[key].sources));
+  return [...rows(dimensions), ...remark.sources, ...rows(more)];
 }
 export const sources = [...new Set([...cited(SELF_HOSTED, phalaPay), ...cited(HOSTED, phalaPay)])].map((url) => {
   const title = titles[url];
@@ -313,11 +352,17 @@ function named<K extends string>(vendors: Vendor<K>[], id: string): Vendor<K> {
   return found;
 }
 // The home page's summary: Phala Pay beside two self-hosted projects and a hosted service, on four
-// of the dimensions both tables have, with their values exactly as stated there.
-const teaser: Vendor<SharedKey>[] = [named(selfHosted, "btcpay"), named(selfHosted, "epusdt"), named(hosted, "stripe")];
-export const TEASER = {
+// dimensions, with their values as the tables state them (a license says that a project is self-hosted).
+type TeaserKey = "custody" | "fees" | "chains" | "selfHosted";
+const project = (id: string): Vendor<TeaserKey> => {
+  const { cells, ...vendor } = named(selfHosted, id);
+  const { answer, sources: from } = cells.license;
+  return { ...vendor, cells: { ...cells, selfHosted: cell(`Yes; ${answer}`, from, "Yes", { detail: answer }) } };
+};
+const teaser: Vendor<TeaserKey>[] = [project("btcpay"), project("epusdt"), named(hosted, "stripe")];
+export const TEASER: { vendors: Vendor<TeaserKey>[]; dimensions: Dimension<TeaserKey>[] } = {
   vendors: teaser,
-  dimensions: [row("custody"), row("fees"), row("selfHosted"), row("chains")],
+  dimensions: [row("custody"), row("fees"), row("chains"), SELF_HOSTING],
 };
 export const TEASER_OTHERS = [...selfHosted, ...hosted].filter(({ id }) => !teaser.some((shown) => shown.id === id)).map(({ name }) => name);
 
@@ -325,36 +370,27 @@ export const COMPARE_TITLE = "Crypto payment gateways compared | Phala Pay";
 export const COMPARE_LEAD = "Phala Pay beside four projects you host yourself and four hosted services, each as its own documentation or code states it, with a source for every value.";
 export const COMPARE_DESCRIPTION = "How Phala Pay compares with BTCPay Server, EPUSDT, Bitcart, and SHKeeper, and with Stripe, Coinbase Business, NOWPayments, and MoonPay Commerce.";
 export const COMPARE_KEYWORDS = "crypto payment gateway comparison, self-hosted crypto payments, BTCPay Server, EPUSDT, GM Pay, Bitcart, SHKeeper, Stripe stablecoin payments, Coinbase Business, NOWPayments, MoonPay Commerce";
-export const NOT_STATED_NOTE = `“Not stated” means that the project’s documentation does not say. Read at ${new Intl.ListFormat("en", { type: "conjunction" }).format(SELF_HOSTED_CHECKED)}.`;
-export const PARTIAL_NOTE = "Values marked “(partial)” are only partly stated by the vendor; see their source.";
 
 /** The comparison as markdown (`/compare.md`), for coding agents: the page's tables, notes, and sources. */
 export function compareMarkdown(): string {
-  const table = <K extends string>({ vendors, dimensions }: { vendors: Vendor<K>[]; dimensions: Dimension<K>[] }, phala: Vendor<K>) => {
+  const table = <K extends string>({ title, vendors, dimensions, more, legend }: Comparison<K>, phala: Vendor<K>) => {
     const all = [phala, ...vendors];
     const value = ({ text, sources: urls, status }: Cell) =>
       `${text}${status === "partially" ? " (partial)" : ""} ${urls.map((url) => `[${sources.findIndex((source) => source.url === url) + 1}]`).join("")}`;
-    return [
+    const rows = [
       ["", ...all.map(({ name, detail }) => detail === undefined ? name : `${name} (${detail})`)],
       ["---", ...all.map(() => "---")],
-      ...dimensions.map(({ key, label }) => [label, ...all.map(({ cells }) => value(cells[key]))]),
+      ...[...dimensions, ...more].map(({ key, label }) => [label, ...all.map(({ cells }) => value(cells[key]))]),
     ].map((cells) => `| ${cells.join(" | ")} |`).join("\n");
+    return `## ${title}\n\n${rows}\n\n${legend}`;
   };
   return `# How Phala Pay compares
 
 ${COMPARE_LEAD} Last checked ${COMPARE_ACCESSED}.
 
-## Self-hosted software
-
 ${table(SELF_HOSTED, phalaPay)}
 
-${NOT_STATED_NOTE}
-
-## Hosted services
-
 ${table(HOSTED, phalaPay)}
-
-${PARTIAL_NOTE}
 
 ## Where each fits
 

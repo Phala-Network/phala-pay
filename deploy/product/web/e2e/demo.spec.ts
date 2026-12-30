@@ -1,5 +1,5 @@
 import AxeBuilder from "@axe-core/playwright";
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import {
@@ -1972,8 +1972,8 @@ test("prerendered marketing works without JavaScript; comparison chrome stays in
     // five products in the page's width: nothing scrolls inside it, and no cell overflows. So for
     // each of the two kinds, the self-hosted first.
     const kinds = [
-      { name: "Self-hosted software", first: "BTCPay Server", other: "EPUSDT", rows: 12 },
-      { name: "Hosted services", first: "Stripe stablecoin payments", other: "NOWPayments", rows: 9 },
+      { name: "Self-hosted software", first: "BTCPay Server", other: "EPUSDT", rows: 11 },
+      { name: "Hosted services", first: "Stripe stablecoin payments", other: "NOWPayments", rows: 7 },
     ];
     expect(await staticPage.getByRole("heading", { level: 2 }).allTextContents()).toEqual([...kinds.map(({ name }) => name), "Where each fits", "Sources"]);
     for (const { name, first, other, rows } of kinds) {
@@ -3667,18 +3667,36 @@ test("every link in the site resolves: its pages, their anchors, and the reposit
   const pages = ["/", "/security", "/compare", "/reference", ...DOCS.map(({ slug }) => docPath(slug))];
   // Every page's links, as written (the prerendered page: the docs and the reference need no script).
   const links = new Map<string, string>();
+  // And those of each page's markdown, which the page names, of the agent guide, and of llms.txt.
+  const texts = ["/llms.txt", "/get-started.md"];
   for (const path of pages) {
     await page.goto(new URL(path, origin).href);
+    const markdown = path === "/" ? "/index.md" : `${path}.md`;
+    await expect(page.locator('link[rel="alternate"][type="text/markdown"]')).toHaveAttribute("href", `https://pay.phala.com${markdown}`);
+    texts.push(markdown);
     for (const href of await page.locator("a[href]").evaluateAll((anchors) => anchors.map((anchor) => anchor.getAttribute("href") ?? ""))) {
       links.set(new URL(href, new URL(path, origin)).href, path);
     }
   }
+  for (const path of texts) {
+    const response = await page.request.get(new URL(path, origin).href);
+    expect(response.status(), path).toBe(200);
+    expect(response.headers()["content-type"], path).toContain(path.endsWith(".md") ? "text/markdown" : "text/plain");
+    for (const [url] of (await response.text()).matchAll(/https:\/\/(?:pay\.phala\.com|github\.com\/Phala-Network\/phala-pay)(?:\/[^\s)`"'<>\]]*)?/g)) {
+      links.set(url.replace(/[.,;:]+$/, "").replace("https://pay.phala.com", origin), path);
+    }
+  }
+  const spec = await page.request.get(new URL("openapi.json", origin).href);
+  expect(await spec.json()).toEqual(JSON.parse(readFileSync(new URL("crates/topup/openapi.json", root), "utf8")));
   const ids = new Map<string, Set<string>>();
   const idsOf = async (path: string) => {
     const known = ids.get(path);
     if (known !== undefined) return known;
-    const response = await page.request.get(new URL(path, origin).href);
-    expect(response.status(), path).toBe(200);
+    // The deploy command's address redirects to the release's script on GitHub.
+    const response = await page.request.get(new URL(path, origin).href, { maxRedirects: 0 });
+    expect(response.status(), path).toBe(path.startsWith("/deploy") ? 302 : 200);
+    // A doc's markdown has the anchors of its page.
+    if (path.startsWith("/docs") && path.endsWith(".md")) return idsOf(path.replace(/\.md$/, ""));
     const found = new Set([...(await response.text()).matchAll(/\sid="([^"]+)"/g)].map(([, id = ""]) => id.replaceAll("&amp;", "&")));
     ids.set(path, found);
     return found;
