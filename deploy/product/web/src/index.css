@@ -19,8 +19,11 @@
  *   a lead                  lead (18/29px)                                    400
  *   body                    base (16/26px)                                    400, 500 for a label
  *   small                   sm (14/20px)                                      400, 500 for a label
- *   code                    mono (13/22px); in a line of body text, 14px      Geist Mono 400
- *   a mark                  xs (12px): a method's badge, a source's number
+ *   code                    mono (13/22px); in the home page's window on a phone, xs (12px), so
+ *                           that no line is cut                               Geist Mono 400, 500 for a name
+ *   code in a line of text  14px in body, 13px in small, as the title in a title, on the text's lines
+ *   a mark                  xs (12/16px): a method's badge, a source's number
+ * The name beside the logo (wordmark, 600) is part of the logo.
  */
 @theme {
     /* The home page's H1 from lg: one line across the page's content. */
@@ -349,7 +352,7 @@ html.dark {
   .docs-prose :where(ol) { @apply list-decimal pl-6 marker:text-muted-foreground; }
   .docs-prose :where(li) { @apply my-1.5; }
   .docs-prose :where(li > ul, li > ol) { @apply my-2; }
-  .docs-prose :where(strong) { @apply font-semibold text-foreground; }
+  .docs-prose :where(strong) { @apply font-medium text-foreground; }
   .docs-prose :where(a:not(.heading-anchor)) { @apply font-medium text-foreground underline decoration-foreground/30 underline-offset-4 transition-colors hover:decoration-foreground; }
   .docs-prose :where(hr) { @apply my-10; }
   /* A note set apart: a callout with the brand's rule at its edge. */

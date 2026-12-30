@@ -134,8 +134,8 @@ function OperationSection({ operation, examples }: { operation: OperationModel; 
             <h4 className="mb-2 text-sm font-medium">Responses</h4>
             <dl className="divide-y border-y">
               {operation.responses.map(({ status, html, type }) => (
-                <div key={status} className="grid grid-cols-[3.5rem_minmax(0,1fr)] gap-3 py-3.5 text-sm">
-                  <dt className={cn("font-mono text-mono leading-5 font-medium", status.startsWith("2") ? "text-success" : "text-foreground")}>{status}</dt>
+                <div key={status} className="grid grid-cols-[3.5rem_minmax(0,1fr)] items-baseline gap-3 py-3.5 text-sm">
+                  <dt className={cn("font-mono text-mono font-medium", status.startsWith("2") ? "text-success" : "text-foreground")}>{status}</dt>
                   <dd className="min-w-0">
                     <div className={cn(PROSE, "text-sm [&_p]:m-0")} dangerouslySetInnerHTML={{ __html: html }} />
                     {type !== undefined && status.startsWith("2") && (

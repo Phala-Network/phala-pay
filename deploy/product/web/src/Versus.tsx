@@ -54,7 +54,7 @@ export function Versus({ phala, others, dimensions, linkSource, name, className 
           <tr>
             <th scope="col" className="w-1/2 border-b-2 border-foreground pr-3 pb-2 align-top font-medium">{phala.name}</th>
             {others.map((vendor) => (
-              <th key={vendor.id} scope="col" className={cn(shown(vendor.id), "border-b-2 pb-2 pl-3 align-top font-medium text-body-foreground")}><VendorName {...vendor} /></th>
+              <th key={vendor.id} scope="col" className={cn(shown(vendor.id), "border-b-2 pb-2 pl-3 align-top lg:pl-4 font-medium text-body-foreground")}><VendorName {...vendor} /></th>
             ))}
           </tr>
         </thead>
@@ -66,7 +66,7 @@ export function Versus({ phala, others, dimensions, linkSource, name, className 
             <tr className="border-b">
               <td className="pr-3 pb-3 align-top text-foreground"><ComparisonCell cell={phala[key]} linkSource={linkSource} /></td>
               {others.map((vendor) => (
-                <td key={vendor.id} className={cn(shown(vendor.id), "pb-3 pl-3 align-top text-body-foreground")}>
+                <td key={vendor.id} className={cn(shown(vendor.id), "pb-3 pl-3 align-top text-body-foreground lg:pl-4")}>
                   <ComparisonCell cell={vendor[key]} linkSource={linkSource} />
                 </td>
               ))}
