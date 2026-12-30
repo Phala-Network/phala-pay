@@ -52,9 +52,11 @@ function breadcrumb(id: string, trail: { name: string; path: string }[]) {
   };
 }
 
-export function structuredData(page: Page, doc?: DocSummary): Record<string, unknown> {
+/** What a page is, for search engines. `modified` is the date its content last changed. */
+export function structuredData(page: Page, modified: string | null, doc?: DocSummary): Record<string, unknown> {
   const metadata = pageMetadata(page, doc);
   const home = page === "home";
+  const dateModified = modified === null ? {} : { dateModified: modified };
   const organization = {
     "@type": "Organization", "@id": `${origin}/#organization`, name: "Phala Network", url: "https://phala.com",
     logo: "https://phala.com/home/logo.svg", sameAs: ["https://github.com/Phala-Network"],
@@ -72,7 +74,7 @@ export function structuredData(page: Page, doc?: DocSummary): Record<string, unk
       organization, website,
       {
         "@type": page === "reference" ? "WebPage" : "TechArticle", "@id": `${origin}${path}#webpage`, url: metadata.url,
-        ...(page === "reference" ? { name: metadata.title } : { headline: doc?.title }), description: metadata.description,
+        ...(page === "reference" ? { name: metadata.title } : { headline: doc?.title }), description: metadata.description, ...dateModified,
         isPartOf: { "@id": `${origin}/#website` }, publisher: { "@id": `${origin}/#organization` }, breadcrumb: { "@id": `${origin}${path}#breadcrumb` },
       },
       breadcrumb(`${origin}${path}#breadcrumb`, trail),
@@ -89,7 +91,7 @@ export function structuredData(page: Page, doc?: DocSummary): Record<string, unk
       { "@type": "FAQPage", mainEntity: FAQ.map(({ question, answer }) => ({ "@type": "Question", name: question, acceptedAnswer: { "@type": "Answer", text: answer } })) },
     ] : [
       organization, website,
-      { "@type": "WebPage", "@id": `${metadata.url}#webpage`, url: metadata.url, name: metadata.title, description: metadata.description, dateModified: route(page).lastmod, isPartOf: { "@id": `${origin}/#website` }, breadcrumb: { "@id": `${metadata.url}#breadcrumb` } },
+      { "@type": "WebPage", "@id": `${metadata.url}#webpage`, url: metadata.url, name: metadata.title, description: metadata.description, ...dateModified, isPartOf: { "@id": `${origin}/#website` }, breadcrumb: { "@id": `${metadata.url}#breadcrumb` } },
       breadcrumb(`${metadata.url}#breadcrumb`, [{ name: "Phala Pay", path: "/" }, { name: page === "security" ? "Security" : "Compare", path: route(page).path ?? "" }]),
     ] };
 }

@@ -79,7 +79,7 @@ await test("theme bootstrap is synchronous and authorized by the exact CSP hash"
 await test("home, security, and comparison head tags use their own content metadata", () => {
   for (const page of ["home", "security", "compare"] as const) {
     const metadata = pageMetadata(page);
-    const document = parse(`<head>${renderHead(metadata, structuredData(page), markdownUrl(page))}</head>`);
+    const document = parse(`<head>${renderHead(metadata, structuredData(page, null), markdownUrl(page))}</head>`);
     assert.equal(text(element(document, "title")), metadata.title);
     assert.equal(attribute(element(document, "meta", { name: "twitter:image" }), "content"),
       attribute(element(document, "meta", { property: "og:image" }), "content"));

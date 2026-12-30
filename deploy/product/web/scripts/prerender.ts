@@ -79,7 +79,7 @@ async function prerender() {
   if (!directives.get("script-src")?.includes(`'sha256-${themeHash}'`)) throw new Error("Theme bootstrap CSP hash is stale");
   // The directive that governs style attributes: style-src-attr, falling back to style-src.
   const stylePolicy = directives.get("style-src-attr") ?? directives.get("style-src") ?? [];
-  const { render } = await import(pathToFileURL(resolve(web, ".prerender/entry-server.js")).href) as typeof import("../src/entry-server.js");
+  const { modified, render } = await import(pathToFileURL(resolve(web, ".prerender/entry-server.js")).href) as typeof import("../src/entry-server.js");
   // Every template is read before any page is written: a template's own file is also a page (the
   // docs' index is docs.html).
   const templates = new Map(await Promise.all(Object.values(ENTRIES).map(async (template) =>
@@ -106,8 +106,11 @@ async function prerender() {
   for (const { slug, file } of DOCS) {
     await writeFile(resolve(assets, `.${docPath(slug)}.md`), docMarkdown(await docSource(file), file));
   }
-  const urls = ALL_PAGES.map(route).flatMap(({ path, lastmod }) => path === null ? [] :
-    [`  <url><loc>${origin}${path}</loc>${lastmod === null ? "" : `<lastmod>${lastmod}</lastmod>`}</url>`]);
+  const urls = ALL_PAGES.flatMap((page) => {
+    const { path } = route(page);
+    const date = modified(page);
+    return path === null ? [] : [`  <url><loc>${origin}${path}</loc>${date === null ? "" : `<lastmod>${date}</lastmod>`}</url>`];
+  });
   const sitemap = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.join("\n")}\n</urlset>\n`;
   await writeFile(resolve(assets, "sitemap.xml"), sitemap);
   await cacheAssets(headers);

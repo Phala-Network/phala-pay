@@ -4,13 +4,14 @@ import { Header } from "./Header.js";
 import { ISLAND_PREFIXES } from "./islands.js";
 import { renderHead } from "./Head.js";
 import { markdownUrl, pageMetadata, structuredData, type Page } from "./content/head.js";
+import { route } from "./content/template.js";
 import { ComparePage } from "./ComparePage.js";
 import { OnboardAgent } from "./OnboardAgent.js";
 import { NotFoundPage } from "./NotFoundPage.js";
 import { DocsPage } from "./DocsPage.js";
 import { ReferencePage } from "./ReferencePage.js";
 import docs from "virtual:docs";
-import reference from "virtual:reference";
+import reference, { modified as referenceModified } from "virtual:reference";
 import Demo from "./Demo.js";
 import { DemoIsland } from "./DemoIsland.js";
 import { SecurityPage } from "./SecurityPage.js";
@@ -85,6 +86,12 @@ function docOf(page: Page) {
   return doc;
 }
 
+/** The date a page's content last changed, for the sitemap and the page's structured data. */
+export function modified(page: Page): string | null {
+  if (page === "reference") return referenceModified;
+  return docOf(page)?.modified ?? route(page).lastmod;
+}
+
 /** Render only static content: App, browser theme state and demo queries stay client-side. */
 export function render(page: Page): { head: string; html: string } {
   const html = renderToString(
@@ -98,5 +105,5 @@ export function render(page: Page): { head: string; html: string } {
     </div>,
   );
   const doc = docOf(page);
-  return { head: renderHead(pageMetadata(page, doc), structuredData(page, doc), markdownUrl(page)), html };
+  return { head: renderHead(pageMetadata(page, doc), structuredData(page, modified(page), doc), markdownUrl(page)), html };
 }
