@@ -40,8 +40,6 @@ await test("rendered markdown keeps units and short identifiers whole, and break
 await test("quotes and apostrophes are typographic in text, and as written in code", async () => {
   assert.equal(smartQuotes(`"It's a merchant's" ('so')`), "“It’s a merchant’s” (‘so’)");
   const { renderFragment } = await import("./markdown.ts");
-  assert.equal(
-    (await renderFragment("Set `mode`'s value, \"`it's`\", or *\"none\"*.", "docs/integration.md")).replace(/<[^>]+>/g, "").trim(),
-    "Set mode’s value, “it's”, or\u00a0“none”.",
-  );
+  const html = await renderFragment("Set `mode`'s value, \"`it's`\", or *\"none\"*.", "docs/integration.md");
+  for (const text of ["’s value, “", ">it's<", "”, or\u00a0<em>“none”</em>."]) assert.ok(html.includes(text), `${text} in ${html}`);
 });
