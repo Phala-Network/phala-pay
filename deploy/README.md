@@ -1196,7 +1196,7 @@ its payment settings are held until it sends its complete configuration again wi
   after TWAP seeding, while the Base price Anvil mines every second. Docker assigns loopback host
   ports to the registry and all four Anvils; the script reads them after startup.
 - `make restore-drill`: [RESTORE.md](RESTORE.md#local-and-ci-drills).
-- `make sandbox-local`: the integrator sandbox ([sandbox/README.md](sandbox/README.md)).
+- `make sandbox-local`: the local sandbox ([sandbox/README.md](sandbox/README.md)).
 - `deploy/validate-compose.sh`: every committed environment rendered and checked against
   [compose-policy.jq](compose-policy.jq), as CI enforces.
 
