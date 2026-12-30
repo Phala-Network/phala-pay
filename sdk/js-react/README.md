@@ -1,6 +1,6 @@
 # @phala/pay-react
 
-React components for Phala Pay. The framework-free checkout core is [`@phala/pay`](../js); the merchant backend is [`@phala/pay-server`](../js-server).
+`@phala/pay-react` is the React checkout for Phala Pay, self-hosted crypto payments software: components and hooks to take ERC-20 payments and show deposit addresses. The framework-free checkout core is [`@phala/pay`](../js); the merchant backend is [`@phala/pay-server`](../js-server).
 
 ```sh
 npm install @phala/pay-react @phala/pay react react-dom viem

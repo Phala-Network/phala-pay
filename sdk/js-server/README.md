@@ -1,6 +1,6 @@
 # @phala/pay-server
 
-Merchant server SDK for Node.js >=20.3, Bun, and Deno. It contains the keyed `PhalaPay` client, transport, generated server types, bound and standalone webhook verification, pins, address helpers, ledger helpers, and sweep/Safe builders. It has no React dependency.
+`@phala/pay-server` is the merchant server SDK for Phala Pay, self-hosted crypto payments software, for Node.js >=20.3, Bun, and Deno. It contains the keyed `PhalaPay` client, transport, generated server types, bound and standalone webhook verification, pins, address helpers, ledger helpers, and sweep/Safe builders. It has no React dependency.
 
 `viem` is the only runtime dependency because the offline EVM address derivation and Safe/sweep
 builders use its ABI, hashing, and checksum primitives.

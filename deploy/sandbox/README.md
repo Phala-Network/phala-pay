@@ -1,6 +1,6 @@
 # Local sandbox
 
-The sandbox lets a merchant integrate before live mode
+The Phala Pay sandbox lets a merchant integrate crypto payments before live mode
 ([architecture §12](../../docs/architecture.md#12-api-and-events)): Sepolia, a test token, a
 test-mode account, and scripted late, under, over, rejected, and refused payment scenarios driven
 through the reference product (`deploy/product`). The same scenarios run against a disposable

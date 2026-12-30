@@ -43,14 +43,25 @@ function checkStyleAttributes(file: string, html: string, stylePolicy: string[])
 }
 
 /**
- * A year's immutable caching for each built asset, by its exact path: a `/assets/*` rule would apply
+ * Each page's markdown names the page as its canonical URL, so search engines take the two for one
+ * (developers.google.com/search/docs/crawling-indexing/consolidate-duplicate-urls).
+ */
+const canonicalLinks = () => ALL_PAGES.flatMap((page) => {
+  const { path } = route(page);
+  const markdown = markdownPath(page);
+  return path === null || markdown === null ? [] : [`${markdown}\n  Link: <${origin}${path}>; rel="canonical"\n`];
+});
+
+/**
+ * Appends the rules that depend on the build to public/_headers: the markdown's canonical links, and
+ * a year's immutable caching for each built asset, by its exact path: a `/assets/*` rule would apply
  * to a missing file's 404 as well, which a browser would keep after the file arrives (a deployment
  * takes a while to reach every Cloudflare location).
  */
-async function cacheAssets(headers: string) {
+async function writeHeaders(headers: string) {
   const rules = (await readdir(resolve(assets, "assets"))).sort()
     .map((name) => `/assets/${name}\n  Cache-Control: public, max-age=31536000, immutable\n`);
-  const all = `${headers.trimEnd()}\n\n${rules.join("")}`;
+  const all = `${headers.trimEnd()}\n\n${[...canonicalLinks(), ...rules].join("")}`;
   // Cloudflare's limit (developers.cloudflare.com/workers/static-assets/headers/).
   const count = all.split("\n").filter((line) => /^[^\s#]/.test(line)).length;
   if (count > 100) throw new Error(`_headers has ${count} rules; Cloudflare allows 100`);
@@ -79,7 +90,7 @@ async function prerender() {
   if (!directives.get("script-src")?.includes(`'sha256-${themeHash}'`)) throw new Error("Theme bootstrap CSP hash is stale");
   // The directive that governs style attributes: style-src-attr, falling back to style-src.
   const stylePolicy = directives.get("style-src-attr") ?? directives.get("style-src") ?? [];
-  const { render } = await import(pathToFileURL(resolve(web, ".prerender/entry-server.js")).href) as typeof import("../src/entry-server.js");
+  const { modified, render } = await import(pathToFileURL(resolve(web, ".prerender/entry-server.js")).href) as typeof import("../src/entry-server.js");
   // Every template is read before any page is written: a template's own file is also a page (the
   // docs' index is docs.html).
   const templates = new Map(await Promise.all(Object.values(ENTRIES).map(async (template) =>
@@ -106,11 +117,14 @@ async function prerender() {
   for (const { slug, file } of DOCS) {
     await writeFile(resolve(assets, `.${docPath(slug)}.md`), docMarkdown(await docSource(file), file));
   }
-  const urls = ALL_PAGES.map(route).flatMap(({ path, lastmod }) => path === null ? [] :
-    [`  <url><loc>${origin}${path}</loc>${lastmod === null ? "" : `<lastmod>${lastmod}</lastmod>`}</url>`]);
+  const urls = ALL_PAGES.flatMap((page) => {
+    const { path } = route(page);
+    const date = modified(page);
+    return path === null ? [] : [`  <url><loc>${origin}${path}</loc>${date === null ? "" : `<lastmod>${date}</lastmod>`}</url>`];
+  });
   const sitemap = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.join("\n")}\n</urlset>\n`;
   await writeFile(resolve(assets, "sitemap.xml"), sitemap);
-  await cacheAssets(headers);
+  await writeHeaders(headers);
 }
 
 try {

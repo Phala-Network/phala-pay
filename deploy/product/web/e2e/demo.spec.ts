@@ -2029,6 +2029,30 @@ test("prerendered marketing works without JavaScript; comparison chrome stays in
 });
 
 
+test("the comparison's product names stay under the site's header while its tables scroll", async ({ page }) => {
+  await page.goto(new URL("compare", env("SITE_URL")).href);
+  for (const [width, table] of [[1440, /compared across/], [390, /provider chosen above/]] as const) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const name of ["Self-hosted software", "Hosted services"]) {
+      const kind = page.getByRole("region", { name, exact: true }).getByRole("table", { name: table });
+      const place = await kind.evaluate((element) => {
+        const names = element.querySelector("thead");
+        const header = document.querySelector("header");
+        if (names === null || header === null) throw new Error("no names or no header");
+        const { top, height } = element.getBoundingClientRect();
+        window.scrollTo({ top: scrollY + top + height / 2, behavior: "instant" });
+        const { top: namesTop, left, bottom } = names.getBoundingClientRect();
+        // What a visitor sees there: a name's cell, not a row passing over it.
+        const seen = document.elementFromPoint(left + 8, bottom - 8);
+        return { gap: Math.round(namesTop - header.getBoundingClientRect().bottom), inFront: names.contains(seen) };
+      });
+      // The header's hairline covers the names' first pixel.
+      expect(place, `${name} at ${width}px`).toEqual({ gap: -1, inFront: true });
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth), `${width}px`).toBe(width);
+  }
+});
+
 test("loading home islands preserves the original prerendered hero and demo", async ({ page }) => {
   let releaseEntry: (() => void) | undefined;
   const entryReady = new Promise<void>((resolve) => { releaseEntry = resolve; });
@@ -3601,16 +3625,19 @@ test("the docs and the API reference are rendered from the repository, linked wi
     ["docs/self-hosting", "Self-hosting Phala Pay"],
     ["docs/sdk/react", "@phala/pay-react"],
   ] as const;
-  // A doc title that already names the product is the page title as is; others get the suffix.
-  const titles = { "docs": "Phala Pay documentation", "docs/integration": "Integration guide | Phala Pay docs" } as const;
+  // Its title in search results says what the page is for, not just the heading.
+  const titles = new Map(DOCS.map(({ slug, title }) => [docPath(slug), title]));
   for (const [path, title] of docs) {
     const response = await page.goto(new URL(path, env("SITE_URL")).href);
     expect(response?.status(), path).toBe(200);
     expect(await response?.text(), path).not.toContain('style="');
     await expect(page.getByRole("heading", { level: 1 })).toHaveText(title);
-    if (path in titles) await expect(page).toHaveTitle(titles[path as keyof typeof titles]);
+    await expect(page).toHaveTitle(titles.get(`/${path}`) ?? "");
     await expect(page.locator('link[rel="canonical"]')).toHaveAttribute("href", `https://pay.phala.com/${path}`);
-    expect(sitemap).toContain(`<loc>https://pay.phala.com/${path}</loc>`);
+    // Dated by its source's last change, in the sitemap and in the page's structured data alike.
+    const date = new RegExp(`<loc>https://pay\\.phala\\.com/${path}</loc><lastmod>(\\d{4}-\\d{2}-\\d{2})</lastmod>`).exec(sitemap)?.[1];
+    expect(date, `${path} in the sitemap`).toBeDefined();
+    expect(await page.locator('script[type="application/ld+json"]').textContent()).toContain(`"dateModified":"${date ?? ""}"`);
   }
   // Only the left navigation scrolls on its own, on every doc and the reference, wide and narrow.
   for (const path of [...DOCS.map(({ slug }) => docPath(slug)), "/reference"]) {
@@ -3706,6 +3733,10 @@ test("every link in the site resolves: its pages, their anchors, and the reposit
     const response = await page.request.get(new URL(path, origin).href);
     expect(response.status(), path).toBe(200);
     expect(response.headers()["content-type"], path).toContain(path.endsWith(".md") ? "text/markdown" : "text/plain");
+    // A page's markdown is a copy of the page, which search engines are told; it is not kept out of them.
+    const original = pages.find((candidate) => path === (candidate === "/" ? "/index.md" : `${candidate}.md`));
+    expect(response.headers()["link"], path).toBe(original === undefined ? undefined : `<https://pay.phala.com${original}>; rel="canonical"`);
+    expect(response.headers()["x-robots-tag"], path).toBeUndefined();
     for (const [url] of (await response.text()).matchAll(/https:\/\/(?:pay\.phala\.com|github\.com\/Phala-Network\/phala-pay)(?:\/[^\s)`"'<>\]]*)?/g)) {
       links.set(url.replace(/[.,;:]+$/, "").replace("https://pay.phala.com", origin), path);
     }

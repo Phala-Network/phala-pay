@@ -1,8 +1,8 @@
 # phala-pay
 
-Phala Pay for Python (3.12+), in the shape of Stripe's SDK: create a
-quote, hand its `client_secret` to the browser checkout (`@phala/pay`), and fulfil from
-the signed `deposit.credited` webhook.
+`phala-pay` is the Python (3.12+) SDK for Phala Pay, self-hosted crypto payments software, in the
+shape of Stripe's SDK: create a quote, hand its `client_secret` to the browser checkout (`@phala/pay`),
+and fulfil from the signed `deposit.credited` webhook.
 
 ## Networks
 

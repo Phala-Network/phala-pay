@@ -1,7 +1,8 @@
 # Quickstart
 
-Phala Pay is self-hosted: you run your own instance, and your app takes payments through it. Five steps
-lead from nothing to live payments, on Node or Python:
+Phala Pay is self-hosted crypto payments software: you run your own instance, and your app takes USDC,
+USDT and other ERC-20 tokens through it. Five steps lead from nothing to live payments, on Node or
+Python:
 
 1. [Deploy your instance](#1-deploy-your-instance) on your own Phala Cloud workspace.
 2. [Set up your account and treasury](#2-set-up-your-account-and-treasury).

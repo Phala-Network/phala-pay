@@ -6,11 +6,15 @@ import { DOCS, docPath } from "./docs.ts";
 export const ROOT_MARKER = '<div id="root"></div>';
 export const HEAD_MARKER = "<!--app-head-->";
 
-/** A page's route: where the site serves it, the HTML template it is rendered into, and its file. */
+/**
+ * A page's route: where the site serves it, the HTML template it is rendered into, and its file.
+ * `lastmod` dates the content of the pages written here; the docs' and the reference's date is their
+ * source file's last change (scripts/last-change.ts).
+ */
 export interface PageRoute { path: string | null; template: string; file: string; lastmod: string | null }
 
 /**
- * The fixed pages, with their sitemap content dates. The 404 page is what Cloudflare serves, with a
+ * The fixed pages. The 404 page is what Cloudflare serves, with a
  * 404 status, for any path without an asset (cloudflare.config.ts); it has no route of its own and
  * stays out of the sitemap.
  */

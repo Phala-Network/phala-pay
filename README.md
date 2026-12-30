@@ -7,9 +7,13 @@
 
 # Phala Pay
 
-Self-hosted, non-custodial crypto payments API for merchants: quotes, deposit addresses, signed
-webhooks, and refunds, running in an attested confidential VM. Ethereum and Base are live. The design
-extends to [other EVM networks](docs/self-hosting.md#adding-another-evm-network).
+Phala Pay is open-source, self-hosted, non-custodial crypto payments software: an API for merchants to
+take USDC, USDT, and other ERC-20 tokens with quotes, deposit addresses, signed webhooks, and refunds,
+running in an attested confidential VM. Ethereum and Base are live. The design extends to
+[other EVM networks](docs/self-hosting.md#adding-another-evm-network).
+
+[Website](https://pay.phala.com) · [Quickstart](https://pay.phala.com/docs/quickstart) ·
+[Compare](https://pay.phala.com/compare)
 
 [![CI](https://github.com/Phala-Network/phala-pay/actions/workflows/ci.yml/badge.svg?event=merge_group)](https://github.com/Phala-Network/phala-pay/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/Phala-Network/phala-pay?filter=v*)](https://github.com/Phala-Network/phala-pay/releases)

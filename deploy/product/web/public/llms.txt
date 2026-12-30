@@ -45,6 +45,10 @@ For a coding agent that sets this up in a user's project: [get-started.md](https
 
 ## SDKs and source
 
+- [@phala/pay, the browser client](https://pay.phala.com/docs/sdk/js.md)
+- [@phala/pay-react, the React components](https://pay.phala.com/docs/sdk/react.md)
+- [@phala/pay-server, the Node.js server client](https://pay.phala.com/docs/sdk/server.md)
+- [phala-pay, the Python client](https://pay.phala.com/docs/sdk/python.md)
 - [@phala/pay on npm](https://www.npmjs.com/package/@phala/pay)
 - [@phala/pay-react on npm](https://www.npmjs.com/package/@phala/pay-react)
 - [@phala/pay-server on npm](https://www.npmjs.com/package/@phala/pay-server)

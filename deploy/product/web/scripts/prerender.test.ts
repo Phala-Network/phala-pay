@@ -6,6 +6,7 @@ import test, { after } from "node:test";
 import { parse, type DefaultTreeAdapterMap } from "parse5";
 import { createServer } from "vite";
 import { markdownUrl, pageMetadata, structuredData } from "../src/content/head.ts";
+import { DOCS } from "../src/content/docs.ts";
 import { renderPage } from "./prerender-page.ts";
 import { HEAD_MARKER, ROOT_MARKER } from "../src/content/template.ts";
 
@@ -79,12 +80,21 @@ await test("theme bootstrap is synchronous and authorized by the exact CSP hash"
 await test("home, security, and comparison head tags use their own content metadata", () => {
   for (const page of ["home", "security", "compare"] as const) {
     const metadata = pageMetadata(page);
-    const document = parse(`<head>${renderHead(metadata, structuredData(page), markdownUrl(page))}</head>`);
+    const document = parse(`<head>${renderHead(metadata, structuredData(page, null), markdownUrl(page))}</head>`);
     assert.equal(text(element(document, "title")), metadata.title);
     assert.equal(attribute(element(document, "meta", { name: "twitter:image" }), "content"),
       attribute(element(document, "meta", { property: "og:image" }), "content"));
     assert.equal(attribute(element(document, "link", { rel: "canonical" }), "href"), metadata.url);
     assert.equal(attribute(element(document, "link", { rel: "alternate", type: "text/markdown" }), "href"), markdownUrl(page));
     if (metadata.keywords !== null) assert.equal(attribute(element(document, "meta", { name: "keywords" }), "content"), metadata.keywords);
+  }
+});
+
+await test("every page's title in search results is its own and short enough to be shown whole", () => {
+  const titles = [...(["home", "security", "compare", "reference"] as const).map((page) => pageMetadata(page).title), ...DOCS.map(({ title }) => title)];
+  assert.equal(new Set(titles).size, titles.length);
+  for (const title of titles) {
+    assert.ok(title.length <= 60, `${title} (${String(title.length)})`);
+    assert.ok(title.includes("Phala Pay"), title);
   }
 });

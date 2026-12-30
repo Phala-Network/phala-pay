@@ -32,7 +32,8 @@ export const NAV_LINK = "-ml-px flex min-h-11 items-center border-l border-trans
 export const PROSE = "docs-prose";
 
 /** A doc as the build renders it (scripts/content-plugin.ts): its slug, its file, and its content. */
-export interface DocContent extends RenderedDoc { slug: string; file: string }
+/** `modified`: the date of its markdown's last change, or null where the build cannot tell. */
+export interface DocContent extends RenderedDoc { slug: string; file: string; searchTitle: string; modified: string | null }
 
 /**
  * The docs' navigation: each section's pages, the current one marked, with its sections under it

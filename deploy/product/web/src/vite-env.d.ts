@@ -25,4 +25,6 @@ declare module "virtual:docs" {
 declare module "virtual:reference" {
   const reference: import("../scripts/reference.ts").ReferenceModel;
   export default reference;
+  /** The date of the document's last change. */
+  export const modified: string | null;
 }

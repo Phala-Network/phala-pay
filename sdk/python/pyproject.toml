@@ -1,12 +1,12 @@
 [project]
 name = "phala-pay"
 version = "0.18.0"
-description = "Phala Pay for Python: quotes, deposits, refunds, and webhooks"
+description = "Python SDK for Phala Pay, self-hosted crypto payments: quotes, deposit addresses, refunds, sweeps, and webhook verification"
 readme = "README.md"
 requires-python = ">=3.12"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
-keywords = ["crypto", "payments", "top-up", "webhooks", "erc20"]
+keywords = ["crypto", "crypto-payments", "payments", "top-up", "webhooks", "usdc", "usdt", "stablecoin", "erc20"]
 classifiers = [
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.12",
@@ -31,7 +31,7 @@ dependencies = [
 eoa = ["eth-account>=0.14,<0.15"]
 
 [project.urls]
-Homepage = "https://github.com/Phala-Network/phala-pay/tree/main/sdk/python"
+Homepage = "https://pay.phala.com/docs/sdk/python"
 Repository = "https://github.com/Phala-Network/phala-pay"
 Changelog = "https://github.com/Phala-Network/phala-pay/blob/main/CHANGELOG.md"
 

@@ -1,4 +1,3 @@
-import sdkPackage from "../../../../../sdk/js/package.json" with { type: "json" };
 import { COMPARE_DESCRIPTION, COMPARE_KEYWORDS, COMPARE_TITLE } from "./compare.ts";
 import { FAQ, HOME_DESCRIPTION, HOME_KEYWORDS, HOME_TITLE, NOT_FOUND_TITLE } from "./site.ts";
 
@@ -6,13 +5,13 @@ import { markdownPath, PAGES, route, type Page } from "./template.ts";
 export type { Page } from "./template.ts";
 /** A page's head: its canonical URL, or none for a page kept out of search results (the 404 page). */
 export interface PageMetadata { title: string; description: string; keywords: string | null; url: string | null }
-/** A doc's own title and summary, from its markdown (its H1 and first paragraph). */
-export interface DocSummary { title: string; description: string }
+/** A doc: its heading, from its markdown, and its title and description in search results (./docs.ts). */
+export interface DocSummary { title: string; searchTitle: string; description: string }
 const origin = "https://pay.phala.com";
 const repo = "https://github.com/Phala-Network/phala-pay";
-export const SECURITY_TITLE = "Security | Phala Pay";
-export const SECURITY_DESCRIPTION = "Who can move the money in Phala Pay, what attestation proves, what happens if the service or its operator is compromised.";
-export const REFERENCE_TITLE = "API reference | Phala Pay";
+export const SECURITY_TITLE = "Non-custodial crypto payment security | Phala Pay";
+export const SECURITY_DESCRIPTION = "Who can move the money in Phala Pay, a non-custodial crypto payments service, what attestation proves, and what happens if the service is compromised.";
+export const REFERENCE_TITLE = "Crypto payments API reference | Phala Pay";
 export const REFERENCE_DESCRIPTION = "Every endpoint, parameter, and object of the Phala Pay API: quotes, deposit addresses, deposits, refunds, sweeps, treasuries, and webhooks.";
 
 /** The address of a page's markdown, for its `<link rel="alternate">`; none for the 404 page. */
@@ -21,7 +20,7 @@ export function markdownUrl(page: Page): string | null {
   return path === null ? null : `${origin}${path}`;
 }
 
-/** A page's head tags; a doc's come from its markdown (`doc`). */
+/** A page's head tags. */
 export function pageMetadata(page: Page, doc?: DocSummary): PageMetadata {
   switch (page) {
     case "home":
@@ -36,60 +35,65 @@ export function pageMetadata(page: Page, doc?: DocSummary): PageMetadata {
       return { title: REFERENCE_TITLE, description: REFERENCE_DESCRIPTION, keywords: null, url: `${origin}${PAGES.reference.path}` };
     default:
       if (doc === undefined) throw new Error(`No content for ${page}`);
-      // A title that already names the product needs no suffix ("Phala Pay documentation").
-      return {
-        title: doc.title.includes("Phala Pay") ? doc.title : `${doc.title} | Phala Pay docs`,
-        description: doc.description, keywords: null, url: `${origin}${route(page).path ?? ""}`,
-      };
+      return { title: doc.searchTitle, description: doc.description, keywords: null, url: `${origin}${route(page).path ?? ""}` };
   }
 }
 
-/** The trail to a page: Phala Pay, then the docs, then the page. */
-function breadcrumb(id: string, trail: { name: string; path: string }[]) {
-  return {
-    "@type": "BreadcrumbList", "@id": id,
-    itemListElement: trail.map(({ name, path }, index) => ({ "@type": "ListItem", position: index + 1, name, item: `${origin}${path}` })),
-  };
-}
-
-export function structuredData(page: Page, doc?: DocSummary): Record<string, unknown> {
+/**
+ * What a page is, for search engines: schema.org types whose parts refer to each other by `@id`,
+ * stating only what is true of the page or the software. `modified` is the date its content last
+ * changed.
+ */
+export function structuredData(page: Page, modified: string | null, doc?: DocSummary): Record<string, unknown> {
   const metadata = pageMetadata(page, doc);
-  const home = page === "home";
+  const dateModified = modified === null ? {} : { dateModified: modified };
+  const publisher = { "@id": `${origin}/#organization` };
+  const isPartOf = { "@id": `${origin}/#website` };
   const organization = {
-    "@type": "Organization", "@id": `${origin}/#organization`, name: "Phala Network", url: "https://phala.com",
+    "@type": "Organization", ...publisher, name: "Phala Network", url: "https://phala.com",
     logo: "https://phala.com/home/logo.svg", sameAs: ["https://github.com/Phala-Network"],
   };
   const website = {
-    "@type": "WebSite", "@id": `${origin}/#website`, name: "Phala Pay", url: `${origin}/`,
-    description: HOME_DESCRIPTION, publisher: { "@id": `${origin}/#organization` },
+    "@type": "WebSite", ...isPartOf, name: "Phala Pay", url: `${origin}/`, description: HOME_DESCRIPTION, publisher,
   };
-  if (page === "notFound") return { "@context": "https://schema.org", "@graph": [organization, website] };
-  if (page === "reference" || page.startsWith("doc:")) {
-    const path = route(page).path ?? "";
-    const trail = [{ name: "Phala Pay", path: "/" }, { name: "Docs", path: "/docs" }];
-    if (path !== "/docs") trail.push({ name: page === "reference" ? "API reference" : doc?.title ?? "", path });
+  if (metadata.url === null) return { "@context": "https://schema.org", "@graph": [organization, website] };
+  const { url, title: name, description } = metadata;
+  const webpage = { "@type": "WebPage", "@id": `${url}#webpage`, url, name, description, ...dateModified, isPartOf, publisher };
+  if (page === "home") {
+    const software = { "@id": `${origin}/#software` };
+    const license = `${repo}/blob/main/LICENSE`;
     return { "@context": "https://schema.org", "@graph": [
-      organization, website,
+      organization, website, { ...webpage, mainEntity: software },
       {
-        "@type": page === "reference" ? "WebPage" : "TechArticle", "@id": `${origin}${path}#webpage`, url: metadata.url,
-        ...(page === "reference" ? { name: metadata.title } : { headline: doc?.title }), description: metadata.description,
-        isPartOf: { "@id": `${origin}/#website` }, publisher: { "@id": `${origin}/#organization` }, breadcrumb: { "@id": `${origin}${path}#breadcrumb` },
+        "@type": "SoftwareApplication", ...software, name: "Phala Pay", url, description, applicationCategory: "FinanceApplication",
+        // The service's containers (Dockerfile).
+        operatingSystem: "Linux", license, offers: { "@type": "Offer", price: "0", priceCurrency: "USD" }, author: publisher, publisher,
       },
-      breadcrumb(`${origin}${path}#breadcrumb`, trail),
+      {
+        "@type": "SoftwareSourceCode", "@id": `${origin}/#source`, name: "Phala Pay", codeRepository: repo, license,
+        // The service, the browser and Node.js SDKs, and the Python SDK.
+        programmingLanguage: ["Rust", "TypeScript", "Python"], targetProduct: software, author: publisher, publisher,
+      },
+      {
+        "@type": "FAQPage", "@id": `${origin}/#faq`, isPartOf,
+        mainEntity: FAQ.map(({ question, answer }) => ({ "@type": "Question", name: question, acceptedAnswer: { "@type": "Answer", text: answer } })),
+      },
     ] };
   }
-  return { "@context": "https://schema.org", "@graph": home ? [
-      organization, website,
-      {
-        "@type": "SoftwareApplication", name: "Phala Pay", url: `${origin}/`, applicationCategory: "FinanceApplication",
-        softwareVersion: sdkPackage.version, license: `${repo}/blob/main/LICENSE`, offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
-        publisher: { "@id": `${origin}/#organization` }, description: HOME_DESCRIPTION,
-      },
-      { "@type": "SoftwareSourceCode", name: "Phala Pay", codeRepository: repo, license: `${repo}/blob/main/LICENSE` },
-      { "@type": "FAQPage", mainEntity: FAQ.map(({ question, answer }) => ({ "@type": "Question", name: question, acceptedAnswer: { "@type": "Answer", text: answer } })) },
-    ] : [
-      organization, website,
-      { "@type": "WebPage", "@id": `${metadata.url}#webpage`, url: metadata.url, name: metadata.title, description: metadata.description, dateModified: route(page).lastmod, isPartOf: { "@id": `${origin}/#website` }, breadcrumb: { "@id": `${metadata.url}#breadcrumb` } },
-      breadcrumb(`${metadata.url}#breadcrumb`, [{ name: "Phala Pay", path: "/" }, { name: page === "security" ? "Security" : "Compare", path: route(page).path ?? "" }]),
-    ] };
+  const path = route(page).path ?? "";
+  const trail = [{ name: "Phala Pay", path: "/" }];
+  if (doc !== undefined || page === "reference") trail.push({ name: "Docs", path: "/docs" });
+  if (path !== "/docs") trail.push({ name: doc?.title ?? (page === "reference" ? "API reference" : page === "security" ? "Security" : "Compare"), path });
+  const breadcrumb = { "@id": `${url}#breadcrumb` };
+  return { "@context": "https://schema.org", "@graph": [
+    organization, website, { ...webpage, breadcrumb },
+    ...(doc === undefined ? [] : [{
+      "@type": "TechArticle", "@id": `${url}#article`, headline: doc.title, description, ...dateModified, author: publisher, publisher,
+      mainEntityOfPage: { "@id": `${url}#webpage` },
+    }]),
+    {
+      "@type": "BreadcrumbList", ...breadcrumb,
+      itemListElement: trail.map((item, index) => ({ "@type": "ListItem", position: index + 1, name: item.name, item: `${origin}${item.path}` })),
+    },
+  ] };
 }
