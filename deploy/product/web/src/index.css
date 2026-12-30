@@ -118,13 +118,11 @@
     --color-warning-muted: var(--warning-muted);
     --color-destructive-muted: var(--destructive-muted);
     --color-brand: var(--brand);
-    --color-brand-foreground: var(--brand-foreground);
     --color-ring: var(--ring);
     --color-input: var(--input);
     --color-border: var(--border);
     --color-border-strong: var(--border-strong);
     --color-destructive: var(--destructive);
-    --color-accent: var(--accent);
     --color-body-foreground: var(--body-foreground);
     --color-muted-foreground: var(--muted-foreground);
     --color-muted: var(--muted);
@@ -137,8 +135,6 @@
     /* A button's foot: the darker edge it stands on. */
     --shadow-primary: 0 2px 0 var(--primary-foot);
     --shadow-control: 0 2px 0 var(--control-foot);
-    --color-popover-foreground: var(--popover-foreground);
-    --color-popover: var(--popover);
     --color-card-foreground: var(--card-foreground);
     --color-card: var(--card);
     --color-foreground: var(--foreground);
@@ -166,8 +162,6 @@
     --body-foreground: #474c48;
     --card: #ffffff;
     --card-foreground: #292e29;
-    --popover: #ffffff;
-    --popover-foreground: #292e29;
     /* The one primary action: Phala's lime behind the dark ink (10:1), on a darker edge and foot. */
     --primary: #c4f144;
     --primary-hover: #a8e300;
@@ -179,7 +173,6 @@
     --control-foot: #d6d8d3;
     --muted: #f3f5f3;
     --muted-foreground: #5a5f5b;
-    --accent: #f3f5f3;
     --destructive: oklch(0.55 0.22 27);
     /* Success holds 4.5:1 as text on the page and on its muted surface; warning, for icons and
        status dots only, 3:1. */
@@ -230,8 +223,6 @@
     --body-foreground: #cdd2cc;
     --card: #0a0c0a;
     --card-foreground: #f2f5ee;
-    --popover: #131613;
-    --popover-foreground: #f2f5ee;
     /* A softer lime: the light theme's glares on near-black. */
     --primary: #bfe161;
     --primary-hover: #abd14a;
@@ -241,7 +232,6 @@
     --control-foot: #383b38;
     --muted: #1c201c;
     --muted-foreground: #b0b7b0;
-    --accent: #1c201c;
     --destructive: oklch(0.704 0.191 22.216);
     --success: oklch(0.792 0.209 151.711);
     --warning: oklch(0.828 0.189 84.429);
