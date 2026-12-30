@@ -78,8 +78,8 @@
 }
 
 /*
- * While Geist and Geist Mono load (preloaded by every page; Fontsource's faces swap in when they
- * arrive), text takes a local face scaled to their metrics, so the swap moves nothing: Arial (or its
+ * Every page preloads Geist and Geist Mono. Where they miss the first paint, the page keeps a local
+ * face scaled to their metrics (vite.config.ts, optional-fonts), so no text moves: Arial (or its
  * metric twin, Liberation Sans) for Geist, Courier New (Liberation Mono) for Geist Mono. The values
  * come from the fonts' tables: the ratio of their advance widths over English text, then Geist's
  * ascent and descent (1.005 and 0.295 em) over that ratio.

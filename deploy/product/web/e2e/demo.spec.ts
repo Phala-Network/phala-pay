@@ -2640,6 +2640,30 @@ test("the demo arrives without shifting what is in view, from the top and at /#d
   }
 });
 
+test("fonts that arrive late move no text", async ({ page }) => {
+  await page.route("**/*.woff2", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    await route.continue();
+  });
+  await page.addInitScript(() => {
+    window.layoutShifts = [];
+    new PerformanceObserver((list) => {
+      for (const entry of list.getEntries()) {
+        if ("value" in entry && typeof entry.value === "number") window.layoutShifts.push(entry.value);
+      }
+    }).observe({ type: "layout-shift", buffered: true });
+  });
+  await page.setViewportSize({ width: 1024, height: 900 });
+  // The two pages whose text wrapped anew when the faces swapped in (0.16 and 0.13).
+  for (const path of ["docs/overview", "reference"]) {
+    const font = page.waitForResponse("**/geist-latin-wght-normal-*.woff2");
+    await page.goto(new URL(path, env("SITE_URL")).href);
+    await (await font).finished();
+    await page.waitForTimeout(500);
+    expect(await page.evaluate(() => window.layoutShifts), path).toEqual([]);
+  }
+});
+
 test("the integration's code fits its window at every width, a phone's too: no line is cut", async ({ page }) => {
   await page.goto(env("SITE_URL"));
   for (const width of [1440, 1280, 1024, 768, 390]) {
