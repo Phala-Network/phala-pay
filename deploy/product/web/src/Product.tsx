@@ -84,7 +84,7 @@ export function Product({
       <Card role="region" aria-labelledby="product-title" data-column="left" className={cn(LEFT, "sm:min-h-demo lg:min-h-demo-lg xl:min-h-demo")}>
         {/* Whose page this is over the merchant's name, and the balance the payment moves, its label
             beside it. */}
-        <CardHeader className="items-start">
+        <CardHeader className="items-start lg:min-h-24">
           <div className="min-w-0">
             <CardTitle id="product-title">Customer view</CardTitle>
             <CardDescription className="mt-1">Acme Cloud · Billing</CardDescription>
@@ -168,11 +168,11 @@ export function Product({
           )}
         </CardContent>
       </Card>
-      {/* What the demo needs and a customer would not see: the test tokens, a row under both panels
-          (on a phone and a tablet, under the customer's view, where they are used). While the networks
+      {/* What the demo needs and a customer would not see: the test tokens, a row joined to the
+          foot of both panels (on a phone and a tablet, of the customer's view, where they are used). While the networks
           load (and as the page is prerendered), on the demo's testnets, it keeps its place. */}
       {(network === undefined ? networksView.error === null && DEMO_TESTNET : network.testnet) && (
-        <div className={cn("border border-border-strong py-5 lg:col-span-12 lg:row-start-2", CARD_INSET)}>
+        <div className={cn("-mt-px border border-border-strong bg-card py-5 lg:col-span-12 lg:row-start-2", CARD_INSET)}>
           {network === undefined
             ? <div aria-hidden="true" className="min-h-49 sm:min-h-33 lg:min-h-22 xl:flex xl:min-h-11 xl:items-center"><Skeleton className={cn("h-8 w-full sm:w-48", TOUCH)} /></div>
             : <TestTokens key={network.chain_id} network={network} need={need} />}

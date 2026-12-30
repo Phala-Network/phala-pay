@@ -1241,7 +1241,7 @@ test("a quote: locked price, metadata, the merchant's sweep, and refunds that su
   const created = await openStep(timeline, "quote_created");
   await expect(created).toContainText("1 PHA = $0.25");
   await expect(created).toContainText("80 PHA");
-  const order = (await scenes.getByTestId("meta-order").locator("[data-value]").getAttribute("data-value"))?.match(/^order_[0-9a-f]{12}$/)?.[0];
+  const order = (await created.locator('[data-value^="order_"]').getAttribute("data-value"))?.match(/^order_[0-9a-f]{12}$/)?.[0];
   expect(order).toBeDefined();
   // Nothing of the backend shows in the product.
   await expect(product).not.toContainText("order_");
@@ -2430,7 +2430,7 @@ test("a payment's details move nothing as they arrive, however late", async ({ p
     const loading = await positions();
     expect(loading, `the quote arrived at ${width}px`).toMatchObject(before);
     timeline.release();
-    await expect(scenes.getByTestId("meta-order")).toBeVisible();
+    await expect(scenes.locator("[data-step=quote_created]")).toHaveAttribute("data-state", "complete");
     expect(await positions(), `the backend's view arrived at ${width}px`).toEqual(loading);
     checkout.release();
     await expect(product.locator(".pp-summary")).toContainText("80 PHA");
@@ -2543,7 +2543,7 @@ test("the demo's states move nothing on the page: one height in each state and o
   });
   await product.getByRole("button", { name: PAY }).click();
   await expect(product.locator(".pp-summary")).toContainText("80 PHA");
-  await expect(scenes.getByTestId("meta-order")).toBeVisible();
+  await expect(scenes.locator("[data-step=quote_created]")).toHaveAttribute("data-state", "complete");
   await page.unroute(quotes);
   await steady("paying");
   // The checkout's other ways to pay: a visitor without a wallet starts on the QR code.
@@ -3178,8 +3178,8 @@ const ONE_LINE = [
   "[data-slot=status-badge]", "[data-step] button > span:nth-child(2) > span:first-child", "[data-testid=payment-credited] dt",
   ".docs-prose .unbroken", ".docs-prose th",
 ];
-/** Headings and the like: never a lone short word on a last line that its neighbour would have fitted. */
-const HEADINGS = "h1, h2, h3, h4, summary > span, [data-feature] p, main p[class*=text-lead]";
+/** A page's and a section's titles: never a lone short word on a last line that its neighbour would have fitted. */
+const HEADINGS = "h1, h2";
 /** Rows of siblings that wrap alike: in each row (one top), as many lines each. */
 const ROWS = ["header nav a", "[data-feature] h3", "footer nav > p", "#fit h3", `${DEMO_SECTION} [role=tab]`];
 /** All the text there is to set, in `scope`. */

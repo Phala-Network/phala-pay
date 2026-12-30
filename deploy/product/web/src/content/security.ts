@@ -5,7 +5,7 @@
 export const SECURITY = {
   title: "Where a deposit can go.",
   tail: "One treasury, fixed for good.",
-  lead: "A deposit address is a contract with one destination, the treasury it was made for. No one can change that later, not even the operator. This page shows what that covers and what it does not.",
+  lead: "A deposit address pays one treasury, the one it was made for. No one can change that later, not even the operator.",
 };
 
 export const STATUS = {

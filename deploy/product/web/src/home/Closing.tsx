@@ -39,7 +39,7 @@ export function DeployCommand() {
     <CodeWindow
       footer={<p>
         Deploys the latest release. To verify the release’s provenance first, follow
-        the <a className={TEXT_LINK} href={LINKS.deploy}>high-assurance path</a>.
+        the <a className={TEXT_LINK} href={LINKS.deploy}><span className="whitespace-nowrap">high-assurance</span> path</a>.
       </p>}
       header={<>
       <span className="text-sm text-muted-foreground">Terminal</span>

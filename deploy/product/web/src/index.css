@@ -70,7 +70,7 @@
        content, and only the checkout, from the click that opens it, takes its tallest tab's height
        at 320px. */
     --spacing-demo: 55.25rem;
-    --spacing-demo-lg: 65.25rem;
+    --spacing-demo-lg: 63.75rem;
     --spacing-demo-checkout: 55.25rem;
     /* The one space above and below a section, and above a page's title: 56px, 72px from md, 88px
        from lg (below), so two sections are 112, 144, and 176px apart. */
@@ -294,13 +294,10 @@ html.dark {
   }
   /* Line breaking everywhere, the docs' rendered markdown and the demo too. Text fills the width of
      its container: no component gives it a narrower one. A page's and a section's titles are
-     balanced; the rest fills its lines, set only to avoid a word alone on the last one. The longhand
+     balanced; the rest fills each line before the next, however short the last. The longhand
      leaves wrapping itself (a `whitespace-nowrap` around them) as it is. */
   :where(h1, h2) {
     text-wrap-style: balance;
-  }
-  body {
-    text-wrap-style: pretty;
   }
   ::selection {
     background-color: color-mix(in oklch, var(--brand) 55%, transparent);

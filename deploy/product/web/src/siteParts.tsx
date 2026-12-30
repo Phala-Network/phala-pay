@@ -107,8 +107,8 @@ export function GetStartedButton() {
 
 /** Phala Pay's column in a comparison table: a faint lime tint, a highlight rather than a fill. */
 export const PHALA_COLUMN = "bg-brand/10 text-foreground";
-/** A comparison's table: its narrow cells fill every line, a word alone on the last one or not. */
-export const COMPARISON_TABLE = "w-full table-fixed border-collapse text-left [text-wrap-style:auto]";
+/** A comparison's table. */
+export const COMPARISON_TABLE = "w-full table-fixed border-collapse text-left";
 /** A table's frame. */
 export const TABLE_FRAME = "border border-border-strong bg-card";
 /** Cells joined in one frame: a line around them and between them, each drawn once. */

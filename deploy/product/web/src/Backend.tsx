@@ -39,7 +39,6 @@ export function Backend({
   const timeline = timelineView.data ?? null;
   const networks = networksView.data;
   const live = timelineView.error === null && (timeline?.steps.some((step) => step.state === "current") ?? selected !== null);
-  const order = timeline?.quote?.metadata["order_id"];
   const deposit = timeline?.deposit ?? null;
   const status = selected === null ? "Idle" : timelineView.error !== null ? "Unavailable" : live ? "Live" : "Done";
   const tabsId = useId();
@@ -54,10 +53,9 @@ export function Backend({
   };
   return (
     <Card role="complementary" aria-label="Your backend" className="flex-1">
-      {/* The title and the stream's status, and under them the ids: where an id arrives, or grows,
-          nothing before it moves. On a phone the rows sit apart, so the attestation chip's 44px
-          target and the ids' copy buttons' do not meet. */}
-      <CardHeader className="flex-col gap-y-1 max-sm:gap-y-3.5">
+      {/* The title and the stream's status, and under them the id of what is followed. On a phone the
+          rows sit apart, so the attestation chip's 44px target and the id's copy button's do not meet. */}
+      <CardHeader className="flex-col gap-y-1 max-sm:gap-y-3.5 lg:min-h-24">
         <div className="flex w-full min-w-0 items-baseline gap-x-3">
           <CardTitle>Your backend</CardTitle>
           <p className="text-sm text-muted-foreground">
@@ -81,11 +79,10 @@ export function Backend({
             <span>Attestation{verified && <span className="max-[30rem]:sr-only"> verified</span>}</span>
           </button>
         </div>
-        {/* The ids' place from the start: as tall as a quote's two, unseen under what is shown, however
-            they wrap at this width. */}
+        {/* The id's place from the start: as tall as a quote's, unseen under what is shown, however it
+            wraps at this width. */}
         <div className="grid w-full grid-cols-1 items-start text-sm *:col-start-1 *:row-start-1">
           <dl className={META} aria-hidden="true">
-            <MetaItem label="Order" value={UNSEEN_ORDER} unseen />
             <MetaItem label="Quote" value={UNSEEN_QUOTE} unseen />
           </dl>
           <dl className={META}>
@@ -97,11 +94,6 @@ export function Backend({
                 <dt className="text-muted-foreground">Workspace</dt>
                 <dd className="min-w-0 font-mono text-mono"><Skeleton className="h-[1lh] w-64 max-w-full" /></dd>
               </div>
-            )}
-            {selected !== null && order !== undefined && <MetaItem label="Order" value={order} testId="meta-order" />}
-            {/* Until a quote's order arrives, its place, so the quote's id does not move. */}
-            {selected?.kind === "quote" && timeline === null && timelineView.error === null && (
-              <MetaItem label="Order" value={UNSEEN_ORDER} unseen />
             )}
             {selected !== null && (
               <MetaItem label={selected.kind === "quote" ? "Quote" : "Deposit"} value={selected.id} testId="meta-selected" />
@@ -179,10 +171,9 @@ export function Backend({
   );
 }
 
-/** The header's ids, side by side where they fit. */
-const META = "flex flex-wrap items-center gap-x-5 gap-y-1";
-/** Ids as long as the product's and the service's, for the place they take. */
-const UNSEEN_ORDER = `order_${"0".repeat(12)}`;
+/** The header's id. */
+const META = "flex items-center";
+/** An id as long as the service's, for the place it takes. */
 const UNSEEN_QUOTE = `qt_${"0".repeat(32)}`;
 
 /** A key and its value in the card's header, with a copy button; `unseen`, only its place. */

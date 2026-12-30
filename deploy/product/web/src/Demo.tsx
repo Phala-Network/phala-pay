@@ -89,9 +89,9 @@ function DemoContent() {
     <>
       {/* Two sibling cards on the page's grid, the customer's view and (beside it from lg) what the
           backend sees: product windows of one height, the shorter one's tab panel taking the rest;
-          under both, the test tokens. From sm, each layout keeps the height of the demo's tallest
+          joined to their foot, the test tokens. From sm, each layout keeps the height of the demo's tallest
           state (src/index.css), so nothing on the page moves as a payment goes through. */}
-      <div data-layout="split" className={cn(GRID, "gap-y-6 lg:items-stretch")}>
+      <div data-layout="split" className={cn(GRID, "lg:items-stretch")}>
         <Product
           account={views.account}
           networks={views.networks}
@@ -108,7 +108,7 @@ function DemoContent() {
           onAddress={setAddress}
           appearance={appearance}
         />
-        <div data-column="right" className={cn(RIGHT, "flex flex-col lg:row-start-1")}>
+        <div data-column="right" className={cn(RIGHT, "flex flex-col max-lg:mt-6 lg:row-start-1")}>
           <Backend
             account={views.account}
             selected={selected}

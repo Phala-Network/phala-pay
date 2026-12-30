@@ -116,7 +116,11 @@ export function EventStream({ timeline: timelineView, loading }: { timeline: Que
   if (busy && timelineView.error !== null) {
     return <QueryState view={timelineView} />;
   }
-  const steps: Step[] = timeline?.steps ?? PREVIEW.map((key) => ({ key, state: "upcoming", at: null, details: [] }));
+  // The product's own order, which the quote carries as metadata, with the quote's data.
+  const order = timeline?.quote?.metadata["order_id"];
+  const steps: Step[] = timeline?.steps.map((step) => step.key === "quote_created" && order !== undefined
+    ? { ...step, details: [{ label: "Order", value: order, kind: "id" }, ...step.details] }
+    : step) ?? PREVIEW.map((key) => ({ key, state: "upcoming", at: null, details: [] }));
   const sent = timeline?.sent?.at ?? null;
   const toggle = (key: StepKey) => setOpen((keys) => (keys.includes(key) ? keys.filter((each) => each !== key) : [...keys, key]));
   const failed = steps.find((step) => step.state === "failed" && STEP_COPY[step.key].failed !== undefined);
