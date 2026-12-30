@@ -2310,7 +2310,7 @@ test("the demo is a section like the others: their padding and heading; a link t
   await page.getByRole("navigation", { name: "Site" }).getByRole("link", { name: "Demo" }).click();
   await expect(page).toHaveURL(/#demo$/);
   await expect.poll(() => page.locator("#demo").evaluate((intro) => intro.getBoundingClientRect().top)).toBeCloseTo(96, 0);
-  await expect(page.getByRole("heading", { level: 2, name: /^Try it now/ })).toBeInViewport();
+  await expect(page.getByRole("heading", { level: 2, name: /^See it work/ })).toBeInViewport();
 });
 
 test("a credit whose bonus the ledger has not applied yet shows the bonus pending, never as $0.00", async ({ page }) => {
@@ -3534,6 +3534,8 @@ test("the agent guide is markdown whose every address exists", async ({ page }) 
   // Its own links, and those of the docs it sends the agent to.
   const read = async (path: string) => (await page.request.get(new URL(path, env("SITE_URL")).href)).text();
   const texts = [await guide.text(), await read("docs/quickstart.md"), await read("docs/self-hosting.md")];
+  // The quickstart's commands name a release, on its page as in its markdown, so they run as pasted.
+  for (const path of ["docs/quickstart", "docs/quickstart.md"]) expect(await read(path)).not.toContain("X.Y.Z");
   const urls = new Set(texts.flatMap((text) => text.match(/https:\/\/(?:pay\.phala\.com|github\.com\/Phala-Network\/phala-pay)[^\s)`"]*/g) ?? []));
   expect(urls.size).toBeGreaterThan(20);
   for (const url of urls) {
@@ -3602,6 +3604,9 @@ test("the docs and the API reference are rendered from the repository, linked wi
   await expect(example("get_quote")).toContainText("/v1/quotes/$ID");
   await expect(example("get_quote")).toContainText("Authorization");
   await expect(page.locator('[id="schema/Quote"]')).toContainText("client_secret");
+  // Its addresses are the reader's own instance's, never Phala's.
+  await expect(example("get_quote")).toContainText("https://pay-api.example.com/v1/");
+  await expect(page.getByRole("main")).not.toContainText(/pay-api[\w-]*\.phala\.com/);
   expect(problems).toEqual([]);
   // A Mermaid diagram is its committed SVG for the page's theme (`npm run diagrams`), described by
   // what it draws, and opens at full size.

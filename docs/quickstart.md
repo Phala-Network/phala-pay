@@ -24,7 +24,7 @@ sign-off of the limits.
 
 ## 1. Deploy your instance
 
-**HUMAN-ONLY.** This deploys the latest [release](https://github.com/Phala-Network/phala-pay/releases) to
+This deploys the latest [release](https://github.com/Phala-Network/phala-pay/releases) to
 your Phala Cloud workspace:
 
 ```sh
@@ -44,11 +44,11 @@ its first [Deploy `upgrade`](self-hosting.md#4-release-and-provision). The insta
 
 ## 2. Set up your account and treasury
 
-**HUMAN-ONLY.** With the admin key, [create your first account](self-hosting.md#6-onboard-your-first-account).
+With the admin key, [create your first account](self-hosting.md#6-onboard-your-first-account).
 **Result:** the account's id, `acct_…`, and its first test key, shown only once.
 
 Then prove your treasury, the only address your payments can go to, and choose what you accept.
-`X.Y.Z` is your instance's [version](integration-reference.md#compatibility):
+Where a command here says `X.Y.Z`, use your instance's [version](integration-reference.md#compatibility):
 
 ```sh
 uvx phala-pay@X.Y.Z setup --api-base https://… --app-id … --compose-hash … \

@@ -220,13 +220,9 @@ export function ReferencePage({ model }: { model: ReferenceModel }) {
         {/* The introduction to one width, the docs' (src/DocsPage.tsx); the operations below take the column's. */}
         <div className="max-w-3xl [--container-measure:none]">
           <div className={cn(PROSE, PAGE_LEAD_GAP, "text-lead")} dangerouslySetInnerHTML={{ __html: model.lead }} />
-          <dl className="mt-8 grid gap-4 text-sm sm:grid-cols-2">
-            {model.servers.map(({ url, description }) => (
-              <div key={url} className="border border-border-strong px-6 py-5">
-                <dt className="text-muted-foreground">{description}</dt>
-                <dd className="mt-1 font-mono text-mono">{divided(url)}</dd>
-              </div>
-            ))}
+          <dl className="mt-8 border border-border-strong px-6 py-5 text-sm">
+            <dt className="text-muted-foreground">Base URL: your instance&rsquo;s own domain, for example</dt>
+            <dd className="mt-1 font-mono text-mono">{divided(model.server)}</dd>
           </dl>
           {model.intro.map(({ id, title, html }) => (
             <section key={id} id={id} aria-labelledby={`${id}-title`} className="scroll-mt-20 border-t py-12 first-of-type:mt-12">

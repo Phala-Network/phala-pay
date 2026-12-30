@@ -9,6 +9,7 @@ import rehypeStringify from "rehype-stringify";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import remarkRehype, { type Options as RemarkRehypeOptions } from "remark-rehype";
+import sdkPackage from "../../../../sdk/js/package.json" with { type: "json" };
 import { unified, type Pluggable, type PluggableList } from "unified";
 import { visit } from "unist-util-visit";
 import { DOCS, docPath } from "../src/content/docs.ts";
@@ -32,6 +33,15 @@ const OLD_REFERENCE = /^https:\/\/phala-network\.github\.io\/phala-pay\/?(#.*)?$
 
 export interface TocEntry { depth: 2 | 3; id: string; text: string }
 export interface RenderedDoc { title: string; description: string; html: string; toc: TocEntry[] }
+
+/**
+ * The repository file `file` as the site publishes it: the quickstart's commands name the current
+ * release for `X.Y.Z`, so they run as pasted.
+ */
+export async function docSource(file: string): Promise<string> {
+  const source = await readFile(resolve(REPO_ROOT, file), "utf8");
+  return file === "docs/quickstart.md" ? source.replaceAll("X.Y.Z", sdkPackage.version) : source;
+}
 
 const pathOfFile = new Map(DOCS.map(({ file, slug }) => [file, docPath(slug)]));
 
@@ -367,7 +377,7 @@ async function toHtml(source: string, plugins: PluggableList): Promise<string> {
 
 /** Renders a markdown file of the repository, given by its path from the repository root. */
 export async function renderDoc(file: string): Promise<RenderedDoc> {
-  const source = await readFile(resolve(REPO_ROOT, file), "utf8");
+  const source = await docSource(file);
   const outline = { title: "", description: "", toc: [] as TocEntry[] };
   const html = await toHtml(source, [
     rehypeSlug, [rehypeOutline, outline], ...(file === "CHANGELOG.md" ? [[rehypeChangelog, outline] satisfies Pluggable] : []),

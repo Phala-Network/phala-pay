@@ -12,14 +12,14 @@ export const NOT_FOUND_TITLE = "Page not found | Phala Pay";
 export const HOME_DESCRIPTION = "Self-hosted, open-source payments API for ERC-20 tokens on Ethereum, Base, and other EVM networks. Your keys, your treasury, no per-payment fee.";
 
 /**
- * The demo's networks are testnets, as its title and status say: known when the page is rendered, so
+ * The demo's networks are testnets, as its lead and status say: known when the page is rendered, so
  * the prerendered demo shows the testnet mark and keeps the test tokens' place before the networks
  * load. A demo on mainnets sets this false with its copy.
  */
 export const DEMO_TESTNET: boolean = true;
-export const DEMO_TITLE = "Try it now.";
-export const DEMO_TAIL = "Test tokens, live testnets.";
-export const DEMO_STATUS = "Live on Sepolia and Base Sepolia";
+export const DEMO_TITLE = "See it work.";
+export const DEMO_TAIL = "From payment to credit.";
+export const DEMO_STATUS = "Test tokens on Sepolia and Base Sepolia";
 export const DEMO_LEAD = "Mint test tokens, pay as a customer, and watch the merchant's backend follow the payment.";
 
 // Where a payment goes, as docs/overview.md ("Payment lifecycle") and docs/integration.md
@@ -59,7 +59,7 @@ export const SDKS = [
 
 export const CLOSING_TITLE = "Run your own payments.";
 export const CLOSING_TAIL = "Start with one command."
-export const CLOSING_LEAD = "It deploys the latest release to your own Phala Cloud workspace, on test networks. You add live ones when you go live.";
+export const CLOSING_LEAD = "It gives you a payments API of your own, in your Phala Cloud workspace, with your own admin key.";
 // docs/quickstart.md, whose sections these are.
 export const STEPS = [
   { title: "Deploy your instance", href: "/docs/quickstart#1-deploy-your-instance" },
