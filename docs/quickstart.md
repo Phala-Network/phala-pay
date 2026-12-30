@@ -1,10 +1,54 @@
 # Quickstart
 
-From your operator's first key to a credited test payment, in Node or Python, without coins. You
-need [uv](https://docs.astral.sh/uv/), Docker, `jq`, `curl`, `tar` and `sha256sum`.
+Phala Pay is self-hosted: you run your own instance, and your app takes payments through it. Five steps
+lead from nothing to live payments, on Node or Python:
 
-**1. Set up.** Your operator sends a test key and the first line, with its [version](integration-reference.md#compatibility)
-for `X.Y.Z`. You add your treasury, the only address your payments can go to, and what you accept:
+1. [Deploy your instance](#1-deploy-your-instance) on your own Phala Cloud workspace.
+2. [Set up your account and treasury](#2-set-up-your-account-and-treasury).
+3. [Add checkout and the webhook](#3-add-checkout-and-the-webhook) to your app.
+4. [Credit a test payment](#4-credit-a-test-payment), without coins.
+5. [Go live](#5-go-live).
+
+## What you need
+
+- a [Phala Cloud](https://cloud.phala.com) workspace, and an S3-compatible bucket with a read-write token
+  for the encrypted backups;
+- an API key each from Ankr and Infura, the two RPC providers of the settings the deploy writes;
+- a wallet or a Safe to be your treasury, and a domain for the API;
+- on your machine: bash 4.4, `curl`, `tar`, `jq`, `sha256sum`, Docker, Node.js 22, npm and
+  [uv](https://docs.astral.sh/uv/).
+
+**What waits on someone else:** your DNS records, in step 1; whoever holds the treasury, who signs a
+message in step 2 (a wallet within 10 minutes, a Safe's owners within 24 hours); and in step 5, your own
+sign-off of the limits.
+
+## 1. Deploy your instance
+
+**HUMAN-ONLY.** This deploys the latest [release](https://github.com/Phala-Network/phala-pay/releases) to
+your Phala Cloud workspace:
+
+```sh
+curl -fsSL https://pay.phala.com/deploy.sh | bash
+```
+
+It asks for a name, your domain, the backup location and the RPC keys, and makes your admin key. Give it
+your domain for an instance you will keep. Without one it is the **quick start**: an instance to try, at
+Phala Cloud's own address, with test routes only and no upgrades.
+
+**Result:** `Phala Pay v… is provisioned.`, with the CVM id, the app id, the URL, and the DNS records to create.
+On your own domain, create the records, commit the settings it wrote to your environment repository, and run
+its first [Deploy `upgrade`](self-hosting.md#4-release-and-provision). The instance is ready once
+`https://<your domain>/healthz` answers and you have
+[verified its attestation](self-hosting.md#5-verify-the-attestation). The
+[self-hosting guide](self-hosting.md) has every option, and how to check the script before you run it.
+
+## 2. Set up your account and treasury
+
+**HUMAN-ONLY.** With the admin key, [create your first account](self-hosting.md#6-onboard-your-first-account).
+**Result:** the account's id, `acct_…`, and its first test key, shown only once.
+
+Then prove your treasury, the only address your payments can go to, and choose what you accept.
+`X.Y.Z` is your instance's [version](integration-reference.md#compatibility):
 
 ```sh
 uvx phala-pay@X.Y.Z setup --api-base https://… --app-id … --compose-hash … \
@@ -13,9 +57,15 @@ uvx phala-pay@X.Y.Z setup --api-base https://… --app-id … --compose-hash …
 
 Paste the key at the prompt, sign the message it saves with your treasury, and run the same command
 again with `--signature 11155111:0x…` if you did not paste the signature at the prompt.
-Keep both `.env` and `.phala-pay/` out of Git. They hold your server and administration keys.
+**Result:** `.env` holds your server's own key and pins, `PHALA_PAY_API_KEY` and `PHALA_PAY_PINS`. Keep
+`.env` and `.phala-pay/`, which holds your administration key, out of Git.
 
-**2. Run a server**, with its ledger in memory ([a durable one](integration.md#fulfill)). For Node, save the following
+More than one product, brand, team or merchant? Give each an account of its own:
+[Serve multiple merchants](self-hosting.md#serve-multiple-merchants).
+
+## 3. Add checkout and the webhook
+
+**The server**, with its ledger in memory ([a durable one](integration.md#fulfill)). For Node, save the following
 as `server.mjs` and run it with Node 20.6 or later (`--env-file`):
 `npm install express @phala/pay-server@X.Y.Z`, then `node --env-file=.env server.mjs`.
 
@@ -116,19 +166,8 @@ async def webhook(request: Request) -> None:
         print(f"{customer}: {change.delta} cents, balance {balances[customer]}")
 ```
 
-**3. Create a quote, then credit it without coins.** The server prints the quote's id, then
-`team-42: 2500 cents, balance 2500` once: `--check` also sends a repeat and two forgeries.
-
-```sh
-curl http://localhost:3000/topups -H 'content-type: application/json' \
-  -d '{"chain_id": 11155111, "asset": "usdc", "idempotency_key": "'$(date +%s)'"}'
-uvx phala-pay@X.Y.Z trigger deposit.credited --quote qt_… --check \
-  --forward-to http://localhost:3000/webhooks/phala-pay
-```
-
-**4. Show the checkout** on a page that reaches the server at its own origin
-(`npm install @phala/pay@X.Y.Z @phala/pay-react@X.Y.Z viem react react-dom`). To credit a payment
-of test tokens on your machine, run `uvx phala-pay@X.Y.Z listen` with the same `--forward-to`.
+**The checkout**, on a page that reaches the server at its own origin
+(`npm install @phala/pay@X.Y.Z @phala/pay-react@X.Y.Z viem react react-dom`):
 
 ```tsx
 import type { CheckoutParams, PaymentOption } from "@phala/pay";
@@ -150,4 +189,32 @@ export const TopUp = ({ options, onPaid }: { options: PaymentOption[]; onPaid: (
 );
 ```
 
-**Before you go live**: the [guide](integration.md) and its [checklist](integration.md#go-live-checklist).
+**Result:** your page offers the tokens you accept, then shows the amount, the address and a QR code.
+
+## 4. Credit a test payment
+
+Create a quote, then credit it without coins; `--check` also sends a repeat and two forgeries.
+
+```sh
+curl http://localhost:3000/topups -H 'content-type: application/json' \
+  -d '{"chain_id": 11155111, "asset": "usdc", "idempotency_key": "'$(date +%s)'"}'
+uvx phala-pay@X.Y.Z trigger deposit.credited --quote qt_… --check \
+  --forward-to http://localhost:3000/webhooks/phala-pay
+```
+
+**Result:** your server prints the quote's id, then `team-42: 2500 cents, balance 2500` once.
+
+To credit a real payment of test tokens on your machine, run `uvx phala-pay@X.Y.Z listen` with the same
+`--forward-to`, and pay from the checkout.
+
+## 5. Go live
+
+1. Add your live routes and their RPC providers to your instance:
+   [Going live](self-hosting.md#9-going-live). A quick start has no upgrades, so this takes an instance on
+   your own domain.
+2. Enable live mode for the account, and run `setup` again with the live key, your live treasury and the
+   live assets.
+3. Work through the [go-live checklist](integration.md#go-live-checklist); the
+   [integration guide](integration.md) covers fulfillment, sweeps and refunds in full.
+
+**Result:** your first live payment is credited from a signed webhook, and only your treasury can receive it.

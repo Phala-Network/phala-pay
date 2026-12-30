@@ -21,16 +21,15 @@ extends to [other EVM networks](docs/self-hosting.md#adding-another-evm-network)
 
 - **An API-only payments service in Stripe's shape.** Merchants create quotes and deposit
   addresses with API keys, and credit their customers from signed `deposit.credited` webhooks.
-- **Self-hosted.** Each operator runs its own instance in a [dstack](https://github.com/Dstack-TEE/dstack)
-  confidential VM on Phala Cloud, for the merchant accounts it onboards.
+- **Self-hosted.** You run your own instance in a [dstack](https://github.com/Dstack-TEE/dstack)
+  confidential VM on your own Phala Cloud workspace, for your own products and any merchants you serve.
 - **Non-custodial.** Payments land in CREATE2 forwarder contracts that can only pay the
   merchant's own treasury. The service holds no funds and sends no transactions.
 
 ## What it isn't
 
-- **Not a hosted service.** Phala's instance serves its own products: RedPill is live; Phala
-  Cloud is integrated but has not taken a live payment yet. Other merchants run their own
-  ([self-hosting](docs/self-hosting.md)).
+- **Not a hosted service.** You run your own instance ([self-hosting](docs/self-hosting.md)). Phala's
+  serves only its own products; RedPill takes live payments through it.
 - **Not a wallet, exchange, or dashboard.** There is no custody, trading, fiat conversion,
   signup, or merchant UI; merchants use the API and the SDKs.
 - **Not a compliance service.** Beyond direct sanctions screening, compliance (KYC, KYT, the
@@ -38,18 +37,22 @@ extends to [other EVM networks](docs/self-hosting.md#adding-another-evm-network)
 
 ## Quickstart
 
-Pick the path that matches your role:
+```sh
+curl -fsSL https://pay.phala.com/deploy.sh | bash
+```
 
-- **Merchants** integrating with an operator's instance: the
-  [integration quickstart](docs/quickstart.md).
-- **Operators** running their own instance: the
-  [one-command deploy](docs/self-hosting.md#one-command-deploy) starts a verified release on
-  Phala Cloud; the [self-hosting guide](docs/self-hosting.md) covers the environment repository,
-  merchant onboarding, and upgrades.
-- **Evaluators and contributors**: the [local sandbox](deploy/sandbox/README.md#run-everything-locally)
-  builds and runs the stack, then pays and credits a quote end to end.
+1. [Deploy your instance](docs/quickstart.md#1-deploy-your-instance) on your own Phala Cloud workspace,
+   with the command above.
+2. [Set up your account and treasury](docs/quickstart.md#2-set-up-your-account-and-treasury).
+3. [Add checkout and the webhook](docs/quickstart.md#3-add-checkout-and-the-webhook) to your app.
+4. [Credit a test payment](docs/quickstart.md#4-credit-a-test-payment).
+5. [Go live](docs/quickstart.md#5-go-live).
 
-To see it running, [pay.phala.com](https://pay.phala.com/) has a live demo: a cloud console's
+The [self-hosting guide](docs/self-hosting.md) covers the environment repository, merchant onboarding, and
+upgrades. To build and run the stack on your machine, use the
+[local sandbox](deploy/sandbox/README.md#run-everything-locally).
+
+To see it work, [pay.phala.com](https://pay.phala.com/) has a live demo: a cloud console's
 billing page that takes the test tokens of Phala's [staging routes](deploy/phala.md#staging-routes)
 on Sepolia and Base Sepolia. The site is static, on Cloudflare Workers; its demo calls an API-only
 reference merchant backend at `pay-demo-api.phala.com`, an ordinary merchant account of Phala's
@@ -76,9 +79,12 @@ staging instance ([staging reference product](deploy/phala.md#staging-reference-
   CVM and pinned by merchants from TDX attestation.
 - **Merchant sweeps and refunds**: merchants sweep forwarders and pay refunds from their own
   wallet or Safe; the service verifies refunds at finality.
+- **Many merchants on one instance**: an account for each product, brand, team, or merchant you serve,
+  with its own keys, treasury, payment settings, webhooks, and limits. An account's payments can only go
+  to its own treasury ([serve multiple merchants](docs/self-hosting.md#serve-multiple-merchants)).
 - **Stripe-style API**: test and live modes, secret and restricted keys, idempotency keys, events,
   cursor pagination, and Stripe's error object.
-- **Screening and pricing**: sanctions screening against verified OFAC SDN snapshots and operator
+- **Screening and pricing**: sanctions screening against verified OFAC SDN snapshots and
   operator supplements; dual-source Chainlink feed prices and Uniswap V2 TWAP prices with
   freshness and deviation checks.
 - **Operable in a CVM**: reproducible images, an attested compose, encrypted WAL-G backups,
@@ -96,8 +102,9 @@ merchant sweeps forwarders to its treasury with its own wallet or Safe.
 
 | I want to… | Read |
 |---|---|
+| Get started | [Quickstart](docs/quickstart.md) |
 | Understand the model | [How Phala Pay works](docs/overview.md) |
-| Integrate as a merchant | [Integration guide](docs/integration.md), [API reference](https://phala-network.github.io/phala-pay/) |
+| Add payments to my app | [Integration guide](docs/integration.md), [API reference](https://phala-network.github.io/phala-pay/) |
 | Run my own instance | [Self-hosting guide](docs/self-hosting.md), [releases](https://github.com/Phala-Network/phala-pay/releases), [deployment reference](deploy/README.md), [runbooks](deploy/runbooks/README.md) |
 | Configure the service | [Service configuration](docs/configuration.md) |
 | Read the specification | [Architecture](docs/architecture.md), [design record](docs/design/multi-tenant.md) |
@@ -113,7 +120,7 @@ The [documentation index](docs/README.md) lists every document.
 | [`@phala/pay-server`](sdk/js-server) | `npm install @phala/pay-server` | Merchant client and API types; offline webhook, pins, address/ledger helpers, and sweep builders at `@phala/pay-server/helpers` |
 | [`phala-pay`](sdk/python) | `pip install phala-pay` | The Python backend client, webhook verification, and address pinning |
 
-The SDKs share the service's version: pin the one equal to your operator's service version
+The SDKs share the service's version: pin the one equal to your instance's version
 ([compatibility](docs/integration-reference.md#compatibility)). The Python SDK's low-level client is generated
 from [crates/topup/openapi.json](crates/topup/openapi.json), the API's OpenAPI document.
 
@@ -126,7 +133,6 @@ minor release.
 Phala's production instance,
 `https://pay-api.phala.com`, runs v0.18.0 for RedPill with Ethereum USDC, USDT and PHA routes and a Base USDC route.
 Staging (`https://pay-api-staging.phala.com`) serves test routes on Sepolia and Base Sepolia.
-[Post-launch status](docs/plan.md) records the remaining onboarding and production gates.
 
 ## Contributing
 

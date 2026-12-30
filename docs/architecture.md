@@ -50,8 +50,7 @@ An API-only, multi-tenant crypto payments **software service**, in Stripe's shap
 ([design](design/multi-tenant.md)). The operator onboards each merchant as an account (`acct_…`)
 through the admin API; there is no dashboard, signup, or user. It is open-source, self-hosted
 software: each operator runs its own instance ([self-hosting](self-hosting.md)), and Phala's
-serves Phala's own products, with no third-party merchants: RedPill is live; Phala Cloud is
-integrated but has not taken a live payment yet.
+serves Phala's own products, with no third-party merchants; RedPill takes live payments through it.
 For every account the service
 turns confirmed and screened deposits of configured tokens into USD-valued credits and tells the
 merchant what to credit with one signed webhook per deposit, which the merchant fulfills once. It

@@ -7,11 +7,10 @@ records why each decision was made.
 
 ## Operators, merchants, and customers
 
-Each operator runs its own instance in its own dstack confidential VM (CVM), for its own
-merchants, from a verified release of Phala Pay and a repository that holds only its settings.
+Whoever runs an instance is its operator. Each operator runs its own, in its own dstack confidential VM
+(CVM), for its own products and any merchants it serves, from a verified release of Phala Pay and a repository that holds only its settings.
 [Self-hosting](self-hosting.md) is the path from there to a credited deposit. Phala runs an
-instance for its own products, with no third-party merchants: RedPill is live; Phala Cloud is
-integrated but has not taken a live payment yet.
+instance for its own products, with no third-party merchants; RedPill takes live payments through it.
 
 The operator onboards each merchant as an account (`acct_…`) through the admin API. The merchant
 does everything else with its API keys and the SDKs; there is no dashboard. RedPill is an

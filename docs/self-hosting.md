@@ -1,17 +1,14 @@
 # Self-hosting Phala Pay
 
-Phala Pay is open-source, self-hosted software. An operator runs its own instance in its own
-dstack confidential VM (CVM) on Phala Cloud, for its own merchants, each an account (`acct_…`)
-that the operator creates. Phala's instance serves RedPill, which is live, and
-Phala Cloud, which is integrated but has not taken a live payment yet, with no third-party merchants; its staging instance and the demo at [pay.phala.com](https://pay.phala.com/)
-are Phala's own, on Sepolia and Base Sepolia. Nothing in an instance depends on Phala's: you deploy
-a verified [release](https://github.com/Phala-Network/phala-pay/releases) of the software from a
-repository of your own that holds only your settings, to your own Phala Cloud workspace, serve your
-own domain, and hold your own admin key. There is no fork to maintain and no image to build. The
-only shared piece is the forwarder factory, a permissionless contract at one address on every
-chain.
+Phala Pay is open-source, self-hosted software. You run your own instance in a dstack confidential VM
+(CVM) on Phala Cloud, for your own products and any merchants you serve, each an account (`acct_…`)
+that you create. You deploy a verified [release](https://github.com/Phala-Network/phala-pay/releases) of
+the software from a repository of your own that holds only your settings, to your own Phala Cloud
+workspace, serve your own domain, and hold your own admin key. There is no fork to maintain and no image
+to build. Nothing in your instance depends on Phala's, which serves only Phala's own products; the only
+shared piece is the forwarder factory, a permissionless contract at one address on every chain.
 
-This guide is the order of the steps, from nothing to a credited test deposit and on to
+The [quickstart](quickstart.md) is the short path, in five steps. This guide is the order of the steps, from nothing to a credited test deposit and on to
 operations. The linked documents hold the detailed procedures and reference. Steps marked **HUMAN-ONLY** change a registry, Phala Cloud, a CVM, a contract,
 DNS, or a secret, and are run by a person from their own machine, never by CI or an agent.
 
@@ -25,16 +22,13 @@ the merchant's steps with the account's keys, never with the admin key.
 
 ## One-command deploy
 
-There are two ways to deploy a release, both to your own Phala Cloud workspace, and a third is
-coming:
+There are two ways to deploy a release, both to your own Phala Cloud workspace:
 
-- **One command**, from your machine, below: a testnet quick start, or an instance on your own
-  domain.
+- **One command**, from your machine, below: an instance on your own domain, whose settings it writes
+  for your environment repository; or, with no domain, the **quick start**, an instance to try, with test
+  routes only and no upgrade path.
 - **Your environment repository** (sections 2 to 4): Deploy provisions and upgrades the instance
-  from your committed settings. Every instance with merchants ends up here, since upgrades run
-  through it.
-- **[The Phala Cloud template](#the-phala-cloud-template)** (coming): the same testnet quick start
-  in one click from Phala Cloud's console.
+  from your committed settings. Every instance you keep ends up here, since upgrades run through it.
 
 ```sh
 curl -fsSL https://pay.phala.com/deploy.sh | bash              # the latest release
@@ -420,8 +414,9 @@ upgrade changes the compose hash.
 
 ## 6. Onboard your first account
 
-Accounts are created only by the operator, through the admin API; there is no signup. Due
-diligence is done offline; the service records only its reference, date, and reviewer.
+Accounts are created only by the operator, you, through the admin API; there is no signup. For your own
+product you are also the merchant, so you hand the key to yourself. Due diligence on a merchant is done
+offline; the service records only its reference, date, and reviewer.
 
 1. **Admin helper.** Convert the seed to the PEM the signer uses, once, and load the
    [runbooks' `admin` helper](../deploy/runbooks/README.md#environment), in the kit's directory,
@@ -444,12 +439,14 @@ diligence is done offline; the service records only its reference, date, and rev
    ```
 
 Live mode (`charges_enabled: true`, which returns the first live key), the per-account exposure cap
-`max_unfinalized_credit`, pauses, and recovery keys are later admin calls in the same section.
+`max_unfinalized_credit`, pauses, and recovery keys are later admin calls in the same section. For more
+accounts, see [Serve multiple merchants](#serve-multiple-merchants).
 
 ## 7. The merchant's side
 
-The merchant follows the [quickstart](quickstart.md) with your line from step 3. `phala-pay setup`
-replaces the first key, verifies your service against the app id and compose hash, proves the
+The merchant, which for your own product is you, follows the
+[quickstart from step 2](quickstart.md#2-set-up-your-account-and-treasury) with the line from step 3 above.
+`phala-pay setup` replaces the first key, verifies your service against the app id and compose hash, proves the
 merchant's treasuries, sets what it accepts, creates a restricted server key and writes its pins. The
 [integration guide](integration.md#set-up) describes each step by hand, and
 [deploy/README.md, "Merchant setup"](../deploy/README.md#merchant-setup) is the summary for an operator
@@ -534,6 +531,34 @@ read the old app's backups, so never delete the app, and give a new app a new pr
   run the same compose without Phala Cloud
   ([Local verification](../deploy/README.md#local-verification)).
 
+## Serve multiple merchants
+
+One instance serves many accounts: your own products, brands or teams, or merchants you serve. An account
+is a row the admin API creates, not configuration, so adding one needs no deploy. Each has its own keys,
+treasury on every chain, payment settings, webhook endpoints and signing keys, and limits, separately in
+test and live mode; a payment to its deposit addresses can only go to its own treasury.
+
+1. **Create the account** and hand over its first key: [section 6](#6-onboard-your-first-account), and for a
+   merchant that is another business, the due diligence in
+   [Operator onboarding](../deploy/README.md#operator-onboarding), step 1.
+2. **The merchant sets itself up** ([section 7](#7-the-merchants-side)): its treasury, what it accepts, its
+   webhook endpoint, and pins of your app id and compose hash. There is no dashboard: it uses the API and
+   the SDKs.
+3. **Live access** is yours to enable for each account, with `charges_enabled`
+   ([Operator onboarding](../deploy/README.md#operator-onboarding), step 4).
+4. **Exposure limits** are per account: the credit given before finality, `max_unfinalized_credit`
+   ([step 5](../deploy/README.md#operator-onboarding)), and the caps on open quotes and deposit addresses,
+   `limits` ([architecture §9](architecture.md#9-quotes)). Each route's `merchant` section
+   bounds the terms an account may choose ([section 3](#3-routes-and-contracts)).
+5. **A lost or leaked key**: [API key compromise and key recovery](../deploy/runbooks/api-key-compromise.md).
+
+**What a merchant trusts you with.** You can pause its account, stop the service, or issue yourself a key of
+its account and set another treasury for addresses made later, which an SDK that pins the merchant's own
+treasury refuses. You cannot redirect a deposit address it already has, or spend from its treasury, and
+attestation shows it which code you run
+([who can do what](https://pay.phala.com/security), [trust model](architecture.md#3-trust-model)). You are
+responsible for your instance's compliance.
+
 ## Verify a release
 
 [deploy/verify-release.sh](../deploy/verify-release.sh) is the verification Deploy runs on every
@@ -570,8 +595,7 @@ bash verify-release.sh "$version" release     # prints the release's commit
 
 ## The Phala Cloud template
 
-Phala Cloud's Phala Pay template, coming to its template gallery, is a one-click **testnet quick
-start**: the release's `phala-cloud-template.yml`, rendered by
+Each release publishes the quick start as a Phala Cloud template, `phala-cloud-template.yml`, rendered by
 `deploy/render.sh --template` from
 [deploy/environments/phala-cloud-template](../deploy/environments/phala-cloud-template/topup)
 ([deploy/README.md, "The Phala Cloud template variant"](../deploy/README.md#the-phala-cloud-template-variant)).
@@ -579,4 +603,4 @@ It serves Phala's staging routes at the app's own gateway domain, with no custom
 dstack-ingress. Its deploy form cannot put values in the attested compose, so the admin public key,
 the public origin's host, and the backup location come from the CVM's env, outside the attestation,
 and it has no restore-check path; the reference has each value, its check, and the reasons. For an
-instance with merchants, deploy as this guide describes, where every one of them is attested.
+instance you keep, deploy as this guide describes, where every one of them is attested.
