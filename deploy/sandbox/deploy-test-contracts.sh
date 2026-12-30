@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Deploys the sandbox-only contracts: the test token, a second token used by the
+# Deploys the sandbox-only contracts: the test token (TEST_TOKEN_CONTRACT, default MockERC20), a second token used by the
 # unsupported-asset scenario, and MockSanctionsOracle. Prints a JSON manifest on stdout.
 #
 # HUMAN-ONLY on Sepolia: sign with a Foundry keystore account holding a funded deployer key
@@ -34,7 +34,7 @@ deploy() {
         --broadcast --json) | jq -er '.deployedTo'
 }
 
-test_token=$(deploy test/mocks/MockTokens.sol:MockERC20)
+test_token=$(deploy "test/mocks/MockTokens.sol:${TEST_TOKEN_CONTRACT:-MockERC20}")
 unsupported_token=$(deploy test/mocks/MockTokens.sol:MockERC20)
 sanctions_oracle=$(deploy test/mocks/MockSanctionsOracle.sol:MockSanctionsOracle)
 jq -n \

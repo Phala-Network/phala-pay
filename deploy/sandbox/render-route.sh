@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Renders routes/sandbox-sepolia.template.yaml from environment variables and refuses to emit a
-# file with any unsubstituted placeholder. Usage: render-route.sh > route.yaml
+# Renders routes/$ROUTE_TEMPLATE.template.yaml (default sandbox-sepolia) from environment variables
+# and refuses to emit a file with any unsubstituted placeholder. Usage: render-route.sh > route.yaml
 set -euo pipefail
 export LC_ALL=C
 
-template="$(dirname -- "$0")/routes/sandbox-sepolia.template.yaml"
+template="$(dirname -- "$0")/routes/${ROUTE_TEMPLATE:-sandbox-sepolia}.template.yaml"
 : "${RATE_LOCK_WINDOW_S:=120}"
 export RATE_LOCK_WINDOW_S
 for name in FORWARDER_FACTORY TEST_TOKEN SANCTIONS_ORACLE PRODUCT_SLUG; do
