@@ -19,5 +19,10 @@ export default defineConfig({
     trace: "retain-on-failure",
     ...(wsEndpoint === undefined ? {} : { connectOptions: { wsEndpoint } }),
   },
-  projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"], viewport: { width: 1360, height: 1000 } } }],
+  // Every test runs in Chromium; the clipboard, whose rules differ by engine, in all three.
+  projects: [
+    { name: "chromium", use: { ...devices["Desktop Chrome"], viewport: { width: 1360, height: 1000 } } },
+    { name: "firefox", use: devices["Desktop Firefox"], grep: /Onboard your agent/ },
+    { name: "webkit", use: devices["Desktop Safari"], grep: /Onboard your agent/ },
+  ],
 });

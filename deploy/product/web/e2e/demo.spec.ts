@@ -1,5 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { existsSync, readdirSync } from "node:fs";
+import { resolve } from "node:path";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import {
   createPublicClient,
@@ -19,6 +20,7 @@ import {
 } from "viem";
 import { baseSepolia, sepolia } from "viem/chains";
 import type { Account, CreatedQuote, DepositAddressResponse, Timeline } from "../src/api.js";
+import { AGENT_PROMPT } from "../src/content/agent-guide.js";
 import { DOCS, docPath } from "../src/content/docs.js";
 import { tokens } from "../src/format.js";
 import { EXPIRED_QUOTE_INTERVAL_MS, QUERY_RETRY_LIMIT, TIMELINE_ACTIVE_INTERVAL_MS, TIMELINE_INTERVAL_MS } from "../src/polling.js";
@@ -3487,6 +3489,60 @@ test("the docs' diagrams are legible: at least 12px text on a desktop, nothing o
         return [element.getBoundingClientRect().width, element.naturalWidth];
       });
       expect((shown / natural) * 14, `${path} at ${width}px: the diagram's text size`).toBeGreaterThanOrEqual(12);
+    }
+  }
+});
+
+test("Onboard your agent copies its line, and shows it where the clipboard is refused", async ({ page }) => {
+  for (const path of ["/", "/docs/quickstart"]) {
+    await page.goto(new URL(path, env("SITE_URL")).href);
+    const button = page.locator("main").getByRole("button", { name: "Onboard your agent" }).first();
+    const main = page.getByRole("main");
+    await button.scrollIntoViewIfNeeded();
+    const width = (await button.boundingBox())?.width;
+    await button.click();
+    const copied = main.getByRole("button", { name: "Paste to your agent" });
+    await expect(copied).toBeVisible();
+    await expect(main.getByText("Copied. Paste it to your agent.")).toBeAttached();
+    expect((await copied.boundingBox())?.width, `${path}: the button's width once copied`).toBe(width);
+    // What a paste gives.
+    await page.evaluate(() => {
+      const field = document.body.appendChild(document.createElement("textarea"));
+      field.id = "pasted";
+      field.focus();
+    });
+    await page.keyboard.press("ControlOrMeta+V");
+    await expect(page.locator("#pasted")).toHaveValue(AGENT_PROMPT);
+  }
+
+  await page.addInitScript(() => {
+    navigator.clipboard.writeText = () => Promise.reject(new DOMException("Refused", "NotAllowedError"));
+  });
+  await page.goto(env("SITE_URL"));
+  await page.getByRole("main").getByRole("button", { name: "Onboard your agent" }).first().click();
+  await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
+  await expect(page.getByRole("alert")).toContainText(AGENT_PROMPT);
+});
+
+test("the agent guide is markdown whose every address exists", async ({ page }) => {
+  const guide = await page.request.get(new URL("get-started.md", env("SITE_URL")).href);
+  expect(guide.headers()["content-type"]).toContain("text/markdown");
+  const site = "https://pay.phala.com/";
+  const repository = "https://github.com/Phala-Network/phala-pay";
+  // Its own links, and those of the docs it sends the agent to.
+  const read = async (path: string) => (await page.request.get(new URL(path, env("SITE_URL")).href)).text();
+  const texts = [await guide.text(), await read("docs/quickstart.md"), await read("docs/self-hosting.md")];
+  const urls = new Set(texts.flatMap((text) => text.match(/https:\/\/(?:pay\.phala\.com|github\.com\/Phala-Network\/phala-pay)[^\s)`"]*/g) ?? []));
+  expect(urls.size).toBeGreaterThan(20);
+  for (const url of urls) {
+    if (url.startsWith(site)) {
+      const [path = "", hash] = url.slice(site.length).split("#", 2);
+      const response = await page.request.get(new URL(path, env("SITE_URL")).href, { maxRedirects: 0 });
+      expect(response.status(), url).toBe(/^deploy/.test(path) ? 302 : 200);
+      if (hash !== undefined) expect(await read(path.replace(/\.md$/, "")), url).toContain(`id="${hash}"`);
+    } else {
+      const file = /^\/(?:blob|tree)\/main\/([^#]+)/.exec(url.slice(repository.length))?.[1];
+      if (file !== undefined) expect(existsSync(resolve(import.meta.dirname, "../../../..", file)), url).toBe(true);
     }
   }
 });

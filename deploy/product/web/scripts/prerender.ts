@@ -4,7 +4,11 @@ import { dirname, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parse, type DefaultTreeAdapterMap } from "parse5";
 import { THEME_SCRIPT } from "../src/content/theme-script.ts";
+import sdkPackage from "../../../../sdk/js/package.json" with { type: "json" };
+import { agentGuide } from "../src/content/agent-guide.ts";
+import { DOCS, docPath } from "../src/content/docs.ts";
 import { ALL_PAGES, ENTRIES, ROOT_MARKER, route } from "../src/content/template.ts";
+import { REPO_ROOT, docMarkdown } from "./markdown.ts";
 import { renderPage } from "./prerender-page.ts";
 
 const web = resolve(import.meta.dirname, "..");
@@ -85,6 +89,11 @@ async function prerender() {
     const rendered = renderPage(html, render(page), ROOT_MARKER);
     checkStyleAttributes(file, rendered, stylePolicy);
     await writeFile(resolve(assets, file), rendered);
+  }
+  // For coding agents: the guide, and each doc's markdown beside its page.
+  await writeFile(resolve(assets, "get-started.md"), agentGuide(sdkPackage.version));
+  for (const { slug, file } of DOCS) {
+    await writeFile(resolve(assets, `.${docPath(slug)}.md`), docMarkdown(await readFile(resolve(REPO_ROOT, file), "utf8"), file));
   }
   const urls = ALL_PAGES.map(route).flatMap(({ path, lastmod }) => path === null ? [] :
     [`  <url><loc>${origin}${path}</loc>${lastmod === null ? "" : `<lastmod>${lastmod}</lastmod>`}</url>`]);

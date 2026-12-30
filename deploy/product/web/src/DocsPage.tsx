@@ -138,7 +138,8 @@ function Outline({ toc }: { toc: TocEntry[] }) {
   );
 }
 
-export function DocsPage({ doc }: { doc: DocContent }) {
+/** A doc; `action` stands under its title. */
+export function DocsPage({ doc, action }: { doc: DocContent; action?: ReactNode }) {
   const index = DOCS.findIndex(({ slug }) => slug === doc.slug);
   const section = DOC_SECTIONS.find(({ pages }) => pages.some(({ slug }) => slug === doc.slug));
   return (
@@ -159,6 +160,7 @@ export function DocsPage({ doc }: { doc: DocContent }) {
             {section !== undefined && <p className={LABEL}>{section.title}</p>}
             {/* A package's name (`@phala/pay-server`) breaks where it divides, on a phone. */}
             <h1 className="mt-3 text-title-sm font-medium text-balance sm:text-title">{doc.title.includes(" ") ? unbroken(doc.title) : divided(doc.title)}</h1>
+            {action !== undefined && <div className="mt-6">{action}</div>}
             <div className={cn(PROSE, "mt-8")} dangerouslySetInnerHTML={{ __html: doc.html }} />
             <footer className="mt-20 border-t pt-10">
               <div className="grid gap-4 sm:grid-cols-2">

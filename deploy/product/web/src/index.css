@@ -428,3 +428,6 @@ html.dark {
   @keyframes site-header-rule { from { border-color: transparent; } }
 }
 .github-icon { mask: url("./icons/github.svg") center / contain no-repeat; }
+.claude-code-icon { mask: url("./icons/claude-code.svg") center / contain no-repeat; }
+.openai-icon { mask: url("./icons/openai.svg") center / contain no-repeat; }
+.cursor-icon { mask: url("./icons/cursor.svg") center / contain no-repeat; }

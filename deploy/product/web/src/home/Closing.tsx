@@ -9,7 +9,7 @@ import { CELLS, CONTAINER, CONTENT_GAP, GetStartedButton, Intro, LINKS, SECTION,
 import { divided } from "../text.js";
 
 /** The close: the call to deploy beside the one command that does, over the five steps to live payments. */
-export function Closing({ command }: { command: ReactNode }) {
+export function Closing({ command, onboard }: { command: ReactNode; onboard: ReactNode }) {
   return (
     <section aria-labelledby="closing-title">
       <div className={cn(CONTAINER, SECTION)}>
@@ -18,6 +18,7 @@ export function Closing({ command }: { command: ReactNode }) {
             <Intro id="closing-title" title={CLOSING_TITLE} tail={CLOSING_TAIL} lead={CLOSING_LEAD} />
             <div className="mt-9 flex flex-wrap gap-3">
               <GetStartedButton />
+              {onboard}
             </div>
           </div>
           <div data-column="right" className={RIGHT}>{command}</div>

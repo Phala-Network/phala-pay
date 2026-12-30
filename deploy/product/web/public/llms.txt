@@ -16,6 +16,8 @@ The service and its SDKs are released together under one version; pin the SDK ve
 
 ## Get started
 
+For a coding agent that sets this up in a user's project: [get-started.md](https://pay.phala.com/get-started.md). Every documentation page is also markdown at its address with `.md` added.
+
 1. [Deploy your instance](https://pay.phala.com/docs/quickstart#1-deploy-your-instance) on your own Phala Cloud workspace.
 2. [Set up your account and treasury](https://pay.phala.com/docs/quickstart#2-set-up-your-account-and-treasury).
 3. [Add checkout and the webhook](https://pay.phala.com/docs/quickstart#3-add-checkout-and-the-webhook) to your app.

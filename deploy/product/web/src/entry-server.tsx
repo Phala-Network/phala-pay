@@ -5,6 +5,7 @@ import { ISLAND_PREFIXES } from "./islands.js";
 import { renderHead } from "./Head.js";
 import { pageMetadata, structuredData, type Page } from "./content/head.js";
 import { ComparePage } from "./ComparePage.js";
+import { OnboardAgent } from "./OnboardAgent.js";
 import { NotFoundPage } from "./NotFoundPage.js";
 import { DocsPage } from "./DocsPage.js";
 import { ReferencePage } from "./ReferencePage.js";
@@ -33,6 +34,11 @@ function Island({ id, prefix, children, className, current }: { id: string; pref
   return <div id={id} className={className} data-current={current ?? undefined} dangerouslySetInnerHTML={{ __html: renderToString(children, { identifierPrefix: prefix }) }} />;
 }
 
+/** The "Onboard your agent" button, which src/chrome.tsx hydrates by its id. */
+function Onboard({ id }: { id: `onboard-${string}` }) {
+  return <Island id={id} prefix={`${id}-`}><OnboardAgent /></Island>;
+}
+
 /** The part of the site a page belongs to, for the header. */
 function sectionOf(page: Page): Section | null {
   if (page.startsWith("doc:")) return "docs";
@@ -41,19 +47,19 @@ function sectionOf(page: Page): Section | null {
 
 function Main({ page }: { page: Page }) {
   const doc = docOf(page);
-  if (doc !== undefined) return <DocsPage doc={doc} />;
+  if (doc !== undefined) return <DocsPage doc={doc} action={doc.slug === "quickstart" ? <Onboard id="onboard-quickstart" /> : undefined} />;
   switch (page) {
     case "home":
       return (
         <main id="top" className="flex-1">
-          <Hero />
+          <Hero onboard={<Onboard id="onboard-hero" />} />
           <Proof />
           <Money />
           <Developers code={<Island id="code-tabs" prefix={ISLAND_PREFIXES.code}><CodeTabs /></Island>} />
           <DemoSection island={<Island id="demo-root" prefix={ISLAND_PREFIXES.demo} className={DEMO_ROOT}><DemoIsland demo={Demo} /></Island>} />
           <CompareTeaser />
           <Faq />
-          <Closing command={<Island id="deploy-command" prefix={ISLAND_PREFIXES.deployCommand}><DeployCommand /></Island>} />
+          <Closing onboard={<Onboard id="onboard-closing" />} command={<Island id="deploy-command" prefix={ISLAND_PREFIXES.deployCommand}><DeployCommand /></Island>} />
         </main>
       );
     case "compare":

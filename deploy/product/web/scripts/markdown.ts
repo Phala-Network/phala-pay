@@ -27,6 +27,7 @@ import { LONGEST_UNBROKEN, LONGEST_UNBROKEN_CODE, splitIdentifier, splitUnits } 
  */
 export const REPO_ROOT = resolve(import.meta.dirname, "../../../..");
 const REPO = "https://github.com/Phala-Network/phala-pay";
+const SITE = "https://pay.phala.com";
 const OLD_REFERENCE = /^https:\/\/phala-network\.github\.io\/phala-pay\/?(#.*)?$/;
 
 export interface TocEntry { depth: 2 | 3; id: string; text: string }
@@ -53,6 +54,24 @@ export function siteHref(href: string, file: string): string {
   // A directory (no extension) opens as a tree on GitHub, a file as a blob.
   const kind = posix.extname(target) === "" ? "tree" : "blob";
   return `${REPO}/${kind}/main/${target}${hash === undefined ? "" : `#${hash}`}`;
+}
+
+/**
+ * The repository file `file` as markdown to read on its own (`/docs/<slug>.md`, for coding agents):
+ * its source, with every link absolute, to another doc's markdown where this site renders it.
+ */
+export function docMarkdown(source: string, file: string): string {
+  const edits: { start: number; end: number; url: string }[] = [];
+  visit(unified().use(remarkParse).use(remarkGfm).parse(source), ["link", "definition"], (node) => {
+    if ((node.type !== "link" && node.type !== "definition") || /^(#|[a-z][a-z0-9+.-]*:)/i.test(node.url)) return;
+    const start = node.position?.start.offset ?? 0;
+    const at = source.slice(start, node.position?.end.offset).lastIndexOf(node.url);
+    if (at === -1) throw new Error(`${file}: cannot find the link ${node.url}`);
+    const [path = "", hash] = siteHref(node.url, file).split("#", 2);
+    const absolute = path.startsWith("/") ? `${SITE}${path}${path.startsWith("/docs") ? ".md" : ""}` : path;
+    edits.push({ start: start + at, end: start + at + node.url.length, url: hash === undefined ? absolute : `${absolute}#${hash}` });
+  });
+  return edits.sort((a, b) => b.start - a.start).reduce((result, { start, end, url }) => result.slice(0, start) + url + result.slice(end), source);
 }
 
 const text = (value: string): ElementContent => ({ type: "text", value });
