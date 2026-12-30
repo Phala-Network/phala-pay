@@ -14,7 +14,7 @@ export function Faq() {
   return (
     <section aria-labelledby="faq-title">
       <div className={cn(CONTAINER, SECTION)}>
-        <div data-layout="aside" className={cn(GRID, "gap-y-10 lg:items-baseline")}>
+        <div data-layout="aside" className={cn(GRID, "gap-y-12 lg:items-baseline")}>
           <div data-column="left" className={cn(ASIDE, "lg:sticky lg:top-24")}>
             <h2 id="faq-title" className={H2}>Questions, answered plainly</h2>
             <p className={LEAD}>
@@ -24,11 +24,11 @@ export function Faq() {
           <div data-column="right" className={cn(MAIN, "border-y")}>
             {FAQ.map(({ question, answer }, index) => (
               <details key={question} open={index === 0} className="group border-b last:border-b-0">
-                <summary className="flex min-h-18 cursor-pointer list-none items-center justify-between gap-8 py-5 [&::-webkit-details-marker]:hidden">
+                <summary className="flex min-h-20 cursor-pointer list-none items-center justify-between gap-8 py-7 [&::-webkit-details-marker]:hidden">
                   <span className={CELL_TITLE}>{unbroken(question)}</span>
                   <ChevronDown {...ICON} className="-mr-1 size-5 shrink-0 text-muted-foreground group-open:rotate-180 motion-safe:transition-transform" />
                 </summary>
-                <p className="max-w-measure pb-6 text-body-foreground">{unbroken(answer)}</p>
+                <p className="-mt-3 pb-8 text-body-foreground">{unbroken(answer)}</p>
               </details>
             ))}
           </div>

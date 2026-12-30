@@ -2734,8 +2734,8 @@ test("the page's content is the viewport less its gutters, up to 1400px and cent
   // at its left edge, the header's last action, the footer's links, and the rightmost content (the
   // integration's code, the full comparison, the docs' outline, the reference's examples) at its
   // right, and every section of the home page and the comparison from one edge to the other. The
-  // sections' backgrounds and rules still span the viewport. Only running text (leads, answers) stops
-  // at its measure, 640px; the docs' text, code, and tables share one width.
+  // sections' backgrounds and rules still span the viewport. Text fills the width of its container;
+  // the docs' text, code, and tables share one width.
   // Each page's rightmost content, its containers between the header's and the footer's, and the
   // parts with a background or a rule besides the header and the footer.
   const pages: Record<string, { rightmost: string; containers: string; bleeds?: string }> = {
@@ -2834,13 +2834,16 @@ test("the page's content is the viewport less its gutters, up to 1400px and cent
         expect(widths[0], `${where}: the text's width`).toBeLessThanOrEqual(768);
         continue;
       }
-      // Running text: no paragraph of more than a line or two wider than its measure; the
-      // reference's introduction to the docs' width.
-      const measures = await page.locator("main").evaluate((main) => [...main.querySelectorAll<HTMLElement>(".docs-prose > p, section p, details p")]
-        .filter((element) => element.checkVisibility() && element.textContent.length > 120)
-        .map((element) => element.getBoundingClientRect().width));
-      expect(measures.length, `${where}: paragraphs`).toBeGreaterThan(0);
-      expect(Math.max(...measures), `${where}: the widest paragraph`).toBeLessThanOrEqual(path === "reference" ? 768.5 : 640.5);
+      // Running text wraps at its container's edge, never short of it.
+      const short = await page.locator("main").evaluate((main) => [...main.querySelectorAll<HTMLElement>(".docs-prose > p, section p, details p")]
+        .filter((element) => element.checkVisibility() && element.closest("#demo-root") === null && element.textContent.length > 120)
+        .map((element) => {
+          const container = element.parentElement ?? element;
+          const { paddingLeft, paddingRight } = getComputedStyle(container);
+          return { text: element.textContent.slice(0, 40), room: container.clientWidth - parseFloat(paddingLeft) - parseFloat(paddingRight) - element.getBoundingClientRect().width };
+        }));
+      expect(short.length, `${where}: paragraphs`).toBeGreaterThan(0);
+      expect(short.filter(({ room }) => room > 1), `${where}: paragraphs narrower than their container`).toEqual([]);
     }
   }
 });

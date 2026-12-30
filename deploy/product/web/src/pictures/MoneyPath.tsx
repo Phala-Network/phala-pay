@@ -15,7 +15,7 @@ const PAYMENTS: { customer: string; amount: string; coin: CoinName; address: str
 function Stage({ name, children }: { name: string; children: ReactNode }) {
   return (
     <div className="min-w-0">
-      <p className="mb-2.5 text-sm font-medium lg:h-5">{name}</p>
+      <p className="mb-3 text-sm font-medium lg:h-5">{name}</p>
       <div className="divide-y border border-border-strong bg-card lg:h-42.5">{children}</div>
     </div>
   );
@@ -28,7 +28,7 @@ function Lines({ paths, tip }: { paths: string[]; tip: string }) {
   return (
     <div aria-hidden="true" className="text-brand-ink dark:text-brand">
       <svg viewBox="0 0 12 32" fill="none" stroke="currentColor" strokeWidth="1.5" className="mx-auto mt-3 mb-2 h-8 w-3 lg:hidden"><path d="M6 0V30M1.5 25.5 6 30l4.5-4.5" /></svg>
-      <svg viewBox="0 0 96 170" fill="none" stroke="currentColor" strokeWidth="1.5" className="hidden h-42.5 w-24 lg:mt-7.5 lg:block">
+      <svg viewBox="0 0 96 170" fill="none" stroke="currentColor" strokeWidth="1.5" className="hidden h-42.5 w-24 lg:mt-8 lg:block">
         {paths.map((path) => <path key={path} d={path} />)}
         <path d={tip} />
       </svg>
@@ -64,7 +64,7 @@ export function MoneyPath({ className }: { className?: string }) {
           </div>
         </Stage>
       </div>
-      <figcaption className="mt-5 max-w-measure text-sm text-muted-foreground">Phala Pay gives each customer an address, watches the chain, and tells your server what to credit. It never holds the money.</figcaption>
+      <figcaption className="mt-6 text-sm text-muted-foreground">Phala Pay gives each customer an address, watches the chain, and tells your server what to credit. It never holds the money.</figcaption>
     </figure>
   );
 }

@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import { DEMO_LEAD, DEMO_STATUS, DEMO_TAIL, DEMO_TITLE } from "../content/site.js";
-import { CONTAINER, CONTENT_GAP, Intro, SECTION } from "../siteParts.js";
+import { CONTAINER, CONTENT_GAP, Intro, INTRO_ROW, SECTION } from "../siteParts.js";
 
 /**
  * The live demo: its heading and status, then the product itself, prerendered.
@@ -11,7 +11,7 @@ export function DemoSection({ island }: { island: ReactNode }) {
   return (
     <section aria-labelledby="demo-title">
       <div className={cn(CONTAINER, SECTION)}>
-        <div id="demo" className="flex scroll-mt-24 flex-wrap items-end justify-between gap-x-8 gap-y-6">
+        <div id="demo" className={cn(INTRO_ROW, "scroll-mt-24")}>
           <Intro id="demo-title" title={DEMO_TITLE} tail={DEMO_TAIL} lead={DEMO_LEAD} />
           <p className="flex items-center gap-2 text-sm font-medium text-body-foreground">
             <span aria-hidden="true" className="size-2 rounded-full bg-success" />

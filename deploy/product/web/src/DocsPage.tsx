@@ -10,14 +10,14 @@ import { divided, unbroken } from "./text.js";
  * The docs' and the reference's layout, across the page's width: the navigation in a column of its
  * own width (wider on a wider screen, the same on every docs and reference page, so moving between
  * them moves nothing), the one part of the site that may stick and scroll on its own; the page in
- * the rest, its text at a reading measure. Both start their first line on one baseline: the
+ * the rest. Both start their first line on one baseline: the
  * navigation's first label and the page's kicker share a style (LABEL).
  */
 export const SIDEBAR_LAYOUT = cn(CONTAINER, "grid flex-1 lg:grid-cols-[15rem_minmax(0,1fr)] lg:gap-x-10 xl:grid-cols-[16rem_minmax(0,1fr)] xl:gap-x-12");
 export const NAV_COLUMN = "hidden lg:block";
 /** Its labels, lists' rules, and closing rule start on the page's left edge; no mark stands outside it. */
-export const NAV_SCROLL = "sticky top-18 max-h-[calc(100svh-4.5rem)] overflow-y-auto pt-section pb-12 pr-2";
-export const PAGE_COLUMN = "min-w-0 pt-section pb-24";
+export const NAV_SCROLL = "sticky top-18 max-h-[calc(100svh-4.5rem)] overflow-y-auto pt-section pb-12 pr-2 lg:pt-16";
+export const PAGE_COLUMN = "min-w-0 pt-section pb-24 lg:pt-16";
 /** A small label over a list or a title. */
 export const LABEL = "text-sm text-muted-foreground";
 /** A list of links in a sidebar or a page's outline, on one rule; and its link, the current page's or
@@ -95,7 +95,7 @@ function Neighbour({ entry, direction }: { entry: DocEntry | undefined; directio
   if (entry === undefined) return <span />;
   return (
     <a href={docPath(entry.slug)} rel={direction === "previous" ? "prev" : "next"}
-      className={cn("group flex flex-col gap-1.5 border border-border-strong p-5 transition-colors sm:p-6 hover:border-foreground", direction === "next" && "items-end text-right")}>
+      className={cn("group flex flex-col gap-1.5 border border-border-strong p-6 transition-colors hover:border-foreground", direction === "next" && "items-end text-right")}>
       <span className={cn(LABEL, "flex items-center gap-1.5")}>
         {direction === "previous" && <ArrowLeft aria-hidden="true" className="size-4" />}
         {direction === "previous" ? "Previous" : "Next"}
@@ -153,13 +153,13 @@ export function DocsPage({ doc, action }: { doc: DocContent; action?: ReactNode 
             code, and tables all to one width of up to 48rem; the outline a column of its own width at
             the page's right edge. */}
         <div className="xl:grid xl:grid-cols-[minmax(0,1fr)_14rem] xl:gap-x-12">
-          <article className="w-full max-w-3xl min-w-0 [--container-measure:none] xl:col-start-1 xl:row-start-1">
+          <article className="w-full max-w-3xl min-w-0 xl:col-start-1 xl:row-start-1">
             {section !== undefined && <p className={LABEL}>{section.title}</p>}
             {/* A package's name (`@phala/pay-server`) breaks where it divides, on a phone. */}
             <h1 className="mt-2 text-title-sm font-medium sm:text-title">{doc.title.includes(" ") ? unbroken(doc.title) : divided(doc.title)}</h1>
-            {action !== undefined && <div className="mt-6">{action}</div>}
-            <div className={cn(PROSE, "mt-6")} dangerouslySetInnerHTML={{ __html: doc.html }} />
-            <footer className="mt-section border-t pt-8">
+            {action !== undefined && <div className="mt-8">{action}</div>}
+            <div className={cn(PROSE, "mt-8")} dangerouslySetInnerHTML={{ __html: doc.html }} />
+            <footer className="mt-section border-t pt-12">
               <div className="grid gap-4 sm:grid-cols-2">
                 <Neighbour entry={DOCS[index - 1]} direction="previous" />
                 <Neighbour entry={DOCS[index + 1]} direction="next" />

@@ -3,7 +3,7 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { ComparisonCell } from "../ComparisonCell.js";
 import { TEASER, TEASER_OTHERS } from "../content/compare.js";
-import { CONTAINER, CONTENT_GAP, ICON, Intro, NUDGE, PHALA_COLUMN, SECTION, TABLE_FRAME } from "../siteParts.js";
+import { COMPARISON_TABLE, CONTAINER, CONTENT_GAP, ICON, Intro, INTRO_ROW, NUDGE, PHALA_COLUMN, SECTION, TABLE_FRAME } from "../siteParts.js";
 import { VendorName, Versus } from "../Versus.js";
 
 /** Names in prose: "A, B, and C". */
@@ -24,14 +24,14 @@ export function CompareTeaser() {
     <section aria-labelledby="compare-title">
       <div className={cn(CONTAINER, SECTION)}>
         {/* The summary across the grid, the way to the full comparison at its right edge. */}
-        <div className="flex flex-wrap items-end justify-between gap-x-8 gap-y-6">
+        <div className={INTRO_ROW}>
           <Intro id="compare-title" title="How it compares." tail="As each vendor states it."
             lead={<>The full comparison adds {list.format(TEASER_OTHERS)}, with a source for every value.</>} />
           <div className="hidden lg:block">{more}</div>
         </div>
         <div className={cn(TABLE_FRAME, CONTENT_GAP, "hidden lg:block")}>
           {/* Four equal columns, on the grid's quarters: the dimension, then each provider. */}
-          <table className="w-full table-fixed border-collapse text-left">
+          <table className={COMPARISON_TABLE}>
             <caption className="sr-only">{list.format(TEASER.vendors.map(({ name }) => name))} on {TEASER.dimensions.length} dimensions.</caption>
             <colgroup>
               <col className="w-1/4" />
@@ -41,7 +41,7 @@ export function CompareTeaser() {
               <tr className="border-b">
                 <td />
                 {TEASER.vendors.map((vendor) => (
-                  <th key={vendor.id} scope="col" className={cn("p-6 align-top text-heading font-medium", vendor.id === phala?.id ? PHALA_COLUMN : "text-body-foreground")}>
+                  <th key={vendor.id} scope="col" className={cn("px-6 py-8 align-top text-heading xl:px-8 font-medium", vendor.id === phala?.id ? PHALA_COLUMN : "text-body-foreground")}>
                     <VendorName {...vendor} />
                   </th>
                 ))}
@@ -50,9 +50,9 @@ export function CompareTeaser() {
             <tbody>
               {TEASER.dimensions.map(({ key, label }) => (
                 <tr key={key} className="border-b last:border-b-0">
-                  <th scope="row" className="p-6 align-top font-medium">{label}</th>
+                  <th scope="row" className="px-6 py-8 align-top font-medium xl:px-8">{label}</th>
                   {TEASER.vendors.map((vendor) => (
-                    <td key={vendor.id} className={cn("p-6 align-top", vendor.id === phala?.id ? PHALA_COLUMN : "text-body-foreground")}>
+                    <td key={vendor.id} className={cn("px-6 py-8 align-top xl:px-8", vendor.id === phala?.id ? PHALA_COLUMN : "text-body-foreground")}>
                       <ComparisonCell cell={vendor[key]} linkSource={false} />
                     </td>
                   ))}
@@ -62,7 +62,7 @@ export function CompareTeaser() {
           </table>
         </div>
         {phala !== undefined && (
-          <Versus phala={phala} others={others} dimensions={TEASER.dimensions} linkSource={false} name="teaser-versus" className="mt-10 lg:hidden" />
+          <Versus phala={phala} others={others} dimensions={TEASER.dimensions} linkSource={false} name="teaser-versus" className="mt-12 lg:hidden" />
         )}
         <div className="mt-10 lg:hidden">{more}</div>
       </div>

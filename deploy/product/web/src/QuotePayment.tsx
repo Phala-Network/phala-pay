@@ -232,7 +232,7 @@ export function QuotePayment({
         <div data-testid="checkout-placeholder"
           className="hidden flex-1 flex-col items-center justify-center gap-3 border border-dashed px-6 py-4 text-center text-sm text-muted-foreground sm:flex">
           <QrCode aria-hidden="true" strokeWidth={1.5} className="size-8" />
-          <p className="max-w-64">Your checkout opens here: pay from a browser wallet, by QR code, or by manual transfer.</p>
+          <p>Your checkout opens here: pay from a browser wallet, by QR code, or by manual transfer.</p>
         </div>
       )}
       {short !== null && status === "waiting" && session !== null && paying !== undefined && (

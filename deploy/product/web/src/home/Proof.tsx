@@ -8,7 +8,7 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className={CELL}>
       <dt className="text-sm text-muted-foreground">{label}</dt>
-      <dd className="mt-1 font-medium">{children}</dd>
+      <dd className="mt-2 font-medium">{children}</dd>
     </div>
   );
 }
@@ -17,11 +17,11 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
 export function Proof() {
   return (
     <section aria-label="At a glance">
-      <div className={CONTAINER}>
+      <div className={cn(CONTAINER, "pb-section")}>
         <dl className={cn(CELLS, "grid-cols-2 lg:grid-cols-[1fr_1fr_1.35fr_1.35fr]")}>
           <Fact label="In production at"><a href={CUSTOMER.href} className="underline-offset-4 hover:underline">{CUSTOMER.name}</a></Fact>
           <Fact label="Fee per payment">0%</Fact>
-          <Fact label="Networks">{"Ethereum, Base, and other EVM\u00a0networks"}</Fact>
+          <Fact label="Networks">Ethereum, Base, and other EVM networks</Fact>
           <Fact label="Wallet payment to credit">{unbroken(CREDIT_TIMES.map(({ value, network }) => `${network} ${value}`).join(", "))}</Fact>
         </dl>
       </div>

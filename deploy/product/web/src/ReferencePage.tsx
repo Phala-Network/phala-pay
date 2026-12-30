@@ -67,7 +67,7 @@ function Fields({ fields, nested = false }: { fields: Field[]; nested?: boolean 
   return (
     <dl className={cn("divide-y border-y", nested && "mt-3 border-b-0 pl-4")}>
       {fields.map((field) => (
-        <div key={field.name} className="py-4">
+        <div key={field.name} className="py-5">
           <dt className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
             {/* A name up to LONGEST_UNBROKEN_CODE characters on one line; a longer one breaks where it divides. */}
             <code className="min-w-0 font-mono text-mono font-medium text-foreground">
@@ -109,7 +109,7 @@ function OperationSection({ operation, examples }: { operation: OperationModel; 
   const success = operation.responses.find(({ status }) => status.startsWith("2"));
   const response = success?.type?.kind === "ref" ? examples.get(success.type.name) : undefined;
   return (
-    <section id={operation.anchor} aria-labelledby={`${operation.anchor}-title`} className="scroll-mt-20 border-t py-10">
+    <section id={operation.anchor} aria-labelledby={`${operation.anchor}-title`} className="scroll-mt-20 border-t py-14">
       <div data-layout="operation" data-align="start" className={PART}>
         <div data-column="left" className="min-w-0 xl:col-span-4">
           <h3 id={`${operation.anchor}-title`} className={CELL_TITLE}>{operation.summary}</h3>
@@ -220,33 +220,32 @@ export function ReferencePage({ model }: { model: ReferenceModel }) {
         <DocsMobileNav label="API reference menu"><ReferenceNav model={model} /></DocsMobileNav>
         <p className={LABEL}>API reference · v{model.version}</p>
         <h1 className="mt-2 text-title-sm font-medium sm:text-title">{model.title}</h1>
-        {/* The introduction to one width, the docs' (src/DocsPage.tsx); the operations below take the column's. */}
-        <div className="max-w-3xl [--container-measure:none]">
-          <div className={cn(PROSE, "mt-6")} dangerouslySetInnerHTML={{ __html: model.lead }} />
-          <dl className="mt-8 border border-border-strong p-5 text-sm sm:p-6">
+        <div>
+          <div className={cn(PROSE, "mt-8")} dangerouslySetInnerHTML={{ __html: model.lead }} />
+          <dl className="mt-10 border border-border-strong p-6 text-sm">
             <dt className="text-muted-foreground">Base URL: your instance&rsquo;s own domain, for example</dt>
             <dd className="mt-1 font-mono text-mono">{divided(model.server)}</dd>
           </dl>
           {model.intro.map(({ id, title, html }) => (
-            <section key={id} id={id} aria-labelledby={`${id}-title`} className="scroll-mt-20 border-t py-10 first-of-type:mt-10">
+            <section key={id} id={id} aria-labelledby={`${id}-title`} className="scroll-mt-20 border-t py-14 first-of-type:mt-14">
               <h2 id={`${id}-title`} className="text-title-xs font-medium">{title}</h2>
               <div className={cn(PROSE, "mt-4")} dangerouslySetInnerHTML={{ __html: html }} />
             </section>
           ))}
         </div>
         {model.tags.map(({ name, title, anchor, html, operations }) => (
-          <section key={name} id={anchor} aria-labelledby={`${anchor}-title`} className="scroll-mt-20 pt-16">
+          <section key={name} id={anchor} aria-labelledby={`${anchor}-title`} className="scroll-mt-20 pt-24">
             <h2 id={`${anchor}-title`} className="text-title-xs font-medium">{title}<span className="sr-only"> operations</span></h2>
-            {html !== "" && <div className={cn(PROSE, "mt-4 max-w-3xl [--container-measure:none]")} dangerouslySetInnerHTML={{ __html: html }} />}
+            {html !== "" && <div className={cn(PROSE, "mt-4")} dangerouslySetInnerHTML={{ __html: html }} />}
             <div className="mt-8">
               {operations.map((operation) => <OperationSection key={operation.id} operation={operation} examples={examples} />)}
             </div>
           </section>
         ))}
-        <section id="objects" aria-labelledby="objects-title" className="scroll-mt-20 pt-16">
+        <section id="objects" aria-labelledby="objects-title" className="scroll-mt-20 pt-24">
           <h2 id="objects-title" className="text-title-xs font-medium">Objects</h2>
           {model.schemas.map(({ name, anchor, html, fields, example }) => (
-            <section key={name} id={anchor} aria-labelledby={`${anchor}-title`} className="scroll-mt-20 border-t py-10">
+            <section key={name} id={anchor} aria-labelledby={`${anchor}-title`} className="scroll-mt-20 border-t py-14">
               <div data-layout="operation" data-align="start" className={PART}>
                 <div data-column={example === undefined ? undefined : "left"} className={cn("min-w-0", example === undefined ? "xl:col-span-9" : "xl:col-span-4")}>
                   <h3 id={`${anchor}-title`} className={cn(CELL_TITLE, "font-mono")}><SchemaName name={name} /></h3>

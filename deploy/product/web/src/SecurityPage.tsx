@@ -14,17 +14,17 @@ function Powers() {
         <caption className="sr-only">What each party can do.</caption>
         <thead className="max-lg:sr-only">
           <tr className="border-b text-sm">
-            <th scope="col" className="px-6 py-4 font-medium text-muted-foreground">Who can</th>
-            {PARTIES.map(({ id, name }) => <th key={id} scope="col" className="w-20 px-2 py-4 xl:w-24 text-center font-medium whitespace-nowrap">{name}</th>)}
-            <th scope="col" className="w-[30%] px-6 py-4 font-medium text-muted-foreground">In short</th>
+            <th scope="col" className="px-6 py-6 font-medium text-muted-foreground xl:px-8">Who can</th>
+            {PARTIES.map(({ id, name }) => <th key={id} scope="col" className="w-20 px-2 py-6 xl:w-24 text-center font-medium whitespace-nowrap">{name}</th>)}
+            <th scope="col" className="w-[30%] px-6 py-6 font-medium text-muted-foreground xl:px-8">In short</th>
           </tr>
         </thead>
         <tbody>
           {POWERS.map(({ action, who, answer }) => (
-            <tr key={action} className="border-b last:border-b-0 max-lg:block max-lg:p-5 sm:max-lg:p-6">
-              <th scope="row" className={cn(CELL_TITLE, "max-lg:block lg:p-6")}>{action}</th>
+            <tr key={action} className="border-b last:border-b-0 max-lg:block max-lg:p-6">
+              <th scope="row" className={cn(CELL_TITLE, "max-lg:block lg:px-6 lg:py-8 xl:px-8")}>{action}</th>
               {/* No one: the answer alone says it. */}
-              <td className={cn("mt-1.5 block text-sm font-medium lg:hidden", who.length === 0 && "hidden")}>
+              <td className={cn("mt-3 block text-sm font-medium lg:hidden", who.length === 0 && "hidden")}>
                 <span className="flex flex-wrap gap-x-4 gap-y-1">
                   {PARTIES.filter(({ id }) => who.includes(id)).map(({ id, name }) => (
                     <span key={id} className="inline-flex items-center gap-1.5"><Check aria-hidden="true" strokeWidth={2.25} className="size-4 text-brand-ink" />{name}</span>
@@ -40,7 +40,7 @@ function Powers() {
                   </td>
                 );
               })}
-              <td className="text-sm text-body-foreground max-lg:mt-1.5 max-lg:block lg:p-6">{unbroken(answer)}</td>
+              <td className="text-sm text-body-foreground max-lg:mt-3 max-lg:block lg:px-6 lg:py-8 xl:px-8">{unbroken(answer)}</td>
             </tr>
           ))}
         </tbody>
@@ -53,7 +53,7 @@ function Outcome({ label, children }: { label: string; children: string }) {
   return (
     <div>
       <dt className="text-sm font-medium text-muted-foreground">{label}</dt>
-      <dd className="mt-1 text-body-foreground">{unbroken(children)}</dd>
+      <dd className="mt-2 text-body-foreground">{unbroken(children)}</dd>
     </div>
   );
 }
@@ -72,9 +72,9 @@ export function SecurityPage() {
       <section id="attestation" aria-labelledby="attestation-title">
         <div className={cn(CONTAINER, SECTION)}>
           <Intro id="attestation-title" title={ATTESTATION.title} tail={ATTESTATION.tail} lead={ATTESTATION.lead} />
-          <Steps items={ATTESTATION.steps} className="sm:grid-cols-2 lg:grid-cols-4" />
-          <p className="mt-10 max-w-measure text-body-foreground">
-            {ATTESTATION.limit} The commands are in the <a className={TEXT_LINK} href={`${LINKS.integration}#53-pin-your-accounts-webhook-keys`}>integration guide</a> for merchants and the <a className={cn(TEXT_LINK, "whitespace-nowrap")} href={`${LINKS.selfHosting}#5-verify-the-attestation`}>self-hosting guide</a> for operators.
+          <Steps items={ATTESTATION.steps} className="sm:grid-cols-2 xl:grid-cols-4" />
+          <p className="mt-12 text-body-foreground">
+            {ATTESTATION.limit} The commands are in the <a className={TEXT_LINK} href={`${LINKS.integration}#53-pin-your-accounts-webhook-keys`}>integration guide</a> for merchants and the <a className={TEXT_LINK} href={`${LINKS.selfHosting}#5-verify-the-attestation`}>self-hosting guide</a> for operators.
           </p>
         </div>
       </section>
@@ -84,9 +84,9 @@ export function SecurityPage() {
           <Intro id="scenarios-title" title="When something goes wrong." tail="What an attacker gets, and what they don’t." />
           <div className={cn(CELLS, CONTENT_GAP)}>
             {SCENARIOS.map(({ title, can, cannot, stops }) => (
-              <article key={title} className={cn(GRID, CELL, "gap-y-5")}>
+              <article key={title} className={cn(GRID, CELL, "gap-y-6")}>
                 <h3 className={cn(CELL_TITLE, "lg:col-span-3")}>{title}</h3>
-                <dl className="grid gap-5 lg:col-span-9 xl:grid-cols-3 xl:gap-8">
+                <dl className="grid gap-6 lg:col-span-9 xl:grid-cols-3 xl:gap-8">
                   <Outcome label="They could">{can}</Outcome>
                   <Outcome label="They could not">{cannot}</Outcome>
                   <Outcome label="What limits it">{stops}</Outcome>
@@ -102,17 +102,17 @@ export function SecurityPage() {
           <h2 data-column="left" id="report-title" className={cn(H2, ASIDE)}>Found a problem?</h2>
           <div data-column="right" className={MAIN}>
             <p className={cn(LEAD, "lg:mt-0")}>Report it privately on GitHub, not in a public issue. The security policy says how, and which versions get fixes.</p>
-            <div className="mt-7 flex flex-wrap gap-3">
+            <div className="mt-8 flex flex-wrap gap-3">
               <Button asChild size="lg"><a href={LINKS.disclosure}>Report a vulnerability</a></Button>
               <Button asChild size="lg" variant="secondary"><a href={LINKS.policy}>Read the security policy</a></Button>
             </div>
           </div>
           {/* How releases work, and what checks them: a row at the page's end. */}
-          <div id="status" className={cn(GRID, "mt-section scroll-mt-24 gap-y-2 border-t pt-8 lg:col-span-12 lg:items-baseline")}>
+          <div id="status" className={cn(GRID, "mt-section scroll-mt-24 gap-y-3 border-t pt-12 lg:col-span-12 lg:items-baseline")}>
             <h2 className={cn(CELL_TITLE, ASIDE)}>{STATUS.title}</h2>
             <div className={MAIN}>
-              <p className="max-w-measure text-body-foreground">{unbroken(STATUS.text)}</p>
-              <ul className="mt-4 flex flex-wrap gap-x-6 gap-y-2 text-sm">
+              <p className="text-body-foreground">{unbroken(STATUS.text)}</p>
+              <ul className="mt-6 flex flex-wrap gap-x-6 gap-y-2 text-sm">
                 {STATUS.done.map((item) => <li key={item} className="flex items-center gap-2"><Check aria-hidden="true" strokeWidth={2.25} className="size-4 shrink-0 text-brand-ink" /><span>{unbroken(item)}</span></li>)}
               </ul>
             </div>

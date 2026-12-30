@@ -185,7 +185,7 @@ export function EmptyState({ icon: Icon, title, children }: { icon: LucideIcon; 
       <span className="flex size-10 items-center justify-center rounded-full border bg-muted/60 text-muted-foreground">
         <Icon className="size-5" strokeWidth={1.75} aria-hidden="true" />
       </span>
-      <div className="flex max-w-xs flex-col gap-1">
+      <div className="flex flex-col gap-1">
         <p className="text-sm font-medium">{title}</p>
         <p className="text-sm text-muted-foreground">{children}</p>
       </div>

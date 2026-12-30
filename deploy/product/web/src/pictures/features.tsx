@@ -9,7 +9,7 @@ import { Coin, Panel, Short, TreasuryMark, type CoinName } from "./parts.js";
     drawing's width (448px at most) and centre. A drawing's parts answer to its own width. */
 function Picture({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div role="img" aria-label={label} className="flex h-68 items-center justify-center border-b bg-surface px-5 text-sm sm:px-6">
+    <div role="img" aria-label={label} className="flex h-80 items-center justify-center border-b bg-surface px-5 text-sm sm:px-12">
       <div className="@container w-full max-w-md">{children}</div>
     </div>
   );

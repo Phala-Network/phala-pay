@@ -8,7 +8,7 @@ export function Money() {
     <section aria-labelledby="money-title">
       <div className={cn(CONTAINER, SECTION)}>
         <Intro id="money-title" {...MONEY} />
-        <Steps items={PAYMENT_STEPS} className="sm:grid-cols-2 lg:grid-cols-4" />
+        <Steps items={PAYMENT_STEPS} className="sm:grid-cols-2 xl:grid-cols-4" />
       </div>
     </section>
   );

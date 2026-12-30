@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { DIAGRAMS_DIR, THEMES, describeDiagram, diagramName } from "./diagram-files.ts";
 import { posix, resolve } from "node:path";
-import type { Element, ElementContent, Root, RootContent, Text } from "hast";
+import type { Element, ElementContent, Root, RootContent } from "hast";
 import { toString } from "hast-util-to-string";
 import rehypeAutolinkHeadings from "rehype-autolink-headings";
 import rehypeSlug from "rehype-slug";
@@ -241,26 +241,8 @@ function rehypeLineBreaks() {
     }
     return [child];
   });
-  // A short last word stays with the word before it, where the browser's own setting (`text-wrap:
-  // pretty`) finds no better break around code kept whole, or has none.
-  const keepLastWord = (block: Element) => {
-    const texts: Text[] = [];
-    visit(block, "text", (node) => { texts.push(node); });
-    let last = "";
-    for (const node of texts.reverse()) {
-      const [, before = "", after = ""] = /^([^]*)\s(\S*)$/.exec(node.value) ?? [];
-      if (before === "" && after === "" && !/^\s$/.test(node.value)) { last = `${node.value}${last}`; continue; }
-      last = `${after}${last}`;
-      if (last !== "" && last.length <= 8) node.value = `${before}\u00a0${after}`;
-      return;
-    }
-  };
   return (tree: Root) => {
     tree.children = tree.children.flatMap((child): RootContent[] => child.type === "doctype" ? [child] : walk([child], false));
-    visit(tree, "element", (node: Element) => {
-      const nested = node.children.some((child) => child.type === "element" && /^(p|ul|ol|div|table|pre|figure|blockquote)$/.test(child.tagName));
-      if (/^(p|li|td)$/.test(node.tagName) && !nested && toString(node).split(/\s+/).length >= 5) keepLastWord(node);
-    });
   };
 }
 

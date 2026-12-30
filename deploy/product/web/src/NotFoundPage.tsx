@@ -7,9 +7,9 @@ export function NotFoundPage() {
     <main id="top" className={`${CONTAINER} flex flex-1 flex-col justify-center py-28 lg:py-40`}>
       <h1 className={H1}>404. Nothing at this address.</h1>
       <p className={LEAD}>
-        The address may have a typo, or the page has moved. Start from the home page or the&nbsp;documentation.
+        The address may have a typo, or the page has moved. Start from the home page or the documentation.
       </p>
-      <div className="mt-7 flex flex-wrap gap-3">
+      <div className="mt-8 flex flex-wrap gap-3">
         <Button asChild size="lg"><a href="/">Go to the home page</a></Button>
         <Button asChild size="lg" variant="secondary"><a href={LINKS.docs}>Read the docs</a></Button>
       </div>

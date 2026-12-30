@@ -1,6 +1,7 @@
 import { cn } from "@/lib/utils";
 import { ComparisonCell } from "./ComparisonCell.js";
 import type { Competitor, DimensionKey } from "./content/compare.js";
+import { COMPARISON_TABLE } from "./siteParts.js";
 import { unbroken } from "./text.js";
 
 /** A provider's name over the product compared, or its former name, where it has one. */
@@ -48,25 +49,25 @@ export function Versus({ phala, others, dimensions, linkSource, name, className 
           ))}
         </div>
       </fieldset>
-      <table className="mt-6 w-full table-fixed border-collapse text-left text-sm">
+      <table className={cn(COMPARISON_TABLE, "mt-8 text-sm")}>
         <caption className="sr-only">Phala Pay beside the provider chosen above, a row per dimension.</caption>
         <thead>
           <tr>
-            <th scope="col" className="w-1/2 border-b-2 border-foreground pr-3 pb-2 align-top font-medium">{phala.name}</th>
+            <th scope="col" className="w-1/2 border-b-2 border-foreground pr-3 pb-3 align-top font-medium">{phala.name}</th>
             {others.map((vendor) => (
-              <th key={vendor.id} scope="col" className={cn(shown(vendor.id), "border-b-2 pb-2 pl-3 align-top lg:pl-4 font-medium text-body-foreground")}><VendorName {...vendor} /></th>
+              <th key={vendor.id} scope="col" className={cn(shown(vendor.id), "border-b-2 pb-3 pl-3 align-top lg:pl-4 font-medium text-body-foreground")}><VendorName {...vendor} /></th>
             ))}
           </tr>
         </thead>
         {dimensions.map(({ key, label }) => (
           <tbody key={key}>
             <tr>
-              <th scope="rowgroup" colSpan={2} className="pt-5 pb-1.5 font-normal text-muted-foreground">{label}</th>
+              <th scope="rowgroup" colSpan={2} className="pt-6 pb-2 font-normal text-muted-foreground">{label}</th>
             </tr>
             <tr className="border-b">
-              <td className="pr-3 pb-3 align-top text-foreground"><ComparisonCell cell={phala[key]} linkSource={linkSource} /></td>
+              <td className="pr-3 pb-6 align-top text-foreground"><ComparisonCell cell={phala[key]} linkSource={linkSource} /></td>
               {others.map((vendor) => (
-                <td key={vendor.id} className={cn(shown(vendor.id), "pb-3 pl-3 align-top text-body-foreground lg:pl-4")}>
+                <td key={vendor.id} className={cn(shown(vendor.id), "pb-6 pl-3 align-top text-body-foreground lg:pl-4")}>
                   <ComparisonCell cell={vendor[key]} linkSource={linkSource} />
                 </td>
               ))}

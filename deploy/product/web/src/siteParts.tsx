@@ -30,22 +30,22 @@ export const LINKS = {
 /**
  * The page's content, for every section and the header and footer, so all share both edges: the
  * viewport less a gutter on each side (`--spacing-gutter`), up to 1400px (`--container-page`),
- * centred on a wider screen. Inside it, the 12-column grid of src/layout.ts; running text keeps a
- * measure (LEAD, `max-w-measure`).
+ * centred on a wider screen. Inside it, the 12-column grid of src/layout.ts; text fills the width of
+ * its own container, up to what stands beside it.
  */
 export const CONTAINER = "mx-auto w-full max-w-[calc(var(--container-page)+2*var(--spacing-gutter))] px-gutter";
 /** Every page's H1 but the home page's. */
 export const H1 = "font-heading text-title-md font-normal sm:text-title-lg";
 /** Every H2. */
 export const H2 = "font-heading text-title-sm font-normal sm:text-title";
-/** A page's or a section's introduction under its title, at a reading measure. */
-export const LEAD = "mt-4 max-w-measure text-lead text-body-foreground";
+/** A page's or a section's introduction under its title. */
+export const LEAD = "mt-5 text-lead text-body-foreground";
 /** A cell's title: every card, step, question, and row that has one. */
-export const CELL_TITLE = "text-heading font-medium text-balance";
+export const CELL_TITLE = "text-heading font-medium";
 /** One rhythm for every section and every page's top, set apart by space alone (`--spacing-section`). */
 export const SECTION = "py-section";
 /** The one distance from a section introduction to its content. */
-export const CONTENT_GAP = "mt-10";
+export const CONTENT_GAP = "mt-12";
 export const ICON = { "aria-hidden": true, strokeWidth: 1.75 } as const;
 /** An inline text link, in the text's colour. */
 export const TEXT_LINK = "font-medium text-foreground underline decoration-foreground/30 underline-offset-4 transition-colors hover:decoration-foreground";
@@ -107,12 +107,18 @@ export function GetStartedButton() {
 
 /** Phala Pay's column in a comparison table: a faint lime tint, a highlight rather than a fill. */
 export const PHALA_COLUMN = "bg-brand/10 text-foreground";
+/** A comparison's table: its narrow cells fill every line, a word alone on the last one or not. */
+export const COMPARISON_TABLE = "w-full table-fixed border-collapse text-left [text-wrap-style:auto]";
 /** A table's frame. */
 export const TABLE_FRAME = "border border-border-strong bg-card";
 /** Cells joined in one frame: a line around them and between them, each drawn once. */
 export const CELLS = "grid border-t border-l border-border-strong *:border-r *:border-b *:border-border-strong";
-/** A cell's padding, wherever a frame has cells: 20px on a phone, 24px from sm. */
-export const CELL = "p-5 sm:p-6";
+/** A cell's padding, wherever a frame has cells: 24px, 32px from lg. */
+export const CELL = "p-6 lg:p-8";
+/** A cell's text under its title. */
+export const CELL_TEXT = "mt-3 text-body-foreground";
+/** An introduction, and what stands beside it at the content's right edge from lg, on its last line. */
+export const INTRO_ROW = "grid gap-x-12 gap-y-6 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-end";
 
 /** A sequence as numbered cells, each a step's title and what happens in it, or a link to it. */
 export function Steps({ items, className }: { items: { title: string; text?: string; href?: string }[]; className: string }) {
@@ -125,7 +131,7 @@ export function Steps({ items, className }: { items: { title: string; text?: str
             {href === undefined ? (
               <div className={CELL}>
                 <h3 className={cn(CELL_TITLE, "flex gap-2.5")}>{name}</h3>
-                {text !== undefined && <p className="mt-2 text-body-foreground">{unbroken(text)}</p>}
+                {text !== undefined && <p className={CELL_TEXT}>{unbroken(text)}</p>}
               </div>
             ) : <a href={href} className={cn(CELL, CELL_TITLE, "flex h-full gap-2.5 transition-colors hover:bg-muted focus-visible:-outline-offset-2")}>{name}</a>}
           </li>

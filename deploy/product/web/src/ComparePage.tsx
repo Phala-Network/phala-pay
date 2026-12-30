@@ -3,7 +3,7 @@ import { ComparisonCell } from "./ComparisonCell.js";
 import { COMPARE_ACCESSED, competitors, dimensions, phalaPay, sources } from "./content/compare.js";
 import { ASIDE, GRID, LEFT, MAIN, RIGHT } from "./layout.js";
 import { unbroken } from "./text.js";
-import { CELL, CELL_TITLE, CELLS, CONTAINER, CONTENT_GAP, GetStartedButton, H1, H2, LEAD, PHALA_COLUMN, TABLE_FRAME, TEXT_LINK } from "./siteParts.js";
+import { CELL, CELL_TEXT, CELL_TITLE, CELLS, COMPARISON_TABLE, CONTAINER, CONTENT_GAP, GetStartedButton, H1, H2, LEAD, PHALA_COLUMN, TABLE_FRAME, TEXT_LINK } from "./siteParts.js";
 import { VendorName, Versus } from "./Versus.js";
 
 const vendors = [phalaPay, ...competitors];
@@ -19,16 +19,16 @@ const SECTION = "scroll-mt-8 py-section";
 function ComparisonTable() {
   return (
     <div className={cn(TABLE_FRAME, CONTENT_GAP, "hidden xl:block")}>
-      <table className="w-full table-fixed border-collapse text-left text-sm">
+      <table className={cn(COMPARISON_TABLE, "text-sm")}>
         <caption className="sr-only">Phala Pay and five crypto payment services, compared across ten dimensions.</caption>
         <thead>
           <tr className="border-b">
-            <th scope="col" className="w-40 px-4 py-5 align-top font-medium text-muted-foreground">
+            <th scope="col" className="w-40 px-4 py-7 align-top font-medium text-muted-foreground">
               Dimension
             </th>
             {vendors.map((vendor) => (
               <th key={vendor.id} scope="col"
-                className={cn("px-4 py-5 align-top font-medium", vendor.id === phalaPay.id ? PHALA_COLUMN : "text-body-foreground")}>
+                className={cn("px-4 py-7 align-top font-medium", vendor.id === phalaPay.id ? PHALA_COLUMN : "text-body-foreground")}>
                 <VendorName {...vendor} />
               </th>
             ))}
@@ -37,11 +37,11 @@ function ComparisonTable() {
         <tbody>
           {dimensions.map(({ key, label }) => (
             <tr key={key} className="border-b last:border-b-0">
-              <th scope="row" className="px-4 py-5 align-top font-medium">
+              <th scope="row" className="px-4 py-7 align-top font-medium">
                 {label}
               </th>
               {vendors.map((vendor) => (
-                <td key={vendor.id} className={cn("px-4 py-5 align-top wrap-break-word", vendor.id === phalaPay.id ? PHALA_COLUMN : "text-body-foreground")}>
+                <td key={vendor.id} className={cn("px-4 py-7 align-top wrap-break-word", vendor.id === phalaPay.id ? PHALA_COLUMN : "text-body-foreground")}>
                   <ComparisonCell cell={vendor[key]} linkSource />
                 </td>
               ))}
@@ -67,7 +67,7 @@ const FIT = [
 
 export function ComparePage() {
   return (
-    <main id="top" className={cn(CONTAINER, "flex-1 py-section")}>
+    <main id="top" className={cn(CONTAINER, "flex-1 pt-section")}>
       {/* The split header (src/layout.ts): the title in the left half, the introduction in the
           right, their first lines on one baseline. */}
       <div data-layout="split" className={cn(GRID, "lg:items-baseline")}>
@@ -83,7 +83,7 @@ export function ComparePage() {
         <ul className="flex flex-wrap gap-x-10 text-sm">
           {CONTENTS.map(({ href, label }) => (
             <li key={href}>
-              <a href={href} className="inline-flex min-h-14 items-center font-medium text-muted-foreground transition-colors hover:text-foreground">
+              <a href={href} className="inline-flex min-h-16 items-center font-medium text-muted-foreground transition-colors hover:text-foreground">
                 {label}
               </a>
             </li>
@@ -91,11 +91,11 @@ export function ComparePage() {
         </ul>
       </nav>
 
-      <section id="glance" aria-labelledby="glance-title" className="scroll-mt-8 pt-10 pb-section">
+      <section id="glance" aria-labelledby="glance-title" className={SECTION}>
         <h2 id="glance-title" className={H2}>At a glance</h2>
         <ComparisonTable />
-        <Versus phala={phalaPay} others={competitors} dimensions={dimensions} linkSource name="compare-versus" className="mt-6 xl:hidden" />
-        <p className="mt-6 text-sm text-muted-foreground">Values marked “(partial)” are only partly stated by the vendor; see their source.</p>
+        <Versus phala={phalaPay} others={competitors} dimensions={dimensions} linkSource name="compare-versus" className="mt-12 xl:hidden" />
+        <p className="mt-8 text-sm text-muted-foreground">Values marked “(partial)” are only partly stated by the vendor; see their source.</p>
       </section>
 
       <section id="fit" aria-labelledby="fit-title" className={SECTION}>
@@ -107,9 +107,9 @@ export function ComparePage() {
             const ours = index === FIT.length - 1;
             return (
               <div key={title} className={cn("flex flex-col", CELL, ours && "bg-brand/10 lg:col-span-2 lg:flex-row lg:items-center lg:justify-between lg:gap-12")}>
-                <div>
+                <div className="min-w-0">
                   <h3 className={CELL_TITLE}>{unbroken(title)}</h3>
-                  <p className="mt-2 max-w-measure text-body-foreground">{unbroken(text)}</p>
+                  <p className={CELL_TEXT}>{unbroken(text)}</p>
                 </div>
                 {ours && (
                   <div className="mt-6 shrink-0 lg:mt-0"><GetStartedButton /></div>
@@ -122,14 +122,14 @@ export function ComparePage() {
 
       <section id="sources" aria-labelledby="sources-title" className={SECTION}>
         {/* The aside (src/layout.ts), as the FAQ's: the heading stays in view beside the list. */}
-        <div data-layout="aside" className={cn(GRID, "gap-y-8 lg:items-baseline")}>
+        <div data-layout="aside" className={cn(GRID, "gap-y-12 lg:items-baseline")}>
           <div data-column="left" className={cn(ASIDE, "lg:sticky lg:top-24")}>
             <h2 id="sources-title" className={H2}>Sources</h2>
-            <p className="mt-4 max-w-measure text-sm text-muted-foreground">All accessed {COMPARE_ACCESSED}.</p>
+            <p className="mt-5 text-sm text-muted-foreground">All accessed {COMPARE_ACCESSED}.</p>
           </div>
           <ol data-column="right" className={cn(MAIN, "list-decimal gap-12 pl-6 text-sm marker:text-muted-foreground marker:tabular-nums md:columns-2")}>
             {sources.map(({ url, title, host }, index) => (
-              <li key={url} id={`source-${index + 1}`} className="mb-3 scroll-mt-20 break-inside-avoid">
+              <li key={url} id={`source-${index + 1}`} className="mb-4 scroll-mt-20 break-inside-avoid">
                 <a href={url} className={TEXT_LINK}>{title}</a>
                 <span className="text-muted-foreground">{"\u00a0·"} {host}</span>
               </li>

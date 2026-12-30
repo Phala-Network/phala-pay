@@ -13,10 +13,10 @@ export function Closing({ command, onboard }: { command: ReactNode; onboard: Rea
   return (
     <section aria-labelledby="closing-title">
       <div className={cn(CONTAINER, SECTION)}>
-        <div data-layout="split" data-align="start" className={cn(GRID, "gap-y-10 lg:items-start")}>
+        <div data-layout="split" data-align="start" className={cn(GRID, "gap-y-12 lg:items-start")}>
           <div data-column="left" className={LEFT}>
             <Intro id="closing-title" title={CLOSING_TITLE} tail={CLOSING_TAIL} lead={CLOSING_LEAD} />
-            <div className="mt-7 flex flex-wrap gap-3">
+            <div className="mt-8 flex flex-wrap gap-3">
               <GetStartedButton />
               {onboard}
             </div>
@@ -39,7 +39,7 @@ export function DeployCommand() {
     <CodeWindow
       footer={<p>
         Deploys the latest release. To verify the release’s provenance first, follow
-        the <a className={cn(TEXT_LINK, "whitespace-nowrap")} href={LINKS.deploy}>high-assurance path</a>.
+        the <a className={TEXT_LINK} href={LINKS.deploy}>high-assurance path</a>.
       </p>}
       header={<>
       <span className="text-sm text-muted-foreground">Terminal</span>
