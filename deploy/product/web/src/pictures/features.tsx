@@ -54,7 +54,7 @@ const CREDITS: { paid: string; coin: CoinName; network: string; credit: string }
 function AddressPicture() {
   return (
     <Picture label="Example. Alice has one deposit address, the same on Ethereum and Base. It has received 40 USDC, 120 USDT, and 15 USDC, each credited in dollars.">
-      <Panel title="Alice’s address" aside={<><Coin name="ethereum" /><Coin name="base" /><Short>0x7A3f…c21E</Short></>} className="max-w-md">
+      <Panel title="Alice’s address" aside={<><Coin name="ethereum" className="hidden @2xs:block" /><Coin name="base" className="hidden @2xs:block" /><Short>0x7A3f…c21E</Short></>} className="max-w-md">
         {CREDITS.map(({ paid, coin, network, credit }) => (
           <div key={credit} className={ROW}>
             <Coin name={coin} /><span className="flex-1">{paid} <span className="text-muted-foreground">on {network}</span></span><span className="font-medium tabular-nums">{credit}</span>
@@ -92,8 +92,8 @@ function EventsPicture() {
       <Panel title="Signed webhook" aside="Your ledger" className="max-w-md">
         {EVENTS.map(({ type, customer, amount }) => (
           <div key={type} className={ROW}>
-            <Short>{type}</Short><ArrowRight strokeWidth={1.75} className="size-4 shrink-0 text-muted-foreground" />
-            <span className="flex-1 text-right text-muted-foreground max-sm:hidden">{customer}</span><span className="w-16 text-right font-medium tabular-nums max-sm:flex-1">{amount}</span>
+            <Short>{type}</Short><ArrowRight strokeWidth={1.75} className="hidden size-4 shrink-0 text-muted-foreground @3xs:block" />
+            <span className="flex-1 text-right text-muted-foreground max-sm:hidden">{customer}</span><span className="w-16 text-right font-medium whitespace-nowrap tabular-nums max-sm:flex-1">{amount}</span>
           </div>
         ))}
       </Panel>

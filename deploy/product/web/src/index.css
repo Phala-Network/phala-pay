@@ -25,7 +25,7 @@
     --text-display-sm--line-height: 1.08;
     /* On a phone, sized to the width, so the claim's second line ("without a custodian") stays
        whole from 320px. */
-    --text-display-xs: clamp(1.75rem, 10vw, 2.5rem);
+    --text-display-xs: clamp(1.75rem, 9.8vw, 2.5rem);
     --text-display-xs--line-height: 1.1;
     --text-title: clamp(2.25rem, 2.8vw, 2.5rem);
     --text-title--line-height: 1.1;

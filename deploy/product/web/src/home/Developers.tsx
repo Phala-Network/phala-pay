@@ -39,7 +39,7 @@ export function Developers({ code }: { code: ReactNode }) {
                 <Picture />
                 <div className="flex flex-1 flex-col p-5 sm:p-6 lg:p-8">
                   <h3 className="text-lg font-medium">{unbroken(title)}</h3>
-                  <p className="mt-2 text-body-foreground">{unbroken(text)}</p>
+                  <p className="mt-2 max-w-measure text-body-foreground">{unbroken(text)}</p>
                   <a href={href} className="mt-auto inline-flex min-h-11 items-center gap-1.5 self-start pt-3 text-sm font-medium hover:underline hover:underline-offset-4">
                     {link}<ArrowRight {...ICON} className="size-4" />
                   </a>
