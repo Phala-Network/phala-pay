@@ -78,7 +78,7 @@ export function Backend({
             className={cn("ml-auto inline-flex h-7 shrink-0 items-center gap-1.5 self-center border bg-card px-2.5 text-sm font-medium text-body-foreground transition-colors hover:text-foreground", TOUCH)}>
             <ShieldCheck className={cn("size-3.5", verified ? "text-success" : "text-muted-foreground")} aria-hidden="true" />
             {/* On a phone the word is left to the icon's colour and to speech, so the row stays one line. */}
-            Attestation{verified && <span className="max-[30rem]:sr-only"> verified</span>}
+            <span>Attestation{verified && <span className="max-[30rem]:sr-only"> verified</span>}</span>
           </button>
         </div>
         {/* The ids' place from the start: as tall as a quote's two, unseen under what is shown, however
@@ -122,8 +122,8 @@ export function Backend({
           // Five short names in one row, set closer on a phone, where they fit from 360px; narrower,
           // the row scrolls sideways (its tabs' focus rings drawn inside them, so none is cut). Its
           // tabs' labels on the card's inset (each trigger pads its label by 6px on a phone, 8px
-          // from sm); under 384px the row's end gives up its inset to the fifth tab.
-          className="h-auto w-full flex-nowrap justify-start gap-x-0 overflow-x-auto pr-1 pl-3.5 min-[24rem]:px-5.5 sm:gap-x-6 sm:px-8"
+          // from sm); on a phone the row's end gives up its inset to the fifth tab.
+          className="h-auto w-full flex-nowrap justify-start gap-x-0 overflow-x-auto pr-1 pl-3.5 sm:gap-x-6 sm:px-4"
         >
           <Tab value="credits" count={account?.payments.length}>
             Credits
@@ -137,14 +137,14 @@ export function Backend({
           </Tab>
           <Tab value="trust">Trust</Tab>
         </TabsList>
-        <TabsContent value="credits" className={cn("flex flex-col gap-3 py-8", CARD_INSET)}>
+        <TabsContent value="credits" className={cn("flex flex-col gap-3 py-6", CARD_INSET)}>
           {addressView.data === undefined && <QueryState view={addressView} />}
           {accountView.error === null && (
             <CreditsTab account={account} selected={selected} address={addressView} networks={networks} onSelect={onSelect} />
           )}
           <QueryState view={accountView} />
         </TabsContent>
-        <TabsContent value="refunds" className={cn("flex flex-col py-8", CARD_INSET)}>
+        <TabsContent value="refunds" className={cn("flex flex-col py-6", CARD_INSET)}>
           {timeline === null || deposit === null || account === null ? (
             <EmptyState icon={Undo2} title="No deposit to refund">
               A credited payment can be refunded from the treasury once final.
@@ -156,10 +156,10 @@ export function Backend({
             </div>
           )}
         </TabsContent>
-        <TabsContent value="sweeps" className={cn("flex flex-col py-8", CARD_INSET)}>
+        <TabsContent value="sweeps" className={cn("flex flex-col py-6", CARD_INSET)}>
           <Sweeps ready={account !== null} />
         </TabsContent>
-        <TabsContent value="api" className={cn("flex flex-col py-8", CARD_INSET)}>
+        <TabsContent value="api" className={cn("flex flex-col py-6", CARD_INSET)}>
           {timeline === null ? (
             <EmptyState icon={Webhook} title="No requests yet">
               The signed webhooks and the API calls of a payment show here.
@@ -171,7 +171,7 @@ export function Backend({
             </div>
           )}
         </TabsContent>
-        <TabsContent value="trust" className={cn("py-8", CARD_INSET)}>
+        <TabsContent value="trust" className={cn("py-6", CARD_INSET)}>
           <TrustDetails networks={networksView} />
         </TabsContent>
       </Tabs>

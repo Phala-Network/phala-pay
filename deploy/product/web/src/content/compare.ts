@@ -1,7 +1,9 @@
-export type CellStatus = "verified" | "partially" | "not-stated";
+export type CellStatus = "verified" | "partially";
 export interface Cell { text: string; source: string; status: CellStatus }
 export interface Competitor {
   id: string; name: string;
+  /** The product compared, or a former name, under the name in a table's head. */
+  detail?: string;
   custody: Cell; selfHosted: Cell; verifiability: Cell; fees: Cell; chains: Cell;
   speed: Cell; refunds: Cell; api: Cell; onboarding: Cell; payoutToOwnWallet: Cell;
 }
@@ -9,25 +11,25 @@ export const COMPARE_ACCESSED = "2026-12-29";
 
 export const competitors: Competitor[] = [
   {
-    id: "stripe", name: "Stripe stablecoin payments",
+    id: "stripe", name: "Stripe", detail: "Stablecoin payments",
     custody: { text: "Settles to your Stripe balance in local currency", source: "https://docs.stripe.com/crypto/stablecoin-payments", status: "verified" },
-    selfHosted: { text: "No (hosted service)", source: "https://docs.stripe.com/crypto/stablecoin-payments", status: "verified" },
-    verifiability: { text: "N/A (hosted service)", source: "https://docs.stripe.com/crypto/stablecoin-payments", status: "verified" },
+    selfHosted: { text: "No (hosted)", source: "https://docs.stripe.com/crypto/stablecoin-payments", status: "verified" },
+    verifiability: { text: "N/A (hosted)", source: "https://docs.stripe.com/crypto/stablecoin-payments", status: "verified" },
     fees: { text: "1.5% per transaction (US pricing page)", source: "https://stripe.com/pricing", status: "verified" },
     chains: { text: "USDC (Tempo, Ethereum, Solana, Polygon, Base); USDP, USDG US-only", source: "https://docs.stripe.com/crypto/stablecoin-payments", status: "verified" },
-    speed: { text: "Payout timing \"varies by network\"", source: "https://docs.stripe.com/crypto/stablecoin-payments", status: "verified" },
+    speed: { text: "Payout timing “varies by network”", source: "https://docs.stripe.com/crypto/stablecoin-payments", status: "verified" },
     refunds: { text: "Full and partial; returned as stablecoins to original wallet", source: "https://docs.stripe.com/crypto/stablecoin-payments", status: "verified" },
     api: { text: "Stripe API, Checkout, Elements, Billing, Connect", source: "https://docs.stripe.com/crypto/stablecoin-payments", status: "verified" },
     onboarding: { text: "Stripe account; US (EU, HK, MX, CH in private preview)", source: "https://docs.stripe.com/crypto/stablecoin-payments", status: "verified" },
     payoutToOwnWallet: { text: "No; settles in fiat to your Stripe balance", source: "https://docs.stripe.com/crypto/stablecoin-payments", status: "verified" },
   },
   {
-    id: "coinbase-business", name: "Coinbase Business (Checkouts API)",
+    id: "coinbase-business", name: "Coinbase Business", detail: "Checkouts API",
     custody: { text: "Custodial; funds credited to your Coinbase Business account", source: "https://docs.cdp.coinbase.com/coinbase-business/checkout-apis/overview", status: "verified" },
-    selfHosted: { text: "No (hosted service)", source: "https://docs.cdp.coinbase.com/coinbase-business/checkout-apis/overview", status: "verified" },
-    verifiability: { text: "N/A (hosted service)", source: "https://docs.cdp.coinbase.com/coinbase-business/checkout-apis/overview", status: "verified" },
+    selfHosted: { text: "No (hosted)", source: "https://docs.cdp.coinbase.com/coinbase-business/checkout-apis/overview", status: "verified" },
+    verifiability: { text: "N/A (hosted)", source: "https://docs.cdp.coinbase.com/coinbase-business/checkout-apis/overview", status: "verified" },
     fees: { text: "Fee on processed volume; rate shown when creating a Payment Link", source: "https://docs.cdp.coinbase.com/coinbase-business/checkout-apis/overview", status: "verified" },
-    chains: { text: "USDC on Ethereum, Base, Polygon, Optimism, Arbitrum and Solana. USDT on Ethereum.", source: "https://docs.cdp.coinbase.com/coinbase-business/checkout-apis/migrate-from-commerce/faq", status: "verified" },
+    chains: { text: "USDC on Ethereum, Base, Polygon, Optimism, Arbitrum, and Solana; USDT on Ethereum", source: "https://docs.cdp.coinbase.com/coinbase-business/checkout-apis/migrate-from-commerce/faq", status: "verified" },
     speed: { text: "Real-time payment notifications, settlement time unspecified", source: "https://docs.cdp.coinbase.com/coinbase-business/checkout-apis/overview", status: "partially" },
     refunds: { text: "Full or partial refunds via API, with fiat or USDC amounts", source: "https://docs.cdp.coinbase.com/api-reference/business-api/rest-api/checkouts-spec.yaml", status: "verified" },
     api: { text: "REST Checkouts API, webhooks, JWT auth", source: "https://docs.cdp.coinbase.com/coinbase-business/checkout-apis/overview", status: "verified" },
@@ -36,7 +38,7 @@ export const competitors: Competitor[] = [
   },
   {
     id: "btcpay", name: "BTCPay Server",
-    custody: { text: "Non-custodial; \"payments go directly to your wallet\"", source: "https://docs.btcpayserver.org/FAQ/General/", status: "verified" },
+    custody: { text: "Non-custodial; “payments go directly to your wallet”", source: "https://docs.btcpayserver.org/FAQ/General/", status: "verified" },
     selfHosted: { text: "Yes, self-hosted; MIT license", source: "https://docs.btcpayserver.org/FAQ/General/", status: "verified" },
     verifiability: { text: "Open source; you run the code (no TEE attestation)", source: "https://docs.btcpayserver.org/FAQ/General/", status: "verified" },
     fees: { text: "No transaction fees", source: "https://docs.btcpayserver.org/FAQ/General/", status: "verified" },
@@ -50,24 +52,24 @@ export const competitors: Competitor[] = [
   {
     id: "nowpayments", name: "NOWPayments",
     custody: { text: "Direct to merchant wallet by default; optional custody", source: "https://nowpayments.io/blog/how-secure-is-the-nowpayments-custodial-solution", status: "verified" },
-    selfHosted: { text: "No (hosted service)", source: "https://nowpayments.io/api", status: "verified" },
-    verifiability: { text: "N/A (hosted service)", source: "https://nowpayments.io/api", status: "verified" },
+    selfHosted: { text: "No (hosted)", source: "https://nowpayments.io/api", status: "verified" },
+    verifiability: { text: "N/A (hosted)", source: "https://nowpayments.io/api", status: "verified" },
     fees: { text: "1% service fee", source: "https://nowpayments.io/pricing", status: "partially" },
     chains: { text: "350+ currencies", source: "https://nowpayments.io/pricing", status: "verified" },
-    speed: { text: "\"5 min\" average transaction time", source: "https://nowpayments.io/pricing", status: "verified" },
+    speed: { text: "“5 min” average transaction time", source: "https://nowpayments.io/pricing", status: "verified" },
     refunds: { text: "Merchant sends refund from own wallet", source: "https://nowpayments.io/help/payments/common/refund-policy", status: "verified" },
     api: { text: "API with IPN callbacks, sandbox, e-commerce plugins", source: "https://nowpayments.io/api", status: "verified" },
-    onboarding: { text: "KYC/AML checks may be requested; vendor says \"extremely rare\"", source: "https://nowpayments.io/help/security/kyc-aml/why-the-kyc-aml", status: "partially" },
+    onboarding: { text: "KYC/AML checks may be requested; vendor says “extremely rare”", source: "https://nowpayments.io/help/security/kyc-aml/why-the-kyc-aml", status: "partially" },
     payoutToOwnWallet: { text: "Yes in default mode; funds sent to your wallet", source: "https://nowpayments.io/help/payments/common/refund-policy", status: "verified" },
   },
   {
-    id: "moonpay-commerce", name: "MoonPay Commerce (formerly Helio)",
-    custody: { text: "\"Does not custody funds\"; payments go to merchant wallets", source: "https://docs.hel.io/docs/faq", status: "verified" },
-    selfHosted: { text: "No (hosted service)", source: "https://docs.hel.io/llms.txt", status: "verified" },
-    verifiability: { text: "N/A (hosted service)", source: "https://docs.hel.io/llms.txt", status: "verified" },
+    id: "moonpay-commerce", name: "MoonPay Commerce", detail: "Formerly Helio",
+    custody: { text: "“Does not custody funds”; payments go to merchant wallets", source: "https://docs.hel.io/docs/faq", status: "verified" },
+    selfHosted: { text: "No (hosted)", source: "https://docs.hel.io/llms.txt", status: "verified" },
+    verifiability: { text: "N/A (hosted)", source: "https://docs.hel.io/llms.txt", status: "verified" },
     fees: { text: "2% standard; 1% with HelioX; custom high-volume pricing", source: "https://docs.hel.io/docs/pricing-fees", status: "verified" },
     chains: { text: "USDC, SOL, ETH, BTC and more; Solana, EVM, Bitcoin", source: "https://docs.hel.io/docs/faq", status: "verified" },
-    speed: { text: "Vendor states merchants are paid \"instantly\"", source: "https://docs.hel.io/docs/faq", status: "verified" },
+    speed: { text: "Vendor states merchants are paid “instantly”", source: "https://docs.hel.io/docs/faq", status: "verified" },
     refunds: { text: "Merchant issues refunds via dashboard", source: "https://docs.hel.io/docs/verification", status: "partially" },
     api: { text: "REST API, @heliofi SDKs, signed webhooks, checkout widget", source: "https://docs.hel.io/llms.txt", status: "verified" },
     onboarding: { text: "Creator and business verification via Sumsub", source: "https://docs.hel.io/docs/verification", status: "partially" },
@@ -85,19 +87,19 @@ const integration = "https://pay.phala.com/docs/integration";
 const readme = `${repo}/blob/main/README.md`;
 export const phalaPay: Competitor = {
   id: "phala-pay", name: "Phala Pay",
-  custody: { text: "Non-custodial: contracts that can only pay your treasury", source: overview, status: "verified" },
+  custody: { text: "Non-custodial; contracts can only pay your treasury", source: overview, status: "verified" },
   selfHosted: { text: "Yes, Apache-2.0, on Phala Cloud", source: readme, status: "verified" },
   verifiability: { text: "Intel TDX attestation; webhook key pinned from it", source: integration, status: "verified" },
-  fees: { text: "No per-payment fee. Merchant pays sweep and refund gas.", source: architecture, status: "verified" },
-  chains: { text: "Live on Ethereum and Base. Your instance can also use OP Mainnet, Arbitrum, Polygon, BNB Chain, Avalanche and other listed networks.", source: selfHosting, status: "verified" },
-  speed: { text: "Wallet checkout: about 7 s (Base) / 30 s (Ethereum); plain transfer: about 5 min plus confirmation, up to 70 min if the address is idle", source: readme, status: "verified" },
+  fees: { text: "No per-payment fee; you pay the gas of sweeps and refunds", source: architecture, status: "verified" },
+  chains: { text: "Live on Ethereum and Base; your instance can add OP Mainnet, Arbitrum, Polygon, BNB Chain, Avalanche, and others listed", source: selfHosting, status: "verified" },
+  speed: { text: "Wallet checkout ~7 s (Base), ~30 s (Ethereum); plain transfer ~5 min plus confirmation, up to ~70 min if the address is idle", source: readme, status: "verified" },
   refunds: { text: "From your wallet or Safe; verified on-chain; webhook updates ledger", source: integration, status: "verified" },
   api: { text: "Stripe-style REST; JS (browser, React, server), Python", source: readme, status: "verified" },
-  onboarding: { text: "You create the accounts, for one merchant or many, and own compliance. Screening uses verified OFAC SDN snapshots and operator supplements.", source: overview, status: "verified" },
+  onboarding: { text: "You create accounts, for one merchant or many, and own compliance; payers screened against verified OFAC SDN snapshots and operator supplements", source: overview, status: "verified" },
   payoutToOwnWallet: { text: "Yes, the only destination of a deposit address; you sweep", source: integration, status: "verified" },
 };
 
-export const dimensions: { key: keyof Omit<Competitor, "id" | "name">; label: string }[] = [
+export const dimensions: { key: keyof Omit<Competitor, "id" | "name" | "detail">; label: string }[] = [
   { key: "custody", label: "Custody" },
   { key: "selfHosted", label: "Self-hosting / open source" },
   { key: "verifiability", label: "Verifiability" },
@@ -143,7 +145,7 @@ export const sources = [...new Set([phalaPay, ...competitors].flatMap((vendor) =
   return { url, title, host: new URL(url).host };
 });
 
-export type DimensionKey = keyof Omit<Competitor, "id" | "name">;
+export type DimensionKey = keyof Omit<Competitor, "id" | "name" | "detail">;
 function vendor(id: string): Competitor {
   const found = competitors.find((candidate) => candidate.id === id);
   if (found === undefined) throw new Error(`Unknown comparison vendor: ${id}`);

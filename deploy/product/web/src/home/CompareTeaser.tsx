@@ -4,7 +4,7 @@ import { cn } from "@/lib/utils";
 import { ComparisonCell } from "../ComparisonCell.js";
 import { TEASER, TEASER_OTHERS } from "../content/compare.js";
 import { CONTAINER, CONTENT_GAP, ICON, Intro, NUDGE, PHALA_COLUMN, SECTION, TABLE_FRAME } from "../siteParts.js";
-import { Versus } from "../Versus.js";
+import { VendorName, Versus } from "../Versus.js";
 
 /** Names in prose: "A, B, and C". */
 const list = new Intl.ListFormat("en", { type: "conjunction" });
@@ -16,7 +16,7 @@ const list = new Intl.ListFormat("en", { type: "conjunction" });
 export function CompareTeaser() {
   const [phala, ...others] = TEASER.vendors;
   const more = (
-    <Button asChild variant="secondary" className="group">
+    <Button asChild size="lg" variant="secondary" className="group">
       <a href="/compare">See the full comparison<ArrowRight {...ICON} className={NUDGE} /></a>
     </Button>
   );
@@ -40,9 +40,9 @@ export function CompareTeaser() {
             <thead>
               <tr className="border-b">
                 <td />
-                {TEASER.vendors.map(({ id, name }) => (
-                  <th key={id} scope="col" className={cn("px-6 py-5 align-bottom text-base font-semibold", id === phala?.id ? PHALA_COLUMN : "text-body-foreground")}>
-                    {name}
+                {TEASER.vendors.map((vendor) => (
+                  <th key={vendor.id} scope="col" className={cn("p-6 align-top text-heading font-medium", vendor.id === phala?.id ? PHALA_COLUMN : "text-body-foreground")}>
+                    <VendorName {...vendor} />
                   </th>
                 ))}
               </tr>
@@ -50,9 +50,9 @@ export function CompareTeaser() {
             <tbody>
               {TEASER.dimensions.map(({ key, label }) => (
                 <tr key={key} className="border-b last:border-b-0">
-                  <th scope="row" className="px-6 py-5 align-top text-base/6 font-medium">{label}</th>
+                  <th scope="row" className="p-6 align-top font-medium">{label}</th>
                   {TEASER.vendors.map((vendor) => (
-                    <td key={vendor.id} className={cn("px-6 py-5 align-top text-base/6 text-balance", vendor.id === phala?.id ? PHALA_COLUMN : "text-body-foreground")}>
+                    <td key={vendor.id} className={cn("p-6 align-top", vendor.id === phala?.id ? PHALA_COLUMN : "text-body-foreground")}>
                       <ComparisonCell cell={vendor[key]} linkSource={false} />
                     </td>
                   ))}
@@ -62,7 +62,7 @@ export function CompareTeaser() {
           </table>
         </div>
         {phala !== undefined && (
-          <Versus phala={phala} others={others} dimensions={TEASER.dimensions} linkSource={false} name="teaser-versus" className="mt-12 lg:hidden" />
+          <Versus phala={phala} others={others} dimensions={TEASER.dimensions} linkSource={false} name="teaser-versus" className="mt-10 lg:hidden" />
         )}
         <div className="mt-10 lg:hidden">{more}</div>
       </div>

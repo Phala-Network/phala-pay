@@ -66,7 +66,7 @@ export function CodeTabs() {
               className={cn("col-start-1 row-start-1 min-w-0", index !== shown && "invisible", "noscript:visible noscript:row-start-auto")}>
               <p className="hidden px-4 pt-4 text-sm font-medium text-muted-foreground noscript:block sm:px-5">{label}</p>
               {/* On a phone, 12px code in a 16px margin: the snippets' 45-character lines fit 390px. */}
-              <CodeBody label={file} className="px-4 text-xs/relaxed sm:px-5 sm:text-mono">
+              <CodeBody label={file} className="text-xs/relaxed sm:text-mono">
                 <HighlightedLines lines={lines} />
               </CodeBody>
             </div>

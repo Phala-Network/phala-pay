@@ -158,10 +158,10 @@ export function QuotePayment({
       )}
       {/* While the quote is payable: the demo merchant's bonus on its token. */}
       {step === "checkout" && session !== null && bps > 0 && PAYABLE.has(status ?? "loading") && (
-        <p className="flex min-w-0 items-start gap-2 text-sm text-pretty text-muted-foreground">
+        <p className="flex min-w-0 items-start gap-2 text-sm text-muted-foreground">
           <Info className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
           <span>
-            <span className="text-success">+{percent(bps)} {session.asset.toUpperCase()} bonus</span>, the demo merchant's promotion
+            <span className="text-success">+{percent(bps)} {session.asset.toUpperCase()} bonus</span>, the demo merchant’s promotion
           </span>
         </p>
       )}
@@ -220,7 +220,7 @@ export function QuotePayment({
           >
             {step === "creating" ? "Starting your payment…" : submitText}
           </Button>
-          <p className="text-sm text-pretty text-muted-foreground">
+          <p className="text-sm text-muted-foreground">
             Price locked for {minutes} minutes; other amounts at the market rate.
           </p>
         </div>
@@ -230,7 +230,7 @@ export function QuotePayment({
           sit over an empty card. It is no taller than its content, which the spare height always exceeds, so its going moves nothing. */}
       {choosing && (
         <div data-testid="checkout-placeholder"
-          className="hidden flex-1 flex-col items-center justify-center gap-3 border border-dashed px-6 py-4 text-center text-sm text-pretty text-muted-foreground sm:flex">
+          className="hidden flex-1 flex-col items-center justify-center gap-3 border border-dashed px-6 py-4 text-center text-sm text-muted-foreground sm:flex">
           <QrCode aria-hidden="true" strokeWidth={1.5} className="size-8" />
           <p className="max-w-64">Your checkout opens here: pay from a browser wallet, by QR code, or by manual transfer.</p>
         </div>

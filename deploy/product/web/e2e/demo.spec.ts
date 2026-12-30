@@ -1998,7 +1998,7 @@ test("prerendered marketing works without JavaScript; comparison chrome stays in
     await expect(staticPage.getByRole("button", { name: "Menu", exact: true })).toHaveCount(0);
     await expect(staticPage.getByRole("contentinfo").getByRole("link", { name: "Compare", exact: true })).toBeVisible();
     await expect(staticPage.getByRole("contentinfo").getByRole("link", { name: "Demo", exact: true })).toHaveAttribute("href", "/#demo");
-    await expect(staticPage.getByText("Partially stated by the vendor; see source.", { exact: false })).toBeVisible();
+    await expect(staticPage.getByText("only partly stated by the vendor; see their source.", { exact: false })).toBeVisible();
     const alias = await page.request.get(new URL("compare.html", env("SITE_URL")).href, { maxRedirects: 0 });
     expect(alias.status()).toBe(307);
     expect(alias.headers()["location"]).toBe("/compare");
@@ -2367,7 +2367,7 @@ test("the mint buttons stay in place through wallet confirmation and the receipt
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(new URL("#demo", env("SITE_URL")).href);
   const helper = page.getByRole("note", { name: "Test tokens" });
-  const buttons = helper.getByRole("button", { name: /^(Mint |Confirm in your wallet)/ });
+  const buttons = helper.getByRole("button", { name: /^(Mint |Confirm in wallet)/ });
   await expect(buttons).toHaveCount(2);
   // Measure document coordinates even when Chromium discounts shifts after a click.
   const positions = () => buttons.evaluateAll((elements) => elements.map((element) => {
@@ -2378,7 +2378,7 @@ test("the mint buttons stay in place through wallet confirmation and the receipt
   const release = holdSends();
   try {
     await helper.getByRole("button", { name: "Mint 1,000 test PHA" }).click();
-    await expect(helper.getByRole("button", { name: "Confirm in your wallet…" })).toBeDisabled();
+    await expect(helper.getByRole("button", { name: "Confirm in wallet…" })).toBeDisabled();
     expect(await positions()).toEqual(before);
   } finally {
     release();
@@ -2474,7 +2474,7 @@ test("the demo's states move nothing on the page: one height in each state and o
   // on every tab (its first measure at each width), so nothing under it moves; where they stack on
   // a tablet, the customer's view, which changes with the payment, is one height in every state the
   // payment brings, and no taller than the form it starts from (src/index.css,
-  // --spacing-demo-view-sm). On a phone the view is as tall as its content.
+  // --spacing-demo). On a phone the view is as tall as its content.
   const fixed = new Map<string, number>();
   const idle = new Map<string, number>();
   const same = (key: string, value: number, where: string) => {
@@ -2644,7 +2644,7 @@ test("the integration's code fits its window at every width, a phone's too: no l
  * Every two-column part of the page (src/layout.ts marks its columns), measured by what it shows:
  * each right column's left edge, and in each part where the left and right columns' first lines of
  * text sit (their baselines), or, where the part centres its columns on each other
- * (`data-align="center"`: the close, the security page's), the columns' middles.
+ * (`data-align="center"`), the columns' middles, or aligns their tops (`data-align="start"`), those.
  */
 async function columnLayout(page: Page) {
   return page.evaluate(() => {
@@ -2687,7 +2687,7 @@ async function columnLayout(page: Page) {
 
 test("one layout grid: every right column starts on one line, and each part's columns line up", async ({ page }) => {
   // On the home page: the demo's two cards and the close (the split), and the questions and the
-  // footer (the aside); on /security, its header (the split), and its close and the footer (the aside); on /compare, its header and its sources (the split) and the footer;
+  // footer (the aside); on /security, its close and the footer (the aside); on /compare, its header and its sources (the split) and the footer;
   // on the docs and the reference, the navigation beside the page, each operation's and object's
   // fields beside their example, and the footer. Within a page, every right column of one layout
   // (the 6/6 split, the 4/8 aside, the docs' sidebar layout, the reference's parts) starts on one
@@ -2696,7 +2696,7 @@ test("one layout grid: every right column starts on one line, and each part's co
   const docs = ["main", "footer"];
   const pages: [string, string[] | number][] = [
     ["", ["demo-title", "faq-title", "closing-title", "footer"]],
-    ["security", ["security-title", "report-title", "footer"]],
+    ["security", ["report-title", "footer"]],
     ["compare", ["main", "sources-title", "footer"]],
     ["docs", docs], ["docs/integration", docs], ["docs/configuration", docs], ["docs/sdk/react", docs],
     ["reference", 40],
@@ -2735,7 +2735,7 @@ test("the page's content is the viewport less its gutters, up to 1400px and cent
   // integration's code, the full comparison, the docs' outline, the reference's examples) at its
   // right, and every section of the home page and the comparison from one edge to the other. The
   // sections' backgrounds and rules still span the viewport. Only running text (leads, answers) stops
-  // at its measure, 36em; the docs' text, code, and tables share one width.
+  // at its measure, 640px; the docs' text, code, and tables share one width.
   // Each page's rightmost content, its containers between the header's and the footer's, and the
   // parts with a background or a rule besides the header and the footer.
   const pages: Record<string, { rightmost: string; containers: string; bleeds?: string }> = {
@@ -2807,7 +2807,8 @@ test("the page's content is the viewport less its gutters, up to 1400px and cent
           return [...main.querySelectorAll<HTMLElement>(":scope > section, :scope section[id]")].map((section) => {
             const boxes = [...section.querySelectorAll<HTMLElement>("*")]
               // Shown: not transparent (a form control Radix keeps for the form) nor hidden.
-              .filter((element) => element.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && element.closest(".sr-only") === null)
+              // An icon's box is wider than its drawing, which is what sits on the edge.
+              .filter((element) => element.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && element.closest(".sr-only, svg.lucide") === null)
               .map((element) => element.getBoundingClientRect())
               .filter((box) => box.width > 0 && box.width <= viewport - 2 * inset + 1);
             return {
@@ -2837,9 +2838,9 @@ test("the page's content is the viewport less its gutters, up to 1400px and cent
       // reference's introduction to the docs' width.
       const measures = await page.locator("main").evaluate((main) => [...main.querySelectorAll<HTMLElement>(".docs-prose > p, section p, details p")]
         .filter((element) => element.checkVisibility() && element.textContent.length > 120)
-        .map((element) => element.getBoundingClientRect().width / parseFloat(getComputedStyle(element).fontSize)));
+        .map((element) => element.getBoundingClientRect().width));
       expect(measures.length, `${where}: paragraphs`).toBeGreaterThan(0);
-      expect(Math.max(...measures), `${where}: the widest paragraph, in em`).toBeLessThanOrEqual(path === "reference" ? 48.01 : 36.01);
+      expect(Math.max(...measures), `${where}: the widest paragraph`).toBeLessThanOrEqual(path === "reference" ? 768.5 : 640.5);
     }
   }
 });
@@ -3037,7 +3038,7 @@ test("the head's theme bootstrap alone sets the visitor's theme, with every modu
  * one. Returned: its lines; its words broken across two lines, save where a word may break (after a
  * `/`; at a `<wbr>`, where an identifier divides (scripts/markdown.ts, src/lib/typesetting.ts) or an
  * id's groups of four meet (src/components/ui/hash.tsx), but never between an id's prefix and its
- * hex; at the hyphen of a word wider than the whole line; anywhere in a hash or a base64 key past
+ * hex; at the hyphen of an ordinary compound ("on-chain") or of a word wider than the whole line; anywhere in a hash or a base64 key past
  * its prefix); its runs that read as one (a number and its unit, a rate, a date, the product's name)
  * split across lines; and
  * whether its last line is a lone short word that the word before it would have fitted beside,
@@ -3109,7 +3110,7 @@ async function typeset(page: Page, selector: string): Promise<{ text: string; li
           const width = rects.reduce((sum, rect) => sum + rect.width, 0);
           const allowed = before === "/" ||
             (wbr.has(at) && !(before === "_" && /^[0-9a-f]{8,}/i.test(rest))) ||
-            (before === "-" && width > content) ||
+            (before === "-" && (width > content || /^\p{Ll}{4,}/u.test(rest))) ||
             (/^[("'`]?(0x|[a-z]{2,8}_)?[0-9a-f]{24,}/i.test(match[0]) && /^[0-9a-f]/i.test(rest) && /[0-9a-f]$/i.test(before)) ||
             // A key in base64 (`whpk_…`, a webhook signing key), past its prefix.
             (/^[a-z]{2,8}_[A-Za-z0-9+/]{24,}={0,2}$/.test(match[0]) && !/_$/.test(before));
@@ -3183,11 +3184,10 @@ const TEXT = (scope: string) => `${scope} :is(p, li, dt, dd, td, th, h1, h2, h3,
 /** The widths measured: a phone's (the narrowest included), a tablet's, the desktops'. */
 const TYPE_WIDTHS = [320, 360, 390, 768, 1024, 1280, 1440, 1920];
 /**
- * At 320px, what may not fit, each for its reason: a vendor's three-word name in a column of the
- * comparison half a phone wide; a step's name of four words and its menu's chevron (about 167px)
+ * At 320px, what may not fit, each for its reason: a step's name of four words and its menu's chevron (about 167px)
  * beside its time (162px beside "+0 s", 130px beside "since" over a time). From 360px each fits.
  */
-const AT_320 = ["Stripe stablecoin payments", "Received by Phala Pay", "Swept to the treasury"];
+const AT_320 = ["Received by Phala Pay", "Swept to the treasury"];
 
 /** Every check of the text in `scope` at the page's current width. */
 async function expectTypeset(page: Page, where: string, width: number, scope = "") {

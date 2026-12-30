@@ -58,13 +58,13 @@ export function MoneyPath({ className }: { className?: string }) {
         </Stage>
         <Lines paths={MERGE} tip={arrow(85.5)} />
         <Stage name="All of it goes to you">
-          <div className="flex h-full items-center gap-4 p-4 lg:px-6">
+          <div className="flex h-full items-center gap-4 p-4">
             <TreasuryMark className="size-12" />
-            <span><span className="block text-lg font-medium">Your treasury</span><span className="block text-sm text-muted-foreground">A wallet or Safe you control</span></span>
+            <span><span className="block text-heading font-medium">Your treasury</span><span className="block text-sm text-muted-foreground">A wallet or Safe you control</span></span>
           </div>
         </Stage>
       </div>
-      <figcaption className="mt-5 text-sm text-pretty text-muted-foreground">Phala Pay gives each customer an address, watches the chain, and tells your server what to credit. It never holds the money.</figcaption>
+      <figcaption className="mt-5 max-w-measure text-sm text-muted-foreground">Phala Pay gives each customer an address, watches the chain, and tells your server what to credit. It never holds the money.</figcaption>
     </figure>
   );
 }

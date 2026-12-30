@@ -2,13 +2,10 @@ import { sources, type Cell } from "./content/compare.js";
 import { unbroken } from "./text.js";
 
 /**
- * A comparison value as its source states it: "(partial)" where the vendor states it only in part,
- * "—" where it is not stated. On /compare, with its source's number linked to the list of sources.
+ * A comparison value as its source states it: "(partial)" where the vendor states it only in part.
+ * On /compare, with its source's number linked to the list of sources.
  */
 export function ComparisonCell({ cell, linkSource }: { cell: Cell; linkSource: boolean }) {
-  if (cell.status === "not-stated") {
-    return linkSource ? <span aria-describedby="not-stated-note">—</span> : <span className="text-muted-foreground">Not stated</span>;
-  }
   const sourceNumber = sources.findIndex(({ url }) => url === cell.source) + 1;
   const text = cell.text.trimEnd();
   const partial = cell.status === "partially";
@@ -29,7 +26,7 @@ export function ComparisonCell({ cell, linkSource }: { cell: Cell; linkSource: b
                 inline box's vertical padding takes clicks but no layout, and its negative margin
                 gives back the width its padding adds beyond 4px a side. */}
             <a href={`#source-${sourceNumber}`} aria-label={`Source ${sourceNumber}`}
-              className="-mx-1.25 px-2.25 py-1.5 text-xs text-body-foreground tabular-nums underline decoration-foreground/30 underline-offset-2 hover:text-foreground hover:decoration-foreground">
+              className="-mx-1.25 px-2.25 py-1.5 text-xs text-body-foreground tabular-nums underline decoration-foreground/30 underline-offset-4 hover:text-foreground hover:decoration-foreground">
               {sourceNumber}
             </a>
           </sup>

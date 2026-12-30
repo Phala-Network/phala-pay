@@ -98,7 +98,7 @@ export function SiteHeader({ theme, onThemeChange, current }: { theme: Theme; on
               {[...NAV, { ...GET_STARTED, section: undefined }].map(({ href, label, section }) => (
                 <li key={label}>
                   <a href={href} aria-current={section !== undefined && section === current ? "page" : undefined}
-                    className="flex h-12 items-center text-base font-medium aria-[current=page]:underline aria-[current=page]:decoration-2 aria-[current=page]:underline-offset-8" onClick={() => setMenuOpen(false)}>
+                    className="flex h-12 items-center font-medium aria-[current=page]:underline aria-[current=page]:underline-offset-4" onClick={() => setMenuOpen(false)}>
                     {label}
                   </a>
                 </li>

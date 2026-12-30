@@ -27,7 +27,7 @@ function FieldLabel({
   return (
     <Label
       data-slot="field-label"
-      className={cn("flex w-fit gap-2 leading-snug", className)}
+      className={cn("flex w-fit gap-2", className)}
       {...props}
     />
   )
@@ -42,7 +42,7 @@ function FieldError({ className, ...props }: React.ComponentProps<"p">) {
     <p
       role="alert"
       data-slot="field-error"
-      className={cn("text-sm text-pretty text-destructive", className)}
+      className={cn("text-sm text-destructive", className)}
       {...props}
     />
   )

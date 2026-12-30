@@ -20,10 +20,10 @@ export function HighlightedLines({ lines }: { lines: Token[][] }): ReactNode {
 export function CodeWindow({ header, footer, children, className }: { header: ReactNode; footer?: ReactNode; children: ReactNode; className?: string }) {
   return (
     <div className={cn("overflow-hidden border bg-surface", className)}>
-      <div className="flex h-12 items-center gap-3 border-b pr-2 pl-4">{header}</div>
+      <div className="flex h-12 items-center gap-3 border-b pr-2 pl-4 sm:pl-5">{header}</div>
       {children}
       {footer !== undefined && (
-        <div className="border-t px-4 py-3 text-sm text-pretty text-muted-foreground sm:px-5">{footer}</div>
+        <div className="border-t px-4 py-3 text-sm text-muted-foreground sm:px-5">{footer}</div>
       )}
     </div>
   );
@@ -33,7 +33,7 @@ export function CodeWindow({ header, footer, children, className }: { header: Re
 export function CodeBody({ label, children, className }: { label: string; children: ReactNode; className?: string }) {
   return (
     <pre tabIndex={0} role="region" aria-label={label}
-      className={cn("overflow-x-auto px-5 py-4 font-mono text-mono", className)}>
+      className={cn("overflow-x-auto px-4 py-4 sm:px-5 font-mono text-mono", className)}>
       <code>{children}</code>
     </pre>
   );

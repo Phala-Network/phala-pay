@@ -116,7 +116,7 @@ export function Subsection({
   return (
     <section className={cn("flex min-w-0 flex-col gap-3", className)} aria-labelledby={id}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <h4 id={id} className="text-sm font-semibold">
+        <h4 id={id} className="text-sm font-medium">
           {title}
         </h4>
         {aside}
@@ -156,7 +156,7 @@ export function LearnMore({ anchor, topic }: { anchor: string; topic: string }) 
 
 /** A part's message while it has nothing to show: one line of text. */
 export function Empty({ children }: { children: ReactNode }) {
-  return <p className="text-sm text-pretty text-muted-foreground">{children}</p>;
+  return <p className="text-sm text-muted-foreground">{children}</p>;
 }
 
 /** A panel's rows while they load: the shape of what is coming, so the panel does not start empty. */
@@ -187,7 +187,7 @@ export function EmptyState({ icon: Icon, title, children }: { icon: LucideIcon; 
       </span>
       <div className="flex max-w-xs flex-col gap-1">
         <p className="text-sm font-medium">{title}</p>
-        <p className="text-sm text-pretty text-muted-foreground">{children}</p>
+        <p className="text-sm text-muted-foreground">{children}</p>
       </div>
     </div>
   );

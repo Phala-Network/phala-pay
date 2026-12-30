@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import type { CreatedQuote, DepositAddressResponse, Selection } from "./api.js";
 import { Backend } from "./Backend.js";
 import { queryView } from "./queryView.js";
-import { GRID, LEFT, RIGHT } from "./layout.js";
+import { GRID, RIGHT } from "./layout.js";
 import { cn } from "@/lib/utils";
 import { Product, type Method } from "./Product.js";
 import { queryClient, keys, useAccount, useDepositAddress, useNetworks, useTimeline } from "./queries.js";
@@ -88,29 +88,27 @@ function DemoContent() {
   return (
     <>
       {/* Two sibling cards on the page's grid, the customer's view and (beside it from lg) what the
-          backend sees: product windows of one height, the shorter one's tab panel taking the rest.
-          From sm, each layout keeps the height of the demo's tallest state (src/index.css), so
-          nothing on the page moves as a payment goes through. */}
-      <div data-layout="split" className={cn(GRID, "gap-y-6 lg:min-h-demo-lg lg:items-stretch xl:min-h-demo-xl")}>
-        <div data-column="left" className={cn(LEFT, "flex flex-col sm:min-h-demo-view-sm lg:min-h-0")}>
-          <Product
-            account={views.account}
-            networks={views.networks}
-            method={method}
-            onMethodChange={setMethod}
-            session={session}
-            onQuote={(created) => {
-              setSession(created);
-              setSelected({ kind: "quote", id: created.quote });
-            }}
-            onNewTopUp={() => setSession(null)}
-            onCredited={() => void queryClient.invalidateQueries({ queryKey: keys.account })}
-            address={address}
-            onAddress={setAddress}
-            appearance={appearance}
-          />
-        </div>
-        <div data-column="right" className={cn(RIGHT, "flex flex-col")}>
+          backend sees: product windows of one height, the shorter one's tab panel taking the rest;
+          under both, the test tokens. From sm, each layout keeps the height of the demo's tallest
+          state (src/index.css), so nothing on the page moves as a payment goes through. */}
+      <div data-layout="split" className={cn(GRID, "gap-y-6 lg:items-stretch")}>
+        <Product
+          account={views.account}
+          networks={views.networks}
+          method={method}
+          onMethodChange={setMethod}
+          session={session}
+          onQuote={(created) => {
+            setSession(created);
+            setSelected({ kind: "quote", id: created.quote });
+          }}
+          onNewTopUp={() => setSession(null)}
+          onCredited={() => void queryClient.invalidateQueries({ queryKey: keys.account })}
+          address={address}
+          onAddress={setAddress}
+          appearance={appearance}
+        />
+        <div data-column="right" className={cn(RIGHT, "flex flex-col lg:row-start-1")}>
           <Backend
             account={views.account}
             selected={selected}

@@ -41,7 +41,7 @@ export function Sweeps({ ready }: { ready: boolean }) {
   );
   return (
     <div className="flex flex-col gap-4">
-      <p className="text-sm text-pretty text-muted-foreground">
+      <p className="text-sm text-muted-foreground">
         Payments wait in their forwarders until you sweep them.{" "}
         <LearnMore anchor="17-balance-sweeps-and-the-forwarder-export" topic="sweeps" />
       </p>
@@ -64,7 +64,7 @@ export function Sweeps({ ready }: { ready: boolean }) {
               </li>
             ))}
             {idle.length > 0 && (
-              <li data-testid="sweep-idle" className="py-3 text-sm text-pretty text-muted-foreground">
+              <li data-testid="sweep-idle" className="py-3 text-sm text-muted-foreground">
                 Nothing to sweep:{" "}
                 {list.format(idle.map((group) => `${group.symbol} on ${group.network}`))}.
               </li>
@@ -165,7 +165,7 @@ function SweepRow({ group, showTreasury }: { group: SweepGroup; showTreasury: bo
       <div className="flex min-w-0 flex-col gap-2">
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
           <div className="flex min-w-0 flex-col gap-1">
-            <h4 className="text-sm font-semibold">
+            <h4 className="text-sm font-medium">
               {symbol} <span className="font-normal text-muted-foreground">on {group.network}</span>
             </h4>
             {group.unavailable ? (
@@ -173,7 +173,7 @@ function SweepRow({ group, showTreasury }: { group: SweepGroup; showTreasury: bo
             ) : empty ? (
               <p className="text-sm text-muted-foreground">Nothing to sweep.</p>
             ) : (
-              <p data-testid="unswept" className="text-sm text-balance text-muted-foreground tabular-nums">
+              <p data-testid="unswept" className="text-sm text-muted-foreground tabular-nums">
                 <span className="text-foreground">
                   <span className="whitespace-nowrap">{tokens(group.final_unswept_atomic, symbol, decimals)}</span> in {group.sweepable_forwarders} forwarder
                   {group.sweepable_forwarders === 1 ? "" : "s"}

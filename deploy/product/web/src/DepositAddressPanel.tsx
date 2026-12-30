@@ -73,8 +73,8 @@ export function DepositAddressPanel({
           >
             {show.isPending ? "Getting your address…" : "Show my deposit address"}
           </Button>
-          <p className="text-sm text-pretty text-muted-foreground">
-            Your workspace's own address, at any time: one address for every token on every network, credited at
+          <p className="text-sm text-muted-foreground">
+            Your workspace’s own address, at any time: one address for every token on every network, credited at
             the market rate when a payment arrives. Per-transfer limits apply.
           </p>
         </div>
@@ -136,7 +136,7 @@ function Credits({ account }: { account: Account }) {
   }
   return (
     <section aria-labelledby="credits-title" className="flex flex-col gap-2">
-      <h5 id="credits-title" className="text-sm font-semibold">
+      <h5 id="credits-title" className="text-sm font-medium">
         Your credits
       </h5>
       <ul className="flex flex-col divide-y border-y text-sm" data-testid="credits">

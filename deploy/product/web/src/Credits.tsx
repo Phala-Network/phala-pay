@@ -164,8 +164,8 @@ export function CreditsTab({
       )}
       {account.ledger.length > 0 && (
         <Subsection title="How this balance adds up" id="balance-lines-title">
-          <p className="text-sm text-pretty text-muted-foreground">
-            {unbroken("A bonus is this demo merchant's own promotion, not Phala Pay's.")}{" "}
+          <p className="text-sm text-muted-foreground">
+            {unbroken("A bonus is this demo merchant’s own promotion, not Phala Pay’s.")}{" "}
             <LearnMore anchor="promotions-are-your-own-logic" topic="promotions in your ledger" />
           </p>
           {/* Each line: what moved the balance and by how much; under it, when and for which deposit. */}
@@ -280,10 +280,10 @@ function AddressView({
         )
       }
     >
-      <p className="text-sm text-pretty text-muted-foreground">
+      <p className="text-sm text-muted-foreground">
         {address.verified
-          ? "The product's SDK recomputed it from its pins before showing it."
-          : "The address does not match what the product's pins derive; it is not shown to the customer."}
+          ? "The product’s SDK recomputed it from its pins before showing it."
+          : "The address does not match what the product’s pins derive; it is not shown to the customer."}
       </p>
       <DataList className="divide-y border-y">
         {view.address !== null ? (

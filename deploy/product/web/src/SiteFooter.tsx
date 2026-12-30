@@ -66,7 +66,7 @@ const TRUST_LINKS: { href: string; label: string }[] = [
 export function SiteFooter() {
   return (
     <footer className="dark border-t border-footer-border bg-footer text-foreground">
-      <div data-layout="aside" className={cn(CONTAINER, GRID, "gap-y-14 pt-16 pb-10 text-sm lg:items-baseline")}>
+      <div data-layout="aside" className={cn(CONTAINER, GRID, "gap-y-12 pt-section pb-10 text-sm lg:items-baseline")}>
         <div data-column="left" className={ASIDE}>
           <Lockup />
           <p className="mt-4 max-w-xs text-muted-foreground">{TAGLINE}.</p>

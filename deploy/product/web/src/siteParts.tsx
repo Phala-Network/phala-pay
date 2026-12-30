@@ -35,19 +35,17 @@ export const LINKS = {
  */
 export const CONTAINER = "mx-auto w-full max-w-[calc(var(--container-page)+2*var(--spacing-gutter))] px-gutter";
 /** Every page's H1 but the home page's. */
-export const H1 = "font-heading text-title font-normal text-balance sm:text-display-sm";
+export const H1 = "font-heading text-title-md font-normal sm:text-title-lg";
 /** Every H2. */
-export const H2 = "font-heading text-title-sm font-normal text-balance sm:text-title";
-/** A section's introduction under its heading, at a reading measure, its lines balanced; a step larger from lg. */
-export const LEAD = "max-w-measure text-lead text-balance text-body-foreground lg:text-lead-lg";
-/** One rhythm for every section, set apart by space alone: 56px above and below on phones, 72px from md, 96px from lg. */
-export const SECTION = "py-14 md:py-18 lg:py-24";
+export const H2 = "font-heading text-title-sm font-normal sm:text-title";
+/** A page's or a section's introduction under its title, at a reading measure. */
+export const LEAD = "mt-4 max-w-measure text-lead text-body-foreground";
+/** A cell's title: every card, step, question, and row that has one. */
+export const CELL_TITLE = "text-heading font-medium text-balance";
+/** One rhythm for every section and every page's top, set apart by space alone (`--spacing-section`). */
+export const SECTION = "py-section";
 /** The one distance from a section introduction to its content. */
-export const CONTENT_GAP = "mt-10 lg:mt-12";
-/** Shared top offset for the top-level pages. */
-export const PAGE_TOP = "pt-14 md:pt-18 lg:pt-24";
-/** Shared gap below a page heading before its lead or first content. */
-export const PAGE_LEAD_GAP = "mt-5";
+export const CONTENT_GAP = "mt-10";
 export const ICON = { "aria-hidden": true, strokeWidth: 1.75 } as const;
 /** An inline text link, in the text's colour. */
 export const TEXT_LINK = "font-medium text-foreground underline decoration-foreground/30 underline-offset-4 transition-colors hover:decoration-foreground";
@@ -57,13 +55,13 @@ export const NUDGE = "motion-safe:transition-transform motion-safe:group-hover:t
 /** A section's heading and introduction: the claim and its second half, as one heading. */
 export function Intro({ id, title, tail, lead }: { id: string; title: string; tail?: string; lead?: ReactNode }) {
   return (
-    <div className="max-w-3xl">
+    <div>
       <h2 id={id} className={H2}>
         {/* Two sentences on one line where they fit, else one under the other. */}
         <span className="inline-block">{unbroken(title)}</span>
         {tail !== undefined && <>{" "}<span className="inline-block">{unbroken(tail)}</span></>}
       </h2>
-      {lead !== undefined && <p className={cn(LEAD, "mt-5")}>{lead}</p>}
+      {lead !== undefined && <p className={LEAD}>{lead}</p>}
     </div>
   );
 }
@@ -113,3 +111,26 @@ export const PHALA_COLUMN = "bg-brand/10 text-foreground";
 export const TABLE_FRAME = "border border-border-strong bg-card";
 /** Cells joined in one frame: a line around them and between them, each drawn once. */
 export const CELLS = "grid border-t border-l border-border-strong *:border-r *:border-b *:border-border-strong";
+/** A cell's padding, wherever a frame has cells: 20px on a phone, 24px from sm. */
+export const CELL = "p-5 sm:p-6";
+
+/** A sequence as numbered cells, each a step's title and what happens in it, or a link to it. */
+export function Steps({ items, className }: { items: { title: string; text?: string; href?: string }[]; className: string }) {
+  return (
+    <ol className={cn(CELLS, CONTENT_GAP, className)}>
+      {items.map(({ title, text, href }, index) => {
+        const name = <><span className="text-muted-foreground tabular-nums">{index + 1}</span><span>{unbroken(title)}</span></>;
+        return (
+          <li key={title}>
+            {href === undefined ? (
+              <div className={CELL}>
+                <h3 className={cn(CELL_TITLE, "flex gap-2.5")}>{name}</h3>
+                {text !== undefined && <p className="mt-2 text-body-foreground">{unbroken(text)}</p>}
+              </div>
+            ) : <a href={href} className={cn(CELL, CELL_TITLE, "flex h-full gap-2.5 transition-colors hover:bg-muted focus-visible:-outline-offset-2")}>{name}</a>}
+          </li>
+        );
+      })}
+    </ol>
+  );
+}

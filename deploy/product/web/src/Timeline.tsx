@@ -52,7 +52,7 @@ const STEP_COPY: Record<StepKey, { title: string; short: string; hint: string; f
     short: "Credited",
     title: "Credited",
     hint:
-      "At the chain's confirmation: 2 blocks on Sepolia, about 30 s after a wallet payment, and 21 " +
+      "At the chain’s confirmation: 2 blocks on Sepolia, about 30 s after a wallet payment, and 21 " +
       "blocks on Base Sepolia, about 7 s. Once both RPC providers report the same block, the deposit is " +
       "valued and screened.",
     failed: "The deposit was rejected and will not be credited.",
@@ -68,7 +68,7 @@ const STEP_COPY: Record<StepKey, { title: string; short: string; hint: string; f
     title: "Final",
     hint:
       "About 15 minutes on Ethereum mainnet; this demo runs on testnets. Until then a reorg that replaces the transaction reverses the " +
-      "credit; only a final deposit can be refunded. The time shown is the deposit's final_at.",
+      "credit; only a final deposit can be refunded. The time shown is the deposit’s final_at.",
   },
   reversed: {
     short: "Reversed",
@@ -145,7 +145,7 @@ export function EventStream({ timeline: timelineView, loading }: { timeline: Que
           />
         ))}
       </ol>
-      {failed !== undefined && <p className="text-sm text-pretty text-destructive">{STEP_COPY[failed.key].failed}</p>}
+      {failed !== undefined && <p className="text-sm text-destructive">{STEP_COPY[failed.key].failed}</p>}
       {steps.filter((step) => open.includes(step.key)).map((step) => (
         <StepDetails key={step.key} id={`${id}-${step.key}`} step={step} sent={sent} token={token} />
       ))}
@@ -245,7 +245,7 @@ function StreamStep({
         <span className="flex min-w-0 items-center gap-1.5">
           <span
             className={cn(
-              "min-w-0 text-sm text-pretty",
+              "min-w-0 text-sm",
               step.state === "upcoming" && "text-muted-foreground",
               (step.state === "current" || open) && "font-medium",
               step.state === "failed" && "text-destructive",
@@ -262,7 +262,7 @@ function StreamStep({
         </span>
         {/* While the stepper is a column (its container under @md), "usually" and "since" over their
             value, leaving the step's name its line at any width; in a row, the value alone. */}
-        <span className="text-right text-sm whitespace-nowrap text-muted-foreground tabular-nums @md:text-center @md:text-sm/4">
+        <span className="text-right text-sm whitespace-nowrap text-muted-foreground tabular-nums @md:text-center">
           {elapsed !== null ? (
             `+${duration(elapsed)}`
           ) : step.at !== null ? (
@@ -306,7 +306,7 @@ function StepDetails({ id, step, sent, token }: { id: string; step: Step; sent: 
     <section id={id} aria-label={`${copy.title}: details`} data-step-details={step.key}
       className="flex flex-col gap-2 border-l-2 py-1 pl-3 text-sm">
       <h4 className="font-medium">{copy.title}</h4>
-      <p className="text-pretty text-muted-foreground">{unbroken(copy.hint)}</p>
+      <p className="text-muted-foreground">{unbroken(copy.hint)}</p>
       {step.at !== null && (
         <p className="tabular-nums" data-testid="step-time">
           {time(step.at)}
@@ -373,11 +373,11 @@ export function LedgerPanel({ ledger }: { ledger: LedgerView }) {
         <span className="text-muted-foreground">{ledger.status}: </span>
         {ledger.amount === null ? "—" : dollars(ledger.amount)}
         <span className="text-muted-foreground"> − {dollars(ledger.amount_refunded)} refunded − {dollars(ledger.amount_reversed)} reversed = </span>
-        <span className="font-semibold" data-testid="nets-to">{dollars(ledger.nets_to)}</span>{" "}
+        <span className="font-medium" data-testid="nets-to">{dollars(ledger.nets_to)}</span>{" "}
         <LearnMore anchor="the-balance-rule-and-event-ordering" topic="the balance rule" />
       </p>
       <p className="text-sm text-muted-foreground tabular-nums">
-        Your server's ledger:{" "}
+        Your server’s ledger:{" "}
         <span className="text-foreground" data-testid="console-net">
           {product === null || product.status === null
             ? "no order yet"
@@ -389,7 +389,7 @@ export function LedgerPanel({ ledger }: { ledger: LedgerView }) {
         </span>
         {product?.bonus != null && product.bonus !== 0 && (
           <>
-            ; this demo's bonus <span className="text-foreground" data-testid="console-bonus">{signedDollars(product.bonus)}</span>
+            ; this demo’s bonus <span className="text-foreground" data-testid="console-bonus">{signedDollars(product.bonus)}</span>
           </>
         )}
       </p>
@@ -437,8 +437,8 @@ export function Requests({ exchanges, title, id }: { exchanges: ApiExchange[]; t
   const recent = useShowAll(exchanges, 2, false);
   return (
     <Subsection title={`${title} (${exchanges.length})`} id={id}>
-      <p className="text-sm text-pretty text-muted-foreground">
-        Sent by the product's server with its restricted key; the browser never holds it.
+      <p className="text-sm text-muted-foreground">
+        Sent by the product’s server with its restricted key; the browser never holds it.
       </p>
       {exchanges.length === 0 ? (
         <Empty>None yet.</Empty>

@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { DIAGRAMS_DIR, THEMES, describeDiagram, diagramName } from "./diagram-files.ts";
 import { posix, resolve } from "node:path";
-import type { Element, ElementContent, Root, RootContent } from "hast";
+import type { Element, ElementContent, Root, RootContent, Text } from "hast";
 import { toString } from "hast-util-to-string";
 import rehypeAutolinkHeadings from "rehype-autolink-headings";
 import rehypeSlug from "rehype-slug";
@@ -14,7 +14,7 @@ import { unified, type Pluggable, type PluggableList } from "unified";
 import { visit } from "unist-util-visit";
 import { DOCS, docPath } from "../src/content/docs.ts";
 import { tokenize } from "./highlight.ts";
-import { LONGEST_UNBROKEN, LONGEST_UNBROKEN_CODE, splitIdentifier, splitUnits } from "../src/lib/typesetting.ts";
+import { LONGEST_UNBROKEN, LONGEST_UNBROKEN_CODE, smartQuotes, splitIdentifier, splitUnits } from "../src/lib/typesetting.ts";
 
 /**
  * The site's markdown, rendered at build time: GitHub-flavoured markdown (tables, task lists,
@@ -177,6 +177,29 @@ function rehypeLinks(file: string) {
   };
 }
 
+/** Typographic quotes and apostrophes in the text, as the site's own copy has them; code as written. */
+function rehypeQuotes() {
+  return (tree: Root) => {
+    let before = "";
+    const walk = (nodes: (RootContent | ElementContent)[]) => {
+      for (const node of nodes) {
+        if (node.type === "text") {
+          const source = node.value;
+          node.value = smartQuotes(source, before);
+          before = source.at(-1) ?? before;
+        } else if (node.type === "element") {
+          const inline = /^(a|em|strong|del|code|span)$/.test(node.tagName);
+          if (!inline) before = "";
+          if (node.tagName === "code" || node.tagName === "pre") before = toString(node).at(-1) ?? before;
+          else walk(node.children);
+          if (!inline) before = "";
+        }
+      }
+    };
+    walk(tree.children);
+  };
+}
+
 /**
  * Line breaks where they read well. The units of src/lib/typesetting.ts ("ERC-20", "Phala Pay",
  * "~7 s") are kept whole (`unbroken`, src/index.css); so is inline code of up to
@@ -217,8 +240,26 @@ function rehypeLineBreaks() {
     }
     return [child];
   });
+  // A short last word stays with the word before it, where the browser's own setting (`text-wrap:
+  // pretty`) finds no better break around code kept whole, or has none.
+  const keepLastWord = (block: Element) => {
+    const texts: Text[] = [];
+    visit(block, "text", (node) => { texts.push(node); });
+    let last = "";
+    for (const node of texts.reverse()) {
+      const [, before = "", after = ""] = /^([^]*)\s(\S*)$/.exec(node.value) ?? [];
+      if (before === "" && after === "" && !/^\s$/.test(node.value)) { last = `${node.value}${last}`; continue; }
+      last = `${after}${last}`;
+      if (last !== "" && last.length <= 8) node.value = `${before}\u00a0${after}`;
+      return;
+    }
+  };
   return (tree: Root) => {
     tree.children = tree.children.flatMap((child): RootContent[] => child.type === "doctype" ? [child] : walk([child], false));
+    visit(tree, "element", (node: Element) => {
+      const nested = node.children.some((child) => child.type === "element" && /^(p|ul|ol|div|table|pre|figure|blockquote)$/.test(child.tagName));
+      if (/^(p|li|td)$/.test(node.tagName) && !nested && toString(node).split(/\s+/).length >= 5) keepLastWord(node);
+    });
   };
 }
 
@@ -380,7 +421,7 @@ export async function renderDoc(file: string): Promise<RenderedDoc> {
   const source = await docSource(file);
   const outline = { title: "", description: "", toc: [] as TocEntry[] };
   const html = await toHtml(source, [
-    rehypeSlug, [rehypeOutline, outline], ...(file === "CHANGELOG.md" ? [[rehypeChangelog, outline] satisfies Pluggable] : []),
+    rehypeSlug, rehypeQuotes, [rehypeOutline, outline], ...(file === "CHANGELOG.md" ? [[rehypeChangelog, outline] satisfies Pluggable] : []),
     [rehypeAutolinkHeadings, anchors], [rehypeLinks, file], [rehypeCodeBlocks, file], rehypeTables, rehypeLineBreaks,
   ]);
   return { title: outline.title, description: summarize(outline.description), html, toc: outline.toc };
@@ -388,7 +429,7 @@ export async function renderDoc(file: string): Promise<RenderedDoc> {
 
 /** A short description (an API field's, an operation's), its links rewritten as `file`'s are. */
 export async function renderFragment(source: string, file: string): Promise<string> {
-  return toHtml(source, [[rehypeLinks, file], [rehypeCodeBlocks, file], rehypeTables, rehypeLineBreaks]);
+  return toHtml(source, [rehypeQuotes, [rehypeLinks, file], [rehypeCodeBlocks, file], rehypeTables, rehypeLineBreaks]);
 }
 
 /** `Request ids` → `Request-ids`, as Redoc wrote its section anchors. */
@@ -410,6 +451,6 @@ export async function renderSection(source: string, file: string, prefix: string
       children.push({ id: node.properties.id, title });
     });
   };
-  const html = await toHtml(source, [ids, [rehypeAutolinkHeadings, { ...anchors, test: ["h3", "h4", "h5"] }], [rehypeLinks, file], [rehypeCodeBlocks, file], rehypeTables, rehypeLineBreaks]);
+  const html = await toHtml(source, [ids, rehypeQuotes, [rehypeAutolinkHeadings, { ...anchors, test: ["h3", "h4", "h5"] }], [rehypeLinks, file], [rehypeCodeBlocks, file], rehypeTables, rehypeLineBreaks]);
   return { html, children };
 }

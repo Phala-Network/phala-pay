@@ -3,10 +3,10 @@ import type { ReactNode } from "react";
 import type { Field, OperationModel, ReferenceModel, TypeNode } from "../scripts/reference.ts";
 import { CodeBody, CodeWindow, HighlightedLines } from "@/components/code";
 import { cn } from "@/lib/utils";
-import { PAGE_LEAD_GAP } from "./siteParts.js";
+import { CELL_TITLE } from "./siteParts.js";
 import { divided } from "./text.js";
 import { LONGEST_UNBROKEN_CODE } from "@/lib/typesetting";
-import { DocsMobileNav, LABEL, NAV_LINK, NAV_COLUMN, NAV_SCROLL, PAGE_COLUMN, PROSE, SIDEBAR_LAYOUT } from "./DocsPage.js";
+import { DocsMobileNav, LABEL, NAV_LINK, NAV_LIST, NAV_COLUMN, NAV_SCROLL, PAGE_COLUMN, PROSE, SIDEBAR_LAYOUT } from "./DocsPage.js";
 
 /**
  * An operation's or an object's two parts, across the page column: the fields in four ninths, the
@@ -23,7 +23,7 @@ const PART = "grid gap-y-10 xl:grid-cols-9 xl:items-start xl:gap-x-12";
 function Method({ method, className }: { method: string; className?: string }) {
   return (
     <span className={cn(
-      "inline-flex h-5 min-w-12 shrink-0 items-center justify-center border px-1.5 font-mono text-xs font-semibold text-foreground uppercase",
+      "inline-flex h-5 min-w-12 shrink-0 items-center justify-center border px-1.5 font-mono text-xs font-medium text-foreground uppercase",
       method === "get" ? "border-success/40 bg-success-muted" : method === "delete" ? "border-destructive/40 bg-destructive-muted" : "border-border-strong bg-muted",
       className,
     )}>
@@ -44,7 +44,7 @@ function SchemaName({ name }: { name: string }) {
 function TypeLabel({ type }: { type: TypeNode }): ReactNode {
   switch (type.kind) {
     case "ref":
-      return <a href={`#schema/${type.name}`} className="text-foreground underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground"><SchemaName name={type.name} /></a>;
+      return <a href={`#schema/${type.name}`} className="text-foreground underline decoration-foreground/30 underline-offset-4 hover:decoration-foreground"><SchemaName name={type.name} /></a>;
     case "array":
       return <>array of <TypeLabel type={type.items} /></>;
     case "map":
@@ -70,11 +70,11 @@ function Fields({ fields, nested = false }: { fields: Field[]; nested?: boolean 
         <div key={field.name} className="py-4">
           <dt className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
             {/* A name up to LONGEST_UNBROKEN_CODE characters on one line; a longer one breaks where it divides. */}
-            <code className="min-w-0 font-mono text-mono font-semibold text-foreground">
+            <code className="min-w-0 font-mono text-mono font-medium text-foreground">
               {field.name.length <= LONGEST_UNBROKEN_CODE ? <span className="whitespace-nowrap">{field.name}</span> : divided(field.name)}
             </code>
-            <span className="font-mono text-xs text-muted-foreground"><TypeLabel type={field.type} /></span>
-            {field.required && <span className="font-mono text-xs text-foreground">required</span>}
+            <span className="font-mono text-mono text-muted-foreground"><TypeLabel type={field.type} /></span>
+            {field.required && <span className="font-mono text-mono text-foreground">required</span>}
           </dt>
           <dd>
             {field.html !== "" && <div className={cn(PROSE, "mt-1 text-sm")} dangerouslySetInnerHTML={{ __html: field.html }} />}
@@ -109,37 +109,37 @@ function OperationSection({ operation, examples }: { operation: OperationModel; 
   const success = operation.responses.find(({ status }) => status.startsWith("2"));
   const response = success?.type?.kind === "ref" ? examples.get(success.type.name) : undefined;
   return (
-    <section id={operation.anchor} aria-labelledby={`${operation.anchor}-title`} className="scroll-mt-20 border-t py-14">
+    <section id={operation.anchor} aria-labelledby={`${operation.anchor}-title`} className="scroll-mt-20 border-t py-10">
       <div data-layout="operation" data-align="start" className={PART}>
         <div data-column="left" className="min-w-0 xl:col-span-4">
-          <h3 id={`${operation.anchor}-title`} className="text-heading font-semibold">{operation.summary}</h3>
+          <h3 id={`${operation.anchor}-title`} className={CELL_TITLE}>{operation.summary}</h3>
           <p className="mt-2 flex flex-wrap items-center gap-2 font-mono text-mono">
             <Method method={operation.method} />
             <span className="min-w-0">{divided(operation.path)}</span>
           </p>
-          {operation.html !== "" && <div className={cn(PROSE, "mt-5")} dangerouslySetInnerHTML={{ __html: operation.html }} />}
+          {operation.html !== "" && <div className={cn(PROSE, "mt-4")} dangerouslySetInnerHTML={{ __html: operation.html }} />}
           {operation.parameters.map(({ in: place, fields }) => (
             <div key={place} className="mt-8">
-              <h4 className="mb-2 text-sm font-semibold">{place === "path" ? "Path parameters" : place === "query" ? "Query parameters" : "Headers"}</h4>
+              <h4 className="mb-2 text-sm font-medium">{place === "path" ? "Path parameters" : place === "query" ? "Query parameters" : "Headers"}</h4>
               <Fields fields={fields} />
             </div>
           ))}
           {operation.body !== undefined && (
             <div className="mt-8">
-              <h4 className="mb-2 text-sm font-semibold">Request body <span className="font-normal text-muted-foreground">· <TypeLabel type={operation.body.type} /></span></h4>
+              <h4 className="mb-2 text-sm font-medium">Request body <span className="font-normal text-muted-foreground">· <TypeLabel type={operation.body.type} /></span></h4>
               <Fields fields={operation.body.fields} />
             </div>
           )}
           <div className="mt-8">
-            <h4 className="mb-2 text-sm font-semibold">Responses</h4>
+            <h4 className="mb-2 text-sm font-medium">Responses</h4>
             <dl className="divide-y border-y">
               {operation.responses.map(({ status, html, type }) => (
                 <div key={status} className="grid grid-cols-[3.5rem_minmax(0,1fr)] gap-3 py-3.5 text-sm">
-                  <dt className={cn("font-mono font-semibold", status.startsWith("2") ? "text-success" : "text-foreground")}>{status}</dt>
+                  <dt className={cn("font-mono text-mono leading-5 font-medium", status.startsWith("2") ? "text-success" : "text-foreground")}>{status}</dt>
                   <dd className="min-w-0">
                     <div className={cn(PROSE, "text-sm [&_p]:m-0")} dangerouslySetInnerHTML={{ __html: html }} />
                     {type !== undefined && status.startsWith("2") && (
-                      <p className="mt-1 font-mono text-xs text-muted-foreground">Returns <TypeLabel type={type} /></p>
+                      <p className="mt-1 font-mono text-mono text-muted-foreground">Returns <TypeLabel type={type} /></p>
                     )}
                   </dd>
                 </div>
@@ -154,13 +154,13 @@ function OperationSection({ operation, examples }: { operation: OperationModel; 
           <Example title="Request" label={`${operation.summary}: request`} lines={operation.request} />
           {success?.type !== undefined && (response === undefined ? (
             <p className="text-sm text-muted-foreground">
-              Response {success.status}: <span className="font-mono text-xs"><TypeLabel type={success.type} /></span>
+              Response {success.status}: <span className="font-mono text-mono"><TypeLabel type={success.type} /></span>
             </p>
           ) : (
             <details className="group">
               <summary className="inline-flex min-h-8 cursor-pointer items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground [&::-webkit-details-marker]:hidden">
                 <ChevronRight aria-hidden="true" strokeWidth={1.75} className="size-4 group-open:rotate-90 motion-safe:transition-transform" />
-                Response {success.status}: <span className="font-mono text-xs"><SchemaName name={success.type.kind === "ref" ? success.type.name : ""} /></span>
+                Response {success.status}: <span className="font-mono text-mono"><SchemaName name={success.type.kind === "ref" ? success.type.name : ""} /></span>
               </summary>
               <div className="mt-2">
                 <Example title={`Response ${success.status}`} label={`${operation.summary}: response`} lines={response} />
@@ -173,32 +173,35 @@ function OperationSection({ operation, examples }: { operation: OperationModel; 
   );
 }
 
+/** A group's name in the navigation, a link to it. */
+const NAV_HEADING = "block pb-2 font-medium text-foreground underline-offset-4 hover:underline focus-visible:-outline-offset-2";
+
 /** The reference's navigation: the introduction's sections, then each tag with its operations. */
 function ReferenceNav({ model }: { model: ReferenceModel }) {
   return (
     <nav aria-label="API reference" data-scroll-spy className="text-sm">
-      <p className={cn(LABEL, "pr-2 pb-1.5 pl-2.5")}>Introduction</p>
-      <ul>
+      <p className={cn(LABEL, "pb-2 font-medium text-foreground")}>Introduction</p>
+      <ul className={NAV_LIST}>
         {model.intro.map(({ id, title }) => (
           <li key={id}><a href={`#${id}`} className={NAV_LINK}>{title}</a></li>
         ))}
       </ul>
       {model.tags.map(({ name, title, anchor, operations }) => (
-        <div key={name} className="mt-5">
-          <a href={`#${anchor}`} className={cn(LABEL, "block pr-2 pb-1 pl-2.5 hover:text-foreground aria-[current=location]:text-foreground")}>{title}</a>
-          <ul>
+        <div key={name} className="mt-8">
+          <a href={`#${anchor}`} className={NAV_HEADING}>{title}</a>
+          <ul className={NAV_LIST}>
             {operations.map((operation) => (
               <li key={operation.id}>
-                <a href={`#${operation.anchor}`} className={cn(NAV_LINK, "items-start gap-2.5 py-1.5")}>
+                <a href={`#${operation.anchor}`} className={cn(NAV_LINK, "items-start gap-2.5")}>
                   <Method method={operation.method} />
-                  <span className="min-w-0 text-balance">{operation.summary}</span>
+                  <span className="min-w-0">{operation.summary}</span>
                 </a>
               </li>
             ))}
           </ul>
         </div>
       ))}
-      <a href="#objects" className={cn(LABEL, "mt-5 block pr-2 pl-2.5 hover:text-foreground aria-[current=location]:text-foreground")}>Objects</a>
+      <a href="#objects" className={cn(NAV_HEADING, "mt-8")}>Objects</a>
     </nav>
   );
 }
@@ -216,23 +219,23 @@ export function ReferencePage({ model }: { model: ReferenceModel }) {
       <main id="top" data-column="right" className={PAGE_COLUMN}>
         <DocsMobileNav label="API reference menu"><ReferenceNav model={model} /></DocsMobileNav>
         <p className={LABEL}>API reference · v{model.version}</p>
-        <h1 className="mt-3 text-title-sm font-medium sm:text-title">{model.title}</h1>
+        <h1 className="mt-2 text-title-sm font-medium sm:text-title">{model.title}</h1>
         {/* The introduction to one width, the docs' (src/DocsPage.tsx); the operations below take the column's. */}
         <div className="max-w-3xl [--container-measure:none]">
-          <div className={cn(PROSE, PAGE_LEAD_GAP, "text-lead")} dangerouslySetInnerHTML={{ __html: model.lead }} />
-          <dl className="mt-8 border border-border-strong px-6 py-5 text-sm">
+          <div className={cn(PROSE, "mt-6")} dangerouslySetInnerHTML={{ __html: model.lead }} />
+          <dl className="mt-8 border border-border-strong p-5 text-sm sm:p-6">
             <dt className="text-muted-foreground">Base URL: your instance&rsquo;s own domain, for example</dt>
             <dd className="mt-1 font-mono text-mono">{divided(model.server)}</dd>
           </dl>
           {model.intro.map(({ id, title, html }) => (
-            <section key={id} id={id} aria-labelledby={`${id}-title`} className="scroll-mt-20 border-t py-12 first-of-type:mt-12">
+            <section key={id} id={id} aria-labelledby={`${id}-title`} className="scroll-mt-20 border-t py-10 first-of-type:mt-10">
               <h2 id={`${id}-title`} className="text-title-xs font-medium">{title}</h2>
-              <div className={cn(PROSE, "mt-5")} dangerouslySetInnerHTML={{ __html: html }} />
+              <div className={cn(PROSE, "mt-4")} dangerouslySetInnerHTML={{ __html: html }} />
             </section>
           ))}
         </div>
         {model.tags.map(({ name, title, anchor, html, operations }) => (
-          <section key={name} id={anchor} aria-labelledby={`${anchor}-title`} className="scroll-mt-20 pt-20">
+          <section key={name} id={anchor} aria-labelledby={`${anchor}-title`} className="scroll-mt-20 pt-16">
             <h2 id={`${anchor}-title`} className="text-title-xs font-medium">{title}<span className="sr-only"> operations</span></h2>
             {html !== "" && <div className={cn(PROSE, "mt-4 max-w-3xl [--container-measure:none]")} dangerouslySetInnerHTML={{ __html: html }} />}
             <div className="mt-8">
@@ -240,13 +243,13 @@ export function ReferencePage({ model }: { model: ReferenceModel }) {
             </div>
           </section>
         ))}
-        <section id="objects" aria-labelledby="objects-title" className="scroll-mt-20 pt-20">
+        <section id="objects" aria-labelledby="objects-title" className="scroll-mt-20 pt-16">
           <h2 id="objects-title" className="text-title-xs font-medium">Objects</h2>
           {model.schemas.map(({ name, anchor, html, fields, example }) => (
-            <section key={name} id={anchor} aria-labelledby={`${anchor}-title`} className="scroll-mt-20 border-t py-12">
+            <section key={name} id={anchor} aria-labelledby={`${anchor}-title`} className="scroll-mt-20 border-t py-10">
               <div data-layout="operation" data-align="start" className={PART}>
                 <div data-column={example === undefined ? undefined : "left"} className={cn("min-w-0", example === undefined ? "xl:col-span-9" : "xl:col-span-4")}>
-                  <h3 id={`${anchor}-title`} className="font-mono text-base font-semibold"><SchemaName name={name} /></h3>
+                  <h3 id={`${anchor}-title`} className={cn(CELL_TITLE, "font-mono")}><SchemaName name={name} /></h3>
                   {html !== "" && <div className={cn(PROSE, "mt-2")} dangerouslySetInnerHTML={{ __html: html }} />}
                   {fields.length > 0 && <div className="mt-4"><Fields fields={fields} /></div>}
                 </div>

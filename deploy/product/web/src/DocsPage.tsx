@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import { DOC_SECTIONS, DOCS, docPath, type DocEntry } from "./content/docs.js";
 import type { RenderedDoc, TocEntry } from "../scripts/markdown.ts";
-import { CONTAINER, PAGE_TOP, REPO } from "./siteParts.js";
+import { CONTAINER, REPO } from "./siteParts.js";
 import { divided, unbroken } from "./text.js";
 
 /**
@@ -15,18 +15,15 @@ import { divided, unbroken } from "./text.js";
  */
 export const SIDEBAR_LAYOUT = cn(CONTAINER, "grid flex-1 lg:grid-cols-[15rem_minmax(0,1fr)] lg:gap-x-10 xl:grid-cols-[16rem_minmax(0,1fr)] xl:gap-x-12");
 export const NAV_COLUMN = "hidden lg:block";
-/** Its text starts on the page's left edge; the current page's mark stands in the gutter. */
-export const NAV_SCROLL = "sticky top-18 -ml-2.5 max-h-[calc(100svh-4.5rem)] overflow-y-auto pt-24 pb-12 pr-2";
-export const PAGE_COLUMN = cn("min-w-0 pb-28", PAGE_TOP);
+/** Its labels, lists' rules, and closing rule start on the page's left edge; no mark stands outside it. */
+export const NAV_SCROLL = "sticky top-18 max-h-[calc(100svh-4.5rem)] overflow-y-auto pt-section pb-12 pr-2";
+export const PAGE_COLUMN = "min-w-0 pt-section pb-24";
 /** A small label over a list or a title. */
 export const LABEL = "text-sm text-muted-foreground";
-/**
- * A link in a sidebar: the current page marked by the brand's rule at its edge, on the muted fill;
- * the section in view (src/scroll-spy.ts, `aria-current="location"`) by the rule alone.
- */
-export const NAV_LINK = "flex min-h-11 items-center border-l-2 border-transparent px-2 py-1 text-balance text-body-foreground transition-colors hover:bg-muted hover:text-foreground aria-[current=page]:border-brand-ink aria-[current=page]:bg-muted aria-[current=page]:font-medium aria-[current=page]:text-foreground aria-[current=location]:border-brand-ink aria-[current=location]:text-foreground lg:min-h-8";
-/** A link in a page's outline: the section in view (src/scroll-spy.ts) marked by the rule beside it. */
-const OUTLINE_LINK = "-ml-px flex items-center border-l border-transparent py-1 text-balance text-muted-foreground transition-colors hover:border-foreground hover:text-foreground aria-[current=location]:border-brand-ink aria-[current=location]:font-medium aria-[current=location]:text-foreground";
+/** A list of links in a sidebar or a page's outline, on one rule; and its link, the current page's or
+    the section in view's (src/scroll-spy.ts, `aria-current="location"`) marked on that rule. */
+export const NAV_LIST = "border-l";
+export const NAV_LINK = "-ml-px flex min-h-11 items-center border-l border-transparent py-1.5 pl-3 text-muted-foreground transition-colors hover:border-foreground hover:text-foreground focus-visible:-outline-offset-2 aria-[current]:border-brand-ink aria-[current]:font-medium aria-[current]:text-foreground lg:min-h-8";
 
 /**
  * Rendered markdown, in the site's type: the `docs-prose` rules in src/index.css set its headings,
@@ -46,18 +43,18 @@ function DocsNav({ current, toc = [] }: { current: string | null; toc?: TocEntry
     <nav aria-label="Documentation" className="text-sm">
       {DOC_SECTIONS.map(({ title, pages }) => (
         <div key={title} className="mb-8 last:mb-0">
-          <p className={cn(LABEL, "pr-2 pb-1.5 pl-2.5")}>{title}</p>
-          <ul>
+          <p className={cn(LABEL, "pb-2 font-medium text-foreground")}>{title}</p>
+          <ul className={NAV_LIST}>
             {pages.map(({ slug, label }) => (
               <li key={slug}>
                 <a href={docPath(slug)} aria-current={slug === current ? "page" : undefined} className={NAV_LINK}>
                   <span>{unbroken(label)}</span>
                 </a>
                 {slug === current && toc.some(({ depth }) => depth === 2) && (
-                  <ul aria-label="On this page" data-scroll-spy className="my-1 ml-2 border-l xl:hidden">
+                  <ul aria-label="On this page" data-scroll-spy className={cn(NAV_LIST, "my-1 ml-3 xl:hidden")}>
                     {toc.filter(({ depth }) => depth === 2).map(({ id, text }) => (
                       <li key={id}>
-                        <a href={`#${id}`} className={cn(OUTLINE_LINK, "min-h-11 pr-2 pl-3 lg:min-h-7")}>
+                        <a href={`#${id}`} className={NAV_LINK}>
                           <span>{unbroken(text)}</span>
                         </a>
                       </li>
@@ -69,8 +66,8 @@ function DocsNav({ current, toc = [] }: { current: string | null; toc?: TocEntry
           </ul>
         </div>
       ))}
-      <div className="border-t pt-4">
-        <a href="/reference" aria-current={current === null ? "page" : undefined} className={cn(NAV_LINK, "font-medium")}>
+      <div className="border-t pt-3">
+        <a href="/reference" className={"flex min-h-11 items-center font-medium underline-offset-4 hover:underline focus-visible:-outline-offset-2 lg:min-h-8"}>
           API reference
         </a>
       </div>
@@ -89,7 +86,7 @@ export function DocsMobileNav({ label, children }: { label: string; children: Re
         {label}
         <ChevronDown aria-hidden="true" strokeWidth={1.75} className="size-4 text-muted-foreground group-open:rotate-180 motion-safe:transition-transform" />
       </summary>
-      <div className="border-t px-2 py-3">{children}</div>
+      <div className="border-t px-4 py-4">{children}</div>
     </details>
   );
 }
@@ -98,11 +95,11 @@ function Neighbour({ entry, direction }: { entry: DocEntry | undefined; directio
   if (entry === undefined) return <span />;
   return (
     <a href={docPath(entry.slug)} rel={direction === "previous" ? "prev" : "next"}
-      className={cn("group flex flex-col gap-1.5 border border-border-strong px-6 py-5 transition-colors hover:border-foreground", direction === "next" && "items-end text-right")}>
+      className={cn("group flex flex-col gap-1.5 border border-border-strong p-5 transition-colors sm:p-6 hover:border-foreground", direction === "next" && "items-end text-right")}>
       <span className={cn(LABEL, "flex items-center gap-1.5")}>
-        {direction === "previous" && <ArrowLeft aria-hidden="true" className="size-3.5" />}
+        {direction === "previous" && <ArrowLeft aria-hidden="true" className="size-4" />}
         {direction === "previous" ? "Previous" : "Next"}
-        {direction === "next" && <ArrowRight aria-hidden="true" className="size-3.5" />}
+        {direction === "next" && <ArrowRight aria-hidden="true" className="size-4" />}
       </span>
       <span className="font-medium">{entry.label}</span>
     </a>
@@ -122,11 +119,11 @@ function Outline({ toc }: { toc: TocEntry[] }) {
     <aside aria-label="Page outline" className="hidden xl:col-start-2 xl:row-start-1 xl:block">
       <div className="sticky top-18 max-h-[calc(100svh-4.5rem)] overflow-y-auto pb-10">
         <nav aria-label="On this page" className="text-sm">
-          <p className={cn(LABEL, "pb-2")}>On this page</p>
-          <ul data-scroll-spy className="border-l">
+          <p className={cn(LABEL, "pb-2 font-medium text-foreground")}>On this page</p>
+          <ul data-scroll-spy className={NAV_LIST}>
             {sections.map(({ id, text }) => (
               <li key={id}>
-                <a href={`#${id}`} className={cn(OUTLINE_LINK, "min-h-7 pl-3")}>
+                <a href={`#${id}`} className={NAV_LINK}>
                   <span>{unbroken(text)}</span>
                 </a>
               </li>
@@ -159,10 +156,10 @@ export function DocsPage({ doc, action }: { doc: DocContent; action?: ReactNode 
           <article className="w-full max-w-3xl min-w-0 [--container-measure:none] xl:col-start-1 xl:row-start-1">
             {section !== undefined && <p className={LABEL}>{section.title}</p>}
             {/* A package's name (`@phala/pay-server`) breaks where it divides, on a phone. */}
-            <h1 className="mt-3 text-title-sm font-medium text-balance sm:text-title">{doc.title.includes(" ") ? unbroken(doc.title) : divided(doc.title)}</h1>
+            <h1 className="mt-2 text-title-sm font-medium sm:text-title">{doc.title.includes(" ") ? unbroken(doc.title) : divided(doc.title)}</h1>
             {action !== undefined && <div className="mt-6">{action}</div>}
-            <div className={cn(PROSE, "mt-8")} dangerouslySetInnerHTML={{ __html: doc.html }} />
-            <footer className="mt-20 border-t pt-10">
+            <div className={cn(PROSE, "mt-6")} dangerouslySetInnerHTML={{ __html: doc.html }} />
+            <footer className="mt-section border-t pt-8">
               <div className="grid gap-4 sm:grid-cols-2">
                 <Neighbour entry={DOCS[index - 1]} direction="previous" />
                 <Neighbour entry={DOCS[index + 1]} direction="next" />
