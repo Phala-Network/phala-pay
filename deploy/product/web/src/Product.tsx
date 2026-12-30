@@ -82,7 +82,7 @@ export function Product({
     <Card role="region" aria-labelledby="product-title" className="flex-1">
       {/* Whose page this is over the merchant's name, and the balance the payment moves, its label
           beside it. */}
-      <CardHeader className="items-center">
+      <CardHeader className="items-start">
         <div className="min-w-0">
           <CardTitle id="product-title">Customer view</CardTitle>
           <CardDescription className="mt-1">Acme Cloud · Billing</CardDescription>

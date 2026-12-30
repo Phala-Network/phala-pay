@@ -39,7 +39,7 @@ export const PAYMENT_STEPS = [
 // Facts: README.md, "Features"; docs/overview.md; docs/integration.md; docs/integration-reference.md.
 export const DEVELOPERS = {
   title: "Three pieces of code.",
-  tail: "Server, page, webhook.",
+  tail: "Server, page,\u00a0webhook.",
   lead: "Built for products that sell credits: AI APIs, cloud, compute. If you have used Stripe, you know the shape: test and live modes, idempotency keys, restricted keys, and events.",
 };
 export const FEATURES = [
@@ -47,7 +47,7 @@ export const FEATURES = [
   { title: "One address per customer", text: "Customers save it and pay whenever they like, within your limits. It stays the same on every network where your treasury is the same.", href: "/docs/integration#15-deposit-addresses", link: "Deposit addresses" },
   { title: "A price that holds", text: "The dollar price is locked while the customer pays. Late payments, or amounts outside the tolerance, are credited at the market rate, within your limits.", href: "/docs/integration-reference#quotes", link: "Quote rules" },
   { title: "Events your ledger can trust", text: "Signed with your account's own key and retried until your server answers 2xx, while the endpoint is enabled. Refunds are verified on chain, and if a reorg replaces a payment, an event takes the credit back.", href: "/docs/integration#2-webhooks-and-fulfillment", link: "Webhooks and fulfillment" },
-  { title: "One instance, many merchants", text: "An account for each product, brand, team, or merchant you serve, with its own keys, treasury, payment settings, webhooks, and limits. Its payments can only go to its own treasury.", href: "/docs/self-hosting#serve-multiple-merchants", link: "Serve multiple merchants" },
+  { title: "Serve many merchants", text: "One instance holds an account for each product, brand, team, or merchant you serve, with its own keys, treasury, payment settings, webhooks, and limits. Each account's payments can only go to its own treasury.", href: "/docs/self-hosting#serve-multiple-merchants", link: "Serve multiple merchants" },
   { title: "Check what is running", text: "Attestation shows which code holds your webhook key when you ask. Ask again after each upgrade.", href: "/security#attestation", link: "How attestation works" },
 ];
 export const SDKS = [

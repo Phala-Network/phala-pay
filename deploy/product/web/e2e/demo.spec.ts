@@ -2291,7 +2291,7 @@ test("the demo is a section like the others: their padding and heading; a link t
   await page.goto(env("SITE_URL"));
   for (const [width, height] of [[1920, 1080], [1440, 900], [1280, 800], [1024, 768], [390, 844]] as const) {
     await page.setViewportSize({ width, height });
-    const [demo, features] = await page.evaluate(() => ["demo-title", "features-title"].map((id) => {
+    const [demo, developers] = await page.evaluate(() => ["demo-title", "developers-title"].map((id) => {
       const container = document.querySelector(`section[aria-labelledby="${id}"]`)?.firstElementChild;
       const heading = document.getElementById(id);
       if (container == null || heading === null) return null;
@@ -2303,7 +2303,7 @@ test("the demo is a section like the others: their padding and heading; a link t
       };
     }));
     expect(demo, `the demo's introduction at ${width}px`).not.toBeNull();
-    expect(demo, `at ${width}px`).toEqual(features);
+    expect(demo, `at ${width}px`).toEqual(developers);
   }
   // The header's Demo link lands on the demo's heading, under the header.
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -3493,7 +3493,9 @@ test("the docs' diagrams are legible: at least 12px text on a desktop, nothing o
   }
 });
 
-test("Onboard your agent copies its line, and shows it where the clipboard is refused", async ({ page }) => {
+test("Onboard your agent copies its line, and shows it where the clipboard is refused", async ({ page, browserName }) => {
+  // Headless Chromium refuses the clipboard unless granted; Chrome grants a click's write itself.
+  if (browserName === "chromium") await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   for (const path of ["/", "/docs/quickstart"]) {
     await page.goto(new URL(path, env("SITE_URL")).href);
     const button = page.locator("main").getByRole("button", { name: "Onboard your agent" }).first();
