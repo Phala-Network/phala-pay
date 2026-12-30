@@ -16,7 +16,7 @@
  * (`max-w-measure`, below) however wide the page.
  */
 @theme {
-    /* The home page's H1 beside its drawing: its two lines fit six of the twelve columns. */
+    /* The home page's H1 beside the checkout: its two lines fit six of the twelve columns. */
     --text-display-lg: clamp(3rem, 4.8vw, 4.5rem);
     --text-display-lg--line-height: 1.04;
     --text-display: 4rem;
