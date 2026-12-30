@@ -2,7 +2,7 @@ import { ArrowRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { ComparisonCell } from "../ComparisonCell.js";
-import { TEASER, TEASER_OTHERS } from "../content/compare.js";
+import { phalaPay, TEASER, TEASER_OTHERS } from "../content/compare.js";
 import { COMPARISON_TABLE, CONTAINER, CONTENT_GAP, ICON, Intro, INTRO_ROW, NUDGE, PHALA_COLUMN, SECTION, TABLE_FRAME } from "../siteParts.js";
 import { VendorName, Versus } from "../Versus.js";
 
@@ -14,7 +14,7 @@ const list = new Intl.ListFormat("en", { type: "conjunction" });
  * beside one provider at a time.
  */
 export function CompareTeaser() {
-  const [phala, ...others] = TEASER.vendors;
+  const vendors = [phalaPay, ...TEASER.vendors];
   const more = (
     <Button asChild size="lg" variant="secondary" className="group">
       <a href="/compare">See the full comparison<ArrowRight {...ICON} className={NUDGE} /></a>
@@ -30,18 +30,18 @@ export function CompareTeaser() {
           <div className="hidden lg:block">{more}</div>
         </div>
         <div className={cn(TABLE_FRAME, CONTENT_GAP, "hidden lg:block")}>
-          {/* Four equal columns, on the grid's quarters: the dimension, then each provider. */}
+          {/* Five equal columns: the dimension, then each provider. */}
           <table className={COMPARISON_TABLE}>
-            <caption className="sr-only">{list.format(TEASER.vendors.map(({ name }) => name))} on {TEASER.dimensions.length} dimensions.</caption>
+            <caption className="sr-only">{list.format(vendors.map(({ name }) => name))} on {TEASER.dimensions.length} dimensions.</caption>
             <colgroup>
-              <col className="w-1/4" />
-              {TEASER.vendors.map(({ id }) => <col key={id} className="w-1/4" />)}
+              <col className="w-1/5" />
+              {vendors.map(({ id }) => <col key={id} className="w-1/5" />)}
             </colgroup>
             <thead>
               <tr className="border-b">
                 <td />
-                {TEASER.vendors.map((vendor) => (
-                  <th key={vendor.id} scope="col" className={cn("px-6 py-8 align-top text-heading xl:px-8 font-medium", vendor.id === phala?.id ? PHALA_COLUMN : "text-body-foreground")}>
+                {vendors.map((vendor) => (
+                  <th key={vendor.id} scope="col" className={cn("px-6 py-8 align-top text-heading xl:px-8 font-medium", vendor.id === phalaPay.id ? PHALA_COLUMN : "text-body-foreground")}>
                     <VendorName {...vendor} />
                   </th>
                 ))}
@@ -51,9 +51,9 @@ export function CompareTeaser() {
               {TEASER.dimensions.map(({ key, label }) => (
                 <tr key={key} className="border-b last:border-b-0">
                   <th scope="row" className="px-6 py-8 align-top font-medium xl:px-8">{label}</th>
-                  {TEASER.vendors.map((vendor) => (
-                    <td key={vendor.id} className={cn("px-6 py-8 align-top xl:px-8", vendor.id === phala?.id ? PHALA_COLUMN : "text-body-foreground")}>
-                      <ComparisonCell cell={vendor[key]} linkSource={false} />
+                  {vendors.map((vendor) => (
+                    <td key={vendor.id} className={cn("px-6 py-8 align-top xl:px-8", vendor.id === phalaPay.id ? PHALA_COLUMN : "text-body-foreground")}>
+                      <ComparisonCell cell={vendor.cells[key]} linkSource={false} />
                     </td>
                   ))}
                 </tr>
@@ -61,9 +61,7 @@ export function CompareTeaser() {
             </tbody>
           </table>
         </div>
-        {phala !== undefined && (
-          <Versus phala={phala} others={others} dimensions={TEASER.dimensions} linkSource={false} name="teaser-versus" className="mt-12 lg:hidden" />
-        )}
+        <Versus phala={phalaPay} others={TEASER.vendors} dimensions={TEASER.dimensions} linkSource={false} name="teaser-versus" className="mt-12 lg:hidden" />
         <div className="mt-10 lg:hidden">{more}</div>
       </div>
     </section>

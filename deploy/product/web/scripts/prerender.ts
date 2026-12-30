@@ -6,6 +6,7 @@ import { parse, type DefaultTreeAdapterMap } from "parse5";
 import { THEME_SCRIPT } from "../src/content/theme-script.ts";
 import sdkPackage from "../../../../sdk/js/package.json" with { type: "json" };
 import { agentGuide } from "../src/content/agent-guide.ts";
+import { compareMarkdown } from "../src/content/compare.ts";
 import { DOCS, docPath } from "../src/content/docs.ts";
 import { ALL_PAGES, ENTRIES, ROOT_MARKER, route } from "../src/content/template.ts";
 import { docMarkdown, docSource } from "./markdown.ts";
@@ -90,8 +91,9 @@ async function prerender() {
     checkStyleAttributes(file, rendered, stylePolicy);
     await writeFile(resolve(assets, file), rendered);
   }
-  // For coding agents: the guide, and each doc's markdown beside its page.
+  // For coding agents: the guide, and the comparison's and each doc's markdown beside its page.
   await writeFile(resolve(assets, "get-started.md"), agentGuide(sdkPackage.version));
+  await writeFile(resolve(assets, "compare.md"), compareMarkdown());
   for (const { slug, file } of DOCS) {
     await writeFile(resolve(assets, `.${docPath(slug)}.md`), docMarkdown(await docSource(file), file));
   }

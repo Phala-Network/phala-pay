@@ -1968,31 +1968,41 @@ test("prerendered marketing works without JavaScript; comparison chrome stays in
     expect(compare?.status()).toBe(200);
     await expect(staticPage.getByRole("heading", { level: 1 })).toHaveText("How Phala Pay compares");
     // Below xl (a phone, a tablet, a small laptop), Phala Pay beside one provider, chosen above the
-    // table (natively, without script): two columns, ten dimensions. From xl, the full table, all
-    // six vendors in the page's width: nothing scrolls inside it, and no cell overflows.
-    const full = staticPage.getByRole("table", { name: /five crypto payment services/ });
-    const versus = staticPage.getByRole("table", { name: /provider chosen above/ });
-    await expect(full).toBeHidden();
-    await expect(versus.getByRole("columnheader", { name: "Stripe stablecoin payments" })).toBeVisible();
-    await staticPage.getByRole("group", { name: "Compare Phala Pay with" }).getByText("BTCPay Server", { exact: true }).click();
-    await expect(versus.getByRole("columnheader", { name: "BTCPay Server" })).toBeVisible();
-    await expect(versus.getByRole("columnheader", { name: "Stripe stablecoin payments" })).toBeHidden();
-    await expect(versus.getByRole("rowgroup").filter({ has: staticPage.getByRole("cell") })).toHaveCount(10);
-    for (const width of [768, 1024]) {
-      await staticPage.setViewportSize({ width, height: 900 });
-      await expect(full, `${width}px`).toBeHidden();
-      await expect(versus, `${width}px`).toBeVisible();
-    }
-    for (const width of [1280, 1440]) {
-      await staticPage.setViewportSize({ width, height: 900 });
-      await expect(full).toBeVisible();
-      await expect(versus).toBeHidden();
-      const overflow = await full.evaluate((table) => {
-        const parent = table.parentElement?.getBoundingClientRect().right ?? 0;
-        const cells = [...table.querySelectorAll("th, td")].filter((cell) => cell.scrollWidth > cell.clientWidth + 1);
-        return { beyond: Math.max(0, Math.round(table.getBoundingClientRect().right - parent)), cells: cells.length };
-      });
-      expect(overflow, `the full table at ${width}px`).toEqual({ beyond: 0, cells: 0 });
+    // table (natively, without script): two columns, a row per dimension. From xl, the full table,
+    // five products in the page's width: nothing scrolls inside it, and no cell overflows. So for
+    // each of the two kinds, the self-hosted first.
+    const kinds = [
+      { name: "Self-hosted software", first: "BTCPay Server", other: "EPUSDT", rows: 12 },
+      { name: "Hosted services", first: "Stripe stablecoin payments", other: "NOWPayments", rows: 9 },
+    ];
+    expect(await staticPage.getByRole("heading", { level: 2 }).allTextContents()).toEqual([...kinds.map(({ name }) => name), "Where each fits", "Sources"]);
+    for (const { name, first, other, rows } of kinds) {
+      await staticPage.setViewportSize({ width: 390, height: 844 });
+      const kind = staticPage.getByRole("region", { name, exact: true });
+      const full = kind.getByRole("table", { name: /compared across/ });
+      const versus = kind.getByRole("table", { name: /provider chosen above/ });
+      await expect(full).toBeHidden();
+      await expect(versus.getByRole("columnheader", { name: first })).toBeVisible();
+      await kind.getByRole("group", { name: "Compare Phala Pay with" }).getByText(other, { exact: true }).click();
+      await expect(versus.getByRole("columnheader", { name: other })).toBeVisible();
+      await expect(versus.getByRole("columnheader", { name: first })).toBeHidden();
+      await expect(versus.getByRole("rowgroup").filter({ has: staticPage.getByRole("cell") })).toHaveCount(rows);
+      for (const width of [768, 1024]) {
+        await staticPage.setViewportSize({ width, height: 900 });
+        await expect(full, `${width}px`).toBeHidden();
+        await expect(versus, `${width}px`).toBeVisible();
+      }
+      for (const width of [1280, 1440]) {
+        await staticPage.setViewportSize({ width, height: 900 });
+        await expect(full).toBeVisible();
+        await expect(versus).toBeHidden();
+        const overflow = await full.evaluate((table) => {
+          const parent = table.parentElement?.getBoundingClientRect().right ?? 0;
+          const cells = [...table.querySelectorAll("th, td")].filter((cell) => cell.scrollWidth > cell.clientWidth + 1);
+          return { beyond: Math.max(0, Math.round(table.getBoundingClientRect().right - parent)), cells: cells.length };
+        });
+        expect(overflow, `${name}: the full table at ${width}px`).toEqual({ beyond: 0, cells: 0 });
+      }
     }
     await staticPage.setViewportSize({ width: 390, height: 844 });
     await expect(staticPage.getByRole("button", { name: "Menu", exact: true })).toHaveCount(0);
@@ -2002,6 +2012,8 @@ test("prerendered marketing works without JavaScript; comparison chrome stays in
     const alias = await page.request.get(new URL("compare.html", env("SITE_URL")).href, { maxRedirects: 0 });
     expect(alias.status()).toBe(307);
     expect(alias.headers()["location"]).toBe("/compare");
+    const markdown = await page.request.get(new URL("compare.md", env("SITE_URL")).href);
+    expect(await markdown.text()).toMatch(/^# How Phala Pay compares\n[^]*## Self-hosted software\n[^]*## Hosted services\n[^]*## Sources\n/);
   } finally {
     await staticContext.close();
   }

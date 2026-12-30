@@ -49,4 +49,4 @@ For a coding agent that sets this up in a user's project: [get-started.md](https
 - [phala-pay on PyPI](https://pypi.org/project/phala-pay/)
 - [GitHub](https://github.com/Phala-Network/phala-pay)
 - [Security](https://pay.phala.com/security)
-- [Compare](https://pay.phala.com/compare)
+- [Compare](https://pay.phala.com/compare), also as [markdown](https://pay.phala.com/compare.md): self-hosted software (BTCPay Server, EPUSDT, Bitcart, SHKeeper) and hosted services (Stripe, Coinbase Business, NOWPayments, MoonPay Commerce)
