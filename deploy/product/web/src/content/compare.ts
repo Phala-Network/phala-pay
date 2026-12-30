@@ -362,7 +362,7 @@ export const TEASER: { vendors: Vendor<TeaserKey>[]; dimensions: Dimension<Tease
 export const TEASER_OTHERS = [...selfHosted, ...hosted].filter(({ id }) => !teaser.some((shown) => shown.id === id)).map(({ name }) => name);
 
 export const COMPARE_TITLE = "Self-hosted crypto payment gateways compared | Phala Pay";
-export const COMPARE_LEAD = "Phala Pay, open-source software for taking crypto payments on your own instance, beside four projects you host yourself and four hosted services, each as its own documentation or code states it, with a source for every value.";
+export const COMPARE_LEAD = "Phala Pay, self-hosted crypto payments software, beside four like it and four hosted services, by their own docs and code, with a source for every value.";
 export const COMPARE_DESCRIPTION = "How Phala Pay compares with BTCPay Server, EPUSDT, Bitcart, and SHKeeper, and with Stripe, Coinbase Business, NOWPayments, and MoonPay Commerce.";
 export const COMPARE_KEYWORDS = "crypto payment gateway comparison, self-hosted crypto payments, BTCPay Server, EPUSDT, GM Pay, Bitcart, SHKeeper, Stripe stablecoin payments, Coinbase Business, NOWPayments, MoonPay Commerce";
 

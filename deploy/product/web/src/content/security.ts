@@ -5,7 +5,7 @@
 export const SECURITY = {
   title: "Where a deposit can go.",
   tail: "One treasury, fixed for good.",
-  lead: "Phala Pay is self-hosted, non-custodial crypto payments software. Each deposit address pays one treasury, the one it was made for. No one can change that later, not even the operator.",
+  lead: "Phala Pay takes crypto payments without custody: each deposit address pays one treasury, and no one can change that later, not even the operator.",
 };
 
 export const STATUS = {
