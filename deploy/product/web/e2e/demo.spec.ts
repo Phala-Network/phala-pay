@@ -2029,6 +2029,30 @@ test("prerendered marketing works without JavaScript; comparison chrome stays in
 });
 
 
+test("the comparison's product names stay under the site's header while its tables scroll", async ({ page }) => {
+  await page.goto(new URL("compare", env("SITE_URL")).href);
+  for (const [width, table] of [[1440, /compared across/], [390, /provider chosen above/]] as const) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const name of ["Self-hosted software", "Hosted services"]) {
+      const kind = page.getByRole("region", { name, exact: true }).getByRole("table", { name: table });
+      const place = await kind.evaluate((element) => {
+        const names = element.querySelector("thead");
+        const header = document.querySelector("header");
+        if (names === null || header === null) throw new Error("no names or no header");
+        const { top, height } = element.getBoundingClientRect();
+        window.scrollTo({ top: scrollY + top + height / 2, behavior: "instant" });
+        const { top: namesTop, left, bottom } = names.getBoundingClientRect();
+        // What a visitor sees there: a name's cell, not a row passing over it.
+        const seen = document.elementFromPoint(left + 8, bottom - 8);
+        return { gap: Math.round(namesTop - header.getBoundingClientRect().bottom), inFront: names.contains(seen) };
+      });
+      // The header's hairline covers the names' first pixel.
+      expect(place, `${name} at ${width}px`).toEqual({ gap: -1, inFront: true });
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth), `${width}px`).toBe(width);
+  }
+});
+
 test("loading home islands preserves the original prerendered hero and demo", async ({ page }) => {
   let releaseEntry: (() => void) | undefined;
   const entryReady = new Promise<void>((resolve) => { releaseEntry = resolve; });

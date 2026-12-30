@@ -4,16 +4,19 @@ import { COMPARE_ACCESSED, COMPARE_LEAD, FIT, HOSTED, notes, phalaPay, SELF_HOST
 import { ASIDE, GRID, LEFT, MAIN, RIGHT } from "./layout.js";
 import { unbroken } from "./text.js";
 import { CELL, CELL_TEXT, CELL_TITLE, CELLS, COMPARISON_TABLE, CONTAINER, CONTENT_GAP, GetStartedButton, H1, H2, LEAD, PHALA_COLUMN, TABLE_FRAME, TEXT_LINK } from "./siteParts.js";
-import { VendorName, Versus } from "./Versus.js";
+import { NAMES_RULE, VendorName, Versus } from "./Versus.js";
 
 /** The site's section gap, here between parts of one container. */
 const SECTION = "scroll-mt-8 py-section";
+/** The full table's names, under the site's header (h-18). Opaque, under Phala Pay's tint. */
+const STICKY_NAMES = "sticky top-18 z-10 bg-card";
 
 /**
  * One kind of product beside Phala Pay. From xl, the whole table in its frame, five products across
  * the page's width, Phala Pay's column tinted; below xl, where five columns would crowd, one product
  * at a time beside Phala Pay (Versus). Under it, what its short answers leave out: numbered notes,
- * which the rows they belong to name.
+ * which the rows they belong to name. In both layouts the products' names stay under the site's
+ * header while the table scrolls.
  */
 function ComparisonSection<K extends string>({ phala, comparison }: { phala: Vendor<K>; comparison: Comparison<K> }) {
   const { id, title, vendors: others, dimensions, remark, legend } = comparison;
@@ -34,19 +37,20 @@ function ComparisonSection<K extends string>({ phala, comparison }: { phala: Ven
       <div className={cn(TABLE_FRAME, CONTENT_GAP, "hidden xl:block")}>
         <table className={COMPARISON_TABLE}>
           <caption className="sr-only">{title}: {vendors.map(({ name }) => name).join(", ")}, compared across {dimensions.length} dimensions.</caption>
-          <thead>
-            <tr className="border-b">
-              <th scope="col" className="w-60 px-6 py-6 align-top text-sm font-medium text-muted-foreground">
+          <thead className={STICKY_NAMES}>
+            <tr>
+              <th scope="col" className={cn(NAMES_RULE, "w-60 px-6 py-6 align-top text-sm font-medium text-muted-foreground")}>
                 Dimension
               </th>
               {vendors.map((vendor) => (
-                <th key={vendor.id} scope="col" className={cn("px-5 py-6 align-top font-medium", vendor.id === phala.id && PHALA_COLUMN)}>
+                <th key={vendor.id} scope="col" className={cn(NAMES_RULE, "px-5 py-6 align-top font-medium", vendor.id === phala.id && PHALA_COLUMN)}>
                   <VendorName {...vendor} />
                 </th>
               ))}
             </tr>
           </thead>
-          <tbody>
+          {/* A link reached by keyboard stops below the names, not under them. */}
+          <tbody className="[&_a]:scroll-mt-48">
             {dimensions.map(({ key, label }) => (
               <tr key={key} className="border-b last:border-b-0">
                 <th scope="row" className="px-6 py-6 align-top font-normal text-body-foreground">{label}{noteLink(key)}</th>
@@ -60,7 +64,7 @@ function ComparisonSection<K extends string>({ phala, comparison }: { phala: Ven
           </tbody>
         </table>
       </div>
-      <Versus phala={phala} others={others} dimensions={dimensions} linkSource name={`${id}-versus`} className="mt-12 xl:hidden" after={noteLink} />
+      <Versus phala={phala} others={others} dimensions={dimensions} linkSource stickyNames name={`${id}-versus`} className="mt-12 xl:hidden" after={noteLink} />
       <div className="mt-8 space-y-3 text-sm text-body-foreground">
         <p>{unbroken(remark.text)}<SourceNumbers cited={remark.sources} /></p>
         {legend !== undefined && <p>{unbroken(legend)}</p>}

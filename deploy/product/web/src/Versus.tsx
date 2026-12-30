@@ -5,6 +5,12 @@ import type { Dimension, Vendor } from "./content/compare.js";
 import { COMPARISON_TABLE } from "./siteParts.js";
 import { unbroken } from "./text.js";
 
+/**
+ * The line under a name, drawn by its cell: a collapsed border belongs to the table, and stays
+ * behind when the names stick.
+ */
+export const NAMES_RULE = "relative after:absolute after:inset-x-0 after:bottom-0 after:h-px after:bg-border";
+
 /** A provider's name over the product compared, or its former name, where it has one. */
 export function VendorName({ name, detail }: Pick<Vendor, "name" | "detail">) {
   return <><span className="block">{unbroken(name)}</span>{detail !== undefined && <span className="block text-sm font-normal text-muted-foreground">{detail}</span>}</>;
@@ -30,11 +36,13 @@ const SHOWN_WHEN_CHOSEN: Record<string, string> = {
  * On a phone, Phala Pay beside one provider at a time, chosen above the table: two columns, a row
  * per dimension under its name. `name` keeps each instance's radios apart.
  */
-export function Versus<K extends string>({ phala, others, dimensions, linkSource, name, className, after }: {
+export function Versus<K extends string>({ phala, others, dimensions, linkSource, stickyNames = false, name, className, after }: {
   phala: Vendor<K>;
   others: Vendor<K>[];
   dimensions: Dimension<K>[];
   linkSource: boolean;
+  /** Keeps the two names under the site's header (h-18) while the table scrolls. */
+  stickyNames?: boolean;
   name: string;
   className?: string;
   /** What stands beside a dimension's name: its note's number. */
@@ -56,13 +64,13 @@ export function Versus<K extends string>({ phala, others, dimensions, linkSource
           ))}
         </div>
       </fieldset>
-      <table className={cn(COMPARISON_TABLE, "mt-8 text-sm")}>
+      <table className={cn(COMPARISON_TABLE, "text-sm", stickyNames ? "mt-5 [&_a]:scroll-mt-40" : "mt-8")}>
         <caption className="sr-only">Phala Pay beside the provider chosen above, a row per dimension.</caption>
-        <thead>
+        <thead className={cn(stickyNames && "sticky top-18 z-10 bg-background [&_th]:pt-3")}>
           <tr>
-            <th scope="col" className="w-1/2 border-b-2 border-foreground pr-3 pb-3 align-top font-medium">{phala.name}</th>
+            <th scope="col" className={cn(NAMES_RULE, "w-1/2 pr-3 pb-3.5 align-top font-medium after:h-0.5 after:bg-foreground")}>{phala.name}</th>
             {others.map((vendor) => (
-              <th key={vendor.id} scope="col" className={cn(shown(vendor.id), "border-b-2 pb-3 pl-3 align-top lg:pl-4 font-medium text-body-foreground")}><VendorName {...vendor} /></th>
+              <th key={vendor.id} scope="col" className={cn(shown(vendor.id), NAMES_RULE, "after:h-0.5 pb-3.5 pl-3 align-top lg:pl-4 font-medium text-body-foreground")}><VendorName {...vendor} /></th>
             ))}
           </tr>
         </thead>
