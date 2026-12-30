@@ -488,6 +488,15 @@ jobs:
         env:
           SANDBOX_PREBUILT: "1"
         run: make sandbox-local
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        if: steps.changed.outputs.run == 'true'
+        with:
+          version: "0.12.18"
+      - name: Keep the sandbox running and credit the quickstart's server
+        if: steps.changed.outputs.run == 'true'
+        env:
+          SANDBOX_PREBUILT: "1"
+        run: deploy/tests/sandbox-keep.sh
 
   image:
     runs-on: ubuntu-latest

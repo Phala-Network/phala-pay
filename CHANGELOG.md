@@ -14,6 +14,12 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
 
 ## [Unreleased]
 
+### Added
+
+- `make sandbox-up` keeps the local sandbox running for an app on your machine, with a ready `.env`,
+  and `make sandbox-pay` pays a quote on its chain
+  ([guide](deploy/sandbox/README.md#integrate-an-app-against-it)).
+
 ## [0.18.0] - 2026-12-29
 
 ### Added

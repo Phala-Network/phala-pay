@@ -1,5 +1,6 @@
 .PHONY: build build-topup test lint image up down verify-image \
 	restore-drill deploy-check runbook-check sdk-check sdk-generate sandbox-local \
+	sandbox-up sandbox-pay sandbox-down \
 	cvm-rehearsal local-tools-check
 
 build:
@@ -71,3 +72,13 @@ sdk-generate:
 
 sandbox-local:
 	deploy/sandbox/run-local.sh
+
+# The same stack, kept running for an app on this machine (deploy/sandbox/README.md).
+sandbox-up:
+	deploy/sandbox/run-local.sh up
+
+sandbox-pay:
+	deploy/sandbox/run-local.sh pay "$(QUOTE)" $(FORWARD_TO)
+
+sandbox-down:
+	deploy/sandbox/run-local.sh down

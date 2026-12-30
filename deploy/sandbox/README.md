@@ -19,7 +19,8 @@ marked **HUMAN-ONLY**; agents and CI never run them.
 | `render-route.sh` | Renders the template from environment variables; refuses leftover placeholders. |
 | `set-treasury.sh` | Proves a test EOA as an account's treasury on a chain (`POST /v1/treasuries/challenge`, `personal_sign`, `POST /v1/treasuries`). |
 | `deploy-test-contracts.sh` | Deploys the test token (`MockERC20`, public `mint`), a second token for the unsupported-asset scenario, and `MockSanctionsOracle`. |
-| `docker-compose.local.yml`, `run-local.sh` | Local stack (the attested compose with the `deploy/local` overlay, plus Anvil and stand-ins for the exchanges and the sanctions list) and the end-to-end driver. |
+| `docker-compose.local.yml`, `run-local.sh` | Local stack (the attested compose with the `deploy/local` overlay, plus Anvil and stand-ins for the exchanges and the sanctions list) and the end-to-end driver, which can also keep the stack running. |
+| `pay.py` | Pays a quote on the kept stack's chain and delivers its webhook (`make sandbox-pay`). |
 | `scenarios/docker_restart.py` | The local `restart_command`: restarts the service container through the Docker API. |
 | `scenarios/` | Scripted scenarios; `run.py` runs them against any configured stack. |
 
@@ -50,6 +51,39 @@ the real ones. CI runs all of it when the service, the sandbox, `deploy/local`, 
 product, or the Python SDK changes. All containers, volumes, and temporary files are removed on
 exit. Docker assigns loopback host ports to Anvil and the service; the script reads their mappings
 after startup.
+
+## Integrate an app against it
+
+`make sandbox-up` keeps the same stack running for an app on your machine, with no operator, account
+or coins:
+
+```sh
+make sandbox-up                      # prints the service's URL, your .env and the next commands
+make sandbox-pay QUOTE=qt_…          # pays a quote of your app and delivers deposit.credited to it
+make sandbox-down                    # removes its containers, volumes and files
+```
+
+It needs Docker with Compose 2.24.4 or newer, [uv](https://docs.astral.sh/uv/), `jq`, Python 3,
+`curl`, OpenSSL 3, Git and the contracts' submodules (`git submodule update --init`), and says which
+is missing. Foundry runs in the chain's image. A checkout of a release tag uses that release's
+images, after [`verify-release.sh`](../verify-release.sh) verified them, if the GitHub CLI is logged
+in; any other checkout builds them. The dstack simulator has no published image, so the first start
+always compiles it.
+
+Everything the sandbox writes is in `.sandbox/`, which Git ignores. `.sandbox/shop/.env` holds
+`PHALA_PAY_API_KEY` and `PHALA_PAY_PINS` for the server of the [quickstart](../../docs/quickstart.md),
+which works unchanged: the service answers on loopback HTTP, which the SDKs take in test mode. The
+asset is `pha`, at $2, on chain 11155111, and a quote lasts 15 minutes. Without coins, credit a
+quote with `phala-pay trigger`, as in the quickstart, with `--env-file`.
+
+`sandbox-pay` mints the test tokens, pays the quote on the local chain, waits for the service to
+credit it and sends the event, signed as `phala-pay listen` signs it, to `FORWARD_TO` (default
+`http://localhost:3000/webhooks/phala-pay`). The service itself refuses to call private addresses,
+so register no endpoint for your machine; run `phala-pay listen` to receive every event.
+
+A second `sandbox-up` changes nothing. The chain is in memory: after Docker or the machine restarts,
+run `sandbox-down` and start again. Built images stay in Docker's cache. The keys in `.sandbox/`
+work only here.
 
 ## Scenarios
 
