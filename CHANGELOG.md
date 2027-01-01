@@ -20,6 +20,15 @@ are in [sdk/js/CHANGELOG.md](sdk/js/CHANGELOG.md) and
   and `make sandbox-pay` pays a quote on its chain
   ([guide](deploy/sandbox/README.md#integrate-an-app-against-it)).
 
+### Security
+
+- Upgrade the dstack SDK's curve25519-dalek to 4.1.4 and remove the RUSTSEC-2026-0620 exception.
+- Renew the scoped RustSec exceptions for crypto-bigint and chrono through January 30, 2027, at
+  8 p.m. PST after reviewing upstream releases and exposure.
+- Update ws to 8.23.4 in the deployment CLI dependencies, web app and JS SDK tooling for
+  CVE-2026-162250 through CVE-2026-162253, and js-yaml to 4.3.3 in the JS SDK tooling for
+  CVE-2026-162278.
+
 ## [0.18.0] - 2026-12-29
 
 ### Added
