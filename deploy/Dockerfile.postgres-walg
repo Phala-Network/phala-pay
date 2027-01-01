@@ -33,7 +33,7 @@ RUN git init -q . && \
         -ldflags="-s -w -buildid= -extldflags=-Wl,--build-id=none -X github.com/wal-g/wal-g/cmd/pg.walgVersion=v3.0.9 -X github.com/wal-g/wal-g/cmd/pg.gitRevision=3e493188db28335fb93a45bd680c6ff8fc3028c1" \
         -o /out/wal-g ./main/pg
 
-FROM postgres:18.7-trixie@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
+FROM postgres:19.0-trixie@sha256:a3b48114862b375a73475637947e96ac529f8833eb805f85e9b3c7257e5f03e8
 
 ARG SOURCE_DATE_EPOCH=0
 # Debian signatures authenticate the HTTP snapshot, including its pinned package indexes.
