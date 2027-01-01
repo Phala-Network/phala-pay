@@ -49,15 +49,15 @@ codegen = [
     "ruff==0.17.8",
 ]
 product = [
-    "anyio==4.16.0",
+    "anyio==4.17.0",
     "cachetools==8.0.5",
-    "granian==2.8.10",
+    "granian==3.0.0",
     "starlette==1.11.2",
     "web3==8.0.0",
 ]
 # The FastAPI example (sdk/examples/fastapi_app.py) and its test.
 examples = [
-    "fastapi==0.168.3",
+    "fastapi==0.170.4",
 ]
 
 [build-system]
